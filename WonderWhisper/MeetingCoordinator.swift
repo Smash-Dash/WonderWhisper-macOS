@@ -485,8 +485,10 @@ final class MeetingCoordinator {
   @ObservationIgnored private var transcriptionCleanupTasks: [UUID: Task<Void, Never>] = [:]
   @ObservationIgnored private var audioContinuation: AsyncStream<MeetingAudioChunk>.Continuation?
   @ObservationIgnored private var ingestionBacklogGate: MeetingIngestionBacklogGate?
-  @ObservationIgnored private var persistTask: Task<Void, Never>?
-  @ObservationIgnored private var dirtySessionIDs: Set<UUID> = []
+  @ObservationIgnored private var persistTasks: [UUID: Task<Void, Never>] = [:]
+  @ObservationIgnored private var dirtyRevisions: [UUID: UUID] = [:]
+  @ObservationIgnored private var promptSaves: Set<UUID> = []
+  @ObservationIgnored private var deleting: Set<UUID> = []
   @ObservationIgnored private var contextTasks: [UUID: Task<Void, Never>] = [:]
   @ObservationIgnored private var contextAnalysisTask: Task<Void, Never>?
   @ObservationIgnored private var contextAnalysisID: UUID?
@@ -582,7 +584,7 @@ final class MeetingCoordinator {
     detectorTimer?.invalidate()
     detectorEventTask?.cancel()
     detectorConfirmationTask?.cancel()
-    persistTask?.cancel()
+    persistTasks.values.forEach { $0.cancel() }
     preparationTask?.cancel()
     preparationMonitorTask?.cancel()
     ingestionTask?.cancel()
@@ -634,24 +636,9 @@ final class MeetingCoordinator {
   }
 
   func resumeMeeting(_ session: MeetingSession) async {
-    guard let summary = self.session(withID: session.id), canResumeMeeting(summary) else { return }
-    // Resume appends to the transcript and offsets the timeline by its end: load it first.
-    guard await loadTranscript(for: session.id) != nil,
-          var currentSession = self.session(withID: session.id),
-          currentSession.isTranscriptLoaded,
-          canResumeMeeting(currentSession) else { return }
-    let retainedAudioFiles = await store.audioFiles(for: currentSession.id)
-    // A delete from another Mac may have moved it to the Bin meanwhile.
-    guard self.session(withID: session.id) != nil, canResumeMeeting(currentSession) else { return }
-    if !retainedAudioFiles.isEmpty {
-      currentSession.audioFiles = retainedAudioFiles
-      replace(currentSession)
-      await persist(currentSession)
-    }
-    guard self.session(withID: session.id) != nil else {
-      lastError = "This meeting was deleted on another Mac."
-      return
-    }
+    guard let currentSession = await prepareResume(session.id, audioFiles: {
+      await self.store.audioFiles(for: session.id)
+    }) else { return }
     await startMeeting(
       title: currentSession.title,
       detectedApp: currentSession.detectedApp,
@@ -659,6 +646,30 @@ final class MeetingCoordinator {
       candidate: nil,
       resuming: currentSession
     )
+  }
+
+  /// Every resume checkpoints a saved baseline, even without audio. An edit during either
+  /// disk operation belongs to that baseline. Refuse to start if the baseline won't settle.
+  func prepareResume(
+    _ id: UUID, audioFiles: () async -> [String]
+  ) async -> MeetingSession? {
+    guard let summary = session(withID: id), canResumeMeeting(summary),
+          await loadTranscript(for: id) != nil else { return nil }
+    let files = await audioFiles()
+    for _ in 0..<3 {
+      guard var current = session(withID: id), current.isTranscriptLoaded,
+            canResumeMeeting(current), !deleting.contains(id) else { return nil }
+      if !files.isEmpty {
+        current.audioFiles = files
+        replace(current)
+      }
+      guard await persist(current) else { return nil }
+      guard let latest = session(withID: id), canResumeMeeting(latest),
+            !deleting.contains(id) else { return nil }
+      if dirtyRevisions[id] == nil, latest == current { return latest }
+    }
+    lastError = "Meeting changed while saving. Try Resume again."
+    return nil
   }
 
   func minimizeMeetingOverlayForCurrentSession() {
@@ -891,7 +902,7 @@ final class MeetingCoordinator {
     liveTelemetry.reset()
     overlayMinimizedSessionID = nil
     seenContextTerms.removeAll()
-    dirtySessionIDs.remove(sessionID)
+    clearPendingSave(sessionID)
 
     abandonedIngestionTask?.cancel()
     abandonedPreparationTask?.cancel()
@@ -959,7 +970,7 @@ final class MeetingCoordinator {
         resumedSessionIDs.remove(sessionID)
         manualNotesDrafts.removeValue(forKey: sessionID)
         manualNotesRevisions.removeValue(forKey: sessionID)
-        dirtySessionIDs.remove(sessionID)
+        clearPendingSave(sessionID)
         lastError = nil
         statusMessage = request.resuming
           ? "Resumed recording discarded • earlier meeting kept" : "Recording discarded"
@@ -1623,12 +1634,15 @@ final class MeetingCoordinator {
       selectedSessionID = sessions.first?.id
       return
     }
+    guard deleting.insert(session.id).inserted else { return }
+    defer { deleting.remove(session.id) }
     do {
       if policy == .moveToBin {
         try await store.trash(session.id)
       } else {
         try await store.delete(session)
       }
+      clearPendingSave(session.id)
       sessions.removeAll { $0.id == session.id }
       forcedFullRecoverySources.removeValue(forKey: session.id)
       generatedTitleEligibleSessionIDs.remove(session.id)
@@ -1646,7 +1660,7 @@ final class MeetingCoordinator {
     session.title = trimmed.isEmpty ? "Meeting" : trimmed
     generatedTitleEligibleSessionIDs.remove(sessionID)
     replace(session)
-    schedulePersist(session)
+    schedulePersist(session, promptly: true)
   }
 
   /// Saves the attendees typed as a comma separated list (trimmed, deduplicated).
@@ -1656,7 +1670,7 @@ final class MeetingCoordinator {
     guard attendees != session.attendees else { return }
     session.attendees = attendees
     replace(session)
-    schedulePersist(session)
+    schedulePersist(session, promptly: true)
   }
 
   // MARK: - Speakers
@@ -1721,7 +1735,7 @@ final class MeetingCoordinator {
     edit(&session)
     guard session != before else { return }
     replace(session)
-    schedulePersist(session)
+    schedulePersist(session, promptly: true)
   }
 
   /// Labels the call's voices with the on-Mac diarizer when the live engine didn't.
@@ -1870,25 +1884,8 @@ final class MeetingCoordinator {
     manualNotesDrafts[sessionID] = savedNotes
     let revision = (manualNotesRevisions[sessionID] ?? 0) + 1
     manualNotesRevisions[sessionID] = revision
-    let runID = recordingRunIDs[sessionID]
-    Task { [weak self] in
-      guard let self,
-            self.activeSessionID == sessionID,
-            self.recordingRunIDs[sessionID] == runID,
-            !self.isStopping,
-            self.session(withID: sessionID) != nil,
-            self.manualNotesRevisions[sessionID] == revision else { return }
-      do {
-        try await self.store.saveManualNotes(
-          savedNotes.isEmpty ? nil : savedNotes,
-          for: sessionID,
-          revision: revision,
-          runID: runID
-        )
-      } catch {
-        guard self.session(withID: sessionID) != nil else { return }
-        self.lastError = "Manual notes could not be saved: \(error.localizedDescription)"
-      }
+    if let session = session(withID: sessionID) {
+      schedulePersist(session, promptly: true)
     }
   }
 
@@ -1902,7 +1899,7 @@ final class MeetingCoordinator {
           !session.askTurns.contains(where: { $0.id == turn.id }) else { return }
     session.askTurns.append(turn)
     replace(session)
-    schedulePersist(session)
+    schedulePersist(session, promptly: true)
   }
 
   func commitManualNotes(for sessionID: UUID) {
@@ -1912,32 +1909,10 @@ final class MeetingCoordinator {
   }
 
   private func flushManualNotes(for sessionID: UUID) async -> MeetingSession? {
-    let runID = recordingRunIDs[sessionID]
-    guard discardingSessionID != sessionID else { return nil }
-    guard var session = session(withID: sessionID),
-          let draft = manualNotesDrafts.removeValue(forKey: sessionID) else {
-      return session(withID: sessionID)
+    if manualNotesDrafts[sessionID] != nil, let current = session(withID: sessionID) {
+      await persist(current)
     }
-    session.manualNotesMarkdown = draft.isEmpty ? nil : draft
-    replace(session)
-    let revision = (manualNotesRevisions[sessionID] ?? 0) + 1
-    manualNotesRevisions[sessionID] = revision
-    do {
-      try await store.saveManualNotes(
-        session.manualNotesMarkdown,
-        for: sessionID,
-        revision: revision,
-        runID: runID
-      )
-    } catch {
-      lastError = "Manual notes could not be saved: \(error.localizedDescription)"
-    }
-    guard discardingSessionID != sessionID else { return nil }
-    if let latestSession = self.session(withID: sessionID) {
-      await persist(latestSession)
-      return latestSession
-    }
-    return session
+    return session(withID: sessionID)
   }
 
   private var obsidianVaultURL: URL? {
@@ -2001,6 +1976,8 @@ final class MeetingCoordinator {
         return
       }
     }
+    // Keep edits made after the baseline was submitted, while the checkpoint was written.
+    let resumedSession = resumedSession.flatMap { self.session(withID: $0.id) }
     SystemAudioController.shared.setMeetingCaptureActive(true)
     lastError = nil
     statusMessage = "Starting meeting capture…"
@@ -2760,41 +2737,90 @@ final class MeetingCoordinator {
     }
   }
 
-  private func schedulePersist(_ session: MeetingSession) {
-    dirtySessionIDs.insert(session.id)
-    guard persistTask == nil else { return }
-    persistTask = Task { [weak self] in
-      guard let self else { return }
+  private func clearPendingSave(_ id: UUID) {
+    dirtyRevisions[id] = nil
+    promptSaves.remove(id)
+    persistTasks.removeValue(forKey: id)?.cancel()
+  }
+
+  /// Coalesce live checkpoints for ten seconds. An explicit edit advances the deadline
+  /// once, so subsequent typing or incoming tokens cannot keep pushing it back.
+  private func schedulePersist(_ session: MeetingSession, promptly: Bool = false) {
+    let id = session.id
+    dirtyRevisions[id] = UUID()
+    let expedite = promptly && promptSaves.insert(id).inserted
+    guard persistTasks[id] == nil || expedite else { return }
+    persistTasks[id]?.cancel()
+    persistTasks[id] = Task { [weak self] in
+      var delay: Duration = promptly ? .milliseconds(150) : .seconds(10)
+      var failures = 0
       while !Task.isCancelled {
-        do {
-          try await Task.sleep(nanoseconds: 10_000_000_000)
-        } catch {
-          break
+        do { try await Task.sleep(for: delay) } catch { return }
+        guard let self, let current = self.session(withID: id) else { return }
+        let saved = await self.persist(current)
+        guard !Task.isCancelled, self.dirtyRevisions[id] != nil else { return }
+        failures = saved ? 0 : failures + 1
+        if failures >= 4 {
+          self.persistTasks[id] = nil
+          self.promptSaves.remove(id)
+          return // Dirty until the next edit, resume or quit flush.
         }
-        let pendingIDs = self.dirtySessionIDs
-        self.dirtySessionIDs.removeAll()
-        for sessionID in pendingIDs {
-          if let latestSession = self.session(withID: sessionID) {
-            await self.persist(latestSession)
-          }
-        }
-        if self.dirtySessionIDs.isEmpty {
-          self.persistTask = nil
-          return
-        }
+        delay = saved ? (promptly ? .milliseconds(150) : .seconds(10)) : .seconds(1 << failures)
       }
-      self.persistTask = nil
     }
   }
 
-  /// Saves the session, reporting failures through `lastError`. Returns whether it was saved.
+  /// A store call can block in the filesystem. An unstructured worker lets the deadline
+  /// end the wait even if that call cannot observe cancellation.
+  func flushForQuit(limit: Duration = .seconds(3)) async -> Bool {
+    guard !dirtyRevisions.isEmpty else { return true }
+    let (results, continuation) = AsyncStream<Bool>.makeStream()
+    let work = Task {
+      for _ in 0..<2 {
+        for id in Array(dirtyRevisions.keys) {
+          guard !Task.isCancelled else { return }
+          if let current = session(withID: id) { await persist(current) }
+        }
+        if dirtyRevisions.isEmpty { break }
+      }
+      continuation.yield(dirtyRevisions.isEmpty)
+    }
+    let timeout = Task {
+      try? await Task.sleep(for: limit)
+      continuation.finish()
+    }
+    defer {
+      timeout.cancel()
+      work.cancel()
+      continuation.finish()
+    }
+    for await saved in results { return saved }
+    return false
+  }
+
+  /// A write acknowledges only the exact revision submitted, never a later edit.
   @discardableResult
   private func persist(_ session: MeetingSession) async -> Bool {
-    guard let latest = self.session(withID: session.id),
-          discardingSessionID != session.id else { return false }
-    let runID = recordingRunIDs[session.id]
+    let id = session.id
+    guard var latest = self.session(withID: id), !deleting.contains(id),
+          discardingSessionID != id else { return false }
+    let revision = dirtyRevisions[id]
+    let runID = recordingRunIDs[id]
+    let draft = manualNotesDrafts[id]
+    let notesRevision = draft == nil ? nil : manualNotesRevisions[id]
+    if let draft {
+      latest.manualNotesMarkdown = draft.isEmpty ? nil : draft
+      replace(latest)
+    }
     do {
-      return try await store.save(latest, runID: runID)
+      guard try await store.save(latest, runID: runID, notesRevision: notesRevision) else {
+        return false
+      }
+      if let notesRevision, manualNotesRevisions[id] == notesRevision {
+        manualNotesDrafts[id] = nil
+      }
+      if let revision, dirtyRevisions[id] == revision { clearPendingSave(id) }
+      return true
     } catch {
       lastError = "Meeting could not be saved: \(error.localizedDescription)"
       return false
@@ -2830,10 +2856,11 @@ final class MeetingCoordinator {
     }
     if current.isTranscriptLoaded { return current }
     do {
-      let tokens = try await store.loadTranscript(for: id)
+      let revision = UUID()
+      let tokens = try await store.loadTranscript(for: id, revision: revision)
       guard var latest = session(withID: id) else { return nil }
       if !latest.isTranscriptLoaded {
-        latest.attachTranscript(tokens)
+        latest.attachTranscript(tokens, revision: revision)
         replace(latest)
       }
       return latest
@@ -3198,7 +3225,7 @@ extension MeetingCoordinator {
     guard !isStarting, !isStopping, let session = session(withID: id), session.status.isTerminal,
           session.pendingDiscard == nil, id != activeSessionID, discardingSessionID != id,
           finalizationTasks[id] == nil, !noteGenerationSessionIDs.contains(id),
-          manualNotesDrafts[id] == nil else { return nil }
+          dirtyRevisions[id] == nil, manualNotesDrafts[id] == nil else { return nil }
     return session
   }
 
@@ -3213,6 +3240,7 @@ extension MeetingCoordinator {
       sessions.insert(session, at: min(index, sessions.count))
       return false
     }
+    clearPendingSave(id)
     return true
   }
 

@@ -10,9 +10,10 @@ struct MeetingTranscriptFile: Codable, Sendable {
 /// A meeting written in the `manifest.json` form: everything but the transcript tokens.
 private struct MeetingManifestRecord: Encodable {
   let session: MeetingSession
+  var verifiedSummary: MeetingTranscriptSummary? = nil
 
   func encode(to encoder: Encoder) throws {
-    try session.encode(to: encoder, asManifest: true)
+    try session.encode(to: encoder, asManifest: true, verifiedSummary: verifiedSummary)
   }
 }
 
@@ -30,6 +31,33 @@ actor MeetingSessionStore {
   private let decoder: JSONDecoder
   private var manualNotesRevisions: [UUID: Int] = [:]
   private var recordingRunIDs: [UUID: UUID] = [:]
+
+  private struct FileStamp: Equatable {
+    let device: UInt64
+    let inode: UInt64
+    let size: UInt64
+    let modified: Date
+  }
+
+  private struct VerifiedTranscript {
+    let stamp: FileStamp
+    let revision: UUID
+    let summary: MeetingTranscriptSummary
+  }
+
+  private var verified: [UUID: VerifiedTranscript] = [:]
+
+  private func stamp(_ url: URL) -> FileStamp? {
+    guard let attributes = try? fileManager.attributesOfItem(atPath: url.path),
+          attributes[.type] as? FileAttributeType == .typeRegular,
+          let device = attributes[.systemNumber] as? NSNumber,
+          let inode = attributes[.systemFileNumber] as? NSNumber,
+          let size = attributes[.size] as? NSNumber,
+          let modified = attributes[.modificationDate] as? Date else { return nil }
+    return FileStamp(
+      device: device.uint64Value, inode: inode.uint64Value, size: size.uint64Value, modified: modified
+    )
+  }
 
   private struct ResumeCheckpoint: Codable {
     let manifest: Data
@@ -175,6 +203,7 @@ actor MeetingSessionStore {
     }
     // The transcript goes back before the manifest that describes it. A `transcript.json`
     // this run created was removed above with the run's other additions.
+    verified[session.id] = nil
     if let originalTranscript = checkpoint.transcript {
       try originalTranscript.write(
         to: directory.appendingPathComponent(Self.transcriptFilename), options: .atomic
@@ -200,14 +229,26 @@ actor MeetingSessionStore {
   /// manifest's inline tokens are moved to `transcript.json` before the manifest that held
   /// them is replaced.
   @discardableResult
-  func save(_ session: MeetingSession, runID: UUID? = nil) throws -> Bool {
+  func save(
+    _ session: MeetingSession, runID: UUID? = nil, notesRevision: Int? = nil
+  ) throws -> Bool {
     if let runID, recordingRunIDs[session.id] != runID { return false }
     let directory = try directory(for: session.id)
     let manifestURL = directory.appendingPathComponent(Self.manifestFilename)
     let transcriptURL = directory.appendingPathComponent(Self.transcriptFilename)
+    if let notesRevision {
+      try saveManualNotes(
+        session.manualNotesMarkdown, for: session.id, revision: notesRevision, runID: runID
+      )
+    }
+    let cached = verified[session.id].flatMap { $0.stamp == stamp(transcriptURL) ? $0 : nil }
     if session.isTranscriptLoaded {
-      try writeTranscript(session.transcriptTokens, for: session.id, to: transcriptURL)
-    } else if validTranscript(at: transcriptURL, for: session.id) == nil,
+      if cached?.revision != session.tokenRevision {
+        try writeTranscript(
+          session.transcriptTokens, for: session.id, to: transcriptURL, revision: session.tokenRevision
+        )
+      }
+    } else if cached == nil, validTranscript(at: transcriptURL, for: session.id) == nil,
               fileManager.fileExists(atPath: manifestURL.path) {
       // No usable `transcript.json` (absent, damaged or another meeting's): the manifest about
       // to be replaced may hold the only copy. Unreadable means unknown: refuse.
@@ -221,33 +262,45 @@ actor MeetingSessionStore {
         ])
       }
     }
-    try encoder.encode(MeetingManifestRecord(session: session))
+    let summary = session.isTranscriptLoaded ? verified[session.id]?.summary : nil
+    try encoder.encode(MeetingManifestRecord(session: session, verifiedSummary: summary))
       .write(to: manifestURL, options: .atomic)
     return true
   }
 
   private func writeTranscript(
-    _ tokens: [MeetingTranscriptToken], for sessionID: UUID, to url: URL
+    _ tokens: [MeetingTranscriptToken], for sessionID: UUID, to url: URL, revision: UUID = UUID()
   ) throws {
     try encoder.encode(MeetingTranscriptFile(sessionID: sessionID, tokens: tokens))
       .write(to: url, options: .atomic)
+    verified[sessionID] = stamp(url).map {
+      VerifiedTranscript(stamp: $0, revision: revision, summary: MeetingTranscriptSummary(tokens: tokens))
+    }
   }
 
   /// The tokens of a `transcript.json` that decodes and belongs to this meeting; nil otherwise.
-  private func validTranscript(at url: URL, for sessionID: UUID) -> [MeetingTranscriptToken]? {
+  private func validTranscript(
+    at url: URL, for sessionID: UUID, revision: UUID = UUID()
+  ) -> [MeetingTranscriptToken]? {
+    let before = stamp(url)
     guard let data = try? Data(contentsOf: url),
           let file = try? decoder.decode(MeetingTranscriptFile.self, from: data),
           file.sessionID == sessionID else { return nil }
+    if let before, before == stamp(url) {
+      verified[sessionID] = VerifiedTranscript(
+        stamp: before, revision: revision, summary: MeetingTranscriptSummary(tokens: file.tokens)
+      )
+    }
     return file.tokens
   }
 
   /// The meeting's transcript: `transcript.json`, or the tokens inline in a manifest written
   /// before the split. Reads only; a legacy meeting moves to the split form on its next save.
   /// Throws rather than answer empty when a transcript that should exist can't be read.
-  func loadTranscript(for sessionID: UUID) throws -> [MeetingTranscriptToken] {
+  func loadTranscript(for sessionID: UUID, revision: UUID = UUID()) throws -> [MeetingTranscriptToken] {
     let directory = rootDirectory.appendingPathComponent(sessionID.uuidString, isDirectory: true)
     let transcriptURL = directory.appendingPathComponent(Self.transcriptFilename)
-    if let tokens = validTranscript(at: transcriptURL, for: sessionID) { return tokens }
+    if let tokens = validTranscript(at: transcriptURL, for: sessionID, revision: revision) { return tokens }
     let manifest = try decoder.decode(
       MeetingSession.self,
       from: Data(contentsOf: directory.appendingPathComponent(Self.manifestFilename))
@@ -364,6 +417,7 @@ actor MeetingSessionStore {
     if fileManager.fileExists(atPath: directory.path) {
       try fileManager.trashItem(at: directory, resultingItemURL: nil)
     }
+    verified[sessionID] = nil
     manualNotesRevisions.removeValue(forKey: sessionID)
     recordingRunIDs.removeValue(forKey: sessionID)
   }
@@ -373,6 +427,7 @@ actor MeetingSessionStore {
     if fileManager.fileExists(atPath: directory.path) {
       try fileManager.removeItem(at: directory)
     }
+    verified[session.id] = nil
     manualNotesRevisions.removeValue(forKey: session.id)
     recordingRunIDs.removeValue(forKey: session.id)
   }

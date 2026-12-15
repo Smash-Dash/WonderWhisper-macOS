@@ -99,7 +99,7 @@ struct RecordSyncTests {
     #expect(RecordSyncEngine<FakeLocal>.decode(future) == nil)
   }
 
-  @Test func notDownloadedUnreadableOrUnlistableNeverCountsAsGone() async {
+  @Test func notDownloadedUnreadableOrUnlistableNeverCountsAsGone() async throws {
     let world = SyncWorld()
     let a = world.mac("Mac A"), b = world.mac("Mac B")
     let id = a.create("cached")
@@ -116,12 +116,18 @@ struct RecordSyncTests {
     #expect(await b.engine.importedRecords.count == 1)
 
     b.cloud.configure { $0.failing = [] }
+    let readable = try #require(world.file(a.folderID, "notes", id))
     world.put(Data("not json".utf8), a.folderID, "notes", id)
     _ = await b.engine.sync()
     #expect(await b.engine.importedRecords.map(\.record) == [Note(text: "cached")])
 
-    // Only a readable listing without the file drops the copy (here: A's retention).
+    // Retention cannot unpublish an unreadable owner file. Once readable again,
+    // a listing without the file drops the imported copy.
     a.local.remove(id)
+    _ = await a.engine.sync()
+    _ = await b.engine.sync()
+    #expect(await b.engine.importedRecords.count == 1)
+    world.put(readable, a.folderID, "notes", id)
     _ = await a.engine.sync()
     _ = await b.engine.sync()
     #expect(await b.engine.importedRecords.isEmpty)
@@ -224,6 +230,42 @@ struct RecordSyncTests {
     c.relaunch()
     _ = await c.engine.sync()
     #expect(await c.engine.importedRecords.isEmpty)
+  }
+
+  @Test(arguments: ["pending", "read", "listing", "malformed", "newer"])
+  func unknownOwnerRecordsWaitForRecovery(_ failure: String) async {
+    let world = SyncWorld()
+    let mac = world.mac("Mac A")
+    let kept = mac.create("local")
+    let orphan = mac.create("remove")
+    _ = await mac.engine.sync()
+    mac.local.remove(orphan)
+    mac.edit(kept, "edited")
+    let compatible = Data(#"{"schema":1}"#.utf8)
+    let bytes = failure == "malformed" ? Data("bad".utf8)
+      : failure == "newer" ? Data(#"{"schema":2}"#.utf8) : compatible
+    for id in [kept, orphan] {
+      world.put(bytes, mac.folderID, "notes", id)
+      mac.cloud.configure {
+        switch failure {
+        case "pending":
+          $0.pending.insert("\(mac.folderID)/notes/\(RecordSyncEngine<FakeLocal>.fileName(id))")
+        case "read": $0.unreadable = true
+        case "listing": $0.failing.insert(mac.folderID)
+        default: break
+        }
+      }
+    }
+    _ = await mac.engine.sync()
+    for id in [kept, orphan] {
+      #expect(world.file(mac.folderID, "notes", id) == bytes)
+      world.put(compatible, mac.folderID, "notes", id)
+    }
+    mac.cloud.configure { $0 = MemoryCloud.View() }
+    let recovered = await mac.engine.sync()
+    #expect(recovered.published == 1)
+    #expect(recovered.unpublished == 1)
+    #expect(world.file(mac.folderID, "notes", orphan) == nil)
   }
 
   @Test func aNewerSchemaFileInTheOwnFolderIsNeverReplacedOrRemoved() async {
@@ -631,7 +673,15 @@ struct RecordSyncTests {
     let listed = try folder.list("mac", "history")
     #expect(listed["b.json"] == .pending)
     if case .ready = listed["a.json"] {} else { Issue.record("a.json should be ready") }
-    try folder.remove("mac", "history", "a.json")
+    for name in ["a.json", "b.json"] {
+      for data in [nil, Data("replacement".utf8)] {
+        #expect(throws: (any Error).self) {
+          try folder.mutateRecord(data, in: "mac", "history", name, schema: 1)
+        }
+      }
+    }
+    try folder.write(Data(#"{"schema":1}"#.utf8), to: "mac", "history", "a.json")
+    try folder.mutateRecord(nil, in: "mac", "history", "a.json", schema: 1)
     #expect(try folder.list("mac", "history")["a.json"] == nil)
     #expect(try folder.list("other", "history").isEmpty)
   }
@@ -791,6 +841,7 @@ private struct SharedCloud {
 /// One Mac's view of the shared in-memory iCloud area.
 private final class MemoryCloud: RecordSyncCloud, @unchecked Sendable {
   struct View {
+    var unreadable = false
     var available = true
     /// "folder/area/name" not downloaded on this Mac.
     var pending: Set<String> = []
@@ -830,7 +881,7 @@ private final class MemoryCloud: RecordSyncCloud, @unchecked Sendable {
   }
 
   func read(_ folder: String, _ area: String, _ name: String) throws -> Data {
-    guard isAvailable, let data = shared.get.files[folder]?[area]?[name]?.data else {
+    guard isAvailable, !view.get.unreadable, let data = shared.get.files[folder]?[area]?[name]?.data else {
       throw CocoaError(.fileReadNoSuchFile)
     }
     return data
@@ -847,7 +898,14 @@ private final class MemoryCloud: RecordSyncCloud, @unchecked Sendable {
     }
   }
 
-  func remove(_ folder: String, _ area: String, _ name: String) throws {
+  func mutateRecord(
+    _ data: Data?, in folder: String, _ area: String, _ name: String, schema: Int
+  ) throws {
+    if let current = shared.get.files[folder]?[area]?[name],
+       !RecordInspection(data: current.data, schema: schema).allowsMutation {
+      throw CocoaError(.fileReadUnknown)
+    }
+    if let data { return try write(data, to: folder, area, name) }
     guard isAvailable else { throw CocoaError(.fileWriteNoPermission) }
     shared.with {
       if folder != folderID { $0.foreignWrites.append("\(folderID) removed \(folder)/\(name)") }

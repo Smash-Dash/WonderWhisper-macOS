@@ -144,9 +144,26 @@ struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
   var automaticallyStarted: Bool
   var transcriptionEngine: MeetingTranscriptionEngine?
   var status: MeetingStatus
-  /// The transcript, or empty while only the meeting's summary is in memory: see
-  /// `isTranscriptLoaded`. On disk it lives in `transcript.json`, not in `manifest.json`.
-  var transcriptTokens: [MeetingTranscriptToken]
+  /// A copy keeps its revision until a token mutation, including a subscript replacement.
+  /// Only the tokens participate in value equality and encoding.
+  private struct Transcript: Equatable, Sendable {
+    var tokens: [MeetingTranscriptToken] {
+      didSet { revision = UUID() }
+    }
+    var revision = UUID()
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.tokens == rhs.tokens }
+  }
+
+  private var transcript: Transcript
+  var tokenRevision: UUID { transcript.revision }
+
+  /// Empty for a summary. The modify accessor keeps append's copy-on-write semantics.
+  var transcriptTokens: [MeetingTranscriptToken] {
+    get { transcript.tokens }
+    _modify { yield &transcript.tokens }
+  }
+
   /// False for a meeting read from `manifest.json` alone, whose transcript is still on disk;
   /// `transcriptTokens` is then empty and `transcriptSummary` describes it. Only a loaded
   /// transcript is ever written to `transcript.json` or sent to another Mac, so a summary
@@ -214,7 +231,7 @@ struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
     self.automaticallyStarted = automaticallyStarted
     self.transcriptionEngine = transcriptionEngine
     self.status = status
-    self.transcriptTokens = transcriptTokens
+    self.transcript = Transcript(tokens: transcriptTokens)
     self.isTranscriptLoaded = true
     self.unloadedTranscriptSummary = nil
     self.manualNotesMarkdown = manualNotesMarkdown
@@ -260,14 +277,13 @@ struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
     // `manifest.json` written since the split leaves the tokens out (they are in
     // `transcript.json`); older manifests and sync records carry them inline.
     if container.contains(.transcriptTokens) {
-      transcriptTokens = try container.decode(
-        [MeetingTranscriptToken].self,
-        forKey: .transcriptTokens
-      )
+      transcript = Transcript(tokens: try container.decode(
+        [MeetingTranscriptToken].self, forKey: .transcriptTokens
+      ))
       isTranscriptLoaded = true
       unloadedTranscriptSummary = nil
     } else {
-      transcriptTokens = []
+      transcript = Transcript(tokens: [])
       isTranscriptLoaded = false
       unloadedTranscriptSummary = (try? container.decodeIfPresent(
         MeetingTranscriptSummary.self,
@@ -321,7 +337,9 @@ struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
 
   /// `manifest.json` (`asManifest`) leaves the tokens out, for `transcript.json`, and keeps a
   /// `transcriptSummary` instead.
-  func encode(to encoder: Encoder, asManifest: Bool) throws {
+  func encode(
+    to encoder: Encoder, asManifest: Bool, verifiedSummary: MeetingTranscriptSummary? = nil
+  ) throws {
     var container = encoder.container(keyedBy: CodingKeys.self)
     try container.encode(id, forKey: .id)
     try container.encode(title, forKey: .title)
@@ -334,7 +352,7 @@ struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
     try container.encodeIfPresent(transcriptionEngine, forKey: .transcriptionEngine)
     try container.encode(status, forKey: .status)
     if asManifest {
-      try container.encode(transcriptSummary, forKey: .transcriptSummary)
+      try container.encode(verifiedSummary ?? transcriptSummary, forKey: .transcriptSummary)
     } else {
       guard isTranscriptLoaded else {
         throw EncodingError.invalidValue(self, .init(
@@ -377,8 +395,10 @@ struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
   }
 
   /// Puts the transcript read from disk in place of the summary.
-  mutating func attachTranscript(_ tokens: [MeetingTranscriptToken]) {
-    transcriptTokens = tokens
+  mutating func attachTranscript(
+    _ tokens: [MeetingTranscriptToken], revision: UUID = UUID()
+  ) {
+    transcript = Transcript(tokens: tokens, revision: revision)
     isTranscriptLoaded = true
     unloadedTranscriptSummary = nil
   }

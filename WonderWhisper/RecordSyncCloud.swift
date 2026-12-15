@@ -15,7 +15,7 @@ protocol RecordSyncCloud: Sendable {
   func list(_ folder: String, _ area: String) throws -> [String: RecordSyncFile]
   func read(_ folder: String, _ area: String, _ name: String) throws -> Data
   func write(_ data: Data, to folder: String, _ area: String, _ name: String) throws
-  func remove(_ folder: String, _ area: String, _ name: String) throws
+  func mutateRecord(_ data: Data?, in folder: String, _ area: String, _ name: String, schema: Int) throws
 }
 
 /// `iCloud Drive/WonderWhisper/Records` through `NSFileCoordinator`. The iCloud Drive root is
@@ -45,13 +45,17 @@ struct RecordSyncFolder: RecordSyncCloud {
   func list(_ folder: String, _ area: String) throws -> [String: RecordSyncFile] {
     guard isAvailable else { throw CocoaError(.fileReadNoSuchFile) }
     let directory = url(folder, area)
-    guard FileManager.default.fileExists(atPath: directory.path) else { return [:] }
     let keys: [URLResourceKey] = [
       .ubiquitousItemDownloadingStatusKey, .contentModificationDateKey, .isRegularFileKey
     ]
-    let urls = try FileManager.default.contentsOfDirectory(
-      at: directory, includingPropertiesForKeys: keys, options: []
-    )
+    let urls: [URL]
+    do {
+      urls = try FileManager.default.contentsOfDirectory(
+        at: directory, includingPropertiesForKeys: keys, options: []
+      )
+    } catch CocoaError.fileReadNoSuchFile {
+      return [:]
+    }
     var files: [String: RecordSyncFile] = [:]
     for file in urls {
       var name = file.lastPathComponent
@@ -63,7 +67,7 @@ struct RecordSyncFolder: RecordSyncCloud {
       let values = try? file.resourceValues(forKeys: Set(keys))
       if values?.isRegularFile == false { continue } // a directory is never a record
       if let values, values.ubiquitousItemDownloadingStatus != .notDownloaded,
-         file.lastPathComponent == name {
+         file.lastPathComponent == name, files[name] != .pending {
         files[name] = .ready(values.contentModificationDate ?? .distantPast)
       } else {
         let real = directory.appendingPathComponent(name)
@@ -93,13 +97,40 @@ struct RecordSyncFolder: RecordSyncCloud {
     }
   }
 
-  func remove(_ folder: String, _ area: String, _ name: String) throws {
+  func mutateRecord(_ data: Data?, in folder: String, _ area: String, _ name: String, schema: Int) throws {
     guard isAvailable else { throw CocoaError(.fileWriteNoPermission) }
-    try coordinate(url(folder, area, name), .forDeleting) {
-      if FileManager.default.fileExists(atPath: $0.path) {
-        try FileManager.default.removeItem(at: $0)
+    if data != nil {
+      try FileManager.default.createDirectory(at: url(folder, area), withIntermediateDirectories: true)
+    }
+    try coordinate(url(folder, area, name), data == nil ? .forDeleting : .forReplacing) { file in
+      // The listing can be stale by the time the writer gets the coordinated URL.
+      let current = inspect(file, schema: schema)
+      guard current.allowsMutation else { throw CocoaError(.fileReadUnknown) }
+      if let data {
+        try data.write(to: file, options: .atomic)
+      } else if current == .compatible {
+        try FileManager.default.removeItem(at: file)
       }
     }
+  }
+
+  private func inspect(_ file: URL, schema: Int) -> RecordInspection {
+    let placeholder = file.deletingLastPathComponent()
+      .appendingPathComponent(".\(file.lastPathComponent).icloud")
+    do {
+      _ = try FileManager.default.attributesOfItem(atPath: placeholder.path)
+      return .unknown
+    } catch CocoaError.fileReadNoSuchFile {
+      // No legacy placeholder. Only an explicit missing-file error establishes absence.
+    } catch { return .unknown }
+    do {
+      _ = try FileManager.default.attributesOfItem(atPath: file.path)
+    } catch CocoaError.fileReadNoSuchFile {
+      return .absent
+    } catch { return .unknown }
+    guard let values = try? file.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
+          values.ubiquitousItemDownloadingStatus != .notDownloaded else { return .unknown }
+    return RecordInspection(data: try? Data(contentsOf: file), schema: schema)
   }
 
   private func coordinate(

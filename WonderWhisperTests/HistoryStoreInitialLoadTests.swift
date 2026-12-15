@@ -37,6 +37,45 @@ struct HistoryStoreInitialLoadTests {
     }
   }
 
+  @Test(arguments: ["write", "remove", "trash", "journal", "media"])
+  func mutationsReflectAuthoritativeFilesAfterFailure(_ failure: String) async throws {
+    let folder = try Folder()
+    var entry = try folder.write(1)
+    entry.audioFilename = "sample.wav"
+    try JSONEncoder().encode(entry).write(to: folder.entries.appendingPathComponent("\(entry.id).json"))
+    let operations = HistoryFileOperations(
+      write: { _, _ in throw CocoaError(.fileWriteNoPermission) },
+      remove: { url, trash in
+        if failure == "media", url.pathExtension == "json" {
+          try FileManager.default.removeItem(at: url)
+          return
+        }
+        #expect(trash == (failure == "trash"))
+        throw CocoaError(.fileWriteNoPermission)
+      }
+    )
+    let history = HistoryStore(directory: folder.url, operations: operations)
+    try await waitUntil { history.entries.count == 1 }
+    history.onUserDelete = { _ in
+      failure == "journal" ? .refuse : failure == "trash" ? .moveToBin : .remove
+    }
+    if failure == "write" {
+      var replacement = entry
+      replacement.output = "Unwritten"
+      #expect(await history.replace(id: entry.id, with: replacement) == .writeFailed)
+    } else {
+      let expected: HistoryMutationResult = failure == "journal" ? .journalFailed
+        : failure == "media" ? .partialMediaCleanup : .removalFailed
+      #expect(await history.delete(entry: entry) == expected)
+    }
+    let expected = failure == "media" ? [] : [entry]
+    #expect(history.entries == expected)
+    let sentinel = try folder.write(2)
+    let reload = HistoryStore(directory: folder.url)
+    try await waitUntil { reload.entries.contains(sentinel) }
+    #expect(reload.entries.filter { $0.id != sentinel.id } == history.entries)
+  }
+
   /// More entries than the old 20-entry page: they arrive in a single published update.
   @Test func theKeptEntriesArriveInOnePublishedUpdate() async throws {
     let folder = try Folder()
@@ -80,7 +119,7 @@ struct HistoryStoreInitialLoadTests {
     #expect(history.displayEntriesBuildCount == builds + 2)
 
     // So does a change to this Mac's own entries.
-    history.delete(entry: first[0])
+    await history.delete(entry: first[0])
     #expect(history.displayEntries.count == 3)
     #expect(!history.displayEntries.contains { $0.id == first[0].id })
     #expect(history.displayEntriesBuildCount == builds + 3)
@@ -181,7 +220,7 @@ struct HistoryStoreInitialLoadTests {
     let history = HistoryStore(directory: folder.url)
     try await waitUntil { history.entries.count == 1 }
 
-    history.delete(entry: entry)
+    await history.delete(entry: entry)
 
     #expect(history.entries.isEmpty)
     #expect(!FileManager.default.fileExists(atPath: json.path))

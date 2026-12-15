@@ -1748,7 +1748,9 @@ actor DictationController {
             updated.llmSeconds = llmEnabled ? llmDT : nil
             updated.totalSeconds = Date().timeIntervalSince(overallStart)
             await reprocessHistoryStep()
-            await history.replace(id: entry.id, with: updated)
+            if let message = await history.replace(id: entry.id, with: updated).message {
+                state = .error(message)
+            }
         } catch {
             state = .error(error.localizedDescription)
         }

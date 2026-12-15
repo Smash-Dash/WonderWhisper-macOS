@@ -306,18 +306,22 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
     }
 
     // 4. The own folder mirrors the rest of this Mac's records.
-    if let own = ownListing {
-      let publishedFiles = try? cloud.list(folderID, kind)
+    // A failed listing leaves every owner file unknown, including apparent absences.
+    if let own = ownListing, let publishedFiles = try? cloud.list(folderID, kind) {
       for (id, date) in own.sorted(by: { Self.order($0.key, $1.key) }) {
-        let present = publishedFiles.map { $0[Self.fileName(id)] != nil } ?? true
-        guard state.published[id] != date || !present, !(present && ownIsNewer(id)),
+        let name = Self.fileName(id)
+        let present = publishedFiles[name] != nil
+        guard state.published[id] != date || !present,
+              inspect(name, in: publishedFiles).allowsMutation,
               let snapshot = await local.read(id) else { continue }
         guard allowed() else { return summary }
         let envelope = Envelope(
           id: id, owner: owner, modifiedAt: snapshot.modifiedAt, record: snapshot.record
         )
         do {
-          try cloud.write(encoder.encode(envelope), to: folderID, kind, Self.fileName(id))
+          try cloud.mutateRecord(
+            encoder.encode(envelope), in: folderID, kind, name, schema: Envelope.currentSchema
+          )
           state.published[id] = snapshot.modifiedAt
           isDirty = true
           summary.published += 1
@@ -327,13 +331,14 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
           summary.failures += 1
         }
       }
-      for name in (publishedFiles ?? [:]).keys.sorted() {
-        guard let id = Self.id(fromFileName: name), own[id] == nil, !ownIsNewer(id) else {
+      for name in publishedFiles.keys.sorted() {
+        guard let id = Self.id(fromFileName: name), own[id] == nil,
+              inspect(name, in: publishedFiles).allowsMutation else {
           continue
         }
         guard allowed() else { return summary }
         do {
-          try cloud.remove(folderID, kind, name)
+          try cloud.mutateRecord(nil, in: folderID, kind, name, schema: Envelope.currentSchema)
           state.published.removeValue(forKey: id)
           isDirty = true
           summary.unpublished += 1
@@ -349,13 +354,13 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
     return summary
   }
 
-  /// A file in this Mac's own folder from a newer build (before a downgrade): left as it is.
-  private func ownIsNewer(_ id: UUID) -> Bool {
-    guard let data = try? cloud.read(folderID, kind, Self.fileName(id)),
-          let header = try? decoder.decode(RecordSyncSchemaHeader.self, from: data) else {
-      return false
+  private func inspect(_ name: String, in files: [String: RecordSyncFile]) -> RecordInspection {
+    switch files[name] {
+    case nil: return .absent
+    case .pending: return .unknown
+    case .ready:
+      return RecordInspection(data: try? cloud.read(folderID, kind, name), schema: Envelope.currentSchema)
     }
-    return header.schema > Envelope.currentSchema
   }
 
   /// Changed imported copies are written first, then the index, then copies that left are
@@ -429,6 +434,21 @@ struct RecordSyncTombstone: Codable {
   var schema = RecordSyncTombstone.currentSchema
   var kind = "tombstone"
   var id: UUID
+}
+
+enum RecordInspection {
+  case absent, compatible, newerSchema, unknown
+
+  init(data: Data?, schema: Int) {
+    guard let data, let header = try? JSONDecoder().decode(RecordSyncSchemaHeader.self, from: data),
+          header.schema > 0 else {
+      self = .unknown
+      return
+    }
+    self = header.schema > schema ? .newerSchema : .compatible
+  }
+
+  var allowsMutation: Bool { self == .absent || self == .compatible }
 }
 
 private struct RecordSyncSchemaHeader: Decodable {

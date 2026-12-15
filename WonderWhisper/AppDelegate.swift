@@ -55,11 +55,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Funnel route to the port can't be removed in time, the quit stops unless the user chooses
   /// to quit anyway.
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard let ending = MCPServerController.shared.beginQuitShutdown() else {
-      return .terminateNow
-    }
+    let ending = MCPServerController.shared.beginQuitShutdown()
     Task { @MainActor in
-      let quit = await ending.value || Self.confirmQuitWithFunnelRoute()
+      let saved = await vm.meetingCoordinator.flushForQuit()
+      let routeCleared = await ending?.value ?? true
+      var quit = routeCleared || Self.confirmQuitWithFunnelRoute()
+      if quit && !saved {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Some meeting changes may not be saved"
+        alert.addButton(withTitle: "Keep Running")
+        alert.addButton(withTitle: "Quit Anyway")
+        quit = alert.runModal() == .alertSecondButtonReturn
+      }
       if !quit { MCPServerController.shared.quitWasCancelled() }
       sender.reply(toApplicationShouldTerminate: quit)
     }

@@ -6,6 +6,103 @@ import Testing
 /// manifests only, transcripts load on demand, legacy inline manifests read unchanged, and a
 /// meeting whose transcript is not loaded can never truncate one.
 struct MeetingTranscriptStorageTests {
+  @Test @MainActor func immediateQuitFlushSavesExplicitEdits() async throws {
+    let root = try Self.makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = MeetingSessionStore(rootDirectory: root)
+    let session = Self.meeting(tokenCount: 3)
+    try await store.save(session)
+    let coordinator = try await Self.loadedCoordinator(store: store)
+    coordinator.updateTitle("Edited", for: session.id)
+    coordinator.updateAttendees("New attendee", for: session.id)
+    #expect(await coordinator.flushForQuit())
+    let saved = try #require(await MeetingSessionStore(rootDirectory: root).loadAll().first)
+    #expect(saved.title == "Edited")
+    #expect(saved.attendees == ["New attendee"])
+  }
+
+  @Test @MainActor func failedSaveBlocksResumeAndRemainsDirtyUntilRetry() async throws {
+    let root = try Self.makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = MeetingSessionStore(rootDirectory: root)
+    let session = Self.meeting(tokenCount: 3)
+    try await store.save(session)
+    let coordinator = try await Self.loadedCoordinator(store: store)
+    _ = try #require(await coordinator.loadTranscript(for: session.id))
+    let manifest = root.appendingPathComponent("\(session.id)/manifest.json")
+    let original = try Data(contentsOf: manifest)
+    try FileManager.default.removeItem(at: manifest)
+    try FileManager.default.createDirectory(at: manifest, withIntermediateDirectories: false)
+    coordinator.updateTitle("Retry me", for: session.id)
+    #expect(await coordinator.prepareResume(session.id, audioFiles: { [] }) == nil)
+    #expect(!(await coordinator.flushForQuit()))
+    try FileManager.default.removeItem(at: manifest)
+    try original.write(to: manifest)
+    #expect(await coordinator.flushForQuit())
+    #expect(await store.loadAll().first?.title == "Retry me")
+  }
+
+  @Test(arguments: [true, false]) @MainActor
+  func resumeCheckpointsEditsMadeDuringAudioListing(hasAudio: Bool) async throws {
+    let root = try Self.makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = MeetingSessionStore(rootDirectory: root)
+    let session = Self.meeting(tokenCount: 3)
+    try await store.save(session)
+    let coordinator = try await Self.loadedCoordinator(store: store)
+    coordinator.updateTitle("Before resume", for: session.id)
+    let baseline = await coordinator.prepareResume(session.id) {
+      await Task.yield()
+      coordinator.updateAttendees("During listing", for: session.id)
+      return hasAudio ? ["system-0001.caf"] : []
+    }
+    var resumed = try #require(baseline)
+    let run = UUID()
+    try await store.beginRecording(resumed, runID: run, resuming: true)
+    resumed.title = "Discard this"
+    try await store.save(resumed, runID: run)
+    let restored = try #require(try await store.discardRecording(resumed, runID: run, resuming: true))
+    #expect(restored.title == "Before resume")
+    #expect(restored.attendees == ["During listing"])
+    #expect(restored.transcriptTokens == session.transcriptTokens)
+  }
+
+  @Test @MainActor func metadataReusesOnlyVerifiedUnchangedTokens() async throws {
+    let root = try Self.makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = MeetingSessionStore(rootDirectory: root)
+    let session = Self.meeting(tokenCount: 100)
+    try await store.save(session)
+    let sidecar = root.appendingPathComponent("\(session.id)/transcript.json")
+    func inode() throws -> UInt64 {
+      let attributes = try FileManager.default.attributesOfItem(atPath: sidecar.path)
+      return try #require(attributes[.systemFileNumber] as? NSNumber).uint64Value
+    }
+    let original = try inode()
+    let coordinator = try await Self.loadedCoordinator(store: store)
+    var loaded = try #require(await coordinator.loadTranscript(for: session.id))
+    for index in 0..<4 {
+      loaded.title = "Edit \(index)"
+      try await store.save(loaded)
+      #expect(try inode() == original)
+    }
+    var previous = original
+    for speaker in ["2", "3"] {
+      let token = loaded.transcriptTokens[1]
+      loaded.transcriptTokens[1] = MeetingTranscriptToken(
+        id: token.id, source: token.source, startTime: token.startTime, endTime: token.endTime,
+        text: " token X", speaker: speaker
+      )
+      try await store.save(loaded)
+      let current = try inode()
+      #expect(current != previous)
+      previous = current
+    }
+    try Data("damaged".utf8).write(to: sidecar, options: .atomic)
+    try await store.save(loaded)
+    #expect(try await store.loadTranscript(for: loaded.id) == loaded.transcriptTokens)
+  }
+
   // MARK: - Split write and lazy load
 
   @Test func saveWritesALightManifestAndTheTokensToTranscriptJSON() async throws {

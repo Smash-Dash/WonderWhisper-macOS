@@ -65,7 +65,7 @@ struct MainHeaderClickTests {
     let original = vm.simpleSidebarSelection
     defer {
       vm.simpleSidebarSelection = original
-      seeded.forEach(vm.history.delete(entry:))
+      removeSeededHistory(seeded, from: vm.history)
     }
     vm.simpleSidebarSelection = .history
     var meetingStarts = 0
@@ -108,7 +108,7 @@ struct MainHeaderClickTests {
     let original = vm.simpleSidebarSelection
     defer {
       vm.simpleSidebarSelection = original
-      seeded.forEach(vm.history.delete(entry:))
+      removeSeededHistory(seeded, from: vm.history)
     }
     vm.simpleSidebarSelection = .history
     var meetingStarts = 0
@@ -166,7 +166,7 @@ struct MainHeaderClickTests {
     let original = vm.simpleSidebarSelection
     defer {
       vm.simpleSidebarSelection = original
-      seeded.forEach(vm.history.delete(entry:))
+      removeSeededHistory(seeded, from: vm.history)
     }
     vm.simpleSidebarSelection = .history
     for scheme in [ColorScheme.dark, .light] {
@@ -233,6 +233,15 @@ struct MainHeaderClickTests {
       try await Task.sleep(nanoseconds: 100_000_000)
     }
     return try #require(SettingsRouter.shared.viewModel)
+  }
+
+  /// Undo the fixture writes synchronously in defer, without journaling user deletes.
+  private func removeSeededHistory(_ entries: [HistoryEntry], from history: HistoryStore) {
+    for entry in entries {
+      let file = history.historyDirectory.appendingPathComponent("entries/\(entry.id).json")
+      try? FileManager.default.removeItem(at: file)
+    }
+    history.refresh()
   }
 
   /// Enough made-up entries in the test host's scratch history for the Timeline to scroll.
