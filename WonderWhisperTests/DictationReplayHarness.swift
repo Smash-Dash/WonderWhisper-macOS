@@ -79,8 +79,13 @@ struct DictationReplayHarness {
     private let lock = NSLock()
     private var isOpen = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var arrivals = 0
+
+    /// How many waits have begun, including ones already let through.
+    var arrivalCount: Int { lock.withLock { arrivals } }
 
     func wait() async {
+      lock.withLock { arrivals += 1 }
       await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
         let alreadyOpen = lock.withLock { () -> Bool in
           if !isOpen { waiters.append(continuation) }
@@ -176,8 +181,11 @@ struct DictationReplayHarness {
     var asrGate: Gate?
     /// When set, the cleanup endpoint does not answer until the gate opens.
     var llmGate: BlockingGate?
-    /// Keeps a real `HistoryStore` in the scratch folder, so saved entries can be checked.
+    /// Keeps a real `HistoryStore` in the scratch folder, so saved entries can be checked. Its
+    /// saves run on `DictationReplayHarness.historySaveQueue`, which a test can suspend.
     var keepsHistory = false
+    /// When set, each History call of a reprocess waits for this gate first.
+    var reprocessHistoryGate: Gate?
   }
 
   struct Run {
@@ -562,6 +570,8 @@ struct DictationReplayHarness {
   let chat: ChatEndpoint
   let reports: Reports
   let history: HistoryStore?
+  /// Where `history` loads and saves; suspend it to hold a save.
+  let historySaveQueue: DispatchQueue?
   let directory: URL
   let pace: Pace
   let delays: StageDelays
@@ -602,15 +612,20 @@ struct DictationReplayHarness {
     )
     let reports = Reports()
     var history: HistoryStore?
+    var historySaveQueue: DispatchQueue?
     if script.keepsHistory {
       let historyDirectory = directory.appendingPathComponent("History", isDirectory: true)
+      let queue = DispatchQueue(label: "ww-replay-history-\(UUID().uuidString)")
+      historySaveQueue = queue
       history = await MainActor.run {
         HistoryStore(
           directory: historyDirectory,
-          defaults: UserDefaults(suiteName: "ww-replay-\(UUID().uuidString)") ?? .standard
+          defaults: UserDefaults(suiteName: "ww-replay-\(UUID().uuidString)") ?? .standard,
+          saveQueue: queue
         )
       }
     }
+    let reprocessGate = script.reprocessHistoryGate
     let client = OpenRouterHTTPClient(
       apiKeyProvider: { apiKey },
       session: ChatStubProtocol.session(for: chat),
@@ -628,7 +643,8 @@ struct DictationReplayHarness {
       screenContext: screen,
       history: history,
       releaseTail: script.releaseTail,
-      clock: pace.clock
+      clock: pace.clock,
+      reprocessHistoryStep: { await reprocessGate?.wait() }
     )
     await controller.updateLLMEnabled(script.llmAnswer != nil)
     await controller.updateScreenContextEnabled(script.screen.enabled)
@@ -638,7 +654,8 @@ struct DictationReplayHarness {
     await controller.setOnStageTimings { reports.add($0) }
     return DictationReplayHarness(
       controller: controller, recorder: recorder, transcriber: transcriber, inserter: inserter,
-      screen: screen, chat: chat, reports: reports, history: history, directory: directory,
+      screen: screen, chat: chat, reports: reports, history: history,
+      historySaveQueue: historySaveQueue, directory: directory,
       pace: pace, delays: script.delays
     )
   }

@@ -165,16 +165,9 @@ struct DictationPasteLastGuardTests {
     #expect(harness.recorder.stopCount == 1)
   }
 
-  /// Holds the main thread, where History publishes its entries and answers its lookups,
-  /// until `open` is called.
-  private static func holdMainThread() -> Harness.BlockingGate {
-    let gate = Harness.BlockingGate()
-    DispatchQueue.main.async { gate.wait() }
-    return gate
-  }
-
   /// "Target unavailable. Use Paste Last." arrives before History has saved the dictation.
-  /// Paste Last right then pastes that dictation, not the entry before it.
+  /// Paste Last right then pastes that dictation, not the entry before it, and a slow save
+  /// never holds the session open.
   @Test(.timeLimit(.minutes(1)))
   func pasteLastAtTheNoticePastesTheNewDictationWhileHistoryIsStillSaving() async throws {
     var script = Harness.Script()
@@ -183,26 +176,29 @@ struct DictationPasteLastGuardTests {
     script.keepsHistory = true
     let harness = try await Harness.make(script, pace: .scripted(Harness.ScriptedClock()))
     defer { harness.cleanUp() }
+    let saves = try #require(harness.historySaveQueue)
+    let history = try #require(harness.history)
     let controller = harness.controller
     let events = await Harness.EventLog.follow(controller)
 
-    let mainHeld = Self.holdMainThread()
-    defer { mainHeld.open() }
-    let dictation = Task { await harness.dictate() }
+    // The disk is "slow": nothing is saved until the queue resumes.
+    saves.suspend()
+    var resumed = false
+    defer { if !resumed { saves.resume() } }
+    await harness.dictate()
     await events.waitForCount(6)
     #expect(events.events.suffix(2) == [
       .pasteNotIssued(notice: "Target unavailable. Use Paste Last."), .state(.idle)
     ])
+    #expect(await MainActor.run { history.entries.isEmpty })
 
     // What the view model reads from History at this moment: still the previous entry.
     #expect(await controller.pasteLast(savedText: "the previous entry") == true)
     #expect(harness.inserter.inserted.last == "the new dictation ")
     #expect(harness.inserter.targets.last == .some(nil))
 
-    mainHeld.open()
-    await dictation.value
-    // The save never held the session open; History publishes the entry once the main
-    // thread is free again.
+    saves.resume()
+    resumed = true
     let saved = await harness.newestHistoryEntry { $0.output == "the new dictation " }
     #expect(saved != nil)
   }
@@ -214,8 +210,11 @@ struct DictationPasteLastGuardTests {
     var script = Harness.Script()
     script.transcript = "saved words"
     script.keepsHistory = true
+    let gate = Harness.Gate()
+    script.reprocessHistoryGate = gate
     let harness = try await Harness.make(script, pace: .scripted(Harness.ScriptedClock()))
     defer { harness.cleanUp() }
+    defer { gate.open() }
     let controller = harness.controller
     await harness.dictate()
     let entry = try #require(await harness.newestHistoryEntry())
@@ -223,14 +222,13 @@ struct DictationPasteLastGuardTests {
     let events = await Harness.EventLog.follow(controller)
     await events.waitForCount(1)
 
-    let mainHeld = Self.holdMainThread()
-    defer { mainHeld.open() }
     let reprocess = Task { await controller.reprocess(entry: entry, userPrompt: "") }
     let deadline = Date().addingTimeInterval(20)
-    while !(await controller.hasActiveOperation()), Date() < deadline {
+    while gate.arrivalCount == 0, Date() < deadline {
       try await Task.sleep(nanoseconds: 1_000_000)
     }
-    try #require(await controller.hasActiveOperation(), "the reprocess never began")
+    try #require(gate.arrivalCount == 1, "the reprocess never reached History")
+    #expect(await controller.hasActiveOperation())
     #expect(await controller.currentState() == .idle)
 
     #expect(await controller.pasteLast(savedText: "an older dictation") == false)
@@ -238,8 +236,9 @@ struct DictationPasteLastGuardTests {
     #expect(harness.inserter.inserted.count == pastesBefore)
     #expect(events.events == [.state(.idle)])
 
-    mainHeld.open()
+    gate.open()
     await reprocess.value
+    #expect(gate.arrivalCount == 3)
     #expect(await controller.hasActiveOperation() == false)
     #expect(!events.events.contains(.state(.inserting)))
     #expect(harness.inserter.inserted.count == pastesBefore)

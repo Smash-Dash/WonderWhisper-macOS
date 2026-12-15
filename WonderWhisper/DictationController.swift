@@ -192,6 +192,10 @@ actor DictationController {
     private var timingSessionCounter = 0
     /// Monotonic clock for every stage time (`DictationClock.now`); tests pass a scripted one.
     private let now: @Sendable () -> TimeInterval
+    /// Awaited before each History call a reprocess makes (its audio and image lookups and its
+    /// final replacement), where the state alone can read idle. Nothing by default; tests hold
+    /// it to reach those gaps.
+    private let reprocessHistoryStep: @Sendable () async -> Void
     /// Receives each dictation's finished stage timeline, as it is logged.
     private var onStageTimings: (@Sendable (DictationStageTimings) -> Void)?
 
@@ -224,7 +228,9 @@ actor DictationController {
          formattingDefaults: UserDefaults = AppConfig.defaults,
          sonioxSessionFacts: @escaping SonioxSessionFacts =
             DictationController.liveSonioxSessionFacts,
-         clock: @escaping @Sendable () -> TimeInterval = DictationClock.now) {
+         clock: @escaping @Sendable () -> TimeInterval = DictationClock.now,
+         reprocessHistoryStep: @escaping @Sendable () async -> Void = {}) {
+        self.reprocessHistoryStep = reprocessHistoryStep
         self.recorder = recorder
         self.now = clock
         self.sonioxSessionFacts = sonioxSessionFacts
@@ -1607,6 +1613,7 @@ actor DictationController {
         // Reserved before the first suspension; released after the History replacement below.
         isReprocessing = true
         defer { isReprocessing = false }
+        await reprocessHistoryStep()
         let audioURL = await history.audioURL(for: entry)
         let useSavedTranscript = Self.shouldReprocessSavedTranscriptOnly(
             entry: entry,
@@ -1664,6 +1671,7 @@ actor DictationController {
                 ScreenContextPreprocessingMethod.localKeywords.rawValue
             ].contains(entry.screenContextMethod ?? "")
             var screenAttachment: LLMImageAttachment? = nil
+            await reprocessHistoryStep()
             if let imageURL = await history.imageURL(for: entry),
                let data = try? Data(contentsOf: imageURL) {
                 let inferredMime = entry.screenImageMimeType
@@ -1720,6 +1728,7 @@ actor DictationController {
             updated.transcriptionSeconds = useSavedTranscript ? entry.transcriptionSeconds : transcribeDT
             updated.llmSeconds = llmEnabled ? llmDT : nil
             updated.totalSeconds = Date().timeIntervalSince(overallStart)
+            await reprocessHistoryStep()
             await history.replace(id: entry.id, with: updated)
         } catch {
             state = .error(error.localizedDescription)
