@@ -542,6 +542,7 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-16: Clarified synced deletes, microphone transcription pauses and Obsidian copies, and made collapsed Timeline actions accessible without hover (#188).
 - 2026-12-16: Dictation delivery audit fixes (issue #186). Paste Last (`DictationController.insert`)
   is refused, before any state change or event, while a dictation or reprocess is active
   (recording, release tail, ASR, cleanup, inserting), so it can no longer move a live recording to

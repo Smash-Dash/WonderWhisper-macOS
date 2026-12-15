@@ -30,14 +30,23 @@ struct MeetingObsidianExporterTests {
       .appendingPathComponent("MeetingObsidianExporterTests-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: folder) }
 
-    let first = try MeetingObsidianExporter.export(session: Self.session(), to: folder)
-    let second = try MeetingObsidianExporter.export(session: Self.session(), to: folder)
+    var session = Self.session()
+    #expect(session.exportActionTitle == "Export to Obsidian")
+    let first = try MeetingObsidianExporter.export(session: session, to: folder)
+    session.exportedMarkdownPath = first.path
+    #expect(session.exportActionTitle == "Export New Copy")
+    try "Hand edits".write(to: first, atomically: true, encoding: .utf8)
+    session.notesMarkdown = "Regenerated summary"
+    let second = try MeetingObsidianExporter.export(session: session, to: folder)
+    session.exportedMarkdownPath = second.path
+    #expect(session.exportedNoteURL?.lastPathComponent == second.lastPathComponent)
+    #expect(try String(contentsOf: first, encoding: .utf8) == "Hand edits")
 
     let expected = DateFormatter()
     expected.dateFormat = "yyyy-MM-dd HHmm"
     let stamp = expected.string(from: Self.start)
     #expect(first.lastPathComponent == "\(stamp) — Weekly sync.md")
     #expect(second.lastPathComponent == "\(stamp) — Weekly sync 2.md")
-    #expect(try String(contentsOf: first, encoding: .utf8) == MeetingObsidianExporter.document(for: Self.session()))
+    #expect(try String(contentsOf: second, encoding: .utf8) == MeetingObsidianExporter.document(for: session))
   }
 }

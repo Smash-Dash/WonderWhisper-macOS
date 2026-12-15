@@ -506,7 +506,7 @@ struct UIRenderSnapshotTests {
       MeetingTranscriptToken(source: source, startTime: start, endTime: start + 4, text: text,
                              speaker: speaker)
     }
-    let review = MeetingSession(
+    var review = MeetingSession(
       title: "Weekly design review",
       startedAt: today,
       endedAt: today.addingTimeInterval(42 * 60),
@@ -527,6 +527,10 @@ struct UIRenderSnapshotTests {
       attendees: ["Alex", "Sam"],
       speakerNames: ["systemAudio:1": "Alex", "systemAudio:2": "Sam"]
     )
+    // Exercise the linked filename and both actions after creating a numbered copy.
+    let vault = root.appendingPathComponent("Vault", isDirectory: true)
+    _ = try MeetingObsidianExporter.export(session: review, to: vault)
+    review.exportedMarkdownPath = try MeetingObsidianExporter.export(session: review, to: vault).path
     let planning = MeetingSession(
       title: "Roadmap planning",
       startedAt: today.addingTimeInterval(-20 * 3600),

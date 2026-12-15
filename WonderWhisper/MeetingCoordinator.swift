@@ -1426,7 +1426,7 @@ final class MeetingCoordinator {
       updateNoteGenerationStatus(
         updated.exportedMarkdownPath == nil
           ? "Meeting summary generated"
-          : "Meeting summary generated — re-export to update Obsidian",
+          : "Meeting summary generated — export a new copy to Obsidian",
         for: session.id
       )
     } catch {

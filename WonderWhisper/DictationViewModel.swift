@@ -380,6 +380,7 @@ final class DictationViewModel {
         return service
     }
     @ObservationIgnored private var recordSyncStorage: RecordSyncService?
+    var recordsSyncEnabled: Bool { recordSyncStorage?.isEnabled ?? false }
     /// Whether `recordSync` has been built yet.
     var hasBuiltRecordSync: Bool { recordSyncStorage != nil }
 
