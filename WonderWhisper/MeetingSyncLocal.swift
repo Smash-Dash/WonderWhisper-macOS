@@ -21,9 +21,9 @@ struct MeetingSyncLocal: RecordSyncLocal {
   /// coordinator lands between them. A record always carries the whole transcript: when only
   /// the meeting's summary is in memory, `transcript.json` is read first (and not kept), and
   /// a transcript loaded meanwhile wins over it.
-  func read(_ id: UUID) async -> (record: MeetingSession, modifiedAt: Date)? {
+  func read(_ id: UUID) async throws -> (record: MeetingSession, modifiedAt: Date)? {
     guard let coordinator = await MainActor.run(body: { coordinator() }) else { return nil }
-    let storedTranscript = await coordinator.storedTranscriptForSync(id)
+    let storedTranscript = try await coordinator.storedTranscriptForSync(id)
     return await MainActor.run { () -> (record: MeetingSession, modifiedAt: Date)? in
       guard let session = coordinator.syncableSession(id, storedTranscript: storedTranscript),
             let date = modificationDate(id) else { return nil }

@@ -17,6 +17,7 @@ extension MeetingSession {
 struct MeetingDetailPage: View {
   var coordinator: MeetingCoordinator
   var recordsSyncEnabled: () -> Bool = { false }
+  var pasteboard: NSPasteboard = .general
   let sessionID: UUID
   /// Where Back returns: "Meetings", or the day the meeting sits under on the Timeline.
   let backTitle: String
@@ -35,7 +36,6 @@ struct MeetingDetailPage: View {
   @State private var actionError: String?
   /// The last transcript load failed: the page offers Retry instead of waiting forever.
   @State private var transcriptLoadFailed = false
-  @State private var transcriptLoadAttempt = 0
 
   /// This Mac's meeting, or a read-only one from another Mac.
   private var session: MeetingSession? {
@@ -52,25 +52,12 @@ struct MeetingDetailPage: View {
         .padding(.horizontal, DesignTokens.Spacing.large)
         .frame(maxWidth: .infinity)
       if let session {
-        detail(session)
+        detail(session).id(session.id)
       } else {
         EmptyStateView("This meeting was deleted", systemImage: "person.2")
       }
     }
     .onAppear { coordinator.selectedSessionID = sessionID }
-    // After launch meetings hold only their summary; the transcript loads when one is opened
-    // (again if it was ever dropped from memory).
-    .task(id: TranscriptLoad(
-      sessionID: sessionID,
-      loaded: session?.isTranscriptLoaded ?? true,
-      attempt: transcriptLoadAttempt
-    )) {
-      transcriptLoadFailed = false
-      if session?.isTranscriptLoaded == false {
-        transcriptLoadFailed = await coordinator.loadTranscript(for: sessionID) == nil
-          && session?.isTranscriptLoaded == false
-      }
-    }
     .onChange(of: coordinator.lastError) { _, error in
       if let error { actionError = error }
     }
@@ -107,12 +94,6 @@ struct MeetingDetailPage: View {
     } message: {
       Text(actionError ?? "")
     }
-  }
-
-  private struct TranscriptLoad: Equatable {
-    let sessionID: UUID
-    let loaded: Bool
-    let attempt: Int
   }
 
   private var backButton: some View {
@@ -157,7 +138,12 @@ struct MeetingDetailPage: View {
       isActive: isActive,
       livePreviews: livePreviews,
       transcriptLoadFailed: transcriptLoadFailed,
-      onRetryTranscript: { transcriptLoadAttempt += 1 },
+      loadTranscript: {
+        transcriptLoadFailed = false
+        if await coordinator.loadTranscript(for: session.id) == nil {
+          transcriptLoadFailed = true
+        }
+      },
       onTitleChange: { coordinator.updateTitle($0, for: session.id) },
       onAttendeesChange: { coordinator.updateAttendees($0, for: session.id) },
       speakerActions: MeetingSpeakerActions(
@@ -179,7 +165,9 @@ struct MeetingDetailPage: View {
       onRegenerateNotes: { Task { await coordinator.regenerateNotes(for: session) } },
       onExport: { Task { await coordinator.exportToObsidian(session) } },
       onOpenExport: { coordinator.openExportedNote(session) },
-      onCopyMarkdown: { coordinator.copyMarkdown(session) },
+      onCopyMarkdown: { coordinator.copyMarkdown(session, to: pasteboard) },
+      canCopyNotes: !isImported && coordinator.canCopyNotes(session),
+      onCopyNotes: { coordinator.copyMarkdown(session, includeTranscript: false, to: pasteboard) },
       onRevealAudio: { Task { await coordinator.revealAudio(session) } },
       onDelete: { sessionPendingDeletion = (session, confirmation(for: session)) },
       webhookEndpoints: coordinator.webhooks.enabledEndpoints,
@@ -231,7 +219,8 @@ private struct MeetingDetailView: View {
   let isActive: Bool
   let livePreviews: [MeetingAudioSource: String]
   let transcriptLoadFailed: Bool
-  let onRetryTranscript: () -> Void
+  let loadTranscript: () async -> Void
+  @State private var transcriptLoadAttempt = 0
   let onTitleChange: (String) -> Void
   let onAttendeesChange: (String) -> Void
   let speakerActions: MeetingSpeakerActions
@@ -247,6 +236,8 @@ private struct MeetingDetailView: View {
   let onExport: () -> Void
   let onOpenExport: () -> Void
   let onCopyMarkdown: () -> Void
+  let canCopyNotes: Bool
+  let onCopyNotes: () -> Void
   let onRevealAudio: () -> Void
   let onDelete: () -> Void
   let webhookEndpoints: [MeetingWebhookEndpoint]
@@ -273,13 +264,7 @@ private struct MeetingDetailView: View {
   /// A finished meeting with notes shows Notes and Transcript as two tabs; a live meeting, or
   /// one without notes, shows everything in one scroll as before.
   private var showsContentTabs: Bool {
-    !isActive && hasNotes
-  }
-
-  private var hasNotes: Bool {
-    let manual = session.manualNotesMarkdown?
-      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    return !manual.isEmpty || !(session.notesMarkdown ?? "").isEmpty
+    !isActive && session.hasNotes
   }
 
   private var showsNotes: Bool { !showsContentTabs || contentTab == .notes }
@@ -324,7 +309,7 @@ private struct MeetingDetailView: View {
             }
 
             if showsTranscript {
-              if !showsContentTabs, hasNotes {
+              if !showsContentTabs, session.hasNotes {
                 SectionHeader("Transcript")
                   .padding(.top, DesignTokens.Spacing.xSmall)
               }
@@ -337,7 +322,7 @@ private struct MeetingDetailView: View {
                   HStack(spacing: DesignTokens.Spacing.small) {
                     Text("The transcript could not be loaded.")
                       .foregroundStyle(.secondary)
-                    Button("Retry", action: onRetryTranscript)
+                    Button("Retry") { transcriptLoadAttempt += 1 }
                   }
                 } else {
                   Text(isActive ? "Listening…"
@@ -385,6 +370,10 @@ private struct MeetingDetailView: View {
           }
         }
       }
+    }
+    // A summary is enough for the Notes tab, including copying it.
+    .task(id: showsTranscript && !session.isTranscriptLoaded ? transcriptLoadAttempt : nil) {
+      if showsTranscript && !session.isTranscriptLoaded { await loadTranscript() }
     }
     .onChange(of: session.id, initial: true) { _, _ in
       titleDraft = session.title
@@ -531,14 +520,25 @@ private struct MeetingDetailView: View {
     }
   }
 
-  /// Your notes, then the generated summary, as plain body text. The summary is titled only
-  /// when your notes sit above it.
+  /// Keep the action beside the first notes heading so the speaker row still fits at minimum width.
+  private func notesHeading(_ title: String) -> some View {
+    SectionHeader(title) {
+      if canCopyNotes {
+        Button("Copy Notes Only", action: onCopyNotes)
+          .controlSize(.small)
+          .fixedSize()
+          .hitTestAnchor("meeting.copyNotes")
+      }
+    }
+  }
+
+  /// Your notes, then the generated summary.
   @ViewBuilder private var notesContent: some View {
     let manualNotes = session.manualNotesMarkdown?
       .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     if !manualNotes.isEmpty {
       VStack(alignment: .leading, spacing: DesignTokens.Spacing.xSmall) {
-        SectionHeader("Your notes")
+        notesHeading("Your notes")
         MeetingNotesText(markdown: manualNotes)
       }
     }
@@ -547,6 +547,8 @@ private struct MeetingDetailView: View {
       VStack(alignment: .leading, spacing: DesignTokens.Spacing.xSmall) {
         if !manualNotes.isEmpty {
           SectionHeader("Summary")
+        } else if canCopyNotes {
+          notesHeading("Meeting notes")
         }
         MeetingNotesText(markdown: notes)
       }

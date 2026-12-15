@@ -67,7 +67,12 @@ enum TimelineItem: Identifiable {
       .map(TimelineItem.entry)
     let meetingRows = filter.includesMeetings
       ? meetings
-        .filter { matches([$0.title, $0.notesMarkdown, $0.detectedApp]) }
+        .filter { meeting in
+          words.isEmpty || matches([
+            meeting.title, meeting.notesMarkdown, meeting.detectedApp,
+            meeting.manualNotesMarkdown, meeting.attendees.joined(separator: " ")
+          ])
+        }
         .map(TimelineItem.meeting)
       : []
     return rows + meetingRows

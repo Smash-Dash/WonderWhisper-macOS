@@ -443,6 +443,14 @@ final class MeetingCoordinator {
   private let store: MeetingSessionStore
   private let capture = MeetingCaptureService()
   private let detector = MeetingDetector()
+  /// A controlled clock and evidence source can drive monitoring without live audio or timers.
+  @MainActor
+  protocol DetectionEnvironment: AnyObject {
+    func currentCandidate() -> MeetingDetectionCandidate?
+    func schedule(after interval: TimeInterval, fire: @escaping @MainActor () -> Void)
+  }
+
+  private let detectionEnvironment: DetectionEnvironment?
   /// Listens for audio activity while automatic detection is on; nil under the test runner
   /// unless a test passes one.
   @ObservationIgnored private var audioActivityMonitor: MeetingAudioActivityMonitoring?
@@ -547,8 +555,10 @@ final class MeetingCoordinator {
         prompt: prompt
       )
     },
-    audioActivityMonitor: MeetingAudioActivityMonitoring? = nil
+    audioActivityMonitor: MeetingAudioActivityMonitoring? = nil,
+    detectionEnvironment: DetectionEnvironment? = nil
   ) {
+    self.detectionEnvironment = detectionEnvironment
     self.store = store
     self.noteGenerator = noteGenerator
     webhooks.onFinalFailure = { [weak self] message in
@@ -568,7 +578,7 @@ final class MeetingCoordinator {
       #if DEBUG
       startQASimulatedMeetingIfRequested()
       #endif
-      if MeetingDetectionPolicy.schedulingAllowed {
+      if detectionEnvironment != nil || MeetingDetectionPolicy.schedulingAllowed {
         await pollMeetingDetector()
       }
     }
@@ -1611,28 +1621,38 @@ final class MeetingCoordinator {
     await Task.detached(priority: .userInitiated) { snapshot.render() }.value
   }
 
+  func canCopyNotes(_ session: MeetingSession) -> Bool {
+    session.hasNotes && isIdleForContent(session) && activeSessionID != session.id
+      && !deleting.contains(session.id)
+  }
+
   @discardableResult
   func copyMarkdown(
-    _ session: MeetingSession, to pasteboard: NSPasteboard = .general
+    _ session: MeetingSession, includeTranscript: Bool = true, to pasteboard: NSPasteboard = .general
   ) -> Task<Void, Never>? {
     guard canUseMeetingContent(session.id), !noteGenerationSessionIDs.contains(session.id) else {
       return nil
     }
+    guard includeTranscript || canCopyNotes(session) else { return nil }
     let request = UUID()
     copyRequest = request
     let changeCount = pasteboard.changeCount
     return Task { [weak self] in
-      guard let self, let current = await loadTranscript(for: session.id),
-            copyRequest == request, canUseMeetingContent(session.id) else { return }
-      let snapshot = MeetingMarkdownSnapshot(session: current)
+      guard let self else { return }
+      let source = includeTranscript
+        ? await loadTranscript(for: session.id) : self.session(withID: session.id)
+      guard let current = source, copyRequest == request, canUseMeetingContent(session.id),
+            includeTranscript || canCopyNotes(current) else { return }
+      let snapshot = MeetingMarkdownSnapshot(session: current, includeTranscript: includeTranscript)
       let markdown = await renderForCopy(snapshot)
       guard !Task.isCancelled, copyRequest == request, canUseMeetingContent(session.id),
             !deleting.contains(session.id), !noteGenerationSessionIDs.contains(session.id),
             let latest = self.session(withID: session.id), snapshot.matches(latest),
+            includeTranscript || canCopyNotes(latest),
             pasteboard.changeCount == changeCount else { return }
       pasteboard.clearContents()
       pasteboard.setString(markdown, forType: .string)
-      statusMessage = "Meeting Markdown copied"
+      statusMessage = includeTranscript ? "Meeting Markdown copied" : "Meeting notes copied"
     }
   }
 
@@ -2966,14 +2986,19 @@ final class MeetingCoordinator {
       lastActiveMeetingPollAt = now
     } else {
       lastActiveMeetingPollAt = nil
-      refreshLiveMicrophoneApplications()
+      if detectionEnvironment == nil { refreshLiveMicrophoneApplications() }
     }
     defer {
       scheduleNextDetectorPoll()
       scheduleDetectorConfirmationIfNeeded()
     }
 
-    let detected = detector.currentCandidate(triggerRules: triggerRules)
+    let detected: MeetingDetectionCandidate?
+    if let detectionEnvironment {
+      detected = detectionEnvironment.currentCandidate()
+    } else {
+      detected = detector.currentCandidate(triggerRules: triggerRules)
+    }
     if let detected {
       lastDetectedFamily = detected.bundleFamily
       lastDetectedAt = Date()
@@ -3142,7 +3167,7 @@ final class MeetingCoordinator {
     let generation = detectorTimerGeneration
     detectorTimer?.invalidate()
     detectorTimer = nil
-    guard MeetingDetectionPolicy.schedulingAllowed else { return }
+    guard detectionEnvironment != nil || MeetingDetectionPolicy.schedulingAllowed else { return }
 
     let interval = overrideInterval ?? MeetingDetectionPolicy.nextPollInterval(
       automaticDetectionEnabled: automaticDetectionEnabled,
@@ -3151,13 +3176,19 @@ final class MeetingCoordinator {
     )
     guard let interval else { return }
 
-    let timer = Timer(timeInterval: interval, repeats: false) { [weak self] _ in
+    let fire: @Sendable () -> Void = { [weak self] in
       Task { @MainActor [weak self] in
-        guard let self,
-              self.detectorTimerGeneration == generation else { return }
+        guard let self, self.detectorTimerGeneration == generation else { return }
         self.detectorTimer = nil
         await self.pollMeetingDetector()
       }
+    }
+    if let detectionEnvironment {
+      detectionEnvironment.schedule(after: interval, fire: fire)
+      return
+    }
+    let timer = Timer(timeInterval: interval, repeats: false) { _ in
+      fire()
     }
     timer.tolerance = min(10, interval * 0.1)
     RunLoop.main.add(timer, forMode: .common)
@@ -3254,10 +3285,10 @@ extension MeetingCoordinator {
   }
 
   /// The transcript on disk of a meeting whose transcript is not in memory, for sync, without
-  /// keeping it in memory; nil when it is in memory already or can't be read.
-  func storedTranscriptForSync(_ id: UUID) async -> [MeetingTranscriptToken]? {
+  /// keeping it in memory. Busy or already loaded meetings need no disk read.
+  func storedTranscriptForSync(_ id: UUID) async throws -> [MeetingTranscriptToken]? {
     guard let session = idleSession(id), !session.isTranscriptLoaded else { return nil }
-    return try? await store.loadTranscript(for: id)
+    return try await store.loadTranscript(for: id)
   }
 
   private func idleSession(_ id: UUID) -> MeetingSession? {

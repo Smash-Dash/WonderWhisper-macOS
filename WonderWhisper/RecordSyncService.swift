@@ -9,11 +9,11 @@ enum RecordDeletePolicy {
 }
 
 /// History and meetings from every Mac with this on, text and metadata only. Off, signed out,
-/// offline or out of space it writes nothing and says nothing, and it is never on the
-/// dictation path.
+/// offline or out of space, automatic passes stay quiet. Only a manual request updates
+/// the status shown in Settings.
 @MainActor
 final class RecordSyncService: ObservableObject {
-  static let enabledKey = "sync.historyAndMeetings.enabled"
+  nonisolated static let enabledKey = "sync.historyAndMeetings.enabled"
   static let pollInterval: TimeInterval = 60
   private static let log = Logger(subsystem: AppConfig.bundleIdentifier, category: "RecordSync")
 
@@ -28,9 +28,15 @@ final class RecordSyncService: ObservableObject {
   private let cloud: RecordSyncFolder
   private let journalURL: URL
   private let observesChanges: Bool
-  private var isSyncing = false
+  enum PassResult: Equatable {
+    case unavailable, pendingDownloads, deferred, failed, synced(Date)
+  }
+
+  @Published private(set) var isSyncingManually = false
+  @Published private(set) var lastManualResult: PassResult?
+  private var manualRequest: UUID?
   private var timer: Timer?
-  private var passTask: Task<Void, Never>?
+  private var passTask: Task<PassResult, Never>?
 
   init(
     history: HistoryStore,
@@ -111,6 +117,10 @@ final class RecordSyncService: ObservableObject {
     } else {
       // Imported copies are only a cache, so they go; own records are never touched.
       passTask?.cancel()
+      passTask = nil
+      manualRequest = nil
+      isSyncingManually = false
+      lastManualResult = nil
       await historyEngine.clearImported()
       await meetingEngine.clearImported()
       history.setImported([])
@@ -123,37 +133,64 @@ final class RecordSyncService: ObservableObject {
   }
 
   func syncNow() async {
-    isICloudAvailable = cloud.isAvailable
-    if isEnabled, !isICloudAvailable {
-      // Signed out or iCloud Drive gone: other Macs' copies aren't shown (they stay cached).
-      history.setImported([])
-      meetings.setImportedSessions([])
-      await historyEngine.resendImports()
-      await meetingEngine.resendImports()
-    }
-    guard isEnabled, isICloudAvailable, !isSyncing else { return }
-    isSyncing = true
-    defer { isSyncing = false }
+    _ = await syncRecords()
+  }
+
+  /// A click during a background pass follows that pass to completion.
+  func syncManually() async {
+    guard isEnabled, !isSyncingManually else { return }
+    let request = UUID()
+    manualRequest = request
+    isSyncingManually = true
+    let result = await syncRecords()
+    guard manualRequest == request else { return }
+    lastManualResult = result
+    isSyncingManually = false
+    manualRequest = nil
+  }
+
+  private func syncRecords() async -> PassResult {
+    guard isEnabled else { return .unavailable }
+    if let passTask, !passTask.isCancelled { return await passTask.value }
     let task = Task { await runPass() }
     passTask = task
-    await task.value
-    passTask = nil
+    let result = await task.value
+    if !task.isCancelled { passTask = nil }
+    return result
   }
 
   /// Other Macs' records reach the lists as soon as each engine knows them, before this
   /// Mac's own records are published (minutes for a large library on first enable).
-  private func runPass() async {
+  private func runPass() async -> PassResult {
+    refreshAvailability()
+    guard isICloudAvailable else { return await unavailable() }
     let historyResult = await historyEngine.sync { [weak self] imported in
       await self?.showImported(history: imported)
     }
     if historyResult.trashed > 0 { history.refresh() }
-    guard isEnabled, cloud.isAvailable, !Task.isCancelled else { return }
+    guard isEnabled, !Task.isCancelled else { return .unavailable }
+    guard cloud.isAvailable else { return await unavailable() }
     let meetingResult = await meetingEngine.sync { [weak self] imported in
       await self?.showImported(meetings: imported)
     }
-    guard isEnabled, cloud.isAvailable, !Task.isCancelled else { return }
+    guard isEnabled, !Task.isCancelled else { return .unavailable }
+    guard cloud.isAvailable else { return await unavailable() }
     let text = "history \(historyResult), meetings \(meetingResult)"
     Self.log.info("Record sync: \(text, privacy: .public)")
+    if historyResult.failures > 0 || meetingResult.failures > 0 { return .failed }
+    if historyResult.pendingDownloads || meetingResult.pendingDownloads { return .pendingDownloads }
+    if historyResult.deferred || meetingResult.deferred { return .deferred }
+    return .synced(Date())
+  }
+
+  private func unavailable() async -> PassResult {
+    // Hide the cached copies until iCloud Drive returns.
+    isICloudAvailable = false
+    history.setImported([])
+    meetings.setImportedSessions([])
+    await historyEngine.resendImports()
+    await meetingEngine.resendImports()
+    return .unavailable
   }
 
   private func showImported(history imported: [(record: HistoryEntry, owner: String)]) {

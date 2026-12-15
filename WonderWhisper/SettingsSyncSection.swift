@@ -80,6 +80,18 @@ struct SettingsSyncSection: View {
         )
       )
       .disabled(!records.isICloudAvailable && !records.isEnabled)
+
+      if records.isEnabled {
+        LabeledContent {
+          Button("Sync Records Now") {
+            Task { await records.syncManually() }
+          }
+          .disabled(records.isSyncingManually)
+          .hitTestAnchor("icloud.syncRecords")
+        } label: {
+          recordsStatus
+        }
+      }
     } header: {
       Text("iCloud")
     }
@@ -121,6 +133,28 @@ struct SettingsSyncSection: View {
       StatusBadge(.ok, Self.statusText(lastSyncedAt: lastSyncedAt, deviceCount: sync.deviceCount))
     } else {
       StatusBadge(.neutral, "Not synced yet")
+    }
+  }
+
+  @ViewBuilder
+  private var recordsStatus: some View {
+    if records.isSyncingManually {
+      StatusBadge(.neutral, "Syncing records…")
+    } else {
+      switch records.lastManualResult {
+      case .unavailable:
+        StatusBadge(.warning, "iCloud Drive is unavailable.")
+      case .pendingDownloads:
+        StatusBadge(.warning, "Waiting for iCloud downloads.")
+      case .deferred:
+        StatusBadge(.warning, "Some records will retry on the next sync.")
+      case .failed:
+        StatusBadge(.error, "Some records failed to sync.")
+      case .synced(let date):
+        StatusBadge(.ok, "Records synced at \(date.formatted(date: .omitted, time: .standard))")
+      case nil:
+        StatusBadge(.neutral, "History and meetings")
+      }
     }
   }
 

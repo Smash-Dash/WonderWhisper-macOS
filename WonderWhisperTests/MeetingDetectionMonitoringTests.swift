@@ -24,6 +24,59 @@ struct MeetingDetectionMonitoringTests {
     }
   }
 
+  @MainActor
+  private final class Clock: MeetingCoordinator.DetectionEnvironment {
+    var now: TimeInterval = 0
+    var checks: [TimeInterval] = []
+    var deadlines: [(TimeInterval, @MainActor () -> Void)] = []
+
+    func currentCandidate() -> MeetingDetectionCandidate? {
+      checks.append(now)
+      return nil
+    }
+
+    func schedule(after interval: TimeInterval, fire: @escaping @MainActor () -> Void) {
+      deadlines.append((now + interval, fire))
+    }
+
+    func advance(to time: TimeInterval) {
+      now = time
+      let due = deadlines.filter { $0.0 <= time }
+      deadlines.removeAll { $0.0 <= time }
+      for (_, fire) in due { fire() }
+    }
+  }
+
+  @Test func activityChecksImmediatelyAndReplacesTheIdleHeartbeat() async throws {
+    let original = AppConfig.defaults.object(forKey: Self.autoDetectionKey)
+    defer { AppConfig.defaults.set(original, forKey: Self.autoDetectionKey) }
+    AppConfig.defaults.set(true, forKey: Self.autoDetectionKey)
+    let clock = Clock()
+    let monitor = RecordingMonitor()
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let coordinator = MeetingCoordinator(
+      store: MeetingSessionStore(rootDirectory: root), audioActivityMonitor: monitor,
+      detectionEnvironment: clock
+    )
+    defer { coordinator.automaticDetectionEnabled = false }
+    for _ in 0..<500 where clock.checks.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(clock.checks == [0])
+    clock.advance(to: 2)
+    monitor.onChange?()
+    for _ in 0..<100 where clock.checks.count < 2 { await Task.yield() }
+    #expect(clock.checks == [0, 2])
+    clock.advance(to: 5)
+    await Task.yield()
+    #expect(clock.checks == [0, 2])
+    clock.advance(to: 7)
+    for _ in 0..<100 where clock.checks.count < 3 { await Task.yield() }
+    #expect(clock.checks == [0, 2, 7])
+    #expect(MeetingDetectionPolicy.suspiciousPollInterval == 3)
+    #expect(MeetingDetectionPolicy.activeMeetingPollInterval == 5)
+    #expect(MeetingDetectionPolicy.eventConfirmationDelay == 1)
+  }
+
   private static let autoDetectionKey = "meeting.autoDetection.enabled"
 
   private func makeCoordinator(

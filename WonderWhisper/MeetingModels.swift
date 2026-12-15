@@ -377,6 +377,12 @@ struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
     try container.encode(askTurns, forKey: .askTurns)
   }
 
+  var hasNotes: Bool {
+    [manualNotesMarkdown, notesMarkdown].contains {
+      $0?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+    }
+  }
+
   /// What is known of the transcript without loading it.
   var transcriptSummary: MeetingTranscriptSummary {
     isTranscriptLoaded

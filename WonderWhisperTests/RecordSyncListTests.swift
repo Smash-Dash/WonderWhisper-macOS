@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import WonderWhisper
 
@@ -6,6 +7,117 @@ import Testing
 /// Made-up records in a temporary folder that stands in for iCloud Drive.
 @MainActor
 struct RecordSyncListTests {
+  @Test func recordsOnlyButtonSyncsWithoutTurningOnSettings() async throws {
+    let world = try ListWorld()
+    defer { try? FileManager.default.removeItem(at: world.base) }
+    let history = HistoryStore(directory: world.base.appendingPathComponent("History"))
+    let records = world.service(history: history, meetings: world.meetings())
+    let settings = SettingsSyncService(
+      defaults: world.defaults, directory: world.base.appendingPathComponent("Settings"),
+      iCloudRoot: world.iCloud, observesChanges: false
+    )
+    let ids = try world.publishHistory(count: 1)
+    let stage = OffscreenClickStage(
+      Form { SettingsSyncSection(sync: settings, records: records) }.formStyle(.grouped),
+      width: 640, height: 410
+    )
+    defer { stage.close() }
+    await stage.settle()
+    #expect(!settings.isEnabled)
+    #expect(records.lastManualResult == nil)
+    let button = try #require(stage.control(id: "icloud.syncRecords"))
+    try #require(button.hitLands)
+    await stage.press(button)
+    for _ in 0..<200 where records.isSyncingManually { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(history.importedEntries.map(\.id) == ids)
+    guard case .synced = records.lastManualResult else {
+      Issue.record("Expected a successful manual pass")
+      return
+    }
+    #expect(!settings.isEnabled)
+    #expect(settings.lastSyncedAt == nil)
+  }
+
+  @Test func manualFeedbackDistinguishesDownloadsWritesAndSignOut() async throws {
+    let world = try ListWorld()
+    defer { try? FileManager.default.removeItem(at: world.base) }
+    let history = HistoryStore(directory: world.base.appendingPathComponent("History"))
+    let meetings = world.meetings()
+    let records = world.service(history: history, meetings: meetings)
+    let cloud = RecordSyncFolder(iCloudRoot: world.iCloud).root
+    let remote = cloud.appendingPathComponent("other-mac/meetings")
+    try FileManager.default.createDirectory(at: remote, withIntermediateDirectories: true)
+    try Data().write(to: remote.appendingPathComponent(".\(UUID()).json.icloud"))
+    for _ in 0..<200 where meetings.isLoadingSessions { try await Task.sleep(for: .milliseconds(5)) }
+    await records.syncNow()
+    #expect(records.lastManualResult == nil)
+    await records.syncManually()
+    #expect(records.lastManualResult == .pendingDownloads)
+
+    // A directory at the tombstone destination makes the coordinated write fail.
+    let id = UUID()
+    let destination = cloud.appendingPathComponent(
+      "\(await records.historyEngine.folderID)/tombstones/\(id).json"
+    )
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+    #expect(RecordSyncJournal.append(id, to: world.base.appendingPathComponent("Sync/deletes.log")))
+    await records.syncManually()
+    #expect(records.lastManualResult == .failed)
+    try FileManager.default.removeItem(at: world.iCloud)
+    await records.syncNow()
+    #expect(records.lastManualResult == .failed)
+    await records.syncManually()
+    #expect(records.lastManualResult == .unavailable)
+    #expect(!records.isSyncingManually)
+    await records.setEnabled(false)
+    #expect(records.lastManualResult == nil)
+  }
+
+  @Test(arguments: [true, false])
+  func unreadableLocalRecordsFailTheManualPass(missingTranscript: Bool) async throws {
+    let world = try ListWorld()
+    defer { try? FileManager.default.removeItem(at: world.base) }
+    let historyDirectory = world.base.appendingPathComponent("History")
+    let history = HistoryStore(directory: historyDirectory)
+    if missingTranscript {
+      let root = world.base.appendingPathComponent("Meetings")
+      let store = MeetingSessionStore(rootDirectory: root)
+      let session = MeetingSession(
+        title: "Test", status: .completed, transcriptTokens: [
+          MeetingTranscriptToken(source: .microphone, startTime: 0, endTime: 1, text: "Sample")
+        ]
+      )
+      try await store.save(session)
+      try FileManager.default.removeItem(at: root.appendingPathComponent("\(session.id)/transcript.json"))
+    } else {
+      let entries = historyDirectory.appendingPathComponent("entries")
+      try FileManager.default.createDirectory(at: entries, withIntermediateDirectories: true)
+      try Data("broken".utf8).write(to: entries.appendingPathComponent("\(UUID()).json"))
+    }
+    let meetings = world.meetings()
+    let records = world.service(history: history, meetings: meetings)
+    for _ in 0..<200 where meetings.isLoadingSessions { try await Task.sleep(for: .milliseconds(5)) }
+    try #require(!meetings.isLoadingSessions)
+    await records.syncManually()
+    #expect(records.lastManualResult == .failed)
+  }
+
+  @Test func repeatedClicksJoinOneManualPass() async throws {
+    let world = try ListWorld()
+    defer { try? FileManager.default.removeItem(at: world.base) }
+    let history = HistoryStore(directory: world.base.appendingPathComponent("History"))
+    let records = world.service(history: history, meetings: world.meetings())
+    _ = try world.publishHistory(count: 30)
+    let first = Task { await records.syncManually() }
+    for _ in 0..<100 where !records.isSyncingManually { await Task.yield() }
+    try #require(records.isSyncingManually)
+    await records.syncManually()
+    #expect(records.lastManualResult == nil)
+    await first.value
+    #expect(!records.isSyncingManually)
+    #expect(history.importedEntries.count == 30)
+  }
+
   /// The state seen on a real Mac: more imported entries than this Mac's history limit.
   @Test func everyImportedHistoryEntryAndMeetingIsListedPastThisMacsLimit() async throws {
     let world = try ListWorld()
