@@ -110,6 +110,9 @@ final class DictationViewModel {
     let dictationCancelled = PassthroughSubject<Void, Never>()
     /// Fires when a dictation's text was pasted, so the recording bar can show its tick.
     let dictationInserted = PassthroughSubject<Void, Never>()
+    /// Fires with a short notice when a dictation's text was not pasted for a reason the user
+    /// can act on (target app unavailable, Accessibility not trusted), so the bar shows it.
+    let dictationPasteNotIssued = PassthroughSubject<String, Never>()
     var audioInputSelection: AudioInputSelection = AudioInputSelection.load() {
         didSet {
             guard audioInputSelection != oldValue else { return }
@@ -651,6 +654,9 @@ final class DictationViewModel {
                 switch event {
                 case .inserted:
                     self.dictationInserted.send()
+                case .pasteNotIssued(let notice):
+                    AppLog.dictation.log("Dictation not pasted: \(notice, privacy: .public)")
+                    self.dictationPasteNotIssued.send(notice)
                 case .state(let state):
                     self.receiveControllerStatus(Self.statusText(for: state))
                 }
@@ -2565,11 +2571,24 @@ final class DictationViewModel {
     }
 
     // Paste the last transcription output (LLM if present; else raw transcript)
+    // A dictation that just finished but is still being saved to History comes first (the
+    // controller keeps it), so "Use Paste Last" works the moment its notice shows.
+    // History is read only when nothing is pending, and at that moment, not when the key
+    // was pressed, so a publication in between is seen.
     func pasteLastTranscription() {
-        guard let first = history.entries.first else { return }
-        let text = first.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? first.transcript : first.output
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
-        Task { await controller.insert(text) }
+        Task {
+            await controller.pasteLast { [weak self] in
+                await MainActor.run { self?.newestHistoryText() }
+            }
+        }
+    }
+
+    /// The newest History entry's cleaned output, or its transcript when there is none.
+    private func newestHistoryText() -> String? {
+        history.entries.first.map { first in
+            first.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? first.transcript : first.output
+        }
     }
 
     // MARK: - Provider Cache Management

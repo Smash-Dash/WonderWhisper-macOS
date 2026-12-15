@@ -57,8 +57,12 @@ actor DictationController {
     /// What the controller reports as a dictation moves along (see `events()`).
     enum Event: Equatable, Sendable {
         case state(State)
-        /// This dictation's text was pasted. Always sent before the state returns to idle.
+        /// This dictation's text was pasted (`DictationPasteMethod.issuedPaste`). Always sent
+        /// before the state returns to idle.
         case inserted
+        /// This dictation's text was not pasted, for a reason the user can act on; `notice` is
+        /// a few words for the recording bar. Sent instead of `inserted`, before idle.
+        case pasteNotIssued(notice: String)
     }
     struct TranscriptionOnlyResult: Equatable {
         var fileURL: URL?
@@ -83,6 +87,20 @@ actor DictationController {
     }
     /// The newest configuration received while a session was active (see `apply`).
     private var deferredConfiguration: DictationConfiguration?
+    /// Set before a reprocess's first suspension and cleared after its History replacement, so
+    /// Paste Last cannot run in any of the gaps where the state alone reads idle.
+    private var isReprocessing = false {
+        didSet {
+            guard !isReprocessing, deferredConfiguration != nil, !isSessionActive else { return }
+            Task { await self.applyDeferredConfigurationIfIdle() }
+        }
+    }
+    /// The output of the dictation that just finished, kept from before its outcome is
+    /// reported until History has published it (`HistoryStore.append`'s `onPublished`), without
+    /// holding the session open for the save, so Paste Last offered by a "Use Paste Last"
+    /// notice pastes this text rather than the previous entry. `id` tells dictations apart.
+    private var unpublishedOutput: (id: Int, text: String)?
+    private var unpublishedOutputCounter = 0
     private var eventContinuation: AsyncStream<Event>.Continuation?
 
     /// Every state change and every paste, in the order they happen, starting with the current
@@ -174,6 +192,10 @@ actor DictationController {
     private var timingSessionCounter = 0
     /// Monotonic clock for every stage time (`DictationClock.now`); tests pass a scripted one.
     private let now: @Sendable () -> TimeInterval
+    /// Awaited before each History call a reprocess makes (its audio and image lookups and its
+    /// final replacement), where the state alone can read idle. Nothing by default; tests hold
+    /// it to reach those gaps.
+    private let reprocessHistoryStep: @Sendable () async -> Void
     /// Receives each dictation's finished stage timeline, as it is logged.
     private var onStageTimings: (@Sendable (DictationStageTimings) -> Void)?
 
@@ -206,7 +228,9 @@ actor DictationController {
          formattingDefaults: UserDefaults = AppConfig.defaults,
          sonioxSessionFacts: @escaping SonioxSessionFacts =
             DictationController.liveSonioxSessionFacts,
-         clock: @escaping @Sendable () -> TimeInterval = DictationClock.now) {
+         clock: @escaping @Sendable () -> TimeInterval = DictationClock.now,
+         reprocessHistoryStep: @escaping @Sendable () async -> Void = {}) {
+        self.reprocessHistoryStep = reprocessHistoryStep
         self.recorder = recorder
         self.now = clock
         self.sonioxSessionFacts = sonioxSessionFacts
@@ -957,10 +981,16 @@ actor DictationController {
             stageTimings?.outcome = pasteMethod.outcome
             if pasteMethod.issuedPaste { stageTimings?.pasteIssued = pasteEnd }
             os_signpost(.end, log: spLog, name: "HW.insert.total", signpostID: pipeId)
+            // Paste Last uses this text until History has it, so the notice below can be acted
+            // on at once, even while the entry is still being saved.
+            let unpublishedID = noteUnpublishedOutput(output)
             // Sent before the state change below, on the same ordered stream, so it always
-            // arrives first.
-            if !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // arrives first. Only a paste that was actually sent earns "inserted"; a blocked,
+            // untrusted or unavailable target gets its notice, and empty output stays quiet.
+            if pasteMethod.issuedPaste {
                 eventContinuation?.yield(.inserted)
+            } else if let notice = pasteMethod.notice {
+                eventContinuation?.yield(.pasteNotIssued(notice: notice))
             }
 
             await endSession(.idle)
@@ -991,8 +1021,10 @@ actor DictationController {
                 transcriptionSeconds: transcribeDT,
                 llmSeconds: llmEnabled ? llmDT : nil,
                 totalSeconds: totalDT,
-                promptID: currentPrompt?.id
+                promptID: currentPrompt?.id,
+                onPublished: { Task { await self.clearUnpublishedOutput(unpublishedID) } }
             )
+            if history == nil { clearUnpublishedOutput(unpublishedID) }
         } catch {
             let ns = error as NSError
             let diagnostic = (error as? ProviderError)?.diagnosticDescription ?? "\(ns.domain) code=\(ns.code) \(ns.localizedDescription)"
@@ -1167,13 +1199,18 @@ actor DictationController {
 
     // MARK: - Session configuration, release tail, recording completion
 
-    /// Whether a dictation is between its start and its end (recording through inserting).
+    /// Whether a dictation is between its start and its end (recording through inserting), or
+    /// a reprocess is running, including while it waits on History between its own stages.
     private var isSessionActive: Bool {
+        if isReprocessing { return true }
         switch state {
         case .idle, .error: return false
         case .recording, .transcribing, .processing, .inserting: return true
         }
     }
+
+    /// Whether a dictation or a reprocess is in progress, as Paste Last sees it.
+    func hasActiveOperation() -> Bool { isSessionActive }
 
     /// Applies a whole configuration in one actor step. During a session it is kept for the next
     /// one instead, so a settings change (engine, model, prompt) never switches the provider or
@@ -1508,8 +1545,17 @@ actor DictationController {
         state = .idle
     }
 
-    // Insert arbitrary text now (used by paste-last shortcut)
-    func insert(_ text: String) {
+    /// Pastes `text` now, into whatever app is frontmost (the Paste Last shortcut). Refused,
+    /// before any state change or event, while a dictation or a reprocess is in progress
+    /// (recording, its release tail, transcription, cleanup, insertion): moving the state to
+    /// idle then would strand the recorder, since stop and Escape only act on `.recording`.
+    /// Returns whether the paste ran.
+    @discardableResult
+    func insert(_ text: String) -> Bool {
+        guard !isSessionActive else {
+            AppLog.dictation.log("Paste Last ignored: a dictation is in progress (state=\(String(describing: self.state), privacy: .public))")
+            return false
+        }
         state = .inserting
         var output = text
         // Apply deterministic text replacements
@@ -1521,6 +1567,50 @@ actor DictationController {
         output = output.trimmingCharacters(in: .whitespacesAndNewlines) + " "
         inserter.insert(output, targetProcessIdentifier: nil)
         state = .idle
+        return true
+    }
+
+    /// Paste Last: the dictation that just finished while History has not published it,
+    /// otherwise the newest History entry's text, which `savedText` reads only then. Reading it
+    /// here rather than before the call means a publication that just cleared the pending text
+    /// is already visible, so the new entry is pasted, never the one before it. Returns whether
+    /// a paste ran; refused like `insert` while a dictation or reprocess is in progress.
+    @discardableResult
+    func pasteLast(savedText: @Sendable () async -> String?) async -> Bool {
+        // Refused before History is read, so a busy controller never waits on the main thread.
+        guard !isSessionActive else {
+            AppLog.dictation.log("Paste Last ignored: a dictation is in progress (state=\(String(describing: self.state), privacy: .public))")
+            return false
+        }
+        let pending = unpublishedOutput?.text
+        let text: String?
+        if let pending, !Self.isBlank(pending) {
+            text = pending
+        } else {
+            text = await savedText()
+        }
+        guard let text, !Self.isBlank(text) else { return false }
+        return insert(text)
+    }
+
+    /// Whether a finished dictation's text is waiting for History to publish it.
+    func hasUnpublishedOutput() -> Bool { unpublishedOutput != nil }
+
+    private static func isBlank(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func noteUnpublishedOutput(_ output: String) -> Int {
+        unpublishedOutputCounter += 1
+        if !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            unpublishedOutput = (unpublishedOutputCounter, output)
+        }
+        return unpublishedOutputCounter
+    }
+
+    /// History has published the dictation `id`, so Paste Last reads it from there again.
+    private func clearUnpublishedOutput(_ id: Int) {
+        if unpublishedOutput?.id == id { unpublishedOutput = nil }
     }
 
     private static func currentExternalFrontmostProcessIdentifier() -> pid_t? {
@@ -1538,6 +1628,10 @@ actor DictationController {
 
     func reprocess(entry: HistoryEntry, userPrompt: String) async {
         guard !isSessionActive, let history else { return }
+        // Reserved before the first suspension; released after the History replacement below.
+        isReprocessing = true
+        defer { isReprocessing = false }
+        await reprocessHistoryStep()
         let audioURL = await history.audioURL(for: entry)
         let useSavedTranscript = Self.shouldReprocessSavedTranscriptOnly(
             entry: entry,
@@ -1595,6 +1689,7 @@ actor DictationController {
                 ScreenContextPreprocessingMethod.localKeywords.rawValue
             ].contains(entry.screenContextMethod ?? "")
             var screenAttachment: LLMImageAttachment? = nil
+            await reprocessHistoryStep()
             if let imageURL = await history.imageURL(for: entry),
                let data = try? Data(contentsOf: imageURL) {
                 let inferredMime = entry.screenImageMimeType
@@ -1651,6 +1746,7 @@ actor DictationController {
             updated.transcriptionSeconds = useSavedTranscript ? entry.transcriptionSeconds : transcribeDT
             updated.llmSeconds = llmEnabled ? llmDT : nil
             updated.totalSeconds = Date().timeIntervalSince(overallStart)
+            await reprocessHistoryStep()
             await history.replace(id: entry.id, with: updated)
         } catch {
             state = .error(error.localizedDescription)

@@ -20,8 +20,15 @@ enum FrontmostAppMenu {
   /// the search. The menu bar is read fresh on every call, so no element is ever kept across
   /// a focus change. When there is no menu titled Edit, or it holds no match, the whole menu
   /// bar is searched as before.
-  static func pressEditMenuItem(where isMatch: (AXUIElement) -> Bool) -> Bool {
-    guard let menubar = frontmostMenuBar() else { return false }
+  /// `processIdentifier` names the app whose menu bar is used; nil means the frontmost app.
+  static func pressEditMenuItem(
+    in processIdentifier: pid_t? = nil, where isMatch: (AXUIElement) -> Bool
+  ) -> Bool {
+    let owner = menuBarOwner(
+      target: processIdentifier,
+      frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier
+    )
+    guard let owner, let menubar = menuBar(of: owner) else { return false }
     let menus = children(of: menubar)
     let item: AXUIElement?
     if let index = editMenuIndex(inTitles: menus.map { title(of: $0) }),
@@ -39,9 +46,19 @@ enum FrontmostAppMenu {
     titles.firstIndex { $0 == editMenuTitle }
   }
 
+  /// The process whose menu bar a press goes to: an explicit target, never the app that
+  /// happens to be in front instead; otherwise the frontmost app.
+  static func menuBarOwner(target: pid_t?, frontmost: pid_t?) -> pid_t? {
+    target ?? frontmost
+  }
+
   private static func frontmostMenuBar() -> AXUIElement? {
     guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
-    let appAX = AXUIElementCreateApplication(app.processIdentifier)
+    return menuBar(of: app.processIdentifier)
+  }
+
+  private static func menuBar(of processIdentifier: pid_t) -> AXUIElement? {
+    let appAX = AXUIElementCreateApplication(processIdentifier)
     AXUIElementSetMessagingTimeout(appAX, 0.25)
     var menubarObj: CFTypeRef?
     guard AXUIElementCopyAttributeValue(appAX, kAXMenuBarAttribute as CFString, &menubarObj) == .success,

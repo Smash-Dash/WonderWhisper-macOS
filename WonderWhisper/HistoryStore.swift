@@ -55,9 +55,17 @@ final class HistoryStore: ObservableObject {
     /// unloaded files; it runs again once the listing is in. A plain load never sets this.
     private var pendingRetentionPrune = false
     private var initialLoadWorkItem: DispatchWorkItem?  // Track background work for cancellation
-    private let backgroundQueue = DispatchQueue(label: "com.wonderwhisper.history", qos: .utility)
+    /// Loads and saves entries off the main thread, in order.
+    private let backgroundQueue: DispatchQueue
 
-    init(directory: URL? = nil, defaults: UserDefaults = AppConfig.defaults) {
+    /// `saveQueue` replaces the store's own serial queue for loading and saving; tests pass one
+    /// they can suspend to hold a save.
+    init(
+        directory: URL? = nil, defaults: UserDefaults = AppConfig.defaults,
+        saveQueue: DispatchQueue? = nil
+    ) {
+       self.backgroundQueue = saveQueue
+           ?? DispatchQueue(label: "com.wonderwhisper.history", qos: .utility)
        self.defaults = defaults
        let fm = FileManager.default
        let base = directory ?? AppStoragePaths.appSupportRoot(fileManager: fm)
@@ -231,7 +239,11 @@ final class HistoryStore: ObservableObject {
                 llmSeconds: Double?,
                 totalSeconds: Double?,
                 promptID: UUID? = nil,
-                copyFileOnly: Bool = false) async {
+                copyFileOnly: Bool = false,
+                onPublished: (@Sendable () -> Void)? = nil) async {
+        // Returns once the save is queued, so a dictation never waits on the disk; `onPublished`
+        // runs on the main thread once the entry is in `entries`, and never when saving failed,
+        // so a caller holding the text for Paste Last keeps it.
         let id = UUID()
         let date = Date()
         backgroundQueue.async { [weak self] in
@@ -329,6 +341,7 @@ final class HistoryStore: ObservableObject {
                     self.allEntryFiles.insert(path, at: 0)
                     self.currentIndex += 1
                     self.enforceMaxEntries()
+                    onPublished?()
                 }
             } catch {
                 AppLog.dictation.error("Failed to save history entry: \(error.localizedDescription)")

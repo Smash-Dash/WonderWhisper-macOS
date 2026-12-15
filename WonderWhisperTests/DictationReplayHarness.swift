@@ -79,8 +79,13 @@ struct DictationReplayHarness {
     private let lock = NSLock()
     private var isOpen = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var arrivals = 0
+
+    /// How many waits have begun, including ones already let through.
+    var arrivalCount: Int { lock.withLock { arrivals } }
 
     func wait() async {
+      lock.withLock { arrivals += 1 }
       await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
         let alreadyOpen = lock.withLock { () -> Bool in
           if !isOpen { waiters.append(continuation) }
@@ -172,6 +177,15 @@ struct DictationReplayHarness {
     var audioSeconds = 1.2
     var releaseTail: TimeInterval = 0
     var pasteMethod = DictationPasteMethod.axMenu
+    /// When set, the transcript is not handed back until the gate opens.
+    var asrGate: Gate?
+    /// When set, the cleanup endpoint does not answer until the gate opens.
+    var llmGate: BlockingGate?
+    /// Keeps a real `HistoryStore` in the scratch folder, so saved entries can be checked. Its
+    /// saves run on `DictationReplayHarness.historySaveQueue`, which a test can suspend.
+    var keepsHistory = false
+    /// When set, each History call of a reprocess waits for this gate first.
+    var reprocessHistoryGate: Gate?
   }
 
   struct Run {
@@ -192,6 +206,7 @@ struct DictationReplayHarness {
     private let stopDelay: TimeInterval
     private var current: URL?
     private var recordings: [URL] = []
+    private var stops = 0
 
     init(fixture: URL, directory: URL, pace: Pace, stopDelay: TimeInterval) {
       self.fixture = fixture
@@ -201,6 +216,8 @@ struct DictationReplayHarness {
     }
 
     var recordedFiles: [URL] { lock.withLock { recordings } }
+    /// How many times the capture was stopped, either way.
+    var stopCount: Int { lock.withLock { stops } }
 
     func startRecording() throws -> URL {
       let url = directory.appendingPathComponent("recording-\(UUID().uuidString).wav")
@@ -210,6 +227,7 @@ struct DictationReplayHarness {
 
     func stopRecording() -> URL? {
       lock.withLock {
+        stops += 1
         defer { current = nil }
         return current
       }
@@ -217,6 +235,7 @@ struct DictationReplayHarness {
 
     func stopRecordingAndWaitForFinish() async -> DictationCaptureStop {
       let target = lock.withLock { () -> URL? in
+        stops += 1
         defer { current = nil }
         return current
       }
@@ -243,11 +262,16 @@ struct DictationReplayHarness {
     private var files: [URL] = []
     /// Runs as each transcript is handed back.
     private let onReturn: (@Sendable () -> Void)?
+    private let gate: Gate?
 
-    init(reply: String, pace: Pace, delay: TimeInterval, onReturn: (@Sendable () -> Void)? = nil) {
+    init(
+      reply: String, pace: Pace, delay: TimeInterval, gate: Gate? = nil,
+      onReturn: (@Sendable () -> Void)? = nil
+    ) {
       self.reply = reply
       self.pace = pace
       self.delay = delay
+      self.gate = gate
       self.onReturn = onReturn
     }
 
@@ -260,6 +284,7 @@ struct DictationReplayHarness {
         return reply
       }
       await pace.wait(delay)
+      await gate?.wait()
       onReturn?()
       return text
     }
@@ -272,6 +297,7 @@ struct DictationReplayHarness {
     private let delay: TimeInterval
     private let method: DictationPasteMethod
     private var texts: [String] = []
+    private var targetList: [pid_t?] = []
     private var log: [String] = []
 
     init(pace: Pace, delay: TimeInterval, method: DictationPasteMethod) {
@@ -281,6 +307,8 @@ struct DictationReplayHarness {
     }
 
     var inserted: [String] { lock.withLock { texts } }
+    /// The target process passed with each insert, in order (nil for Paste Last).
+    var targets: [pid_t?] { lock.withLock { targetList } }
     /// "prepare", "insert" and "discard", in the order the controller made them.
     var calls: [String] { lock.withLock { log } }
 
@@ -288,6 +316,7 @@ struct DictationReplayHarness {
       pace.spend(delay)
       lock.withLock {
         texts.append(text)
+        targetList.append(targetProcessIdentifier)
         log.append("insert")
       }
       return method
@@ -399,12 +428,15 @@ struct DictationReplayHarness {
     private var status: Int
     private var answer: String
     private let ending: StreamEnding
+    private let gate: BlockingGate?
     private var bodies: [Data] = []
     private var hosts: [String] = []
 
     init(
-      answer: String, status: Int, pace: Pace, delay: TimeInterval, ending: StreamEnding = .complete
+      answer: String, status: Int, pace: Pace, delay: TimeInterval, ending: StreamEnding = .complete,
+      gate: BlockingGate? = nil
     ) {
+      self.gate = gate
       self.answer = answer
       self.status = status
       self.pace = pace
@@ -433,6 +465,7 @@ struct DictationReplayHarness {
         return (self.status, self.answer)
       }
       pace.spend(delay)
+      gate?.wait()
       guard status == 200 else {
         return (status, Data(#"{"error":{"message":"replay stub failure"}}"#.utf8))
       }
@@ -536,6 +569,9 @@ struct DictationReplayHarness {
   let screen: ScreenContext
   let chat: ChatEndpoint
   let reports: Reports
+  let history: HistoryStore?
+  /// Where `history` loads and saves; suspend it to hold a save.
+  let historySaveQueue: DispatchQueue?
   let directory: URL
   let pace: Pace
   let delays: StageDelays
@@ -565,15 +601,31 @@ struct DictationReplayHarness {
       }
     }
     let transcriber = Transcriber(
-      reply: script.transcript, pace: pace, delay: script.delays.asr, onReturn: openGate
+      reply: script.transcript, pace: pace, delay: script.delays.asr, gate: script.asrGate,
+      onReturn: openGate
     )
     let screen = ScreenContext(screen: script.screen, pace: pace, delays: script.delays)
     let inserter = Inserter(pace: pace, delay: script.delays.paste, method: script.pasteMethod)
     let chat = ChatEndpoint(
       answer: script.llmAnswer ?? "", status: script.llmStatus, pace: pace, delay: script.delays.llm,
-      ending: script.llmStreamEnding
+      ending: script.llmStreamEnding, gate: script.llmGate
     )
     let reports = Reports()
+    var history: HistoryStore?
+    var historySaveQueue: DispatchQueue?
+    if script.keepsHistory {
+      let historyDirectory = directory.appendingPathComponent("History", isDirectory: true)
+      let queue = DispatchQueue(label: "ww-replay-history-\(UUID().uuidString)")
+      historySaveQueue = queue
+      history = await MainActor.run {
+        HistoryStore(
+          directory: historyDirectory,
+          defaults: UserDefaults(suiteName: "ww-replay-\(UUID().uuidString)") ?? .standard,
+          saveQueue: queue
+        )
+      }
+    }
+    let reprocessGate = script.reprocessHistoryGate
     let client = OpenRouterHTTPClient(
       apiKeyProvider: { apiKey },
       session: ChatStubProtocol.session(for: chat),
@@ -589,8 +641,10 @@ struct DictationReplayHarness {
       ),
       inserter: inserter,
       screenContext: screen,
+      history: history,
       releaseTail: script.releaseTail,
-      clock: pace.clock
+      clock: pace.clock,
+      reprocessHistoryStep: { await reprocessGate?.wait() }
     )
     await controller.updateLLMEnabled(script.llmAnswer != nil)
     await controller.updateScreenContextEnabled(script.screen.enabled)
@@ -600,7 +654,9 @@ struct DictationReplayHarness {
     await controller.setOnStageTimings { reports.add($0) }
     return DictationReplayHarness(
       controller: controller, recorder: recorder, transcriber: transcriber, inserter: inserter,
-      screen: screen, chat: chat, reports: reports, directory: directory, pace: pace, delays: script.delays
+      screen: screen, chat: chat, reports: reports, history: history,
+      historySaveQueue: historySaveQueue, directory: directory,
+      pace: pace, delays: script.delays
     )
   }
 
@@ -646,6 +702,57 @@ struct DictationReplayHarness {
       try? await Task.sleep(nanoseconds: 10_000_000)
     }
     return reports.networkMetrics
+  }
+
+  /// Every event the controller reports from now on, in order (one subscriber at a time).
+  final class EventLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [DictationController.Event] = []
+
+    var events: [DictationController.Event] { lock.withLock { list } }
+
+    static func follow(_ controller: DictationController) async -> EventLog {
+      let log = EventLog()
+      let stream = await controller.events()
+      Task {
+        for await event in stream { log.lock.withLock { log.list.append(event) } }
+      }
+      return log
+    }
+
+    /// Waits until `count` events have arrived (they are delivered on another task).
+    func waitForCount(_ count: Int, timeout: TimeInterval = 20) async {
+      let deadline = Date().addingTimeInterval(timeout)
+      while events.count < count, Date() < deadline {
+        try? await Task.sleep(nanoseconds: 1_000_000)
+      }
+    }
+  }
+
+  /// The newest History entry once one matching `isWanted` is published (saving is queued and
+  /// lands on the main thread a moment after the dictation ends); nil without one in time.
+  func newestHistoryEntry(
+    timeout: TimeInterval = 20, where isWanted: @escaping (HistoryEntry) -> Bool = { _ in true }
+  ) async -> HistoryEntry? {
+    guard let history else { return nil }
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      if let newest = await MainActor.run(body: { history.entries.first }), isWanted(newest) {
+        return newest
+      }
+      try? await Task.sleep(nanoseconds: 2_000_000)
+    }
+    return nil
+  }
+
+  /// Waits until the controller reaches `state`; false when it never did.
+  func waitForState(_ state: DictationController.State, timeout: TimeInterval = 20) async -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      if await controller.currentState() == state { return true }
+      try? await Task.sleep(nanoseconds: 1_000_000)
+    }
+    return false
   }
 
   /// Removes the scratch folder and the chat stub's registration.
