@@ -1607,6 +1607,9 @@ final class MeetingCoordinator {
   }
 
   @ObservationIgnored private var copyRequest = UUID()
+  @ObservationIgnored var renderForCopy: (MeetingMarkdownSnapshot) async -> String = { snapshot in
+    await Task.detached(priority: .userInitiated) { snapshot.render() }.value
+  }
 
   @discardableResult
   func copyMarkdown(
@@ -1622,9 +1625,10 @@ final class MeetingCoordinator {
       guard let self, let current = await loadTranscript(for: session.id),
             copyRequest == request, canUseMeetingContent(session.id) else { return }
       let snapshot = MeetingMarkdownSnapshot(session: current)
-      let markdown = await Task.detached(priority: .userInitiated) { snapshot.render() }.value
-      guard copyRequest == request, canUseMeetingContent(session.id),
-            !noteGenerationSessionIDs.contains(session.id),
+      let markdown = await renderForCopy(snapshot)
+      guard !Task.isCancelled, copyRequest == request, canUseMeetingContent(session.id),
+            !deleting.contains(session.id), !noteGenerationSessionIDs.contains(session.id),
+            let latest = self.session(withID: session.id), snapshot.matches(latest),
             pasteboard.changeCount == changeCount else { return }
       pasteboard.clearContents()
       pasteboard.setString(markdown, forType: .string)

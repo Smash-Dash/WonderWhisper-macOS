@@ -1005,6 +1005,29 @@ struct MeetingFeatureTests {
   }
 
   @MainActor
+  @Test func editDuringCopyLeavesTheClipboardUntouched() async throws {
+    let folder = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = MeetingSessionStore(rootDirectory: folder)
+    let original = MeetingSession(title: "Before", startedAt: Date(), status: .completed)
+    try await store.save(original)
+    let coordinator = try await loadedCoordinator(store: store)
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    pasteboard.setString("Untouched", forType: .string)
+    let changeCount = pasteboard.changeCount
+    coordinator.renderForCopy = { [weak coordinator] snapshot in
+      await Task.yield()
+      coordinator?.updateTitle("After", for: snapshot.session.id)
+      return snapshot.render()
+    }
+    await coordinator.copyMarkdown(original, to: pasteboard)?.value
+    #expect(coordinator.sessions.first { $0.id == original.id }?.title == "After")
+    #expect(pasteboard.changeCount == changeCount)
+    #expect(pasteboard.string(forType: .string) == "Untouched")
+  }
+
+  @MainActor
   @Test func delayedExportCannotApplyAPathAfterAnEdit() async throws {
     let folder = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: folder) }
