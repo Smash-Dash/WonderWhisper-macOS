@@ -106,32 +106,36 @@ struct MeetingAskVault: MeetingAskNoteSearching {
   }
 
   /// Every readable Markdown note inside the vault, within the limits.
-  func notes() -> [Note] {
+  func forEachNote(_ visit: (Note) throws -> Void) throws {
     let root = URL(fileURLWithPath: rootPath, isDirectory: true)
     guard let enumerator = FileManager.default.enumerator(
       at: root,
       includingPropertiesForKeys: [.isRegularFileKey],
       options: [.skipsHiddenFiles, .skipsPackageDescendants]
-    ) else { return [] }
+    ) else { return }
 
-    var result: [Note] = []
+    var count = 0
     var totalBytes = 0
     var seen: Set<String> = []
     for case let url as URL in enumerator {
-      if result.count >= limits.maxFiles || totalBytes >= limits.maxTotalBytes { break }
+      try Task.checkCancellation()
+      if count >= limits.maxFiles || totalBytes >= limits.maxTotalBytes { break }
       // Every candidate is checked by its real path, so a symlinked file or folder that
       // points outside the vault is never read.
       guard url.pathExtension.lowercased() == "md",
             let real = Self.realPath(url.path),
             Self.isInside(real, root: rootPath),
             Self.isRegularFile(real),
-            seen.insert(real).inserted,
-            let text = try? readFile(atRealPath: real) else { continue }
+            seen.insert(real).inserted else { continue }
+      try Task.checkCancellation()
+      guard let text = autoreleasepool(invoking: { try? readFile(atRealPath: real) }) else { continue }
+      try Task.checkCancellation()
+      count += 1
       totalBytes += text.utf8.count
       let relative = Self.relativePath(of: url.path, rootURL: root)
       let modified = (try? FileManager.default.attributesOfItem(atPath: real))?[.modificationDate]
         as? Date ?? .distantPast
-      result.append(Note(
+      try visit(Note(
         title: url.deletingPathExtension().lastPathComponent,
         relativePath: relative,
         text: text,
@@ -139,7 +143,6 @@ struct MeetingAskVault: MeetingAskNoteSearching {
         isMeetingNote: isMeetingNote(realPath: real, relativePath: relative, text: text)
       ))
     }
-    return result
   }
 
   func isMeetingNote(realPath: String, relativePath: String, text: String) -> Bool {
@@ -185,7 +188,11 @@ struct MeetingAskVault: MeetingAskNoteSearching {
     guard !(leaningOnContext && backgroundTerms.isEmpty) else { return [] }
 
     let now = Date()
-    let ranked: [(note: Note, score: Int, terms: [String])] = notes().compactMap { note in
+    typealias Candidate = (note: Note, score: Int, terms: [String])
+    var top: [Candidate] = []
+    guard limits.maxResults > 0 else { return [] }
+    try forEachNote { note in
+      try Task.checkCancellation()
       let title = note.title.lowercased()
       let content = note.text.lowercased()
       var score = 0
@@ -193,6 +200,7 @@ struct MeetingAskVault: MeetingAskNoteSearching {
       var matched: [String] = []
 
       for term in questionTerms {
+        try Task.checkCancellation()
         if title.contains(term) {
           score += 14; primaryHits += 1; matched.append(term)
         } else if content.contains(term) {
@@ -201,40 +209,46 @@ struct MeetingAskVault: MeetingAskNoteSearching {
         }
       }
       for term in followUpTerms {
+        try Task.checkCancellation()
         if title.contains(term) || content.contains(term) {
           score += 3; primaryHits += 1; matched.append(term)
         }
       }
       var backgroundHits = 0
-      for term in backgroundTerms where title.contains(term) || content.contains(term) {
+      for term in backgroundTerms {
+        try Task.checkCancellation()
+        guard title.contains(term) || content.contains(term) else { continue }
         score += 2; backgroundHits += 1; matched.append(term)
       }
 
       if leaningOnContext {
-        guard note.isMeetingNote, backgroundHits > 0 else { return nil }
+        guard note.isMeetingNote, backgroundHits > 0 else { return }
       } else {
         let needed = questionTerms.count >= 3 ? 2 : 1
         guard primaryHits >= min(needed, questionTerms.count + followUpTerms.count) else {
-          return nil
+          return
         }
       }
 
       if note.isMeetingNote { score += pastIntent ? 24 : 10 }
       let age = now.timeIntervalSince(note.modifiedAt)
       if age < 14 * 86_400 { score += pastIntent ? 8 : 4 } else if age < 90 * 86_400 { score += 2 }
-      return (note, score, matched)
-    }
-    .sorted {
-      if $0.score != $1.score { return $0.score > $1.score }
-      if $0.note.isMeetingNote != $1.note.isMeetingNote { return $0.note.isMeetingNote }
-      return $0.note.modifiedAt > $1.note.modifiedAt
+      // Insert after exact ties to preserve the stable full sort's enumeration order.
+      let index = top.firstIndex {
+        if score != $0.score { return score > $0.score }
+        if note.isMeetingNote != $0.note.isMeetingNote { return note.isMeetingNote }
+        return note.modifiedAt > $0.note.modifiedAt
+      } ?? top.count
+      guard index < limits.maxResults else { return }
+      if top.count == limits.maxResults { top.removeLast() }
+      top.insert((note, score, matched), at: index)
     }
 
-    // Meeting notes first, then the rest, each by score.
-    let top = Array(ranked.prefix(limits.maxResults))
+    // Meeting notes first only after selecting the highest scores.
     let ordered = top.filter { $0.note.isMeetingNote } + top.filter { !$0.note.isMeetingNote }
-    return ordered.map { item in
-      MeetingAskNoteExcerpt(
+    return try ordered.map { item in
+      try Task.checkCancellation()
+      return MeetingAskNoteExcerpt(
         title: item.note.title,
         relativePath: item.note.relativePath,
         excerpt: Self.excerpt(item.note.text, terms: item.terms, limit: limits.excerptCharacters),

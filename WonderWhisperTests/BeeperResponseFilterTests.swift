@@ -725,6 +725,34 @@ struct BeeperResponseFilterTests {
     #expect(beeper.beeperChatID == "chat1")
   }
 
+  @Test func boundedPollReplayAcrossStallsResetsAndOutOfOrderPages() {
+    let window = BeeperController.PollWindow(baselineDate: .distantPast)
+    let anchor = incoming("anchor", at: "2026-07-26T09:00:00Z")
+    _ = window.consume(.init(items: [anchor], newestCursor: "start"))
+    var last = anchor
+    var presented = Set<String>()
+    for index in 0..<6_000 {
+      let next = incoming(String(index), at: "2026-07-26T09:00:01Z")
+      let cursor = index < 3_000 ? "stalled" : "page-\(index)"
+      let page = BeeperMessagePage(items: [next, last, next], newestCursor: cursor)
+      for item in window.consume(page) {
+        #expect(presented.insert(item.id).inserted)
+      }
+      #expect(window.consume(page).isEmpty)
+      if index == 2_999 {
+        #expect(window.consume(.init(items: [anchor], newestCursor: nil)).isEmpty)
+        #expect(window.cursor == "stalled")
+      }
+      last = next
+    }
+    #expect(presented.count == 6_000)
+    #expect(window.retainedCount <= 2_004)
+    let late = incoming("late", at: "2026-07-26T08:59:58Z")
+    let reset = BeeperMessagePage(items: [last, late, last], newestCursor: "start")
+    #expect(window.consume(reset).map(\.id) == ["late"])
+    #expect(window.consume(reset).isEmpty)
+  }
+
   @Test func pollCandidatesKeepWholeBurstNewestLast() {
     // Three messages between polls arrive on one page, deliberately out of order.
     let page = [
@@ -732,12 +760,9 @@ struct BeeperResponseFilterTests {
       incoming("c", at: "2026-07-26T09:00:09Z"),
       incoming("a", at: "2026-07-26T09:00:01Z"),
     ]
-    let candidates = BeeperController.beeperPollCandidates(
-      page: page,
-      seenMessageIDs: [],
-      baselineDate: .distantPast,
-      hadCursor: true
-    )
+    let window = BeeperController.PollWindow(baselineDate: .distantPast)
+    _ = window.consume(.init(items: [], newestCursor: "start"))
+    let candidates = window.consume(.init(items: page, newestCursor: "next"))
     #expect(candidates.map(\.id) == ["a", "b", "c"])  // whole burst reaches the caller, ascending
     #expect(candidates.last?.id == "c")  // presented message is the newest, not the stalest
   }
@@ -770,12 +795,9 @@ struct BeeperResponseFilterTests {
       BeeperMessage(id: "mine", chatID: "chat1", timestampString: "2026-07-26T09:00:07Z",
                     text: "sent by me", type: "TEXT", isSender: true),
     ]
-    let candidates = BeeperController.beeperPollCandidates(
-      page: page,
-      seenMessageIDs: ["seen"],
-      baselineDate: baseline,
-      hadCursor: false
-    )
+    let window = BeeperController.PollWindow(baselineDate: baseline)
+    _ = window.consume(.init(items: [page[1]], newestCursor: nil))
+    let candidates = window.consume(.init(items: page, newestCursor: nil))
     #expect(candidates.map(\.id) == ["new"])
   }
 

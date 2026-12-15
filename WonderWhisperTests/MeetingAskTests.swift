@@ -155,7 +155,8 @@ private final class Harness {
   let defaults: UserDefaults
   var controller: MeetingAskController!
 
-  init(responses: [Result<[String], Error>], hasKey: Bool = true, searchNotes: Bool = true) {
+  init(responses: [Result<[String], Error>], hasKey: Bool = true, searchNotes: Bool = true,
+       vault: MeetingAskNoteSearching? = nil) {
     let suite = "WWAskTests-\(UUID().uuidString)"
     defaults = UserDefaults(suiteName: suite) ?? .standard
     defaults.removePersistentDomain(forName: suite)
@@ -179,7 +180,7 @@ private final class Harness {
       meetingFolderPath: { nil },
       makeVault: { [unowned self] _, _ in
         MainActor.assumeIsolated { self.vaultFactoryCalls += 1 }
-        return self.searcher
+        return vault ?? self.searcher
       },
       client: client,
       recordTurn: { [unowned self] turn, id in self.recorded.append((turn, id)) },
@@ -474,6 +475,41 @@ struct MeetingAskProviderRefreshTests {
 }
 
 struct MeetingAskVaultTests {
+  @Test func streamingSelectionMatchesStableFullSortIncludingCutoffTies() throws {
+    let fixture = try FixtureVault()
+    defer { fixture.remove() }
+    let stamp = Date(timeIntervalSince1970: 1_600_000_000)
+    for index in 0..<90 {
+      let folder = index % 7 == 0 ? "Meetings" : "Projects"
+      let title = index % 3 == 0 ? "Quartz" : "Agenda"
+      let path = "\(folder)/\(title) \(index).md"
+      try fixture.write(path, "quartz \(index)")
+      try FileManager.default.setAttributes(
+        [.modificationDate: stamp.addingTimeInterval(Double(index % 2))],
+        ofItemAtPath: fixture.root.appendingPathComponent(path).path
+      )
+    }
+    for k in [1, 4, 25] {
+      let vault = try MeetingAskVault(rootPath: fixture.root.path, limits: .init(maxResults: k))
+      var all: [MeetingAskVault.Note] = []
+      try vault.forEachNote { if $0.text.contains("quartz") { all.append($0) } }
+      func score(_ note: MeetingAskVault.Note) -> Int {
+        (note.title.hasPrefix("Quartz") ? 14 : 5) + (note.isMeetingNote ? 10 : 0)
+      }
+      let top = all.sorted {
+        if score($0) != score($1) { return score($0) > score($1) }
+        if $0.isMeetingNote != $1.isMeetingNote { return $0.isMeetingNote }
+        return $0.modifiedAt > $1.modifiedAt
+      }.prefix(k)
+      let ordered = top.filter { $0.isMeetingNote } + top.filter { !$0.isMeetingNote }
+      let expected = ordered.map {
+        MeetingAskNoteExcerpt(title: $0.title, relativePath: $0.relativePath, excerpt: $0.text,
+                              isMeetingNote: $0.isMeetingNote, modifiedAt: $0.modifiedAt)
+      }
+      #expect(try vault.search(question: "quartz") == expected)
+    }
+  }
+
   @Test func searchFindsMeetingNotesFirstAndSkipsHiddenNonMarkdownAndEscapes() throws {
     let fixture = try FixtureVault()
     defer { fixture.remove() }
@@ -560,7 +596,8 @@ struct MeetingAskVaultTests {
       rootPath: fixture.root.path,
       meetingFolderPath: fixture.root.appendingPathComponent("Projects").path
     )
-    let notes = vault.notes()
+    var notes: [MeetingAskVault.Note] = []
+    try vault.forEachNote { notes.append($0) }
     #expect(notes.first { $0.title == "Orchard pricing ideas" }?.isMeetingNote == true)
     #expect(MeetingAskVault.frontMatterSaysMeeting("---\ntype: meeting\n---\nbody"))
     #expect(!MeetingAskVault.frontMatterSaysMeeting("No front matter, meeting mentioned."))
@@ -573,8 +610,54 @@ struct MeetingAskVaultTests {
   }
 }
 
+private final class SlowVault: MeetingAskNoteSearching, @unchecked Sendable {
+  private let lock = NSLock()
+  private var reads = 0
+  private var active = 0
+  private var peak = 0
+  var counts: (reads: Int, peak: Int) { lock.withLock { (reads, peak) } }
+  let release = DispatchSemaphore(value: 0)
+
+  func search(question: String, followUpTo previousQuestion: String?,
+              contextTerms: [String]) throws -> [MeetingAskNoteExcerpt] {
+    lock.withLock {
+      active += 1
+      peak = max(active, peak)
+    }
+    defer { lock.withLock { active -= 1 } }
+    guard question == "first" else { return [] }
+    for index in 0..<100 {
+      try Task.checkCancellation()
+      lock.withLock { reads += 1 }
+      if index == 0 { _ = release.wait(timeout: .now() + 3) }
+    }
+    return []
+  }
+}
+
 @MainActor
 struct MeetingAskControllerTests {
+  @Test func stopCancelsReadsAndReplacementWaitsForOutstandingRead() async throws {
+    let vault = SlowVault()
+    let harness = Harness(responses: [.success(["replacement"])], vault: vault)
+    harness.controller.draft = "first"
+    harness.controller.send()
+    for _ in 0..<400 where vault.counts.reads == 0 {
+      try await Task.sleep(nanoseconds: 5_000_000)
+    }
+    #expect(vault.counts.reads == 1)
+    harness.controller.stop()
+    harness.controller.draft = "second"
+    harness.controller.send()
+    try await Task.sleep(nanoseconds: 30_000_000)
+    vault.release.signal()
+    await harness.settle()
+    #expect(vault.counts.reads == 1)
+    #expect(vault.counts.peak == 1)
+    #expect(harness.client.requests.count == 1)
+    #expect(harness.recorded.map { $0.0.question } == ["second"])
+  }
+
   @Test func answersStreamFollowUpsSeeEarlierTurnsAndTurnsAreRecorded() async {
     let harness = Harness(responses: [
       .success(["Bea owns ", "the legal follow up, ", "due Friday.\nSources: none"]),

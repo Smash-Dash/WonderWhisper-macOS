@@ -532,8 +532,8 @@ struct UIRenderSnapshotTests {
     )
     // Exercise the linked filename and both actions after creating a numbered copy.
     let vault = root.appendingPathComponent("Vault", isDirectory: true)
-    _ = try MeetingObsidianExporter.export(session: review, to: vault)
-    review.exportedMarkdownPath = try MeetingObsidianExporter.export(session: review, to: vault).path
+    _ = try await MeetingMarkdownWriter.shared.export(.init(session: review), to: vault)
+    review.exportedMarkdownPath = try await MeetingMarkdownWriter.shared.export(.init(session: review), to: vault).path
     let planning = MeetingSession(
       title: "Roadmap planning",
       startedAt: today.addingTimeInterval(-20 * 3600),
