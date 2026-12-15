@@ -1570,16 +1570,34 @@ actor DictationController {
         return true
     }
 
-    /// Paste Last: the dictation that just finished while History is still saving it, otherwise
-    /// `savedText` (the newest History entry's text, read by the caller). Returns whether a
-    /// paste ran; refused like `insert` while a dictation or reprocess is in progress.
+    /// Paste Last: the dictation that just finished while History has not published it,
+    /// otherwise the newest History entry's text, which `savedText` reads only then. Reading it
+    /// here rather than before the call means a publication that just cleared the pending text
+    /// is already visible, so the new entry is pasted, never the one before it. Returns whether
+    /// a paste ran; refused like `insert` while a dictation or reprocess is in progress.
     @discardableResult
-    func pasteLast(savedText: String?) -> Bool {
-        let candidates = [unpublishedOutput?.text, savedText].compactMap { $0 }
-        guard let text = candidates.first(where: {
-            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }) else { return false }
+    func pasteLast(savedText: @Sendable () async -> String?) async -> Bool {
+        // Refused before History is read, so a busy controller never waits on the main thread.
+        guard !isSessionActive else {
+            AppLog.dictation.log("Paste Last ignored: a dictation is in progress (state=\(String(describing: self.state), privacy: .public))")
+            return false
+        }
+        let pending = unpublishedOutput?.text
+        let text: String?
+        if let pending, !Self.isBlank(pending) {
+            text = pending
+        } else {
+            text = await savedText()
+        }
+        guard let text, !Self.isBlank(text) else { return false }
         return insert(text)
+    }
+
+    /// Whether a finished dictation's text is waiting for History to publish it.
+    func hasUnpublishedOutput() -> Bool { unpublishedOutput != nil }
+
+    private static func isBlank(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func noteUnpublishedOutput(_ output: String) -> Int {

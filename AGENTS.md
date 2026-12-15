@@ -563,6 +563,9 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   callback; `append` still returns once the save is queued, so the session never waits on the
   disk), so Paste Last at the notice pastes the new text. `reprocess` reserves
   `isReprocessing` before its first await and holds it through the History replacement.
+  `onPublished` fires only for a saved entry (a failed save keeps the text for Paste Last),
+  `pasteLast(savedText:)` reads History lazily and only when nothing is pending, and the
+  first-responder paste is skipped whenever an external target PID is set.
 - 2026-12-12: Performance Tier 3 3C (issue #184). `DictationViewModel`, `MeetingCoordinator`,
   `MeetingWebhookCenter` and the new `BeeperController` are `@MainActor @Observable`, so SwiftUI
   re-renders a view only for the properties its body reads (no more coordinator-wide

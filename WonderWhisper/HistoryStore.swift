@@ -242,7 +242,8 @@ final class HistoryStore: ObservableObject {
                 copyFileOnly: Bool = false,
                 onPublished: (@Sendable () -> Void)? = nil) async {
         // Returns once the save is queued, so a dictation never waits on the disk; `onPublished`
-        // runs on the main thread once the entry is in `entries`, or when saving it failed.
+        // runs on the main thread once the entry is in `entries`, and never when saving failed,
+        // so a caller holding the text for Paste Last keeps it.
         let id = UUID()
         let date = Date()
         backgroundQueue.async { [weak self] in
@@ -344,7 +345,6 @@ final class HistoryStore: ObservableObject {
                 }
             } catch {
                 AppLog.dictation.error("Failed to save history entry: \(error.localizedDescription)")
-                DispatchQueue.main.async { onPublished?() }
             }
         }
     }

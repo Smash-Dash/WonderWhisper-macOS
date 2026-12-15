@@ -75,8 +75,10 @@ final class InsertionService: DictationTextInserting {
         #endif
 
         // Special-case: if our app is frontmost, insert directly into the first responder text
-        // view. A target is never WonderWhisper itself, so this only runs without one.
-        if let bundleID = Bundle.main.bundleIdentifier,
+        // view. Only without a target: one is never WonderWhisper itself, so WonderWhisper coming
+        // forward after the gate must fall through to the focus checks below and be refused.
+        if targetProcessIdentifier == nil,
+           let bundleID = Bundle.main.bundleIdentifier,
            NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID,
            insertIntoFirstResponder(text) {
             AppLog.dictation.log("Insertion: inserted into WonderWhisper first responder")

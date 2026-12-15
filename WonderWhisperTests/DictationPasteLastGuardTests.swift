@@ -192,8 +192,14 @@ struct DictationPasteLastGuardTests {
     ])
     #expect(await MainActor.run { history.entries.isEmpty })
 
-    // What the view model reads from History at this moment: still the previous entry.
-    #expect(await controller.pasteLast(savedText: "the previous entry") == true)
+    // History still holds the previous entry; it is not even read while text is pending.
+    let historyRead = Harness.Flag()
+    let pastedPending = await controller.pasteLast(savedText: {
+      historyRead.set()
+      return "the previous entry"
+    })
+    #expect(pastedPending)
+    #expect(!historyRead.isSet)
     #expect(harness.inserter.inserted.last == "the new dictation ")
     #expect(harness.inserter.targets.last == .some(nil))
 
@@ -231,7 +237,7 @@ struct DictationPasteLastGuardTests {
     #expect(await controller.hasActiveOperation())
     #expect(await controller.currentState() == .idle)
 
-    #expect(await controller.pasteLast(savedText: "an older dictation") == false)
+    #expect(await controller.pasteLast(savedText: { "an older dictation" }) == false)
     #expect(await controller.insert("an older dictation") == false)
     #expect(harness.inserter.inserted.count == pastesBefore)
     #expect(events.events == [.state(.idle)])
@@ -243,6 +249,86 @@ struct DictationPasteLastGuardTests {
     #expect(!events.events.contains(.state(.inserting)))
     #expect(harness.inserter.inserted.count == pastesBefore)
     // Once it has finished, Paste Last works again.
-    #expect(await controller.pasteLast(savedText: "an older dictation") == true)
+    #expect(await controller.pasteLast(savedText: { "an older dictation" }) == true)
+  }
+
+  /// History could not save the dictation, so it never appears there: Paste Last keeps
+  /// pasting it rather than falling back to the entry before it.
+  @Test(.timeLimit(.minutes(1)))
+  func pasteLastKeepsTheNewDictationWhenHistoryFailsToSaveIt() async throws {
+    var script = Harness.Script()
+    script.transcript = "the previous entry"
+    script.pasteMethod = .targetUnavailable
+    script.keepsHistory = true
+    let harness = try await Harness.make(script, pace: .scripted(Harness.ScriptedClock()))
+    defer { harness.cleanUp() }
+    let controller = harness.controller
+    await harness.dictate()
+    let previous = try #require(await harness.newestHistoryEntry())
+    #expect(previous.output == "the previous entry ")
+
+    // Entries can no longer be written: the next save fails.
+    let entries = harness.directory.appendingPathComponent("History/entries", isDirectory: true)
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: entries.path)
+    defer {
+      try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: entries.path)
+    }
+    harness.transcriber.setReply("the new dictation")
+    let saves = try #require(harness.historySaveQueue)
+    await harness.dictate()
+    // The failed save has run, and anything it scheduled on the main thread has too.
+    saves.sync {}
+    await MainActor.run {}
+    try await Task.sleep(nanoseconds: 50_000_000)
+
+    #expect(await controller.hasUnpublishedOutput())
+    #expect(await MainActor.run { harness.history?.entries.first?.output } == "the previous entry ")
+    #expect(await controller.pasteLast(savedText: { "the previous entry " }) == true)
+    #expect(harness.inserter.inserted.last == "the new dictation ")
+  }
+
+  /// History publishes the new dictation (clearing the pending text) between the key press and
+  /// Paste Last running: History is read only then, so the new entry is pasted, not the old one.
+  @Test(.timeLimit(.minutes(1)))
+  func pasteLastReadsHistoryOnlyAfterAPublicationHasCleared() async throws {
+    var script = Harness.Script()
+    script.transcript = "entry a"
+    script.keepsHistory = true
+    let harness = try await Harness.make(script, pace: .scripted(Harness.ScriptedClock()))
+    defer { harness.cleanUp() }
+    let controller = harness.controller
+    let history = try #require(harness.history)
+    await harness.dictate()
+    _ = try #require(await harness.newestHistoryEntry { $0.output == "entry a " })
+
+    let saves = try #require(harness.historySaveQueue)
+    saves.suspend()
+    var resumed = false
+    defer { if !resumed { saves.resume() } }
+    harness.transcriber.setReply("entry b")
+    await harness.dictate()
+    #expect(await controller.hasUnpublishedOutput())
+    // What the view model would have snapshot at the key press: still entry A.
+    let snapshotAtPress = await MainActor.run { history.entries.first?.output }
+    #expect(snapshotAtPress == "entry a ")
+
+    // The publication and its clear land before Paste Last runs.
+    saves.resume()
+    resumed = true
+    _ = try #require(await harness.newestHistoryEntry { $0.output == "entry b " })
+    let deadline = Date().addingTimeInterval(20)
+    while await controller.hasUnpublishedOutput(), Date() < deadline {
+      try await Task.sleep(nanoseconds: 1_000_000)
+    }
+    #expect(await controller.hasUnpublishedOutput() == false)
+
+    let historyRead = Harness.Flag()
+    let pasted = await controller.pasteLast(savedText: {
+      historyRead.set()
+      return await MainActor.run { history.entries.first?.output }
+    })
+    #expect(pasted)
+    #expect(historyRead.isSet)
+    #expect(harness.inserter.inserted.last == "entry b ")
   }
 }
