@@ -2204,17 +2204,20 @@ final class DictationViewModel {
             self.updateProvidersImmediately()
         }
         await waitForLatestProviderUpdate()
-        await controller.updateLLMEnabled(false)
-        await controller.updateScreenContextEnabled(false)
-        await controller.updateClipboardContextEnabled(false)
-
-        let activePrompt = await MainActor.run { self.prompts.first(where: { $0.id == promptID }) }
-        await controller.toggle(userPrompt: "", activePrompt: activePrompt, trigger: trigger)
+        let activePrompt = prompts.first(where: { $0.id == promptID })
+        // A reprocess may have claimed the controller while Beeper was preparing.
+        // Apply recording-only overrides in the same guarded step as the start.
+        var configuration = makeConfiguration(using: activePrompt)
+        configuration.llmEnabled = false
+        configuration.screenContextEnabled = false
+        configuration.clipboardContextEnabled = false
+        await controller.toggle(userPrompt: "", activePrompt: activePrompt, trigger: trigger,
+                                configuration: configuration)
         let state = await controller.currentState()
         await MainActor.run {
             self.endOptimisticRecordingStartup()
-            if case .error = state {
-                AppLog.dictation.error("Beeper recording start ended in controller error")
+            if state != .recording {
+                AppLog.dictation.log("Beeper recording did not start")
                 self.beeper.clearActiveRecording(cancelContext: true)
                 self.isRecording = false
             }

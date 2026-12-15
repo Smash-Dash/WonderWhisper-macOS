@@ -260,7 +260,7 @@ struct DictationReplayHarness {
     private let lock = NSLock()
     private let pace: Pace
     private let delay: TimeInterval
-    private var reply: String
+    private var reply: String?
     private var files: [URL] = []
     /// Runs as each transcript is handed back.
     private let onReturn: (@Sendable () -> Void)?
@@ -278,16 +278,17 @@ struct DictationReplayHarness {
     }
 
     var transcribedFiles: [URL] { lock.withLock { files } }
-    func setReply(_ text: String) { lock.withLock { reply = text } }
+    func setReply(_ text: String?) { lock.withLock { reply = text } }
 
     func transcribe(fileURL: URL, settings: TranscriptionSettings) async throws -> String {
-      let text = lock.withLock { () -> String in
+      let text = lock.withLock { () -> String? in
         files.append(fileURL)
         return reply
       }
       await pace.wait(delay)
       await gate?.wait()
       onReturn?()
+      guard let text else { throw URLError(.timedOut) }
       return text
     }
   }
