@@ -249,7 +249,12 @@ struct RecordSyncTests {
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(true, forKey: RecordSyncService.enabledKey)
-    let history = HistoryStore()
+    let directory = Self.makeLibrary(at: base.appendingPathComponent("History"), count: 1)
+    let history = HistoryStore(directory: directory, defaults: defaults)
+    for _ in 0..<200 where history.entries.isEmpty {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(history.entries.count == 1)
     let meetings = MeetingCoordinator(
       store: MeetingSessionStore(rootDirectory: base.appendingPathComponent("Meetings"))
     )
