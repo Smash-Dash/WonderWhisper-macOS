@@ -244,3 +244,26 @@ private struct LiveMeetingRenderPanel: View {
     .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.panel, style: .continuous))
   }
 }
+
+@MainActor
+struct MeetingMicrophoneControlTests {
+  @Test func minimumWidthShowsAudioNoticeOnlyWhilePaused() {
+    var header = MeetingCompanionHeader(
+      title: "Orchard Launch Sync", startedAt: .now, isStopping: false,
+      onMinimize: {}, onStop: {}, onDiscard: {}, onToggleMicrophoneMute: {}
+    )
+    let width = MeetingOverlayLayout.minimumSize.width
+    #expect(header.microphoneAction == "Pause microphone transcription")
+    #expect(header.microphoneStatus.isEmpty)
+    let active = NSHostingView(rootView: header.frame(width: width)).fittingSize
+    header.isMicrophoneMuted = true
+    #expect(header.microphoneAction == "Resume microphone transcription")
+    #expect(header.microphoneStatus == "Transcription paused · Audio still saved")
+    let paused = NSHostingView(rootView: header.frame(width: width)).fittingSize
+    #expect(paused.height > active.height)
+    let notice = NSHostingView(rootView: Text(header.microphoneStatus)
+      .font(DesignTokens.Typography.caption).fixedSize()).fittingSize
+    #expect(notice.width <= width - 2 * DesignTokens.Spacing.small)
+    #expect(paused.height - active.height >= notice.height)
+  }
+}

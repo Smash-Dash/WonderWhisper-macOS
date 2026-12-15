@@ -18,7 +18,14 @@ struct TimelinePage: View {
   /// Which entry is open: the newest until the person opens or closes one.
   @State private var expansion: Expansion = .newest
   @State private var promptEntry: HistoryEntry?
-  @State private var entryPendingDeletion: HistoryEntry?
+  @State private var entryPendingDeletion: (item: HistoryEntry, copy: RecordDeleteConfirmation)?
+
+  private func confirmation(for entry: HistoryEntry) -> RecordDeleteConfirmation {
+    RecordDeleteConfirmation(
+      .entry, recordsSyncEnabled: vm.recordsSyncEnabled,
+      isImported: history.isImported(entry)
+    )
+  }
 
   enum Expansion: Equatable {
     case newest
@@ -88,20 +95,21 @@ struct TimelinePage: View {
       PromptDetailsView(entry: entry)
     }
     .alert(
-      "Delete this entry?",
+      entryPendingDeletion?.copy.title ?? "",
       isPresented: Binding(
         get: { entryPendingDeletion != nil },
         set: { if !$0 { entryPendingDeletion = nil } }
       ),
       presenting: entryPendingDeletion
-    ) { entry in
+    ) { pending in
       Button("Delete", role: .destructive) {
-        history.delete(entry: entry)
         entryPendingDeletion = nil
+        guard pending.copy == confirmation(for: pending.item) else { return }
+        history.delete(entry: pending.item)
       }
       Button("Cancel", role: .cancel) { entryPendingDeletion = nil }
-    } message: { _ in
-      Text("This removes its text, transcript, and locally stored audio.")
+    } message: { pending in
+      Text(pending.copy.message)
     }
   }
 
@@ -285,7 +293,7 @@ struct TimelinePage: View {
         onCompare: { onCompare(entry, backTitle) },
         onViewPrompt: { promptEntry = entry },
         onShowAudio: { history.revealInFinder(entry: entry) },
-        onDelete: { entryPendingDeletion = entry }
+        onDelete: { entryPendingDeletion = (entry, confirmation(for: entry)) }
       )
     case .meeting(let session):
       TimelineMeetingRow(
@@ -318,9 +326,9 @@ struct TimelinePage: View {
 
 // MARK: - Entry row
 
-/// A dictation or command: the time, the text and one line of metadata. Hovering shows Copy,
-/// Reprocess and a menu; opening it shows Output and Transcript on a card.
-private struct TimelineEntryRow: View {
+/// A dictation or command: the time, the text and one line of metadata. Hover or keyboard focus highlights
+/// Copy and Reprocess beside the menu; opening it shows Output and Transcript on a card.
+struct TimelineEntryRow: View {
   let entry: HistoryEntry
   /// The Mac an imported entry came from; nil for this Mac's own.
   let origin: String?
@@ -334,6 +342,12 @@ private struct TimelineEntryRow: View {
   let onShowAudio: () -> Void
   let onDelete: () -> Void
 
+  var copy: (String) -> Void = { text in
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+  }
+
+  @FocusState private var hasFocus: Bool
   @State private var isHovered = false
   @State private var showsTranscript = false
 
@@ -365,6 +379,7 @@ private struct TimelineEntryRow: View {
       Rectangle().fill(DesignTokens.Palette.separator).frame(height: 0.5)
     }
     .contentShape(Rectangle())
+    .focused($hasFocus)
     .onHover { isHovered = $0 }
     .contextMenu { menuItems(includeQuickActions: true) }
   }
@@ -386,8 +401,6 @@ private struct TimelineEntryRow: View {
         meta(includesModel: false)
         Spacer(minLength: DesignTokens.Spacing.xSmall)
         quickActions
-          .opacity(isHovered ? 1 : 0)
-          .accessibilityHidden(!isHovered)
       }
     }
   }
@@ -468,20 +481,32 @@ private struct TimelineEntryRow: View {
     }
   }
 
+  private func actionIcon(_ symbol: String) -> some View {
+    Image(systemName: symbol)
+      .frame(width: 28, height: 28)
+      .contentShape(Rectangle())
+  }
+
   private var quickActions: some View {
-    HStack(spacing: 14) {
-      Button { copy(entry.displayText) } label: { Image(systemName: "doc.on.doc") }
-        .help("Copy text")
-        .accessibilityLabel("Copy text")
-      if !isImported {
-        Button(action: onReprocess) { Image(systemName: "arrow.clockwise") }
-          .disabled(isBusy)
-          .help("Reprocess")
-          .accessibilityLabel("Reprocess")
+    HStack(spacing: 0) {
+      Group {
+        Button { copy(entry.displayText) } label: { actionIcon("doc.on.doc") }
+          .help("Copy text")
+          .accessibilityLabel("Copy text")
+          .hitTestAnchor("timeline.copy")
+        if !isImported {
+          Button(action: onReprocess) { actionIcon("arrow.clockwise") }
+            .disabled(isBusy)
+            .help("Reprocess")
+            .accessibilityLabel("Reprocess")
+            .hitTestAnchor("timeline.reprocess")
+        }
       }
+      .buttonStyle(.plain)
+      .opacity(isHovered || hasFocus ? 1 : 0.7)
       entryMenu(includeQuickActions: true)
+        .hitTestAnchor("timeline.more")
     }
-    .buttonStyle(.borderless)
     .foregroundStyle(DesignTokens.Palette.sidebarSymbol)
     .font(.system(size: 12))
   }
@@ -490,11 +515,12 @@ private struct TimelineEntryRow: View {
     Menu {
       menuItems(includeQuickActions: includeQuickActions)
     } label: {
-      Image(systemName: "ellipsis.circle")
+      actionIcon("ellipsis.circle")
     }
     .menuStyle(.borderlessButton)
     .menuIndicator(.hidden)
-    .fixedSize()
+    .frame(width: 28, height: 28)
+    .contentShape(Rectangle())
     .help("More actions")
     .accessibilityLabel("More actions")
   }
@@ -524,11 +550,6 @@ private struct TimelineEntryRow: View {
     }
     Divider()
     Button("Delete\u{2026}", systemImage: "trash", role: .destructive, action: onDelete)
-  }
-
-  private func copy(_ text: String) {
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(text, forType: .string)
   }
 }
 

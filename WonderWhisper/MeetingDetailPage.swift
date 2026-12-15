@@ -1,15 +1,35 @@
 import SwiftUI
 
+extension MeetingSession {
+  var exportActionTitle: String {
+    exportedMarkdownPath == nil ? "Export to Obsidian" : "Export New Copy"
+  }
+
+  var exportedNoteURL: URL? {
+    guard let path = exportedMarkdownPath, FileManager.default.fileExists(atPath: path) else { return nil }
+    return URL(fileURLWithPath: path)
+  }
+}
+
 /// One meeting's page (Paper "A · darker · Meeting detail"): a back link to the page it was
 /// opened from, the title and its facts, speakers and attendees, then Notes or Transcript in
 /// the reading column. Opened from a meeting row on the Timeline.
 struct MeetingDetailPage: View {
   var coordinator: MeetingCoordinator
+  var recordsSyncEnabled: () -> Bool = { false }
   let sessionID: UUID
   /// Where Back returns: "Meetings", or the day the meeting sits under on the Timeline.
   let backTitle: String
   var onBack: () -> Void
-  @State private var sessionPendingDeletion: MeetingSession?
+  @State private var sessionPendingDeletion: (item: MeetingSession, copy: RecordDeleteConfirmation)?
+
+  private func confirmation(for session: MeetingSession) -> RecordDeleteConfirmation {
+    RecordDeleteConfirmation(
+      .meeting(session.title), recordsSyncEnabled: recordsSyncEnabled(),
+      isImported: coordinator.importedOrigins[session.id] != nil
+    )
+  }
+
   /// Why an action on this meeting failed (an export, a delete): the Timeline's status line
   /// is covered while this page is open.
   @State private var actionError: String?
@@ -55,17 +75,18 @@ struct MeetingDetailPage: View {
       if let error { actionError = error }
     }
     .alert(
-      "Delete meeting?",
+      sessionPendingDeletion?.copy.title ?? "",
       isPresented: Binding(
         get: { sessionPendingDeletion != nil },
         set: { if !$0 { sessionPendingDeletion = nil } }
       ),
       presenting: sessionPendingDeletion
-    ) { session in
+    ) { pending in
       Button("Delete", role: .destructive) {
         sessionPendingDeletion = nil
-        Task {
-          await coordinator.delete(session)
+        Task { @MainActor in
+          guard pending.copy == confirmation(for: pending.item) else { return }
+          await coordinator.delete(pending.item)
           // A refused or failed delete keeps the meeting: stay and say why.
           if self.session == nil {
             onBack()
@@ -74,11 +95,9 @@ struct MeetingDetailPage: View {
           }
         }
       }
-      Button("Cancel", role: .cancel) {
-        sessionPendingDeletion = nil
-      }
-    } message: { session in
-      Text("This removes \(session.title), its transcript, and its locally stored audio.")
+      Button("Cancel", role: .cancel) { sessionPendingDeletion = nil }
+    } message: { pending in
+      Text(pending.copy.message)
     }
     .alert(
       "Something went wrong",
@@ -162,7 +181,7 @@ struct MeetingDetailPage: View {
       onOpenExport: { coordinator.openExportedNote(session) },
       onCopyMarkdown: { coordinator.copyMarkdown(session) },
       onRevealAudio: { Task { await coordinator.revealAudio(session) } },
-      onDelete: { sessionPendingDeletion = session },
+      onDelete: { sessionPendingDeletion = (session, confirmation(for: session)) },
       webhookEndpoints: coordinator.webhooks.enabledEndpoints,
       canSendToWebhooks: !isImported && coordinator.canSendToWebhooks(session),
       onSendToWebhook: { coordinator.sendToWebhooks(session, endpointID: $0) },
@@ -570,6 +589,24 @@ private struct MeetingDetailView: View {
         }
       }
 
+      if showsTerminalActions, let url = session.exportedNoteURL {
+        HStack(spacing: DesignTokens.Spacing.small) {
+          Text(url.lastPathComponent)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(url.lastPathComponent)
+          Button("Open in Obsidian", action: onOpenExport)
+          Button("Reveal in Finder") {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+          }
+        }
+        .font(DesignTokens.Typography.caption)
+        .buttonStyle(.link)
+        .disabled(contentActionsDisabled)
+        .padding(.top, DesignTokens.Spacing.small)
+      }
+
       speakersRow(speakers: speakers)
         .padding(.top, 18)
 
@@ -670,18 +707,14 @@ private struct MeetingDetailView: View {
     !isActive && session.status.isTerminal
   }
 
-  private var exportTitle: String {
-    session.exportedMarkdownPath == nil ? "Export to Obsidian" : "Re-export"
-  }
-
   /// Export to Obsidian, filled, and everything else in a menu.
   private var terminalActions: some View {
     HStack(spacing: DesignTokens.Spacing.xSmall) {
-      Button(exportTitle, action: onExport)
+      Button(session.exportActionTitle, action: onExport)
         .buttonStyle(.primary)
         .controlSize(.small)
         .disabled(contentActionsDisabled || isGeneratingNotes)
-        .help(exportTitle)
+        .help(session.exportActionTitle)
 
       Menu {
         if session.pendingDiscard != nil {
@@ -708,12 +741,6 @@ private struct MeetingDetailView: View {
 
         if !webhookEndpoints.isEmpty {
           sendToWebhookMenu
-        }
-
-        if let exportedPath = session.exportedMarkdownPath,
-           FileManager.default.fileExists(atPath: exportedPath) {
-          Button("Open in Obsidian", systemImage: "arrow.up.forward.app", action: onOpenExport)
-            .disabled(contentActionsDisabled)
         }
 
         Button("Show Audio in Finder", systemImage: "waveform", action: onRevealAudio)

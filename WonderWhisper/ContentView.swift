@@ -131,6 +131,7 @@ struct ContentView: View {
     if page.timelineFilter != nil, let meeting = openMeeting {
       MeetingDetailPage(
         coordinator: vm.meetingCoordinator,
+        recordsSyncEnabled: { vm.recordsSyncEnabled },
         sessionID: meeting.id,
         backTitle: meeting.backTitle,
         onBack: { openMeeting = nil }

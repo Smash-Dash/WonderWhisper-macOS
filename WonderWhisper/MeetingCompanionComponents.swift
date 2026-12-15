@@ -136,9 +136,33 @@ struct MeetingCompanionHeader: View {
     return "Recording · \(MeetingCompanionStyle.elapsed(since: startedAt, now: now))"
   }
 
+  var microphoneAction: String {
+    isMicrophoneMuted ? "Resume microphone transcription" : "Pause microphone transcription"
+  }
+
+  var microphoneStatus: String {
+    isMicrophoneMuted ? "Transcription paused · Audio still saved" : ""
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxSmall) {
+      header
+      if isMicrophoneMuted {
+        Text(microphoneStatus)
+          .font(DesignTokens.Typography.caption)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+          .allowsHitTesting(false)
+      }
+    }
+    .padding(.horizontal, DesignTokens.Spacing.small)
+    .padding(.top, DesignTokens.Spacing.small)
+    .padding(.bottom, DesignTokens.Spacing.xSmall)
+  }
+
   /// One row when the whole title fits beside the controls, otherwise the title gets its own
   /// row (up to two lines) so it is never cut short at the panel's minimum width.
-  var body: some View {
+  private var header: some View {
     ViewThatFits(in: .horizontal) {
       HStack(spacing: DesignTokens.Spacing.xSmall) {
         HStack(spacing: DesignTokens.Spacing.xSmall) {
@@ -168,9 +192,6 @@ struct MeetingCompanionHeader: View {
         }
       }
     }
-    .padding(.horizontal, DesignTokens.Spacing.small)
-    .padding(.top, DesignTokens.Spacing.small)
-    .padding(.bottom, DesignTokens.Spacing.xSmall)
   }
 
   private var titleText: some View {
@@ -205,10 +226,9 @@ struct MeetingCompanionHeader: View {
         }
         .buttonStyle(.plain)
         .disabled(isStopping)
-        .help(isMicrophoneMuted
-          ? "Unmute: transcribe your microphone again"
-          : "Mute: stop transcribing your microphone (audio is still saved)")
-        .accessibilityLabel(isMicrophoneMuted ? "Unmute microphone" : "Mute microphone")
+        .help(microphoneAction)
+        .accessibilityLabel(microphoneAction)
+        .accessibilityValue(microphoneStatus)
       }
       Button(action: onMinimize) {
         circleIcon("arrow.down.right.and.arrow.up.left")
