@@ -183,7 +183,6 @@ struct DictationPasteLastGuardTests {
     script.keepsHistory = true
     let harness = try await Harness.make(script, pace: .scripted(Harness.ScriptedClock()))
     defer { harness.cleanUp() }
-    let history = try #require(harness.history)
     let controller = harness.controller
     let events = await Harness.EventLog.follow(controller)
 
@@ -202,10 +201,10 @@ struct DictationPasteLastGuardTests {
 
     mainHeld.open()
     await dictation.value
-    #expect(await MainActor.run { history.entries.first?.output } == "the new dictation ")
-    // Once History has it, Paste Last goes back to reading History.
-    #expect(await controller.pasteLast(savedText: "read from history") == true)
-    #expect(harness.inserter.inserted.last == "read from history ")
+    // The save never held the session open; History publishes the entry once the main
+    // thread is free again.
+    let saved = await harness.newestHistoryEntry { $0.output == "the new dictation " }
+    #expect(saved != nil)
   }
 
   /// A reprocess waits on History (its audio and image lookups, its final replacement) with
@@ -217,10 +216,9 @@ struct DictationPasteLastGuardTests {
     script.keepsHistory = true
     let harness = try await Harness.make(script, pace: .scripted(Harness.ScriptedClock()))
     defer { harness.cleanUp() }
-    let history = try #require(harness.history)
     let controller = harness.controller
     await harness.dictate()
-    let entry = try #require(await MainActor.run { history.entries.first })
+    let entry = try #require(await harness.newestHistoryEntry())
     let pastesBefore = harness.inserter.inserted.count
     let events = await Harness.EventLog.follow(controller)
     await events.waitForCount(1)

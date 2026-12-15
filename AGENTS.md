@@ -559,8 +559,9 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   is changed and before every paste method (AX menu, AppleScript, Command-V); focus moving away
   stops with `.targetUnavailable` and puts the clipboard back. The AX menu Paste is looked up in
   the target's own menu bar. `DictationController.pasteLast(savedText:)` prefers the dictation
-  that just finished until `HistoryStore.append` (which now returns once the entry is published)
-  has it, so Paste Last at the notice pastes the new text. `reprocess` reserves
+  that just finished until History has published it (`HistoryStore.append`'s new `onPublished`
+  callback; `append` still returns once the save is queued, so the session never waits on the
+  disk), so Paste Last at the notice pastes the new text. `reprocess` reserves
   `isReprocessing` before its first await and holds it through the History replacement.
 - 2026-12-12: Performance Tier 3 3C (issue #184). `DictationViewModel`, `MeetingCoordinator`,
   `MeetingWebhookCenter` and the new `BeeperController` are `@MainActor @Observable`, so SwiftUI

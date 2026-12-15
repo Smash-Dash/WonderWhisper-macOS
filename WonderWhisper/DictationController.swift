@@ -96,7 +96,8 @@ actor DictationController {
         }
     }
     /// The output of the dictation that just finished, kept from before its outcome is
-    /// reported until History has published it, so Paste Last offered by a "Use Paste Last"
+    /// reported until History has published it (`HistoryStore.append`'s `onPublished`), without
+    /// holding the session open for the save, so Paste Last offered by a "Use Paste Last"
     /// notice pastes this text rather than the previous entry. `id` tells dictations apart.
     private var unpublishedOutput: (id: Int, text: String)?
     private var unpublishedOutputCounter = 0
@@ -1014,9 +1015,10 @@ actor DictationController {
                 transcriptionSeconds: transcribeDT,
                 llmSeconds: llmEnabled ? llmDT : nil,
                 totalSeconds: totalDT,
-                promptID: currentPrompt?.id
+                promptID: currentPrompt?.id,
+                onPublished: { Task { await self.clearUnpublishedOutput(unpublishedID) } }
             )
-            if unpublishedOutput?.id == unpublishedID { unpublishedOutput = nil }
+            if history == nil { clearUnpublishedOutput(unpublishedID) }
         } catch {
             let ns = error as NSError
             let diagnostic = (error as? ProviderError)?.diagnosticDescription ?? "\(ns.domain) code=\(ns.code) \(ns.localizedDescription)"
@@ -1580,6 +1582,11 @@ actor DictationController {
             unpublishedOutput = (unpublishedOutputCounter, output)
         }
         return unpublishedOutputCounter
+    }
+
+    /// History has published the dictation `id`, so Paste Last reads it from there again.
+    private func clearUnpublishedOutput(_ id: Int) {
+        if unpublishedOutput?.id == id { unpublishedOutput = nil }
     }
 
     private static func currentExternalFrontmostProcessIdentifier() -> pid_t? {

@@ -712,6 +712,22 @@ struct DictationReplayHarness {
     }
   }
 
+  /// The newest History entry once one matching `isWanted` is published (saving is queued and
+  /// lands on the main thread a moment after the dictation ends); nil without one in time.
+  func newestHistoryEntry(
+    timeout: TimeInterval = 20, where isWanted: @escaping (HistoryEntry) -> Bool = { _ in true }
+  ) async -> HistoryEntry? {
+    guard let history else { return nil }
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      if let newest = await MainActor.run(body: { history.entries.first }), isWanted(newest) {
+        return newest
+      }
+      try? await Task.sleep(nanoseconds: 2_000_000)
+    }
+    return nil
+  }
+
   /// Waits until the controller reaches `state`; false when it never did.
   func waitForState(_ state: DictationController.State, timeout: TimeInterval = 20) async -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
