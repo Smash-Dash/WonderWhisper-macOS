@@ -68,6 +68,20 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
     var unpublished = 0
     var trashed = 0
     var failures = 0
+    var pendingDownloads = false
+
+    mutating func listing(
+      _ read: () throws -> [String: RecordSyncFile]
+    ) -> [String: RecordSyncFile]? {
+      do {
+        let files = try read()
+        if files.values.contains(.pending) { pendingDownloads = true }
+        return files
+      } catch {
+        failures += 1
+        return nil
+      }
+    }
   }
 
   static var tombstones: String { "tombstones" }
@@ -212,18 +226,30 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
   func sync(
     onImported: (@Sendable ([(record: Record, owner: String)]) async -> Void)? = nil
   ) async -> Summary {
+    guard allowed() else { return Summary() }
+    var summary = await runPass(onImported: onImported)
+    save()
+    // A configured cache stays dirty when writing a copy or its index failed.
+    if stateURL != nil && isDirty { summary.failures += 1 }
+    return summary
+  }
+
+  private func runPass(
+    onImported: (@Sendable ([(record: Record, owner: String)]) async -> Void)?
+  ) async -> Summary {
     var summary = Summary()
-    guard allowed() else { return summary }
-    defer { save() }
     let journal = self.journal()
     let folders = try? cloud.folders()
+    if folders == nil { summary.failures += 1 }
 
     // 1. Deletes from every Mac. The journal counts at once, even before its tombstone lands.
     // Only a downloaded file that decodes as this record's tombstone counts; anything else is
     // ignored and left in place.
     var mine: Set<UUID>?
     for folder in Set((folders ?? []) + [folderID]).sorted() {
-      guard let files = try? cloud.list(folder, Self.tombstones) else { continue }
+      guard let files = summary.listing({ try cloud.list(folder, Self.tombstones) }) else {
+        continue
+      }
       var ids = Set<UUID>()
       for (name, file) in files {
         guard file != .pending, let id = Self.id(fromFileName: name) else { continue }
@@ -250,6 +276,7 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
 
     // 2. Own records: deleted ones go to the Bin.
     var ownListing = await local.list()
+    if ownListing == nil { summary.failures += 1 }
     if var own = ownListing {
       for id in own.keys.filter(deleted.contains).sorted(by: Self.order) {
         guard allowed() else { return summary }
@@ -269,7 +296,7 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
       next = [:]
       for folder in folders.sorted() where folder != folderID {
         let cachedHere = state.imported.filter { $0.value.folder == folder }
-        guard let files = try? cloud.list(folder, kind) else {
+        guard let files = summary.listing({ try cloud.list(folder, kind) }) else {
           next.merge(cachedHere) {
             $0.envelope.modifiedAt.isOnOrAfter($1.envelope.modifiedAt) ? $0 : $1
           }
@@ -278,10 +305,13 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
         for (name, file) in files.sorted(by: { $0.key < $1.key }) {
           guard let id = Self.id(fromFileName: name) else { continue }
           var candidate = cachedHere[id]
-          if case .ready(let date) = file, candidate?.fileDate != date,
-             let data = try? cloud.read(folder, kind, name),
-             let envelope = Self.decode(data, using: decoder), envelope.id == id {
-            candidate = Imported(folder: folder, fileDate: date, envelope: envelope)
+          if case .ready(let date) = file, candidate?.fileDate != date {
+            if let data = try? cloud.read(folder, kind, name),
+               let envelope = Self.decode(data, using: decoder), envelope.id == id {
+              candidate = Imported(folder: folder, fileDate: date, envelope: envelope)
+            } else {
+              summary.failures += 1
+            }
           }
           // Two folders with one record (a cloned Mac): the newer copy wins.
           guard let candidate else { continue }
@@ -307,7 +337,8 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
 
     // 4. The own folder mirrors the rest of this Mac's records.
     // A failed listing leaves every owner file unknown, including apparent absences.
-    if let own = ownListing, let publishedFiles = try? cloud.list(folderID, kind) {
+    if let own = ownListing,
+       let publishedFiles = summary.listing({ try cloud.list(folderID, kind) }) {
       for (id, date) in own.sorted(by: { Self.order($0.key, $1.key) }) {
         let name = Self.fileName(id)
         let present = publishedFiles[name] != nil

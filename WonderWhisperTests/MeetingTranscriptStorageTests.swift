@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import Testing
 @testable import WonderWhisper
 
@@ -6,6 +7,67 @@ import Testing
 /// manifests only, transcripts load on demand, legacy inline manifests read unchanged, and a
 /// meeting whose transcript is not loaded can never truncate one.
 struct MeetingTranscriptStorageTests {
+  @Test @MainActor func copyNotesButtonWorksWithoutOpeningTheTranscript() async throws {
+    let root = try Self.makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = MeetingSessionStore(rootDirectory: root)
+    var meeting = Self.meeting(tokenCount: 3)
+    meeting.notesMarkdown = nil
+    meeting.manualNotesMarkdown = "Keep this\n\n## Transcript\n\nMy own heading"
+    meeting.askTurns = [MeetingAskTurn(question: "Private question", answer: "Private answer")]
+    try await store.save(meeting, notesRevision: 1)
+    let sidecar = root.appendingPathComponent("\(meeting.id)/transcript.json")
+    try FileManager.default.removeItem(at: sidecar)
+    let coordinator = try await Self.loadedCoordinator(store: store)
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let stage = OffscreenClickStage(
+      MeetingDetailPage(
+        coordinator: coordinator, pasteboard: board, sessionID: meeting.id,
+        backTitle: "Meetings", onBack: {}
+      ), width: 900, height: 650
+    )
+    defer { stage.close() }
+    await stage.settle()
+    let button = try #require(stage.control(id: "meeting.copyNotes"))
+    try #require(button.hitLands)
+    await stage.press(button)
+    let copied = try #require(board.string(forType: .string))
+    #expect(copied.contains("## Manual notes\n\nKeep this\n\n## Transcript\n\nMy own heading"))
+    #expect(copied.components(separatedBy: "## Transcript").count == 2)
+    #expect(!copied.contains("Private"))
+    #expect(!copied.contains("token 0"))
+    #expect(coordinator.lastError == nil)
+    #expect(coordinator.sessions.first?.isTranscriptLoaded == false)
+    #expect(await store.transcriptLoadCount == 0)
+    await #expect(throws: (any Error).self) { try await store.loadTranscript(for: meeting.id) }
+    board.clearContents()
+    await coordinator.copyMarkdown(meeting, includeTranscript: false, to: board)?.value
+    #expect(board.string(forType: .string) == copied)
+    #expect(await store.transcriptLoadCount == 1)
+  }
+
+  @Test @MainActor func copyGeneratedNotesLeavesAReadableTranscriptUnloaded() async throws {
+    let root = try Self.makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = MeetingSessionStore(rootDirectory: root)
+    let meeting = Self.meeting(tokenCount: 4)
+    try await store.save(meeting)
+    let coordinator = try await Self.loadedCoordinator(store: store)
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    await coordinator.copyMarkdown(meeting, includeTranscript: false, to: board)?.value
+    let copied = try #require(board.string(forType: .string))
+    #expect(copied.contains("Made-up decision"))
+    #expect(!copied.contains("## Transcript"))
+    #expect(coordinator.sessions.first?.isTranscriptLoaded == false)
+    #expect(await store.transcriptLoadCount == 0)
+    var empty = meeting
+    empty.notesMarkdown = "  "
+    #expect(!coordinator.canCopyNotes(empty))
+    #expect(!coordinator.canCopyNotes(Self.meeting(tokenCount: 0)))
+  }
+
   @Test @MainActor func immediateQuitFlushSavesExplicitEdits() async throws {
     let root = try Self.makeRoot()
     defer { try? FileManager.default.removeItem(at: root) }

@@ -294,10 +294,14 @@ actor MeetingSessionStore {
     return file.tokens
   }
 
+  /// On-demand reads, including failed attempts. Summary-only operations leave this at zero.
+  private(set) var transcriptLoadCount = 0
+
   /// The meeting's transcript: `transcript.json`, or the tokens inline in a manifest written
   /// before the split. Reads only; a legacy meeting moves to the split form on its next save.
   /// Throws rather than answer empty when a transcript that should exist can't be read.
   func loadTranscript(for sessionID: UUID, revision: UUID = UUID()) throws -> [MeetingTranscriptToken] {
+    transcriptLoadCount += 1
     let directory = rootDirectory.appendingPathComponent(sessionID.uuidString, isDirectory: true)
     let transcriptURL = directory.appendingPathComponent(Self.transcriptFilename)
     if let tokens = validTranscript(at: transcriptURL, for: sessionID, revision: revision) { return tokens }

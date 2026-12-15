@@ -6,13 +6,18 @@ struct MeetingMarkdownSnapshot: Sendable {
   let userName = MeetingSpeakerDirectory.currentUserName()
   private let duration: TimeInterval
 
-  init(session: MeetingSession) {
+  private let includeTranscript: Bool
+
+  init(session: MeetingSession, includeTranscript: Bool = true) {
+    self.includeTranscript = includeTranscript
     self.session = session
     duration = session.duration
   }
 
   func render() -> String {
-    MeetingObsidianExporter.document(for: session, duration: duration) {
+    MeetingObsidianExporter.document(
+      for: session, includeTranscript: includeTranscript, duration: duration
+    ) {
       MeetingTranscriptFormatter.markdown(
         tokens: session.transcriptTokens,
         speakers: MeetingSpeakerDirectory(session: session, userName: userName)
@@ -21,7 +26,16 @@ struct MeetingMarkdownSnapshot: Sendable {
   }
 
   func matches(_ current: MeetingSession) -> Bool {
-    current.id == session.id && current.tokenRevision == session.tokenRevision
+    // Loading the transcript while copying notes doesn't change the note.
+    if !includeTranscript {
+      return current.id == session.id && current.title == session.title
+        && current.startedAt == session.startedAt && current.endedAt == session.endedAt
+        && current.recordedDuration == session.recordedDuration
+        && current.detectedApp == session.detectedApp && current.attendees == session.attendees
+        && current.notesMarkdown == session.notesMarkdown
+        && current.manualNotesMarkdown == session.manualNotesMarkdown
+    }
+    return current.id == session.id && current.tokenRevision == session.tokenRevision
       && current == session && userName == MeetingSpeakerDirectory.currentUserName()
   }
 }

@@ -3,6 +3,24 @@ import Testing
 @testable import WonderWhisper
 
 struct TimelineDayGroupTests {
+  @Test func meetingSearchMatchesAcrossAttendeesAndManualNotesWithoutASummary() {
+    var meeting = meeting("Planning", at: Date())
+    meeting.attendees = ["Casey", "Sample Guest"]
+    meeting.manualNotesMarkdown = "Check milestones"
+    let summary = meeting.summarized()
+    #expect(summary.notesMarkdown == nil)
+    #expect(!summary.isTranscriptLoaded)
+    for filter in [TimelineFilter.all, .meetings] {
+      let matches = TimelineItem.items(
+        entries: [], meetings: [summary], filter: filter, search: "GUEST milestones"
+      )
+      #expect(matches.map(\.id) == [meeting.id])
+      #expect(TimelineItem.items(
+        entries: [], meetings: [summary], filter: filter, search: "Casey absent"
+      ).isEmpty)
+    }
+  }
+
   private var calendar: Calendar {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(identifier: "UTC") ?? .gmt

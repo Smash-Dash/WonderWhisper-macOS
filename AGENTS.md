@@ -329,8 +329,9 @@ builds that lack them; use `isOnOrAfter` / `isOnOrBefore` (`DateOrdering.swift`)
   all Mac system audio; automatically detected sessions restrict capture to the detected
   application scope. Trigger apps are editable: Slack and supported browsers retain strict
   Huddle/Google Meet evidence, while explicitly configured standalone apps may start on microphone
-  use. Core Audio process activity wakes strict automatic-start validation immediately, with a
-  two-second fallback heartbeat, while an active meeting tolerates browser
+  use. Core Audio process activity wakes strict automatic-start validation immediately.
+  Fallback checks run every 5 s idle, 3 s with suspicious evidence and 5 s on an active
+  automatic call. A candidate gets a separate 1 s start confirmation. An active meeting tolerates browser
   title and individual audio-signal dropouts before a 30-second confirmed stop. Soniox non-final
   text is transient UI only; Stop ends local capture immediately while final tokens, notes, and
   export finish in a session-scoped background task. Failed live-stream tails are recovered from
@@ -507,6 +508,13 @@ Developer ID identity.
 Adopt 2-space indentation and keep lines near 100 characters. Name types with PascalCase, functions and variables with camelCase, and prefer `static let` for constants. Match filenames to the primary type (`AudioTranscriber.swift`). Imports should be organized: Foundation first, then Apple frameworks (SwiftUI, AVFoundation, etc.), then `@testable import` in tests. Favor small SwiftUI views, avoid force unwraps (use `guard` or optional chaining), use explicit error handling with `do-catch` or `throws`, and add SwiftUI previews when practical. One primary type per file. Run `swiftformat .` and `swiftlint` before posting changes when tooling is available.
 
 ## Testing Guidelines
+
+Automatic meeting QA checklist (#198)
+- Trigger Core Audio activity between idle checks and verify immediate validation, then
+  confirmation after 1 s of stable evidence. The event restarts the fallback interval.
+- With events withheld, verify 5 s idle, 3 s suspicious and 5 s during an automatic call.
+  Verify no heartbeat for manual calls or disabled detection and 30 s of absence before stop.
+
 Tests use Swift Testing framework (not XCTest). Use `@Test` annotation and name functions descriptively, such as `func freshInstallSimpleModeDefaultsMatchVoiceFirstWorkflow()`. Use `#expect` for assertions and `.disabled("reason")` to skip tests. Target audio, transcription, and provider logic first, then UI flows. Aim for ≥80% coverage on critical modules. Run `Scripts/check.sh` before every push and before opening a pull request.
 
 Dictation pipeline tests replay through the real `DictationController` with
@@ -542,6 +550,8 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-16 (#198) Timeline searches attendees and manual notes. Copy Notes Only skips
+  transcript loading. Record sync has its own manual status. Documented detection intervals.
 - 2026-12-16 (#196) Copy and Obsidian export render a meeting snapshot once off the main
   actor. One writer serializes new copies. A later clipboard change or meeting edit wins.
   Ask cancels vault reads between files and keeps the best four matches in stable order.

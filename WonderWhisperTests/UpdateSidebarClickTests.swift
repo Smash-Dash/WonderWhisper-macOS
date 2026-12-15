@@ -26,8 +26,9 @@ struct UpdateSidebarClickTests {
     let driver = UpdateTestDriver()
     let updates = UpdateAvailability(driver: driver)
     var settingsOpens = 0
-    let stage = Stage(MainSidebarFooter(updates: updates, openSettings: { settingsOpens += 1 }),
-                      width: width)
+    let stage = OffscreenClickStage(
+      MainSidebarFooter(updates: updates, openSettings: { settingsOpens += 1 }), width: width
+    )
     defer { stage.close() }
     await stage.settle()
 
@@ -62,8 +63,9 @@ struct UpdateSidebarClickTests {
     let driver = UpdateTestDriver()
     let updates = UpdateAvailability(driver: driver)
     var settingsOpens = 0
-    let stage = Stage(MainSidebarFooter(updates: updates, openSettings: { settingsOpens += 1 }),
-                      width: width)
+    let stage = OffscreenClickStage(
+      MainSidebarFooter(updates: updates, openSettings: { settingsOpens += 1 }), width: width
+    )
     defer { stage.close() }
     await stage.settle()
     let idleSettings = try #require(stage.control(id: MainSidebarFooter.ControlID.settings))
@@ -108,7 +110,7 @@ struct UpdateSidebarClickTests {
 
 /// Where a control is and what a click there reaches.
 @MainActor
-private struct FoundControl {
+struct OffscreenControl {
   /// The anchor's frame in window coordinates.
   let frame: CGRect
   var centre: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
@@ -123,14 +125,12 @@ private struct FoundControl {
 /// A borderless, transparent window far off every display that is never made key. Like
 /// `MainHeaderClickTests`, it is ordered in (off screen) so SwiftUI lays out and handles events.
 @MainActor
-private final class Stage {
-  static let height: CGFloat = 80
-
+final class OffscreenClickStage {
   let window: NSWindow
   let host: NSView
 
-  init(_ view: some View, width: CGFloat) {
-    let size = CGSize(width: width, height: Self.height)
+  init(_ view: some View, width: CGFloat, height: CGFloat = 80) {
+    let size = CGSize(width: width, height: height)
     window = NSWindow(
       contentRect: NSRect(origin: CGPoint(x: -20_000, y: -20_000), size: size),
       styleMask: [.borderless],
@@ -160,7 +160,7 @@ private final class Stage {
   }
 
   /// The control marked with this anchor, or nil when it isn't shown.
-  func control(id: String) -> FoundControl? {
+  func control(id: String) -> OffscreenControl? {
     guard let anchor = views(HitTestAnchor.AnchorView.self)
       .first(where: { $0.accessibilityIdentifier() == id }) else { return nil }
     let frame = anchor.convert(anchor.bounds, to: nil)
@@ -169,7 +169,7 @@ private final class Stage {
     let lands = hit.map { hit in
       (hit === host || hit.isDescendant(of: host)) && !(hit is HitTestAnchor.AnchorView)
     } ?? false
-    return FoundControl(frame: frame, hitLands: lands, hitsAppKitControl: hit is NSControl,
+    return OffscreenControl(frame: frame, hitLands: lands, hitsAppKitControl: hit is NSControl,
                         hitClass: hit.map { String(describing: type(of: $0)) } ?? "nil")
   }
 
@@ -177,7 +177,7 @@ private final class Stage {
   /// AppKit button: a synthetic mouse-down there would start AppKit's tracking loop, which waits
   /// for a real mouse-up. So an AppKit button under the point is pressed with `performClick`, and
   /// SwiftUI-drawn controls (the update control) get the synthetic events.
-  func press(_ control: FoundControl) async {
+  func press(_ control: OffscreenControl) async {
     var view = hitView(at: control.centre)
     while let current = view, !(current is NSControl), current !== host { view = current.superview }
     if let button = view as? NSButton {
