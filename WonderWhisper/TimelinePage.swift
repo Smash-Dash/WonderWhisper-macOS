@@ -13,7 +13,7 @@ struct TimelinePage: View {
   /// Opens Compare Models with this recording's transcript; the title is where Back returns.
   var onCompare: (HistoryEntry, _ backTitle: String) -> Void
   /// Opens a meeting's page; the title is where Back returns.
-  var onOpenMeeting: (MeetingSession, _ backTitle: String) -> Void
+  var onOpenMeeting: (TimelineMeetingSummary, _ backTitle: String) -> Void
 
   /// Which entry is open: the newest until the person opens or closes one.
   @State private var expansion: Expansion = .newest
@@ -37,7 +37,7 @@ struct TimelinePage: View {
   private var items: [TimelineItem] {
     TimelineItem.items(
       entries: history.displayEntries,
-      meetings: filter.includesMeetings ? meetings.sessions + meetings.importedSessions : [],
+      meetings: filter.includesMeetings ? meetings.timelineMeetingSummaries : [],
       filter: filter,
       search: search,
       importedOrigins: history.importedOrigins
@@ -313,7 +313,6 @@ struct TimelinePage: View {
     case .meeting(let session):
       TimelineMeetingRow(
         session: session,
-        origin: meetings.importedOrigins[session.id],
         isRecording: session.id == meetings.activeSessionID,
         onOpen: { onOpenMeeting(session, backTitle) }
       )
@@ -596,9 +595,7 @@ struct TimelineEntryRow: View {
 
 /// A meeting on a card: title, length, app and the first line of its notes. Opens the meeting.
 struct TimelineMeetingRow: View {
-  let session: MeetingSession
-  /// The Mac an imported meeting came from; nil for this Mac's own.
-  let origin: String?
+  let session: TimelineMeetingSummary
   let isRecording: Bool
   let onOpen: () -> Void
 
@@ -673,9 +670,9 @@ struct TimelineMeetingRow: View {
     if isFinishing { return "Finishing\u{2026}" }
     var parts = [MeetingDurationText.text(for: session.duration)]
     if let app = session.detectedApp, !app.isEmpty { parts.append(app) }
-    let speakers = session.speakerNames.count
+    let speakers = session.speakerCount
     if speakers > 1 { parts.append("\(speakers) speakers") }
-    if let origin { parts.append(origin) }
+    if let origin = session.origin { parts.append(origin) }
     return parts.joined(separator: " · ")
   }
 

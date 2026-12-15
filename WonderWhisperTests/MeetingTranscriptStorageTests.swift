@@ -68,6 +68,77 @@ struct MeetingTranscriptStorageTests {
     #expect(!coordinator.canCopyNotes(Self.meeting(tokenCount: 0)))
   }
 
+  @Test @MainActor func thirtyOpensStayBoundedAndReopenExactly() async throws {
+    let root = try Self.makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = MeetingSessionStore(rootDirectory: root)
+    let calls = (0..<30).map { _ in Self.meeting(tokenCount: 100) }
+    for call in calls { try await store.save(call) }
+    let coordinator = try await Self.loadedCoordinator(store: store)
+    for (index, call) in calls.enumerated() {
+      coordinator.showMeetingDetail(call.id)
+      let loaded = try #require(await coordinator.loadTranscript(for: call.id))
+      #expect(loaded == call)
+      coordinator.hideMeetingDetail(call.id)
+      #expect(coordinator.sessions.reduce(0) { $0 + $1.transcriptTokens.count } == min(index + 1, 4) * 100)
+    }
+    let first = calls[0]
+    #expect(coordinator.sessions.first { $0.id == first.id }?.isTranscriptLoaded == false)
+    let reopened = try #require(await coordinator.loadTranscript(for: first.id))
+    #expect(reopened.transcriptTokens == first.transcriptTokens)
+    #expect(reopened.speakerNames == first.speakerNames)
+    #expect(MeetingMarkdownSnapshot(session: reopened).render() == MeetingMarkdownSnapshot(session: first).render())
+    let baseline = await coordinator.prepareResume(first.id) {
+      coordinator.trimTranscripts(memoryPressure: true)
+      return []
+    }
+    #expect(baseline == first)
+    #expect(await store.transcriptLoadCount == 31)
+  }
+
+  @Test @MainActor func oversizedTranscriptLeavesOnlyWhenThePageCloses() async throws {
+    let root = try Self.makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = MeetingSessionStore(rootDirectory: root)
+    let call = Self.meeting(tokenCount: 50_001)
+    try await store.save(call)
+    let coordinator = try await Self.loadedCoordinator(store: store)
+    coordinator.showMeetingDetail(call.id)
+    _ = try #require(await coordinator.loadTranscript(for: call.id))
+    coordinator.trimTranscripts(memoryPressure: true)
+    #expect(coordinator.sessions.first?.transcriptTokens.count == 50_001)
+    coordinator.hideMeetingDetail(call.id)
+    #expect(coordinator.sessions.first?.isTranscriptLoaded == false)
+    #expect(coordinator.sessions.first?.transcriptSummary.tokenCount == 50_001)
+  }
+
+  @Test @MainActor func pressureRespectsPageDirtyAndCopyPins() async throws {
+    let root = try Self.makeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = MeetingSessionStore(rootDirectory: root)
+    let calls = (0..<3).map { _ in Self.meeting(tokenCount: 12) }
+    for call in calls { try await store.save(call) }
+    let coordinator = try await Self.loadedCoordinator(store: store)
+    for call in calls { _ = try #require(await coordinator.loadTranscript(for: call.id)) }
+    coordinator.showMeetingDetail(calls[0].id)
+    coordinator.updateTitle("Unsaved", for: calls[1].id)
+    coordinator.trimTranscripts(memoryPressure: true)
+    #expect(Set(coordinator.sessions.filter(\.isTranscriptLoaded).map(\.id)) == Set(calls.prefix(2).map(\.id)))
+    coordinator.hideMeetingDetail(calls[0].id)
+    #expect(await coordinator.flushForQuit())
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    coordinator.renderForCopy = { [weak coordinator] snapshot in
+      coordinator?.trimTranscripts(memoryPressure: true)
+      return snapshot.render()
+    }
+    await coordinator.copyMarkdown(calls[2], to: board)?.value
+    #expect(board.string(forType: .string)?.contains("token 0") == true)
+    #expect(coordinator.sessions.filter(\.isTranscriptLoaded).map(\.id) == [calls[2].id])
+    coordinator.trimTranscripts(memoryPressure: true)
+    #expect(coordinator.sessions.allSatisfy { !$0.isTranscriptLoaded })
+  }
+
   @Test @MainActor func immediateQuitFlushSavesExplicitEdits() async throws {
     let root = try Self.makeRoot()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -98,6 +169,9 @@ struct MeetingTranscriptStorageTests {
     coordinator.updateTitle("Retry me", for: session.id)
     #expect(await coordinator.prepareResume(session.id, audioFiles: { [] }) == nil)
     #expect(!(await coordinator.flushForQuit()))
+    coordinator.selectedSessionID = nil
+    coordinator.trimTranscripts(memoryPressure: true)
+    #expect(coordinator.sessions.first?.isTranscriptLoaded == true)
     try FileManager.default.removeItem(at: manifest)
     try original.write(to: manifest)
     #expect(await coordinator.flushForQuit())

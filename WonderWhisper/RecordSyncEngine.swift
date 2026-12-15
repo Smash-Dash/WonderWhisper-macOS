@@ -25,6 +25,33 @@ protocol RecordSyncLocal: Sendable {
   func trash(_ id: UUID, if allowed: @escaping @Sendable () -> Bool) async -> Bool
 }
 
+/// Rebuildable metadata next to a full imported meeting. An atomic replacement by
+/// another build (or a quit between writes) invalidates the old summary.
+private struct ImportedMeetingSummary: Codable {
+  struct Stamp: Codable, Equatable {
+    let inode: UInt64
+    let size: UInt64
+    let modified: Date
+
+    init?(_ url: URL) {
+      guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+            let number = attributes[.systemFileNumber] as? NSNumber,
+            let bytes = attributes[.size] as? NSNumber,
+            let date = attributes[.modificationDate] as? Date else { return nil }
+      inode = number.uint64Value
+      size = bytes.uint64Value
+      modified = date
+    }
+  }
+
+  let stamp: Stamp
+  let folder: String
+  let fileDate: Date
+  let owner: String
+  let modifiedAt: Date
+  let manifest: Data
+}
+
 /// One pass of one-way sync for one kind (history or meetings).
 ///
 /// Each Mac is the only writer of its own folder (`<root>/<folder id>/<kind>/`), so no two Macs
@@ -133,6 +160,63 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
     }
   }
 
+  private func summaryURL(_ url: URL) -> URL {
+    url.deletingPathExtension().appendingPathExtension("summary.json")
+  }
+
+  private func readSummary(_ url: URL, id: UUID) -> Imported? {
+    guard Record.self == MeetingSession.self,
+          let data = try? Data(contentsOf: summaryURL(url)),
+          let summary = try? decoder.decode(ImportedMeetingSummary.self, from: data),
+          summary.stamp == ImportedMeetingSummary.Stamp(url),
+          let session = try? decoder.decode(MeetingSession.self, from: summary.manifest),
+          session.id == id, !session.isTranscriptLoaded, let record = session as? Record
+    else { return nil }
+    return Imported(folder: summary.folder, fileDate: summary.fileDate, envelope: Envelope(
+      id: id, owner: summary.owner, modifiedAt: summary.modifiedAt, record: record
+    ))
+  }
+
+  /// The full copy is already durable. A missing summary only costs a migration on next launch.
+  private func summarize(_ copy: Imported, at url: URL) -> Imported {
+    guard let session = copy.envelope.record as? MeetingSession else { return copy }
+    let summary = session.summarized()
+    if let stamp = ImportedMeetingSummary.Stamp(url),
+       let manifest = try? encoder.encode(MeetingManifestRecord(session: summary)) {
+      let metadata = ImportedMeetingSummary(
+        stamp: stamp, folder: copy.folder, fileDate: copy.fileDate, owner: copy.envelope.owner,
+        modifiedAt: copy.envelope.modifiedAt, manifest: manifest
+      )
+      try? encoder.encode(metadata).write(to: summaryURL(url), options: .atomic)
+    }
+    var result = copy
+    if let record = summary as? Record { result.envelope.record = record }
+    return result
+  }
+
+  private(set) var fullMeetingReads = 0
+
+  private func readCopy(_ url: URL, id: UUID) -> Imported? {
+    if Record.self == MeetingSession.self { fullMeetingReads += 1 }
+    guard let data = try? Data(contentsOf: url),
+          let copy = try? decoder.decode(Imported.self, from: data),
+          copy.envelope.id == id else { return nil }
+    if let session = copy.envelope.record as? MeetingSession,
+       session.id != id || !session.isTranscriptLoaded { return nil }
+    return copy
+  }
+
+  func importedMeeting(_ id: UUID, revision: UUID) -> MeetingSession? where Record == MeetingSession {
+    guard isOn(), !journal().contains(id), !state.tombstones.contains(id),
+          let current = state.imported[id], current.envelope.record.tokenRevision == revision,
+          let url = importedDirectory?.appendingPathComponent(Self.fileName(id)),
+          let copy = readCopy(url, id: id), Self.signature(copy) == Self.signature(current),
+          copy.envelope.modifiedAt == current.envelope.modifiedAt else { return nil }
+    var session = copy.envelope.record
+    session.setImportRevision(revision)
+    return session
+  }
+
   private func load() -> State {
     guard let stateURL, let data = try? Data(contentsOf: stateURL),
           let stored = try? decoder.decode(StoredState.self, from: data) else { return State() }
@@ -147,16 +231,20 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
       return state
     }
     // A copy written just before a quit, before its index, is not listed: removed.
-    let listed = Set(ids.map(Self.fileName))
+    var listed = Set(ids.map(Self.fileName))
+    if Record.self == MeetingSession.self {
+      listed.formUnion(ids.map { "\($0.uuidString).summary.json" })
+    }
     for name in (try? manager.contentsOfDirectory(atPath: directory.path)) ?? []
     where !listed.contains(name) {
       try? manager.removeItem(at: directory.appendingPathComponent(name))
     }
     for id in ids {
       // A missing or unreadable copy is dropped: the next pass reads it again from iCloud.
-      guard let data = try? Data(contentsOf: directory.appendingPathComponent(Self.fileName(id))),
-            let copy = try? decoder.decode(Imported.self, from: data),
-            copy.envelope.id == id else {
+      let url = directory.appendingPathComponent(Self.fileName(id))
+      guard let copy = readSummary(url, id: id) ?? readCopy(url, id: id).map({
+        summarize($0, at: url)
+      }) else {
         isDirty = true
         continue
       }
@@ -192,6 +280,7 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
   /// before a quit can't bring a record back at the next launch.
   var importedRecords: [(record: Record, owner: String)] {
     let deleted = journal().union(state.tombstones)
+    if isDirty, Record.self == MeetingSession.self { save() }
     return state.imported.values.filter { !deleted.contains($0.envelope.id) }
       .sorted { $0.envelope.id.uuidString < $1.envelope.id.uuidString }
       .map { ($0.envelope.record, $0.envelope.owner) }
@@ -294,6 +383,12 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
 
     // 3. Other Macs' records. Not downloaded or unreadable never means gone: the cached copy
     //    stays until a readable listing no longer has it.
+    // Stage changed full meetings one at a time. Only summaries take part in the
+    // folder merge, and a losing clone or cancelled pass never replaces a good copy.
+    var staged: [UUID: (url: URL, signature: String)] = [:]
+    defer {
+      for item in staged.values { try? FileManager.default.removeItem(at: item.url) }
+    }
     var next = state.imported
     if let folders {
       next = [:]
@@ -311,7 +406,12 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
           if case .ready(let date) = file, candidate?.fileDate != date {
             if let data = try? cloud.read(folder, kind, name),
                let envelope = Self.decode(data, using: decoder), envelope.id == id {
-              candidate = Imported(folder: folder, fileDate: date, envelope: envelope)
+              if let meeting = envelope.record as? MeetingSession,
+                 meeting.id != id || !meeting.isTranscriptLoaded {
+                summary.failures += 1
+              } else {
+                candidate = Imported(folder: folder, fileDate: date, envelope: envelope)
+              }
             } else {
               summary.failures += 1
             }
@@ -322,16 +422,47 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
              other.envelope.modifiedAt.isOnOrAfter(candidate.envelope.modifiedAt) {
             continue
           }
-          next[id] = candidate
+          if let meeting = candidate.envelope.record as? MeetingSession,
+             meeting.isTranscriptLoaded, let directory = importedDirectory,
+             let rowRecord = meeting.summarized() as? Record {
+            let temporary = directory.appendingPathComponent("\(id).pending")
+            do {
+              try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+              try encoder.encode(candidate).write(to: temporary, options: .atomic)
+              staged[id] = (temporary, Self.signature(candidate))
+              var row = candidate
+              row.envelope.record = rowRecord
+              next[id] = row
+            } catch {
+              summary.failures += 1
+              if next[id] == nil { next[id] = state.imported[id] }
+            }
+          } else {
+            next[id] = candidate
+          }
         }
       }
     }
     guard isOn(), cloud.isAvailable else { return summary }
     // A delete journaled while this pass was suspended counts too.
     let late = self.journal()
-    setImported(next.filter {
+    next = next.filter {
       !deleted.contains($0.key) && !late.contains($0.key) && ownListing?[$0.key] == nil
-    })
+    }
+    for (id, item) in staged {
+      guard let winner = next[id], item.signature == Self.signature(winner),
+            let directory = importedDirectory else { continue }
+      let url = directory.appendingPathComponent(Self.fileName(id))
+      // Same-directory rename commits the full file atomically, before its metadata.
+      guard rename(item.url.path, url.path) == 0 else {
+        summary.failures += 1
+        next[id] = state.imported[id]
+        continue
+      }
+      savedImports[id] = Self.signature(winner)
+      next[id] = summarize(winner, at: url)
+    }
+    setImported(next)
     save()
     if let onImported, sentImportsVersion != importsVersion {
       sentImportsVersion = importsVersion
@@ -410,14 +541,20 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
     guard isDirty, let stateURL, let directory = importedDirectory else { return }
     let manager = FileManager.default
     try? manager.createDirectory(at: directory, withIntermediateDirectories: true)
-    var written = savedImports.filter { state.imported[$0.key] != nil }
-    for (id, copy) in state.imported {
+    for id in Array(state.imported.keys) {
+      guard let copy = state.imported[id] else { continue }
       let signature = Self.signature(copy)
-      guard written[id] != signature else { continue }
       let url = directory.appendingPathComponent(Self.fileName(id))
+      if savedImports[id] == signature {
+        if let meeting = copy.envelope.record as? MeetingSession, meeting.isTranscriptLoaded {
+          state.imported[id] = summarize(copy, at: url)
+        }
+        continue
+      }
       guard let data = try? encoder.encode(copy),
             (try? data.write(to: url, options: .atomic)) != nil else { return }
-      written[id] = signature
+      savedImports[id] = signature
+      if Record.self == MeetingSession.self { state.imported[id] = summarize(copy, at: url) }
     }
     let stored = StoredState(
       published: state.published, imported: [:], tombstones: state.tombstones,
@@ -426,9 +563,11 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
     guard let data = try? encoder.encode(stored),
           (try? data.write(to: stateURL, options: .atomic)) != nil else { return }
     for id in savedImports.keys where state.imported[id] == nil {
-      try? manager.removeItem(at: directory.appendingPathComponent(Self.fileName(id)))
+      let url = directory.appendingPathComponent(Self.fileName(id))
+      try? manager.removeItem(at: url)
+      if Record.self == MeetingSession.self { try? manager.removeItem(at: summaryURL(url)) }
     }
-    savedImports = written
+    savedImports = savedImports.filter { state.imported[$0.key] != nil }
     isDirty = false
   }
 

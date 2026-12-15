@@ -4,14 +4,13 @@ import Foundation
 /// that re-renders for something else (a live preview, a webhook status, a focus change) does not
 /// regroup every token of an hour-long meeting.
 ///
-/// Entries are keyed by the session, its token count and its speaker directory (names, merges,
-/// attendees and "Your name"). The tokens are compared too: an unchanged session shares the same
-/// array storage, so that check is O(1), while an edit of the same length (a vocabulary
-/// correction) still recomputes.
+/// The revision changes even for same-length corrections. Keeping it instead of the
+/// token array lets the recorder append in place while the companion is visible.
 @MainActor
 final class MeetingTranscriptBlockCache {
   private struct DirectoryKey: Equatable {
     let sessionID: UUID
+    let tokenRevision: UUID
     let tokenCount: Int
     let names: [String: String]
     let merges: [String: String]
@@ -21,16 +20,15 @@ final class MeetingTranscriptBlockCache {
 
   private struct BlocksKey: Equatable {
     let sessionID: UUID
+    let tokenRevision: UUID
     let tokenCount: Int
     let speakers: MeetingSpeakerDirectory
   }
 
   private var directoryKey: DirectoryKey?
-  private var directoryTokens: [MeetingTranscriptToken] = []
   private var directory: MeetingSpeakerDirectory?
 
   private var blocksKey: BlocksKey?
-  private var blocksTokens: [MeetingTranscriptToken] = []
   private var cachedBlocks: [MeetingTranscriptBlock] = []
   /// How many times the blocks were actually computed; tests read it.
   private(set) var blockComputations = 0
@@ -42,18 +40,18 @@ final class MeetingTranscriptBlockCache {
   ) -> MeetingSpeakerDirectory {
     let key = DirectoryKey(
       sessionID: session.id,
+      tokenRevision: session.tokenRevision,
       tokenCount: session.transcriptTokens.count,
       names: session.speakerNames,
       merges: session.speakerMerges,
       attendees: session.attendees,
       userName: userName
     )
-    if let directory, key == directoryKey, session.transcriptTokens == directoryTokens {
+    if let directory, key == directoryKey {
       return directory
     }
     let fresh = MeetingSpeakerDirectory(session: session, userName: userName)
     directoryKey = key
-    directoryTokens = session.transcriptTokens
     directory = fresh
     return fresh
   }
@@ -61,17 +59,18 @@ final class MeetingTranscriptBlockCache {
   /// `MeetingTranscriptFormatter.blocks(tokens:speakers:)`, recomputed only when the session,
   /// its tokens or its speaker directory change.
   func blocks(
-    sessionID: UUID,
-    tokens: [MeetingTranscriptToken],
+    for session: MeetingSession,
     speakers: MeetingSpeakerDirectory
   ) -> [MeetingTranscriptBlock] {
-    let key = BlocksKey(sessionID: sessionID, tokenCount: tokens.count, speakers: speakers)
-    if key == blocksKey, tokens == blocksTokens {
+    let key = BlocksKey(
+      sessionID: session.id, tokenRevision: session.tokenRevision,
+      tokenCount: session.transcriptTokens.count, speakers: speakers
+    )
+    if key == blocksKey {
       return cachedBlocks
     }
-    let fresh = MeetingTranscriptFormatter.blocks(tokens: tokens, speakers: speakers)
+    let fresh = MeetingTranscriptFormatter.blocks(tokens: session.transcriptTokens, speakers: speakers)
     blocksKey = key
-    blocksTokens = tokens
     cachedBlocks = fresh
     blockComputations += 1
     return fresh

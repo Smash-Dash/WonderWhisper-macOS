@@ -400,7 +400,7 @@ private struct MeetingOverlayBubbleContainerView: View {
       MeetingOverlayBubbleView(
         coordinator: coordinator,
         telemetry: coordinator.liveTelemetry,
-        session: session
+        startedAt: session.startedAt, title: session.title
       )
     } else {
       Color.clear
@@ -412,7 +412,8 @@ private struct MeetingOverlayBubbleView: View {
   let coordinator: MeetingCoordinator
   /// The level bar is the only thing here that changes at audio rate.
   @ObservedObject var telemetry: MeetingLiveTelemetry
-  let session: MeetingSession
+  let startedAt: Date
+  let title: String
 
   private var audioLevel: CGFloat {
     CGFloat(telemetry.peakAudioLevel)
@@ -420,10 +421,10 @@ private struct MeetingOverlayBubbleView: View {
 
   var body: some View {
     ZStack {
-      MeetingRecordingPill(startedAt: session.startedAt, level: audioLevel)
+      MeetingRecordingPill(startedAt: startedAt, level: audioLevel)
 
       MeetingBubbleInteractionView(
-        toolTip: "Restore \(session.title)",
+        toolTip: "Restore \(title)",
         onRestore: coordinator.restoreMeetingOverlayForCurrentSession
       )
     }
@@ -589,7 +590,7 @@ private struct MeetingOverlayView: View {
           .opacity(0.6)
 
         if selectedTab == .transcript {
-          MeetingOverlayTranscriptView(session: session, telemetry: coordinator.liveTelemetry)
+          MeetingOverlayTranscriptView(coordinator: coordinator, telemetry: coordinator.liveTelemetry)
         } else if selectedTab == .context {
           context
         } else if selectedTab == .ask {
@@ -662,7 +663,7 @@ private struct MeetingOverlayView: View {
   }
 
   private func notes(_ session: MeetingSession) -> some View {
-    MeetingManualNotesView(coordinator: coordinator, session: session)
+    MeetingManualNotesView(coordinator: coordinator, sessionID: session.id, notes: session.manualNotesMarkdown)
   }
 }
 
@@ -670,17 +671,19 @@ private struct MeetingOverlayView: View {
 /// re-renders this list and nothing else; the finished blocks are regrouped only when the
 /// transcript changes.
 private struct MeetingOverlayTranscriptView: View {
-  let session: MeetingSession
+  let coordinator: MeetingCoordinator
   @ObservedObject var telemetry: MeetingLiveTelemetry
   @State private var transcriptCache = MeetingTranscriptBlockCache()
 
   var body: some View {
+    if let session = coordinator.activeSession { transcript(session) }
+  }
+
+  private func transcript(_ session: MeetingSession) -> some View {
     let previews = telemetry.transcriptPreviews
     let speakers = transcriptCache.speakerDirectory(for: session)
-    let blocks = transcriptCache.blocks(
-      sessionID: session.id, tokens: session.transcriptTokens, speakers: speakers
-    )
-    FollowingTranscriptScrollView(
+    let blocks = transcriptCache.blocks(for: session, speakers: speakers)
+    return FollowingTranscriptScrollView(
       isLive: true,
       trigger: MeetingTranscriptFollowTrigger(
         tokenCount: session.transcriptTokens.count,
@@ -723,7 +726,8 @@ private struct MeetingOverlayTranscriptView: View {
 
 private struct MeetingManualNotesView: View {
   var coordinator: MeetingCoordinator
-  let session: MeetingSession
+  let sessionID: UUID
+  let notes: String?
   @State private var draft = ""
   @FocusState private var editorIsFocused: Bool
 
@@ -752,23 +756,23 @@ private struct MeetingManualNotesView: View {
     }
     .padding(.horizontal, DesignTokens.Spacing.small)
     .padding(.vertical, DesignTokens.Spacing.small)
-    .onChange(of: session.id, initial: true) { _, _ in
-      draft = session.manualNotesMarkdown ?? ""
+    .onChange(of: sessionID, initial: true) { _, _ in
+      draft = notes ?? ""
     }
-    .onChange(of: session.manualNotesMarkdown) { _, notes in
+    .onChange(of: notes) { _, notes in
       guard !editorIsFocused else { return }
       draft = notes ?? ""
     }
     .onChange(of: draft) { _, notes in
-      coordinator.updateManualNotes(notes, for: session.id)
+      coordinator.updateManualNotes(notes, for: sessionID)
     }
     .onChange(of: editorIsFocused) { wasFocused, isFocused in
       if wasFocused && !isFocused {
-        coordinator.commitManualNotes(for: session.id)
+        coordinator.commitManualNotes(for: sessionID)
       }
     }
     .onDisappear {
-      coordinator.commitManualNotes(for: session.id)
+      coordinator.commitManualNotes(for: sessionID)
     }
   }
 }

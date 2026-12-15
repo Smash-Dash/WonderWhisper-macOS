@@ -206,7 +206,7 @@ private struct MainSidebar: View {
       TimelineFilter.all.includes($0, imported: history.isImported($0))
     }
     let commands = entries.filter { $0.kind == .command }.count
-    let meetingCount = meetings.sessions.count + meetings.importedSessions.count
+    let meetingCount = meetings.timelineMeetingSummaries.count
     return [
       .history: entries.count + meetingCount,
       .dictations: entries.count - commands,

@@ -8,7 +8,7 @@ struct MeetingTranscriptFile: Codable, Sendable {
 }
 
 /// A meeting written in the `manifest.json` form: everything but the transcript tokens.
-private struct MeetingManifestRecord: Encodable {
+struct MeetingManifestRecord: Encodable {
   let session: MeetingSession
   var verifiedSummary: MeetingTranscriptSummary? = nil
 

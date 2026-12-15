@@ -400,6 +400,26 @@ struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
     return summary
   }
 
+  /// One observed mutation per batch. The usual ordered append keeps the existing
+  /// buffer. For overlapping sources, insert only within the affected suffix and
+  /// keep already emitted tokens before incoming tokens with the same timestamp.
+  mutating func appendTranscriptBatch(_ batch: [MeetingTranscriptToken]) {
+    let incoming = MeetingTranscriptFormatter.chronologicalTokens(batch)
+    guard let first = incoming.first else { return }
+    guard let last = transcriptTokens.last, first.startTime < last.startTime else {
+      transcriptTokens.append(contentsOf: incoming)
+      return
+    }
+    let start = transcriptTokens.lastIndex { $0.startTime <= first.startTime }.map { $0 + 1 } ?? 0
+    let tail = Array(transcriptTokens[start...]) + incoming
+    transcriptTokens.replaceSubrange(start..., with: MeetingTranscriptFormatter.chronologicalTokens(tail))
+  }
+
+  /// Imported rows keep their cache identity across hydration and eviction.
+  mutating func setImportRevision(_ revision: UUID) {
+    transcript.revision = revision
+  }
+
   /// Puts the transcript read from disk in place of the summary.
   mutating func attachTranscript(
     _ tokens: [MeetingTranscriptToken], revision: UUID = UUID()
@@ -412,6 +432,13 @@ struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
   /// Recorded time: the sum of the recording runs, without pauses or the gap before a
   /// Resume. The payload's `recordedSeconds` (and `durationSeconds`).
   var duration: TimeInterval {
+    Self.duration(startedAt: startedAt, endedAt: endedAt,
+                  recordedDuration: recordedDuration, recordingStartedAt: recordingStartedAt)
+  }
+
+  static func duration(
+    startedAt: Date, endedAt: Date?, recordedDuration: TimeInterval?, recordingStartedAt: Date?
+  ) -> TimeInterval {
     if let recordedDuration {
       let activeDuration = recordingStartedAt.map {
         max(0, Date().timeIntervalSince($0))

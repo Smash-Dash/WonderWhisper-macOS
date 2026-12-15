@@ -32,6 +32,34 @@ struct DictationReleaseTailTests {
     return .infinity
   }
 
+  @Test func wrappedFramesMatchSlidingWindowThroughCancellationAndReset() async {
+    let ring = DictationReleaseTailFrames()
+    for speechCount in [0, 17, 40] {
+      let all = frames(repeated(room, 3_000) + repeated(speech, speechCount) + repeated(room, 40),
+                       secondsBeforeRelease: 60)
+      for (index, frame) in all.enumerated() {
+        ring.append(frame)
+        guard index >= 2_999 else { continue }
+        let snapshot = ring.snapshotAndCount()
+        let expected = Array(all[...index].suffix(1_500))
+        #expect(snapshot.appended == index + 1)
+        #expect(snapshot.frames == expected)
+        let now = frame.start + Tail.frameSeconds
+        let actual = Tail.decide(frames: snapshot.frames, releasedAt: 0, now: now)
+        #expect(actual == Tail.decide(frames: expected, releasedAt: 0, now: now))
+        if now < 0.2 { #expect(actual == .keepRecording) }
+        if now >= 0.6 { #expect(actual == .finish) }
+      }
+      let wait = Task { await ring.waitForAppend(after: all.count, timeoutNanoseconds: 5_000_000_000) }
+      wait.cancel()
+      await wait.value
+      #expect(ring.snapshotAndCount().frames == Array(all.suffix(1_500)))
+      ring.reset()
+      #expect(ring.snapshotAndCount().frames.isEmpty)
+      #expect(ring.snapshotAndCount().appended == 0)
+    }
+  }
+
   @Test func aWordAfterAPauseIsKept() {
     // 240 ms of quiet before release, then a word starting 100 ms after it: the tail never
     // ends before the fixed 200 ms, so the start of the word is recorded.

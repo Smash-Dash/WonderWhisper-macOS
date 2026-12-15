@@ -57,7 +57,12 @@ struct MeetingDetailPage: View {
         EmptyStateView("This meeting was deleted", systemImage: "person.2")
       }
     }
-    .onAppear { coordinator.selectedSessionID = sessionID }
+    .onAppear { coordinator.showMeetingDetail(sessionID) }
+    .onDisappear { coordinator.hideMeetingDetail(sessionID) }
+    .onChange(of: sessionID) { old, new in
+      coordinator.hideMeetingDetail(old)
+      coordinator.showMeetingDetail(new)
+    }
     .onChange(of: coordinator.lastError) { _, error in
       if let error { actionError = error }
     }
@@ -274,9 +279,7 @@ private struct MeetingDetailView: View {
     let speakers = transcriptCache.speakerDirectory(for: session)
     // The Notes tab never shows the blocks, so it never groups the tokens.
     let blocks = showsTranscript
-      ? transcriptCache.blocks(
-        sessionID: session.id, tokens: session.transcriptTokens, speakers: speakers
-      )
+      ? transcriptCache.blocks(for: session, speakers: speakers)
       : []
     VStack(alignment: .leading, spacing: 0) {
       header(speakers: speakers)
@@ -372,7 +375,7 @@ private struct MeetingDetailView: View {
       }
     }
     // A summary is enough for the Notes tab, including copying it.
-    .task(id: showsTranscript && !session.isTranscriptLoaded ? transcriptLoadAttempt : nil) {
+    .task(id: showsTranscript && !session.isTranscriptLoaded ? "\(session.tokenRevision)-\(transcriptLoadAttempt)" : nil) {
       if showsTranscript && !session.isTranscriptLoaded { await loadTranscript() }
     }
     .onChange(of: session.id, initial: true) { _, _ in
@@ -715,7 +718,7 @@ private struct MeetingDetailView: View {
       Button(session.exportActionTitle, action: onExport)
         .buttonStyle(.primary)
         .controlSize(.small)
-        .disabled(contentActionsDisabled || isGeneratingNotes)
+        .disabled((origin == nil && contentActionsDisabled) || isGeneratingNotes)
         .help(session.exportActionTitle)
 
       Menu {
@@ -739,7 +742,7 @@ private struct MeetingDetailView: View {
         .disabled(contentActionsDisabled || isGeneratingNotes)
 
         Button("Copy as Markdown", systemImage: "doc.on.doc", action: onCopyMarkdown)
-          .disabled(contentActionsDisabled || isGeneratingNotes)
+          .disabled((origin == nil && contentActionsDisabled) || isGeneratingNotes)
 
         if !webhookEndpoints.isEmpty {
           sendToWebhookMenu

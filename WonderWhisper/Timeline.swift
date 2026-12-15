@@ -27,10 +27,48 @@ enum TimelineFilter: String, CaseIterable {
   var includesMeetings: Bool { self == .all || self == .meetings }
 }
 
+/// Only the fields the Timeline displays or searches. Never holds a transcript buffer.
+struct TimelineMeetingSummary: Equatable {
+  let id: UUID
+  let title: String
+  let startedAt: Date
+  let endedAt: Date?
+  let recordedDuration: TimeInterval?
+  let recordingStartedAt: Date?
+  let status: MeetingStatus
+  let detectedApp: String?
+  let notesMarkdown: String?
+  let manualNotesMarkdown: String?
+  let attendees: [String]
+  let speakerCount: Int
+  let origin: String?
+
+  init(_ session: MeetingSession, origin: String? = nil) {
+    id = session.id
+    title = session.title
+    startedAt = session.startedAt
+    endedAt = session.endedAt
+    recordedDuration = session.recordedDuration
+    recordingStartedAt = session.recordingStartedAt
+    status = session.status
+    detectedApp = session.detectedApp
+    notesMarkdown = session.notesMarkdown
+    manualNotesMarkdown = session.manualNotesMarkdown
+    attendees = session.attendees
+    speakerCount = session.speakerNames.count
+    self.origin = origin
+  }
+
+  var duration: TimeInterval {
+    MeetingSession.duration(startedAt: startedAt, endedAt: endedAt,
+                            recordedDuration: recordedDuration, recordingStartedAt: recordingStartedAt)
+  }
+}
+
 /// One row of the Timeline: a dictation or command from history, or a meeting.
 enum TimelineItem: Identifiable {
   case entry(HistoryEntry)
-  case meeting(MeetingSession)
+  case meeting(TimelineMeetingSummary)
 
   var id: UUID {
     switch self {
@@ -50,7 +88,7 @@ enum TimelineItem: Identifiable {
   /// whose text, app or title contains every word.
   static func items(
     entries: [HistoryEntry],
-    meetings: [MeetingSession],
+    meetings: [TimelineMeetingSummary],
     filter: TimelineFilter,
     search: String = "",
     importedOrigins: [UUID: String] = [:]

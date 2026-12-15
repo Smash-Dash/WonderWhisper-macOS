@@ -100,8 +100,8 @@ struct UIRenderSnapshotTests {
       try await render(
         AnyView(
           VStack(spacing: 0) {
-            TimelineMeetingRow(session: finishing, origin: nil, isRecording: false, onOpen: {})
-            TimelineMeetingRow(session: finished, origin: "Studio Mac", isRecording: false,
+            TimelineMeetingRow(session: TimelineMeetingSummary(finishing), isRecording: false, onOpen: {})
+            TimelineMeetingRow(session: TimelineMeetingSummary(finished, origin: "Studio Mac"), isRecording: false,
                                onOpen: {})
           }
           .frame(width: TimelinePage.Layout.column)

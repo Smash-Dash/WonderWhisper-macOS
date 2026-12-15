@@ -19,6 +19,67 @@ struct MeetingLiveTelemetryTests {
     return (coordinator, root)
   }
 
+  #if DEBUG
+  @Test func finalBatchesLeaveSearchAloneAndStopFlushesCorrections() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let store = MeetingSessionStore(rootDirectory: root)
+    let coordinator = MeetingCoordinator(store: store)
+    for _ in 0..<200 where coordinator.isLoadingSessions {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(!coordinator.isLoadingSessions)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let savedNotes = coordinator.generateMeetingNotes
+    let savedExport = coordinator.automaticallyExportToObsidian
+    let savedSpeakerPass = coordinator.localSpeakerPassEnabled
+    defer {
+      coordinator.generateMeetingNotes = savedNotes
+      coordinator.automaticallyExportToObsidian = savedExport
+      coordinator.localSpeakerPassEnabled = savedSpeakerPass
+    }
+    coordinator.generateMeetingNotes = false
+    coordinator.automaticallyExportToObsidian = false
+    coordinator.localSpeakerPassEnabled = false
+    let session = MeetingSession(title: "Planning", recordingStartedAt: Date())
+    let id = session.id
+    let run = UUID()
+    try await store.beginRecording(session, runID: run, resuming: false)
+    coordinator.startSimulatedRecording(session, runID: run)
+    let search = {
+      _ = TimelineItem.items(entries: [], meetings: coordinator.timelineMeetingSummaries,
+                             filter: .meetings, search: "planning")
+    }
+    func token(_ text: String, _ time: Double) -> MeetingTranscriptToken {
+      MeetingTranscriptToken(source: .microphone, startTime: time, endTime: time + 0.3, text: text)
+    }
+    let a = token("a", 0), b = token("b", 1), c = token("c", 1), d = token("d", 3)
+    let revised = token("corrected", 1)
+    let fired = observationFires(reading: search) {
+      coordinator.receive(tokens: [a], for: id, runID: run)
+      coordinator.receive(tokens: [b, d], for: id, runID: run)
+      coordinator.receive(tokens: [c], for: id, runID: run)
+      coordinator.receive(tokens: [d], for: id, runID: UUID())
+      coordinator.receive(corrections: [.init(replacedTokenIDs: [c.id], replacement: revised)],
+                          for: id, runID: run)
+    }
+    #expect(!fired)
+    let expected = [a, b, revised, d]
+    coordinator.selectedSessionID = nil
+    coordinator.trimTranscripts(memoryPressure: true)
+    #expect(coordinator.activeSession?.transcriptTokens == expected)
+    #expect(observationFires(reading: search) { coordinator.updateTitle("Plan", for: id) })
+    #expect(observationFires(reading: search) { coordinator.updateAttendees("Guest", for: id) })
+    #expect(observationFires(reading: search) { coordinator.updateManualNotes("Planning", for: id) })
+    await coordinator.stopMeeting(expectedRunID: run)
+    #expect(coordinator.timelineMeetingSummaries.first?.status != .recording)
+    for _ in 0..<200 where coordinator.timelineMeetingSummaries.first?.status != .completed {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(coordinator.timelineMeetingSummaries.first?.status == .completed)
+    #expect(try await store.loadTranscript(for: id) == expected)
+  }
+  #endif
+
   @Test func telemetryUpdatesNeverInvalidateCoordinatorReaders() async {
     let (coordinator, root) = await makeCoordinator()
     defer { try? FileManager.default.removeItem(at: root) }
