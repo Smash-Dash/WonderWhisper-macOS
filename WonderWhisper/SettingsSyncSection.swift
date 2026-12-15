@@ -146,6 +146,8 @@ struct SettingsSyncSection: View {
         StatusBadge(.warning, "iCloud Drive is unavailable.")
       case .pendingDownloads:
         StatusBadge(.warning, "Waiting for iCloud downloads.")
+      case .deferred:
+        StatusBadge(.warning, "Some records will retry on the next sync.")
       case .failed:
         StatusBadge(.error, "Some records failed to sync.")
       case .synced(let date):

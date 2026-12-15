@@ -3285,10 +3285,10 @@ extension MeetingCoordinator {
   }
 
   /// The transcript on disk of a meeting whose transcript is not in memory, for sync, without
-  /// keeping it in memory; nil when it is in memory already or can't be read.
-  func storedTranscriptForSync(_ id: UUID) async -> [MeetingTranscriptToken]? {
+  /// keeping it in memory. Busy or already loaded meetings need no disk read.
+  func storedTranscriptForSync(_ id: UUID) async throws -> [MeetingTranscriptToken]? {
     guard let session = idleSession(id), !session.isTranscriptLoaded else { return nil }
-    return try? await store.loadTranscript(for: id)
+    return try await store.loadTranscript(for: id)
   }
 
   private func idleSession(_ id: UUID) -> MeetingSession? {

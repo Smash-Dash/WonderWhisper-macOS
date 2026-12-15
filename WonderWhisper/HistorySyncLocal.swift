@@ -32,9 +32,11 @@ struct HistorySyncLocal: RecordSyncLocal {
   /// The date is read before and after the entry: a save in between (entries are replaced
   /// atomically) changes it, and the entry waits for the next pass instead of being published
   /// with a date that isn't its own.
-  func read(_ id: UUID) async -> (record: HistoryEntry, modifiedAt: Date)? {
-    guard let before = Self.modificationDate(entryURL(id)), var entry = load(id),
-          Self.modificationDate(entryURL(id)) == before else { return nil }
+  func read(_ id: UUID) async throws -> (record: HistoryEntry, modifiedAt: Date)? {
+    guard let before = Self.modificationDate(entryURL(id)) else { return nil }
+    let loaded = load(id)
+    guard Self.modificationDate(entryURL(id)) == before else { return nil }
+    guard var entry = loaded, entry.id == id else { throw CocoaError(.fileReadCorruptFile) }
     entry.audioFilename = nil
     entry.screenImageFilename = nil
     entry.screenImageMimeType = nil

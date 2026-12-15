@@ -6,6 +6,19 @@ import Testing
 /// cache, and a user's delete anywhere is a tombstone. All data here is made up; the shared
 /// iCloud area is in memory or a temporary folder, never the real iCloud Drive.
 struct RecordSyncTests {
+  @Test func busyRecordDefersWithoutReportingAReadFailure() async {
+    let world = SyncWorld()
+    let mac = world.mac("Mac A")
+    let id = mac.create("Busy")
+    mac.local.store.with { $0.busy = [id] }
+    let result = await mac.engine.sync()
+    #expect(result.deferred)
+    #expect(result.failures == 0)
+    #expect(result.published == 0)
+    mac.local.store.with { $0.busy = [] }
+    #expect(await mac.engine.sync().published == 1)
+  }
+
   @Test func ownRecordsArePublishedAndOtherMacsShowThemAsImportedCopies() async {
     let world = SyncWorld()
     let a = world.mac("Mac A"), b = world.mac("Mac B")

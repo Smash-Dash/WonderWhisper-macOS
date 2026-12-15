@@ -73,6 +73,35 @@ struct RecordSyncListTests {
     #expect(records.lastManualResult == nil)
   }
 
+  @Test(arguments: [true, false])
+  func unreadableLocalRecordsFailTheManualPass(missingTranscript: Bool) async throws {
+    let world = try ListWorld()
+    defer { try? FileManager.default.removeItem(at: world.base) }
+    let historyDirectory = world.base.appendingPathComponent("History")
+    let history = HistoryStore(directory: historyDirectory)
+    if missingTranscript {
+      let root = world.base.appendingPathComponent("Meetings")
+      let store = MeetingSessionStore(rootDirectory: root)
+      let session = MeetingSession(
+        title: "Test", status: .completed, transcriptTokens: [
+          MeetingTranscriptToken(source: .microphone, startTime: 0, endTime: 1, text: "Sample")
+        ]
+      )
+      try await store.save(session)
+      try FileManager.default.removeItem(at: root.appendingPathComponent("\(session.id)/transcript.json"))
+    } else {
+      let entries = historyDirectory.appendingPathComponent("entries")
+      try FileManager.default.createDirectory(at: entries, withIntermediateDirectories: true)
+      try Data("broken".utf8).write(to: entries.appendingPathComponent("\(UUID()).json"))
+    }
+    let meetings = world.meetings()
+    let records = world.service(history: history, meetings: meetings)
+    for _ in 0..<200 where meetings.isLoadingSessions { try await Task.sleep(for: .milliseconds(5)) }
+    try #require(!meetings.isLoadingSessions)
+    await records.syncManually()
+    #expect(records.lastManualResult == .failed)
+  }
+
   @Test func repeatedClicksJoinOneManualPass() async throws {
     let world = try ListWorld()
     defer { try? FileManager.default.removeItem(at: world.base) }

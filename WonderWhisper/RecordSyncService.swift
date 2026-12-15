@@ -29,7 +29,7 @@ final class RecordSyncService: ObservableObject {
   private let journalURL: URL
   private let observesChanges: Bool
   enum PassResult: Equatable {
-    case unavailable, pendingDownloads, failed, synced(Date)
+    case unavailable, pendingDownloads, deferred, failed, synced(Date)
   }
 
   @Published private(set) var isSyncingManually = false
@@ -179,6 +179,7 @@ final class RecordSyncService: ObservableObject {
     Self.log.info("Record sync: \(text, privacy: .public)")
     if historyResult.failures > 0 || meetingResult.failures > 0 { return .failed }
     if historyResult.pendingDownloads || meetingResult.pendingDownloads { return .pendingDownloads }
+    if historyResult.deferred || meetingResult.deferred { return .deferred }
     return .synced(Date())
   }
 

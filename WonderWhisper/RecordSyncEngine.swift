@@ -18,8 +18,8 @@ protocol RecordSyncLocal: Sendable {
   func list() async -> [UUID: Date]?
   /// The record with its modification date, both from one snapshot, so an edit landing after
   /// `list` is published under its own date, never under the older listed one. Nil when
-  /// unreadable, busy (recording, processing) or changed while being read.
-  func read(_ id: UUID) async -> (record: Record, modifiedAt: Date)?
+  /// busy (recording, processing) or changed while being read. Throws if unreadable.
+  func read(_ id: UUID) async throws -> (record: Record, modifiedAt: Date)?
   /// False when the record is busy and must wait for a later pass. `allowed` is checked again
   /// right before the move, so a switch-off or sign-out meanwhile stops it.
   func trash(_ id: UUID, if allowed: @escaping @Sendable () -> Bool) async -> Bool
@@ -69,6 +69,7 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
     var trashed = 0
     var failures = 0
     var pendingDownloads = false
+    var deferred = false
 
     mutating func listing(
       _ read: () throws -> [String: RecordSyncFile]
@@ -284,6 +285,8 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
         if await local.trash(id, if: { isOn() && cloud.isAvailable }) {
           summary.trashed += 1
           own.removeValue(forKey: id)
+        } else {
+          summary.deferred = true
         }
       }
       ownListing = own.filter { !deleted.contains($0.key) }
@@ -342,14 +345,20 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
       for (id, date) in own.sorted(by: { Self.order($0.key, $1.key) }) {
         let name = Self.fileName(id)
         let present = publishedFiles[name] != nil
-        guard state.published[id] != date || !present,
-              inspect(name, in: publishedFiles).allowsMutation,
-              let snapshot = await local.read(id) else { continue }
-        guard allowed() else { return summary }
-        let envelope = Envelope(
-          id: id, owner: owner, modifiedAt: snapshot.modifiedAt, record: snapshot.record
-        )
+        guard state.published[id] != date || !present else { continue }
+        guard inspect(name, in: publishedFiles).allowsMutation else {
+          if publishedFiles[name] != .pending { summary.failures += 1 }
+          continue
+        }
         do {
+          guard let snapshot = try await local.read(id) else {
+            summary.deferred = true
+            continue
+          }
+          guard allowed() else { return summary }
+          let envelope = Envelope(
+            id: id, owner: owner, modifiedAt: snapshot.modifiedAt, record: snapshot.record
+          )
           try cloud.mutateRecord(
             encoder.encode(envelope), in: folderID, kind, name, schema: Envelope.currentSchema
           )
@@ -363,8 +372,9 @@ actor RecordSyncEngine<Local: RecordSyncLocal> {
         }
       }
       for name in publishedFiles.keys.sorted() {
-        guard let id = Self.id(fromFileName: name), own[id] == nil,
-              inspect(name, in: publishedFiles).allowsMutation else {
+        guard let id = Self.id(fromFileName: name), own[id] == nil else { continue }
+        guard inspect(name, in: publishedFiles).allowsMutation else {
+          if publishedFiles[name] != .pending { summary.failures += 1 }
           continue
         }
         guard allowed() else { return summary }
