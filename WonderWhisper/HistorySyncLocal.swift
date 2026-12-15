@@ -50,24 +50,45 @@ struct HistorySyncLocal: RecordSyncLocal {
     return try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
   }
 
+  /// Serialize a remote trash with local check-and-replace, retention and deletion.
+  static let diskQueue = DispatchQueue(label: "com.wonderwhisper.history", qos: .utility)
+
   func trash(_ id: UUID, if allowed: @escaping @Sendable () -> Bool) async -> Bool {
-    allowed() && Self.moveToBin(id, in: historyDirectory)
+    Self.diskQueue.sync {
+      guard allowed() else { return false }
+      return delete(id, trash: true, operations: .init()) != .removalFailed
+    }
   }
 
-  /// The entry, then its audio and screenshot, go to the Bin (also a user's delete while sync
-  /// is on). False when the entry is still there.
-  static func moveToBin(_ id: UUID, in historyDirectory: URL) -> Bool {
-    let local = HistorySyncLocal(historyDirectory: historyDirectory)
-    let entry = local.load(id)
-    guard (try? FileManager.default.trashItem(at: local.entryURL(id), resultingItemURL: nil)) != nil
-    else { return !FileManager.default.fileExists(atPath: local.entryURL(id).path) }
-    let media = [("audio", entry?.audioFilename), ("images", entry?.screenImageFilename)]
-    for (folder, name) in media {
-      guard let name else { continue }
-      let url = historyDirectory.appendingPathComponent(folder).appendingPathComponent(name)
-      try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+  /// JSON is authoritative. Media cleanup only follows a successful removal.
+  func delete(_ id: UUID, trash: Bool, operations: HistoryFileOperations) -> HistoryMutationResult {
+    let entry = load(id)
+    do {
+      try operations.remove(entryURL(id), trash)
+    } catch CocoaError.fileNoSuchFile {
+      return .notFound
+    } catch {
+      return .removalFailed
     }
-    return true
+    guard let entry else { return .partialMediaCleanup }
+    var result = HistoryMutationResult.success
+    for (folder, name) in [("audio", entry.audioFilename), ("images", entry.screenImageFilename)] {
+      guard let name else { continue }
+      guard let url = HistoryStore.mediaURL(
+        name, in: historyDirectory.appendingPathComponent(folder), under: historyDirectory
+      ) else {
+        result = .partialMediaCleanup
+        continue
+      }
+      do {
+        try operations.remove(url, trash)
+      } catch CocoaError.fileNoSuchFile {
+        continue
+      } catch {
+        result = .partialMediaCleanup
+      }
+    }
+    return result
   }
 
   private func load(_ id: UUID) -> HistoryEntry? {

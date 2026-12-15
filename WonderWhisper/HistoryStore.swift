@@ -2,6 +2,32 @@ import Foundation
 import AppKit
 import OSLog
 
+enum HistoryMutationResult: Equatable, Sendable {
+    case success, notFound, journalFailed, writeFailed, removalFailed, partialMediaCleanup
+
+    var message: String? {
+        switch self {
+        case .success: return nil
+        case .notFound: return "This history entry no longer exists."
+        case .journalFailed: return "Could not record the delete for iCloud sync. Try again."
+        case .writeFailed: return "Could not save the reprocessed entry. The original was kept."
+        case .removalFailed: return "Could not remove the history entry. Try again."
+        case .partialMediaCleanup: return "Entry deleted, but some audio or screenshots could not be removed."
+        }
+    }
+}
+
+struct HistoryFileOperations: Sendable {
+    var write: @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
+    var remove: @Sendable (URL, Bool) throws -> Void = { url, trash in
+        if trash {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        } else {
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+}
+
 @MainActor
 final class HistoryStore: ObservableObject {
     @Published private(set) var entries: [HistoryEntry] = [] {
@@ -57,15 +83,16 @@ final class HistoryStore: ObservableObject {
     private var initialLoadWorkItem: DispatchWorkItem?  // Track background work for cancellation
     /// Loads and saves entries off the main thread, in order.
     private let backgroundQueue: DispatchQueue
+    private let operations: HistoryFileOperations
 
     /// `saveQueue` replaces the store's own serial queue for loading and saving; tests pass one
     /// they can suspend to hold a save.
     init(
         directory: URL? = nil, defaults: UserDefaults = AppConfig.defaults,
-        saveQueue: DispatchQueue? = nil
+        saveQueue: DispatchQueue? = nil, operations: HistoryFileOperations = .init()
     ) {
-       self.backgroundQueue = saveQueue
-           ?? DispatchQueue(label: "com.wonderwhisper.history", qos: .utility)
+       self.operations = operations
+       self.backgroundQueue = saveQueue ?? HistorySyncLocal.diskQueue
        self.defaults = defaults
        let fm = FileManager.default
        let base = directory ?? AppStoragePaths.appSupportRoot(fileManager: fm)
@@ -351,21 +378,42 @@ final class HistoryStore: ObservableObject {
         }
     }
 
-    func replace(id: UUID, with updated: HistoryEntry) async {
-        // Persist to disk, unless the entry was deleted meanwhile (here or from another Mac).
-        let path = entriesDir.appendingPathComponent("\(id).json")
-        guard FileManager.default.fileExists(atPath: path.path) else { return }
-        do {
-            let data = try encoder.encode(updated)
-            try data.write(to: path, options: .atomic)
-        } catch {
-            // ignore
+    /// Enqueue both the disk operation and its main-thread publication in FIFO order.
+    /// This also orders edits against the initial listing, paging and retention callbacks.
+    private func mutate(
+        _ operation: @escaping @Sendable () -> HistoryMutationResult,
+        publish: @escaping @MainActor (HistoryMutationResult) -> Void
+    ) async -> HistoryMutationResult {
+        await withCheckedContinuation { continuation in
+            backgroundQueue.async {
+                let result = operation()
+                DispatchQueue.main.async {
+                    publish(result)
+                    continuation.resume(returning: result)
+                }
+            }
         }
-        if let idx = entries.firstIndex(where: { $0.id == id }) {
-            entries[idx] = updated
-            // Move to top
-            entries.remove(at: idx)
-            entries.insert(updated, at: 0)
+    }
+
+    @discardableResult
+    func replace(id: UUID, with updated: HistoryEntry) async -> HistoryMutationResult {
+        guard id == updated.id else { return .writeFailed }
+        let path = entriesDir.appendingPathComponent("\(id).json")
+        return await mutate { [operations, encoder] in
+            do {
+                _ = try FileManager.default.attributesOfItem(atPath: path.path)
+                try operations.write(encoder.encode(updated), path)
+                return .success
+            } catch CocoaError.fileReadNoSuchFile {
+                return .notFound
+            } catch {
+                return .writeFailed
+            }
+        } publish: { [self] result in
+            if result == .success, let idx = entries.firstIndex(where: { $0.id == id }) {
+                entries.remove(at: idx)
+                entries.insert(updated, at: 0)
+            }
         }
     }
 
@@ -412,34 +460,32 @@ final class HistoryStore: ObservableObject {
         importedEntries = newest.map(\.record)
     }
 
-    func delete(entry: HistoryEntry) {
+    @discardableResult
+    func delete(entry: HistoryEntry) async -> HistoryMutationResult {
         let policy = onUserDelete?(entry.id) ?? .remove
-        guard policy != .refuse else { return }
+        guard policy != .refuse else { return .journalFailed }
         if isImported(entry) {
             importedEntries.removeAll { $0.id == entry.id }
             importedOrigins.removeValue(forKey: entry.id)
-            return
+            return .success
         }
-        if policy == .moveToBin {
-            if HistorySyncLocal.moveToBin(entry.id, in: baseDir) {
-                entries.removeAll { $0.id == entry.id }
+        return await mutate { [operations, baseDir] in
+            HistorySyncLocal(historyDirectory: baseDir).delete(
+                entry.id, trash: policy == .moveToBin, operations: operations
+            )
+        } publish: { [self] result in
+            guard result == .success || result == .partialMediaCleanup || result == .notFound else {
+                return
             }
-            return
+            entries.removeAll { $0.id == entry.id }
+            if let index = allEntryFiles.firstIndex(where: {
+                $0.deletingPathExtension().lastPathComponent == entry.id.uuidString
+            }) {
+                allEntryFiles.remove(at: index)
+                if index < currentIndex { currentIndex -= 1 }
+                hasMoreEntries = currentIndex < allEntryFiles.count
+            }
         }
-        let fm = FileManager.default
-        // Remove JSON
-        let jsonURL = entriesDir.appendingPathComponent("\(entry.id).json")
-        // removeItem fails harmlessly on a missing file, so no fileExists check first.
-        try? fm.removeItem(at: jsonURL)
-        // Remove audio
-        if let name = entry.audioFilename {
-            try? fm.removeItem(at: audioDir.appendingPathComponent(name))
-        }
-        if let imageName = entry.screenImageFilename {
-            try? fm.removeItem(at: imageDir.appendingPathComponent(imageName))
-        }
-        // Update in-memory list
-        entries.removeAll { $0.id == entry.id }
     }
 }
 

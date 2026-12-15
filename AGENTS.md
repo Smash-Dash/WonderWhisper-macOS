@@ -542,6 +542,7 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-16 (#192) Flush meeting edits before quit and resume, reuse verified transcript sidecars, publish History changes after disk success, and defer mutations of unreadable or newer cloud records.
 - 2026-12-16 (#190) Blank dictation cleanup falls back to the transcript. Whitespace and
   empty output tags cannot win against an active hedge. History records optional
   `captureOutcome` values for failed transcription, silence and cleared output. Local failures

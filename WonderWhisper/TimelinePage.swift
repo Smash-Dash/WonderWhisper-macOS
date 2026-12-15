@@ -17,6 +17,7 @@ struct TimelinePage: View {
 
   /// Which entry is open: the newest until the person opens or closes one.
   @State private var expansion: Expansion = .newest
+  @State private var deletionMessage: String?
   @State private var promptEntry: HistoryEntry?
   @State private var entryPendingDeletion: (item: HistoryEntry, copy: RecordDeleteConfirmation)?
 
@@ -106,11 +107,19 @@ struct TimelinePage: View {
       Button("Delete", role: .destructive) {
         entryPendingDeletion = nil
         guard pending.copy == confirmation(for: pending.item) else { return }
-        history.delete(entry: pending.item)
+        Task { deletionMessage = await history.delete(entry: pending.item).message }
       }
       Button("Cancel", role: .cancel) { entryPendingDeletion = nil }
     } message: { pending in
       Text(pending.copy.message)
+    }
+    .alert("History", isPresented: Binding(
+      get: { deletionMessage != nil },
+      set: { if !$0 { deletionMessage = nil } }
+    )) {
+      Button("OK") { deletionMessage = nil }
+    } message: {
+      Text(deletionMessage ?? "")
     }
   }
 

@@ -209,8 +209,11 @@ Storage is one folder per meeting, `Meetings/<uuid>/`: `manifest.json` (every fi
 `transcriptTokens`, plus `transcriptSummary` `{tokenCount, hasText}`), `transcript.json`
 (`{sessionID, tokens}`), `manual-notes.md`, the CAF segments and, during a resume,
 `.resume-checkpoint.json` (which also keeps the earlier `transcript.json` bytes so a discarded
-resume restores them). A save writes `transcript.json` atomically before `manifest.json`, so a
-crash never leaves a manifest without its transcript. Launch (`MeetingSessionStore.loadAll()`)
+resume restores them). A token change writes `transcript.json` atomically before `manifest.json`, so a
+crash never leaves a manifest without its transcript. Metadata saves reuse a verified sidecar
+and summary while device, inode, modification time and size match. Loaded tokens must also
+match the verified in-memory revision, which changes on mutation and is never serialized.
+Launch (`MeetingSessionStore.loadAll()`)
 and MCP listings read manifests only; the app keeps each meeting as a summary
 (`isTranscriptLoaded` false, `transcriptTokens` empty, never encoded) and loads one transcript
 on demand (`loadTranscript(for:)`) when the meeting is opened, exported, resumed, summarized,
@@ -606,7 +609,8 @@ QA Debug builds (see Overview) use the same layout under `$WW_QA_ROOT/Applicatio
         └── system-0001.caf       # One-minute 16 kHz mono segments
 ```
 
-As of 2026-11-09, before resuming, `MeetingSessionStore` atomically checkpoints the saved
+Before resuming, the coordinator saves the latest edits even without retained audio.
+`MeetingSessionStore` then atomically checkpoints the saved
 manifest and optional manual-notes sidecar plus the directory's filenames. Audio is not copied:
 capture appends new, non-overwriting CAF segments. Confirmed Discard aborts the active run and
 removes only files absent from that inventory, then restores the original metadata bytes. A new
