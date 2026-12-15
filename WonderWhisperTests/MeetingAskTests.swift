@@ -616,6 +616,7 @@ private final class SlowVault: MeetingAskNoteSearching, @unchecked Sendable {
   private var active = 0
   private var peak = 0
   var counts: (reads: Int, peak: Int) { lock.withLock { (reads, peak) } }
+  let started = AsyncStream<Void>.makeStream()
   let release = DispatchSemaphore(value: 0)
 
   func search(question: String, followUpTo previousQuestion: String?,
@@ -629,7 +630,10 @@ private final class SlowVault: MeetingAskNoteSearching, @unchecked Sendable {
     for index in 0..<100 {
       try Task.checkCancellation()
       lock.withLock { reads += 1 }
-      if index == 0 { _ = release.wait(timeout: .now() + 3) }
+      if index == 0 {
+        started.continuation.yield(())
+        _ = release.wait(timeout: .now() + 90)
+      }
     }
     return []
   }
@@ -637,19 +641,20 @@ private final class SlowVault: MeetingAskNoteSearching, @unchecked Sendable {
 
 @MainActor
 struct MeetingAskControllerTests {
-  @Test func stopCancelsReadsAndReplacementWaitsForOutstandingRead() async throws {
+  @Test func stopCancelsReadsAndReplacementWaitsForOutstandingRead() async {
     let vault = SlowVault()
     let harness = Harness(responses: [.success(["replacement"])], vault: vault)
     harness.controller.draft = "first"
     harness.controller.send()
-    for _ in 0..<400 where vault.counts.reads == 0 {
-      try await Task.sleep(nanoseconds: 5_000_000)
-    }
+    // A busy main actor can take seconds to resume during the full suite. The first
+    // read stays suspended until this test explicitly releases it after Stop and Send.
+    var started = vault.started.stream.makeAsyncIterator()
+    _ = await started.next()
     #expect(vault.counts.reads == 1)
     harness.controller.stop()
     harness.controller.draft = "second"
     harness.controller.send()
-    try await Task.sleep(nanoseconds: 30_000_000)
+    await Task.yield()
     vault.release.signal()
     await harness.settle()
     #expect(vault.counts.reads == 1)
