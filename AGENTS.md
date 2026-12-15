@@ -542,6 +542,19 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-16: Dictation delivery audit fixes (issue #186). Paste Last (`DictationController.insert`)
+  is refused, before any state change or event, while a dictation or reprocess is active
+  (recording, release tail, ASR, cleanup, inserting), so it can no longer move a live recording to
+  idle and strand the recorder; idle Paste Last is unchanged. `InsertionService` routes every
+  targeted paste through `InsertionTargetGate` (injectable frontmost lookup, activation and settle
+  wait): with a captured target PID the paste goes ahead only while that PID is frontmost, before
+  delivery and again after the settle wait; a quit, refused, timed-out or unfocused target returns
+  the new `DictationPasteMethod.targetUnavailable` (`outcome=pasteTargetUnavailable`) and pastes
+  nothing. A nil target (Paste Last) pastes as before. The controller's `.inserted` event (the
+  recording bar's Done tick) now follows `issuedPaste` instead of non-blank text; a non-issued
+  paste with a `notice` (target unavailable, Accessibility untrusted) sends
+  `.pasteNotIssued(notice:)` before idle and the bar shows it as a short error, while empty output
+  and the QA guard stay quiet. The dictation is saved to History either way, so Paste Last works.
 - 2026-12-12: Performance Tier 3 3C (issue #184). `DictationViewModel`, `MeetingCoordinator`,
   `MeetingWebhookCenter` and the new `BeeperController` are `@MainActor @Observable`, so SwiftUI
   re-renders a view only for the properties its body reads (no more coordinator-wide

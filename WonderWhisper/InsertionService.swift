@@ -27,6 +27,11 @@ final class InsertionService: DictationTextInserting {
     private let preparedClipboard = PreparedPasteboardSnapshot()
     private let pasteKeyCache = PasteKeyCodeCache()
     private let pasteScript = PasteAppleScript.shared
+    private let targetGate: InsertionTargetGate
+
+    init(targetGate: InsertionTargetGate = .live) {
+        self.targetGate = targetGate
+    }
 
     /// Reads the clipboard (to restore it after the paste), resolves the Command-V key for the
     /// current keyboard layout and, for an app pasted into through System Events, compiles the
@@ -48,11 +53,15 @@ final class InsertionService: DictationTextInserting {
     func insert(_ text: String, targetProcessIdentifier: pid_t? = nil) -> DictationPasteMethod {
         let initialFront = NSWorkspace.shared.frontmostApplication
         AppLog.insertion.log("Insertion start targetPid=\(targetProcessIdentifier ?? -1, privacy: .public) frontmost=\(initialFront?.bundleIdentifier ?? "?", privacy: .public) textChars=\(text.count, privacy: .public)")
-        let targetWasFrontmost = targetProcessIdentifier != nil
-            && initialFront?.processIdentifier == targetProcessIdentifier
-        let activatedTarget = activateTargetApplicationIfNeeded(processIdentifier: targetProcessIdentifier)
+        // With a target, paste only while that exact app is frontmost (before and after any
+        // settle wait); never into whatever happens to be in front instead.
+        let verdict = targetGate.resolve(target: targetProcessIdentifier)
         let activeFront = NSWorkspace.shared.frontmostApplication
-        AppLog.insertion.log("Insertion active target=\(activatedTarget, privacy: .public) alreadyFrontmost=\(targetWasFrontmost, privacy: .public) frontmost=\(activeFront?.bundleIdentifier ?? "?", privacy: .public)")
+        AppLog.insertion.log("Insertion target verdict=\(String(describing: verdict), privacy: .public) frontmost=\(activeFront?.bundleIdentifier ?? "?", privacy: .public)")
+        guard verdict != .targetUnavailable else {
+            AppLog.insertion.error("Insertion: target pid=\(targetProcessIdentifier ?? -1, privacy: .public) unavailable; skipped paste into \(activeFront?.bundleIdentifier ?? "?", privacy: .public)")
+            return .targetUnavailable
+        }
         #if DEBUG
         // QA only: never paste anywhere but the designated QA target app.
         if AppConfig.isQABuild,
@@ -64,16 +73,11 @@ final class InsertionService: DictationTextInserting {
             return .qaGuard
         }
         #endif
-        // Let a freshly activated app settle before pasting. A target that was already
-        // frontmost needs no settling, so it skips the wait.
-        if Self.needsActivationSettle(activatedTarget: activatedTarget, targetWasFrontmost: targetWasFrontmost) {
-            Thread.sleep(forTimeInterval: 0.08)
-        }
 
-        // Special-case: if our app is frontmost, insert directly into the first responder text view
+        // Special-case: if our app is frontmost, insert directly into the first responder text
+        // view. A target is never WonderWhisper itself, so this only runs without one.
         if let bundleID = Bundle.main.bundleIdentifier,
            NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID,
-           targetProcessIdentifier == nil || activatedTarget,
            insertIntoFirstResponder(text) {
             AppLog.dictation.log("Insertion: inserted into WonderWhisper first responder")
             return .firstResponder
@@ -158,41 +162,6 @@ final class InsertionService: DictationTextInserting {
             self?.restorePasteboard(snapshot, ifChangeCountEquals: ourChange, orContentMatches: text)
         }
         return used
-    }
-
-    static func needsActivationSettle(activatedTarget: Bool, targetWasFrontmost: Bool) -> Bool {
-        activatedTarget && !targetWasFrontmost
-    }
-
-    private func activateTargetApplicationIfNeeded(processIdentifier: pid_t?) -> Bool {
-        guard let processIdentifier else { return false }
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier == processIdentifier { return true }
-        guard let app = NSRunningApplication(processIdentifier: processIdentifier) else {
-            AppLog.insertion.warning("Insertion: target app no longer running pid=\(processIdentifier, privacy: .public)")
-            return false
-        }
-        if let bundleID = Bundle.main.bundleIdentifier, app.bundleIdentifier == bundleID { return false }
-
-        let activate = {
-            _ = app.activate(options: [])
-        }
-
-        if Thread.isMainThread {
-            activate()
-        } else {
-            DispatchQueue.main.sync { activate() }
-        }
-
-        let deadline = Date().addingTimeInterval(0.6)
-        while Date() < deadline {
-            if NSWorkspace.shared.frontmostApplication?.processIdentifier == processIdentifier {
-                AppLog.insertion.log("Insertion: reactivated target app \(app.bundleIdentifier ?? "?", privacy: .public) pid=\(processIdentifier, privacy: .public)")
-                return true
-            }
-            usleep(20_000)
-        }
-        AppLog.insertion.warning("Insertion: target app did not become frontmost \(app.bundleIdentifier ?? "?", privacy: .public) pid=\(processIdentifier, privacy: .public)")
-        return false
     }
 
     /// Whether `bundleID` is pasted into through System Events first (a known app, or the

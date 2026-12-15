@@ -144,4 +144,55 @@ struct RecordingBarStateMapperTests {
     let states = run([(false, "Idle"), (false, "Transcribing"), (false, "Waiting for Beeper response")])
     #expect(states == [.hidden, .hidden, .hidden])
   }
+
+  /// The bar after one dictation that reported `report` before returning to Idle.
+  private func outcome(_ report: (inout RecordingBarStateMapper) -> Void) -> RecordingBarState {
+    var mapper = RecordingBarStateMapper()
+    for (recording, status) in [(true, "Recording"), (false, "Transcribing"), (false, "Inserting")] {
+      _ = mapper.update(isRecording: recording, status: status)
+    }
+    report(&mapper)
+    return mapper.update(isRecording: false, status: "Idle")
+  }
+
+  /// Only a paste that was sent ticks Done; every other delivery outcome ends without one.
+  @Test func onlyAnIssuedPasteTicksDone() {
+    let methods: [DictationPasteMethod] = [
+      .firstResponder, .axValue, .axMenu, .appleScript, .cgEvent,
+      .none, .notTrusted, .qaGuard, .targetUnavailable
+    ]
+    for method in methods {
+      // What the view model forwards for this method, as the controller reports it.
+      let state = outcome { mapper in
+        if method.issuedPaste {
+          mapper.dictationInserted()
+        } else if let notice = method.notice {
+          mapper.dictationPasteNotIssued(notice: notice)
+        }
+      }
+      switch method {
+      case .firstResponder, .axValue, .axMenu, .appleScript, .cgEvent:
+        #expect(state == .done, "\(method)")
+      case .targetUnavailable:
+        #expect(state == .error(message: "Target unavailable. Use Paste Last."), "\(method)")
+      case .notTrusted:
+        #expect(state == .error(message: "Allow Accessibility, then Paste Last."), "\(method)")
+      case .none, .qaGuard:
+        #expect(state == .hidden, "\(method)")
+      }
+    }
+  }
+
+  @Test func aNoticeFromTheLastSessionIsNotShownForTheNext() {
+    var mapper = RecordingBarStateMapper()
+    _ = mapper.update(isRecording: true, status: "Recording")
+    mapper.dictationPasteNotIssued(notice: "Target unavailable. Use Paste Last.")
+    _ = mapper.update(isRecording: false, status: "Idle")
+    _ = mapper.update(isRecording: true, status: "Recording")
+    #expect(mapper.update(isRecording: false, status: "Idle") == .hidden)
+    // One sent outside a session is ignored.
+    mapper.dictationPasteNotIssued(notice: "Target unavailable. Use Paste Last.")
+    _ = mapper.update(isRecording: true, status: "Recording")
+    #expect(mapper.update(isRecording: false, status: "Idle") == .hidden)
+  }
 }

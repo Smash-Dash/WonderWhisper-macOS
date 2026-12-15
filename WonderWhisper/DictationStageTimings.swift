@@ -76,12 +76,15 @@ enum DictationPasteMethod: String, Sendable {
   case notTrusted
   /// A QA build refused to paste outside its designated target app.
   case qaGuard
+  /// The app that was frontmost when recording started had quit, refused activation or lost
+  /// focus before the paste, so nothing was pasted anywhere else. The text stays in History.
+  case targetUnavailable
 
   /// Whether a paste was sent to the target app. Only then does the dictation have a
   /// paste-issued time.
   var issuedPaste: Bool {
     switch self {
-    case .none, .notTrusted, .qaGuard: return false
+    case .none, .notTrusted, .qaGuard, .targetUnavailable: return false
     case .firstResponder, .axValue, .axMenu, .appleScript, .cgEvent: return true
     }
   }
@@ -92,7 +95,18 @@ enum DictationPasteMethod: String, Sendable {
     case .none: return "pasteSkipped"
     case .notTrusted: return "pasteUntrusted"
     case .qaGuard: return "pasteBlocked"
+    case .targetUnavailable: return "pasteTargetUnavailable"
     case .firstResponder, .axValue, .axMenu, .appleScript, .cgEvent: return "pasteIssued"
+    }
+  }
+
+  /// A few words for the recording bar when the text was not pasted for a reason the user can
+  /// act on. Nil for a paste that was sent, for intentionally empty output and for the QA guard.
+  var notice: String? {
+    switch self {
+    case .targetUnavailable: return "Target unavailable. Use Paste Last."
+    case .notTrusted: return "Allow Accessibility, then Paste Last."
+    case .none, .qaGuard, .firstResponder, .axValue, .axMenu, .appleScript, .cgEvent: return nil
     }
   }
 }

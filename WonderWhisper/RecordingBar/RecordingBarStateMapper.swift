@@ -17,6 +17,9 @@ struct RecordingBarStateMapper {
   /// This session's text was pasted. Idle alone cannot tell a paste from an empty dictation,
   /// and only a paste earns the tick.
   private var inserted = false
+  /// Why this session's text was not pasted, when the user can act on it (target app gone,
+  /// Accessibility off). Shown as an error instead of dismissing without a tick.
+  private var pasteNotice: String?
   /// When recording last stopped (uptime clock, so wall-clock changes cannot reopen it). An
   /// error is only taken from outside a live session shortly after (a failed start), not from
   /// unrelated work such as a History Reprocess.
@@ -36,6 +39,7 @@ struct RecordingBarStateMapper {
         sawLiveStatus = false
         statusAtStart = status
         inserted = false
+        pasteNotice = nil
       }
       if Self.liveStatuses.contains(status) { reachedLiveStage() }
       state = .recording
@@ -50,7 +54,13 @@ struct RecordingBarStateMapper {
       state = .error(message: Self.shortReason(for: status))
       statusAtStart = status
     } else if status == "Idle", isLive {
-      state = inserted ? .done : .hidden
+      if inserted {
+        state = .done
+      } else if let pasteNotice {
+        state = .error(message: pasteNotice)
+      } else {
+        state = .hidden
+      }
     } else if isLive {
       // An integration hand-off ("Sending to Beeper" and the like): dictation's part is done.
       state = sawLiveStatus ? .done : .hidden
@@ -61,6 +71,11 @@ struct RecordingBarStateMapper {
   /// The controller pasted this session's text; it reports this before returning to Idle.
   mutating func dictationInserted() {
     if isLive { inserted = true }
+  }
+
+  /// The controller did not paste this session's text and says why; reported before Idle.
+  mutating func dictationPasteNotIssued(notice: String) {
+    if isLive { pasteNotice = notice }
   }
 
   private mutating func reachedLiveStage() {

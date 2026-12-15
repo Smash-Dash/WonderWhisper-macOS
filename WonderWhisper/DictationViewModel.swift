@@ -110,6 +110,9 @@ final class DictationViewModel {
     let dictationCancelled = PassthroughSubject<Void, Never>()
     /// Fires when a dictation's text was pasted, so the recording bar can show its tick.
     let dictationInserted = PassthroughSubject<Void, Never>()
+    /// Fires with a short notice when a dictation's text was not pasted for a reason the user
+    /// can act on (target app unavailable, Accessibility not trusted), so the bar shows it.
+    let dictationPasteNotIssued = PassthroughSubject<String, Never>()
     var audioInputSelection: AudioInputSelection = AudioInputSelection.load() {
         didSet {
             guard audioInputSelection != oldValue else { return }
@@ -651,6 +654,9 @@ final class DictationViewModel {
                 switch event {
                 case .inserted:
                     self.dictationInserted.send()
+                case .pasteNotIssued(let notice):
+                    AppLog.dictation.log("Dictation not pasted: \(notice, privacy: .public)")
+                    self.dictationPasteNotIssued.send(notice)
                 case .state(let state):
                     self.receiveControllerStatus(Self.statusText(for: state))
                 }

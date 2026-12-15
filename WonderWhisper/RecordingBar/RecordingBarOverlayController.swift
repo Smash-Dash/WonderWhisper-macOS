@@ -59,6 +59,11 @@ final class RecordingBarOverlayController {
       .sink { [weak self] in self?.mapper.dictationInserted() }
       .store(in: &cancellables)
 
+    // Also sent before Idle: the bar shows the notice instead of dismissing quietly.
+    viewModel.dictationPasteNotIssued
+      .sink { [weak self] notice in self?.mapper.dictationPasteNotIssued(notice: notice) }
+      .store(in: &cancellables)
+
     viewModel.dictationCancelled
       .receive(on: DispatchQueue.main)
       .sink { [weak self] in

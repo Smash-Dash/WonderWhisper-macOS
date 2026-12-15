@@ -57,8 +57,12 @@ actor DictationController {
     /// What the controller reports as a dictation moves along (see `events()`).
     enum Event: Equatable, Sendable {
         case state(State)
-        /// This dictation's text was pasted. Always sent before the state returns to idle.
+        /// This dictation's text was pasted (`DictationPasteMethod.issuedPaste`). Always sent
+        /// before the state returns to idle.
         case inserted
+        /// This dictation's text was not pasted, for a reason the user can act on; `notice` is
+        /// a few words for the recording bar. Sent instead of `inserted`, before idle.
+        case pasteNotIssued(notice: String)
     }
     struct TranscriptionOnlyResult: Equatable {
         var fileURL: URL?
@@ -958,9 +962,12 @@ actor DictationController {
             if pasteMethod.issuedPaste { stageTimings?.pasteIssued = pasteEnd }
             os_signpost(.end, log: spLog, name: "HW.insert.total", signpostID: pipeId)
             // Sent before the state change below, on the same ordered stream, so it always
-            // arrives first.
-            if !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // arrives first. Only a paste that was actually sent earns "inserted"; a blocked,
+            // untrusted or unavailable target gets its notice, and empty output stays quiet.
+            if pasteMethod.issuedPaste {
                 eventContinuation?.yield(.inserted)
+            } else if let notice = pasteMethod.notice {
+                eventContinuation?.yield(.pasteNotIssued(notice: notice))
             }
 
             await endSession(.idle)
@@ -1508,8 +1515,17 @@ actor DictationController {
         state = .idle
     }
 
-    // Insert arbitrary text now (used by paste-last shortcut)
-    func insert(_ text: String) {
+    /// Pastes `text` now, into whatever app is frontmost (the Paste Last shortcut). Refused,
+    /// before any state change or event, while a dictation or a reprocess is in progress
+    /// (recording, its release tail, transcription, cleanup, insertion): moving the state to
+    /// idle then would strand the recorder, since stop and Escape only act on `.recording`.
+    /// Returns whether the paste ran.
+    @discardableResult
+    func insert(_ text: String) -> Bool {
+        guard !isSessionActive else {
+            AppLog.dictation.log("Paste Last ignored: a dictation is in progress (state=\(String(describing: self.state), privacy: .public))")
+            return false
+        }
         state = .inserting
         var output = text
         // Apply deterministic text replacements
@@ -1521,6 +1537,7 @@ actor DictationController {
         output = output.trimmingCharacters(in: .whitespacesAndNewlines) + " "
         inserter.insert(output, targetProcessIdentifier: nil)
         state = .idle
+        return true
     }
 
     private static func currentExternalFrontmostProcessIdentifier() -> pid_t? {
