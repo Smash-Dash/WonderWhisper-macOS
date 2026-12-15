@@ -2571,11 +2571,14 @@ final class DictationViewModel {
     }
 
     // Paste the last transcription output (LLM if present; else raw transcript)
+    // A dictation that just finished but is still being saved to History comes first (the
+    // controller keeps it), so "Use Paste Last" works the moment its notice shows.
     func pasteLastTranscription() {
-        guard let first = history.entries.first else { return }
-        let text = first.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? first.transcript : first.output
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
-        Task { await controller.insert(text) }
+        let saved = history.entries.first.map { first in
+            first.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? first.transcript : first.output
+        }
+        Task { await controller.pasteLast(savedText: saved) }
     }
 
     // MARK: - Provider Cache Management

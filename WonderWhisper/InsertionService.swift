@@ -82,19 +82,90 @@ final class InsertionService: DictationTextInserting {
             AppLog.dictation.log("Insertion: inserted into WonderWhisper first responder")
             return .firstResponder
         }
+        // From here on, a target that loses focus (to another app) stops the paste before the
+        // clipboard is touched and before every paste method, so the text never lands there.
+        let isOnTarget: () -> Bool = { [targetGate = self.targetGate] in
+            guard let targetProcessIdentifier else { return true }
+            let onTarget = targetGate.frontmostProcessIdentifier() == targetProcessIdentifier
+            if !onTarget {
+                AppLog.insertion.error("Insertion: target pid=\(targetProcessIdentifier, privacy: .public) lost focus; paste abandoned")
+            }
+            return onTarget
+        }
         // Strategy 1: AX direct insertion when enabled
-        if useAXInsertion, setFocusedAXValue(text) {
-            AppLog.dictation.log("Insertion: AX direct value set succeeded")
-            return .axValue
+        if useAXInsertion {
+            guard isOnTarget() else { return .targetUnavailable }
+            if setFocusedAXValue(text) {
+                AppLog.dictation.log("Insertion: AX direct value set succeeded")
+                return .axValue
+            }
         }
         // Fallback: write to pasteboard (optionally as rich text) + Command-V with clipboard restore
         let pb = NSPasteboard.general
-        // The complete clipboard, to put back afterwards: the one read while recording when the
-        // clipboard has not changed since, otherwise read now.
-        let (snapshot, wasPrepared) = preparedClipboard.take(for: pb)
-        AppLog.insertion.log("Insertion clipboard snapshot prepared=\(wasPrepared, privacy: .public)")
-        pb.clearContents()
+        var snapshot: PasteboardSnapshot?
+        var ourChange = pb.changeCount
 
+        // Paste strategy selection:
+        // - Prefer AppleScript for known-problematic apps (Slack/Electron/Chromium/UpNote)
+        // - Otherwise try AX menu Paste first
+        // - Always fall back to synthesized Command+V if the chosen method fails
+        let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
+        let preferAppleScript = prefersAppleScript(for: frontBundle)
+        // Each step logs its own success, as the primary (first-tried) or fallback method.
+        let appleScriptStep = PasteSequence.Step(method: .appleScript) { [self] in
+            guard pasteUsingAppleScript() else { return false }
+            AppLog.dictation.log("\(preferAppleScript ? "Insertion: AppleScript paste succeeded" : "Insertion: AppleScript paste succeeded after AX failed", privacy: .public)")
+            return true
+        }
+        // With a target, the Paste menu item is looked up in that app, not whatever is in front.
+        let axStep = PasteSequence.Step(method: .axMenu) { [self] in
+            guard axPressPasteInApp(processIdentifier: targetProcessIdentifier) else { return false }
+            AppLog.dictation.log("\(preferAppleScript ? "Insertion: AX menu paste succeeded after AppleScript failed" : "Insertion: AX menu paste succeeded", privacy: .public)")
+            return true
+        }
+        let sequence = PasteSequence(
+            isOnTarget: isOnTarget,
+            snapshotClipboard: { [preparedClipboard = self.preparedClipboard] in
+                // The complete clipboard, to put back afterwards: the one read while recording
+                // when the clipboard has not changed since, otherwise read now.
+                let (taken, wasPrepared) = preparedClipboard.take(for: pb)
+                snapshot = taken
+                AppLog.insertion.log("Insertion clipboard snapshot prepared=\(wasPrepared, privacy: .public)")
+            },
+            writeClipboard: {
+                pb.clearContents()
+                pb.writeObjects([Self.pasteboardItem(for: text)])
+                ourChange = pb.changeCount
+                AppLog.insertion.log("Insertion pasteboard prepared changeCount=\(ourChange, privacy: .public) frontBundle=\(frontBundle, privacy: .public)")
+            },
+            restoreClipboard: { [weak self] in
+                guard let snapshot else { return }
+                self?.restorePasteboard(snapshot, ifChangeCountEquals: ourChange, orContentMatches: text)
+            },
+            steps: preferAppleScript ? [appleScriptStep, axStep] : [axStep, appleScriptStep],
+            commandV: { [self] in
+                let sent = synthesizeCmdV()
+                let allFailedLog = preferAppleScript
+                    ? "Insertion: AppleScript and AX paste failed; synthesized Cmd+V"
+                    : "Insertion: AX and AppleScript paste failed; synthesized Cmd+V"
+                AppLog.dictation.log("\(allFailedLog, privacy: .public)")
+                return sent
+            }
+        )
+        let (used, clipboardWritten) = sequence.run()
+        if clipboardWritten, let snapshot {
+            let fast = AppConfig.defaults.bool(forKey: "insertion.fastMode")
+            let delay: TimeInterval = fast ? 0.12 : 0.45
+            let change = ourChange
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.restorePasteboard(snapshot, ifChangeCountEquals: change, orContentMatches: text)
+            }
+        }
+        return used
+    }
+
+    /// The pasteboard item for `text`: plain text, plus HTML when formatted paste is on.
+    private static func pasteboardItem(for text: String) -> NSPasteboardItem {
         // Prefer rich text (HTML/RTF) if enabled; always include plain text as a fallback
         let preferFormatted = AppConfig.defaults.bool(forKey: "insertion.pasteFormatted")
         let item = NSPasteboardItem()
@@ -103,7 +174,7 @@ final class InsertionService: DictationTextInserting {
         item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
         item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.AutoGeneratedType"))
 
-        if preferFormatted, !Self.needsPlainText(text), let htmlData = Self.htmlForPaste(from: text) {
+        if preferFormatted, !needsPlainText(text), let htmlData = htmlForPaste(from: text) {
             // public.html
             item.setData(htmlData, forType: .html)
             // Some apps (Electron/web) explicitly look for text/html
@@ -112,56 +183,7 @@ final class InsertionService: DictationTextInserting {
             // present, and Apple's HTML importer builds real NSTextLists from <ul>/<ol>,
             // so HTML-only gives every target its best rendition.
         }
-        pb.writeObjects([item])
-
-        let ourChange = pb.changeCount
-        // Paste strategy selection:
-        // - Prefer AppleScript for known-problematic apps (Slack/Electron/Chromium/UpNote)
-        // - Otherwise try AX menu Paste first
-        // - Always fall back to synthesized Command+V if the chosen method fails
-        let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
-        AppLog.insertion.log("Insertion pasteboard prepared changeCount=\(ourChange, privacy: .public) frontBundle=\(frontBundle, privacy: .public)")
-        let preferAppleScript = prefersAppleScript(for: frontBundle)
-        // Ordered paste-method fallback. Each entry carries its own success logs for the
-        // primary (first-tried) and fallback (second-tried) positions, so the messages match
-        // the previous explicit branches exactly.
-        let appleScriptStep = (
-            method: DictationPasteMethod.appleScript,
-            run: { self.pasteUsingAppleScript() },
-            primaryLog: "Insertion: AppleScript paste succeeded",
-            fallbackLog: "Insertion: AppleScript paste succeeded after AX failed"
-        )
-        let axStep = (
-            method: DictationPasteMethod.axMenu,
-            run: { self.axPressPasteInFrontApp() },
-            primaryLog: "Insertion: AX menu paste succeeded",
-            fallbackLog: "Insertion: AX menu paste succeeded after AppleScript failed"
-        )
-        let steps = preferAppleScript ? [appleScriptStep, axStep] : [axStep, appleScriptStep]
-        let allFailedLog = preferAppleScript
-            ? "Insertion: AppleScript and AX paste failed; synthesized Cmd+V"
-            : "Insertion: AX and AppleScript paste failed; synthesized Cmd+V"
-        var method: DictationPasteMethod?
-        for (index, step) in steps.enumerated() {
-            if step.run() {
-                AppLog.dictation.log("\(index == 0 ? step.primaryLog : step.fallbackLog, privacy: .public)")
-                method = step.method
-                break
-            }
-        }
-        let used: DictationPasteMethod
-        if let method {
-            used = method
-        } else {
-            used = synthesizeCmdV() ? .cgEvent : .notTrusted
-            AppLog.dictation.log("\(allFailedLog, privacy: .public)")
-        }
-        let fast = AppConfig.defaults.bool(forKey: "insertion.fastMode")
-        let delay: TimeInterval = fast ? 0.12 : 0.45
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            self?.restorePasteboard(snapshot, ifChangeCountEquals: ourChange, orContentMatches: text)
-        }
-        return used
+        return item
     }
 
     /// Whether `bundleID` is pasted into through System Events first (a known app, or the
@@ -346,9 +368,10 @@ final class InsertionService: DictationTextInserting {
         HotkeyManager.suppressActivation(for: Self.syntheticPasteSuppressionDuration)
     }
 
-    private func axPressPasteInFrontApp() -> Bool {
+    /// Presses Paste in the menu bar of `processIdentifier`, or of the frontmost app when nil.
+    private func axPressPasteInApp(processIdentifier: pid_t?) -> Bool {
         // Requires Accessibility permission; works under sandbox
-        FrontmostAppMenu.pressEditMenuItem { item in
+        FrontmostAppMenu.pressEditMenuItem(in: processIdentifier) { item in
             // Looks like Paste: by title or by its Cmd+V shortcut
             var titleObj: CFTypeRef?
             _ = AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &titleObj)

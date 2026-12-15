@@ -555,6 +555,13 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   paste with a `notice` (target unavailable, Accessibility untrusted) sends
   `.pasteNotIssued(notice:)` before idle and the bar shows it as a short error, while empty output
   and the QA guard stay quiet. The dictation is saved to History either way, so Paste Last works.
+  QA follow-up: `PasteSequence` re-checks the target PID before the clipboard is read, before it
+  is changed and before every paste method (AX menu, AppleScript, Command-V); focus moving away
+  stops with `.targetUnavailable` and puts the clipboard back. The AX menu Paste is looked up in
+  the target's own menu bar. `DictationController.pasteLast(savedText:)` prefers the dictation
+  that just finished until `HistoryStore.append` (which now returns once the entry is published)
+  has it, so Paste Last at the notice pastes the new text. `reprocess` reserves
+  `isReprocessing` before its first await and holds it through the History replacement.
 - 2026-12-12: Performance Tier 3 3C (issue #184). `DictationViewModel`, `MeetingCoordinator`,
   `MeetingWebhookCenter` and the new `BeeperController` are `@MainActor @Observable`, so SwiftUI
   re-renders a view only for the properties its body reads (no more coordinator-wide

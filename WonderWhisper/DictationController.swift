@@ -87,6 +87,19 @@ actor DictationController {
     }
     /// The newest configuration received while a session was active (see `apply`).
     private var deferredConfiguration: DictationConfiguration?
+    /// Set before a reprocess's first suspension and cleared after its History replacement, so
+    /// Paste Last cannot run in any of the gaps where the state alone reads idle.
+    private var isReprocessing = false {
+        didSet {
+            guard !isReprocessing, deferredConfiguration != nil, !isSessionActive else { return }
+            Task { await self.applyDeferredConfigurationIfIdle() }
+        }
+    }
+    /// The output of the dictation that just finished, kept from before its outcome is
+    /// reported until History has published it, so Paste Last offered by a "Use Paste Last"
+    /// notice pastes this text rather than the previous entry. `id` tells dictations apart.
+    private var unpublishedOutput: (id: Int, text: String)?
+    private var unpublishedOutputCounter = 0
     private var eventContinuation: AsyncStream<Event>.Continuation?
 
     /// Every state change and every paste, in the order they happen, starting with the current
@@ -961,6 +974,9 @@ actor DictationController {
             stageTimings?.outcome = pasteMethod.outcome
             if pasteMethod.issuedPaste { stageTimings?.pasteIssued = pasteEnd }
             os_signpost(.end, log: spLog, name: "HW.insert.total", signpostID: pipeId)
+            // Paste Last uses this text until History has it, so the notice below can be acted
+            // on at once, even while the entry is still being saved.
+            let unpublishedID = noteUnpublishedOutput(output)
             // Sent before the state change below, on the same ordered stream, so it always
             // arrives first. Only a paste that was actually sent earns "inserted"; a blocked,
             // untrusted or unavailable target gets its notice, and empty output stays quiet.
@@ -1000,6 +1016,7 @@ actor DictationController {
                 totalSeconds: totalDT,
                 promptID: currentPrompt?.id
             )
+            if unpublishedOutput?.id == unpublishedID { unpublishedOutput = nil }
         } catch {
             let ns = error as NSError
             let diagnostic = (error as? ProviderError)?.diagnosticDescription ?? "\(ns.domain) code=\(ns.code) \(ns.localizedDescription)"
@@ -1174,13 +1191,18 @@ actor DictationController {
 
     // MARK: - Session configuration, release tail, recording completion
 
-    /// Whether a dictation is between its start and its end (recording through inserting).
+    /// Whether a dictation is between its start and its end (recording through inserting), or
+    /// a reprocess is running, including while it waits on History between its own stages.
     private var isSessionActive: Bool {
+        if isReprocessing { return true }
         switch state {
         case .idle, .error: return false
         case .recording, .transcribing, .processing, .inserting: return true
         }
     }
+
+    /// Whether a dictation or a reprocess is in progress, as Paste Last sees it.
+    func hasActiveOperation() -> Bool { isSessionActive }
 
     /// Applies a whole configuration in one actor step. During a session it is kept for the next
     /// one instead, so a settings change (engine, model, prompt) never switches the provider or
@@ -1540,6 +1562,26 @@ actor DictationController {
         return true
     }
 
+    /// Paste Last: the dictation that just finished while History is still saving it, otherwise
+    /// `savedText` (the newest History entry's text, read by the caller). Returns whether a
+    /// paste ran; refused like `insert` while a dictation or reprocess is in progress.
+    @discardableResult
+    func pasteLast(savedText: String?) -> Bool {
+        let candidates = [unpublishedOutput?.text, savedText].compactMap { $0 }
+        guard let text = candidates.first(where: {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }) else { return false }
+        return insert(text)
+    }
+
+    private func noteUnpublishedOutput(_ output: String) -> Int {
+        unpublishedOutputCounter += 1
+        if !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            unpublishedOutput = (unpublishedOutputCounter, output)
+        }
+        return unpublishedOutputCounter
+    }
+
     private static func currentExternalFrontmostProcessIdentifier() -> pid_t? {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         if let ownBundleID = Bundle.main.bundleIdentifier, app.bundleIdentifier == ownBundleID {
@@ -1555,6 +1597,9 @@ actor DictationController {
 
     func reprocess(entry: HistoryEntry, userPrompt: String) async {
         guard !isSessionActive, let history else { return }
+        // Reserved before the first suspension; released after the History replacement below.
+        isReprocessing = true
+        defer { isReprocessing = false }
         let audioURL = await history.audioURL(for: entry)
         let useSavedTranscript = Self.shouldReprocessSavedTranscriptOnly(
             entry: entry,
