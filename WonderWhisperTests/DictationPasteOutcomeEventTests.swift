@@ -13,7 +13,7 @@ struct DictationPasteOutcomeEventTests {
   ]
 
   private static func eventsAfterDictating(
-    _ method: DictationPasteMethod, transcript: String = "plain words"
+    _ method: DictationPasteMethod, transcript: String = "plain words", expectedEvents: Int = 6
   ) async throws -> (events: [DictationController.Event], timings: DictationStageTimings?) {
     var script = Harness.Script()
     script.transcript = transcript
@@ -23,7 +23,7 @@ struct DictationPasteOutcomeEventTests {
     let log = await Harness.EventLog.follow(harness.controller)
     let run = await harness.dictate()
     #expect(run.state == .idle)
-    await log.waitForCount(6)
+    await log.waitForCount(expectedEvents)
     // Anything late would have arrived by now; a dictation's events end with idle.
     try await Task.sleep(nanoseconds: 20_000_000)
     return (log.events, run.timings)
@@ -58,7 +58,8 @@ struct DictationPasteOutcomeEventTests {
   /// The QA guard and an insertion that sent nothing are quiet: no tick and no notice.
   @Test(arguments: [DictationPasteMethod.qaGuard, .none])
   func aQuietNonPasteNeitherTicksNorNotifies(_ method: DictationPasteMethod) async throws {
-    let (events, timings) = try await Self.eventsAfterDictating(method)
+    // No tick and no notice: the lead-in, then idle.
+    let (events, timings) = try await Self.eventsAfterDictating(method, expectedEvents: 5)
     #expect(events == Self.leadIn + [.state(.idle)])
     #expect(timings?.pasteIssued == nil)
   }
