@@ -601,12 +601,16 @@ struct DictationReplayHarness {
       ending: script.llmStreamEnding, gate: script.llmGate
     )
     let reports = Reports()
-    let history = script.keepsHistory
-      ? HistoryStore(
-        directory: directory.appendingPathComponent("History", isDirectory: true),
-        defaults: UserDefaults(suiteName: "ww-replay-\(UUID().uuidString)") ?? .standard
-      )
-      : nil
+    var history: HistoryStore?
+    if script.keepsHistory {
+      let historyDirectory = directory.appendingPathComponent("History", isDirectory: true)
+      history = await MainActor.run {
+        HistoryStore(
+          directory: historyDirectory,
+          defaults: UserDefaults(suiteName: "ww-replay-\(UUID().uuidString)") ?? .standard
+        )
+      }
+    }
     let client = OpenRouterHTTPClient(
       apiKeyProvider: { apiKey },
       session: ChatStubProtocol.session(for: chat),
