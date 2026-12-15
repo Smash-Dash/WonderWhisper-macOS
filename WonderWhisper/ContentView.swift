@@ -156,7 +156,7 @@ struct ContentView: View {
           }
         )
         .background(DesignTokens.Palette.windowBackground)
-      case .history, .dictations, .commands, .meetings:
+      case .history, .dictations, .commands, .recovery, .meetings:
         EmptyView()
       }
     }
@@ -202,7 +202,9 @@ private struct MainSidebar: View {
   }
 
   private var counts: [SimpleSidebarItem: Int] {
-    let entries = history.displayEntries.filter { !$0.isBlank }
+    let entries = history.displayEntries.filter {
+      TimelineFilter.all.includes($0, imported: history.isImported($0))
+    }
     let commands = entries.filter { $0.kind == .command }.count
     let meetingCount = meetings.sessions.count + meetings.importedSessions.count
     return [

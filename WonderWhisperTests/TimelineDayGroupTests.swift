@@ -145,4 +145,33 @@ struct TimelineDayGroupTests {
   @Test func noItemsMakeNoGroups() {
     #expect(TimelineDayGroup.groups(for: [], calendar: calendar).isEmpty)
   }
+
+  @Test func recoveryIncludesOnlyLocalAudioAndKeepsLegacyOutOfAll() throws {
+    func recording(_ outcome: HistoryCaptureOutcome?) -> HistoryEntry {
+      var item = entry("", at: Date())
+      item.audioFilename = "backup.wav"
+      item.captureOutcome = outcome
+      return item
+    }
+    let failed = recording(.transcriptionFailed)
+    let legacy = recording(nil)
+    let imported = recording(.transcriptionFailed)
+    var missing = recording(.transcriptionFailed)
+    missing.audioFilename = nil
+    let rows = [failed, legacy, missing, imported, recording(.silent), recording(.cleared)]
+    func ids(_ filter: TimelineFilter) -> [UUID] {
+      TimelineItem.items(
+        entries: rows, meetings: [], filter: filter, importedOrigins: [imported.id: "Other Mac"]
+      ).map(\.id)
+    }
+    #expect(ids(.all) == [failed.id])
+    #expect(ids(.dictations) == [failed.id])
+    #expect(ids(.commands).isEmpty)
+    #expect(ids(.recovery) == [failed.id, legacy.id])
+    #expect(failed.recoveryTitle == "Transcription failed")
+    for item in rows {
+      let encoded = try JSONEncoder().encode(item)
+      #expect(try JSONDecoder().decode(HistoryEntry.self, from: encoded) == item)
+    }
+  }
 }

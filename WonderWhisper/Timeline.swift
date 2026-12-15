@@ -6,13 +6,21 @@ enum TimelineFilter: String, CaseIterable {
   case dictations
   case commands
   case meetings
+  case recovery
 
-  func includes(_ entry: HistoryEntry) -> Bool {
+  func includes(_ entry: HistoryEntry, imported: Bool) -> Bool {
+    if self == .recovery { return !imported && entry.recoveryTitle != nil }
+    guard entry.captureOutcome != .silent else { return false }
+    if entry.captureOutcome == .transcriptionFailed {
+      guard !imported, entry.recoveryTitle != nil else { return false }
+    } else if entry.isBlank {
+      return false
+    }
     switch self {
     case .all: return true
     case .dictations: return entry.kind == .dictation
     case .commands: return entry.kind == .command
-    case .meetings: return false
+    case .meetings, .recovery: return false
     }
   }
 
@@ -38,13 +46,14 @@ enum TimelineItem: Identifiable {
     }
   }
 
-  /// The items a page shows: entries with no text are left out, and a search keeps items
+  /// Failed recordings are visible alongside text. A search keeps items
   /// whose text, app or title contains every word.
   static func items(
     entries: [HistoryEntry],
     meetings: [MeetingSession],
     filter: TimelineFilter,
-    search: String = ""
+    search: String = "",
+    importedOrigins: [UUID: String] = [:]
   ) -> [TimelineItem] {
     let words = search.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
     func matches(_ fields: [String?]) -> Bool {
@@ -53,8 +62,8 @@ enum TimelineItem: Identifiable {
       return words.allSatisfy { haystack.contains($0) }
     }
     let rows = entries
-      .filter { filter.includes($0) && !$0.isBlank }
-      .filter { matches([$0.output, $0.transcript, $0.appName]) }
+      .filter { filter.includes($0, imported: importedOrigins[$0.id] != nil) }
+      .filter { matches([$0.output, $0.transcript, $0.appName, $0.recoveryTitle]) }
       .map(TimelineItem.entry)
     let meetingRows = filter.includesMeetings
       ? meetings
@@ -66,6 +75,13 @@ enum TimelineItem: Identifiable {
 }
 
 extension HistoryEntry {
+  /// Older releases saved both silence and failures without a status.
+  var recoveryTitle: String? {
+    guard let audioFilename, !audioFilename.isEmpty else { return nil }
+    if captureOutcome == .transcriptionFailed { return "Transcription failed" }
+    return captureOutcome == nil && isBlank ? "Audio only" : nil
+  }
+
   /// Nothing was captured: no output and no transcript.
   var isBlank: Bool {
     output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

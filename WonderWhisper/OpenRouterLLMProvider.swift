@@ -362,6 +362,21 @@ final class OpenRouterLLMProvider {
         return answer.isEmpty || hasTag(answer) ? response : answer
     }
 
+    /// Whitespace and a possibly split, empty output wrapper cannot win a hedge.
+    static func hasAnswerPrefix(_ text: String) -> Bool {
+        let prefix = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !prefix.isEmpty else { return false }
+        for tag in ["output", "formatted_text"] {
+            let open = "<\(tag)>"
+            if open.hasPrefix(prefix) { return false }
+            if prefix.hasPrefix(open) {
+                let body = prefix.dropFirst(open.count).trimmingCharacters(in: .whitespacesAndNewlines)
+                return !body.isEmpty && !"</\(tag)>".hasPrefix(body)
+            }
+        }
+        return true
+    }
+
     static func extractFormattedText(from rawResponse: String, dictationInput: String?) -> String {
         let response = dictationInput.map { strippingLeadingThinkBlocks(from: rawResponse, input: $0) }
             ?? rawResponse

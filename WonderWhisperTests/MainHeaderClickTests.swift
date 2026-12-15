@@ -43,15 +43,17 @@ struct MainHeaderClickTests {
 
     let menu = try #require(stage.populatedMenu(of: more))
     let titles = menu.items.filter { !$0.isSeparatorItem }.map(\.title)
-    #expect(titles == ["Compare Models", "Detect Meetings Automatically",
+    #expect(titles == ["Recover Audio", "Compare Models", "Detect Meetings Automatically",
                        "Meeting Settings\u{2026}", "Settings\u{2026}"])
-    // Each entry is live. Only Compare Models is fired: the others open Settings or change
-    // meeting detection.
+    // Exercise both navigation actions without opening Settings or changing detection.
     let entries = menu.items.filter { !$0.isSeparatorItem }
     #expect(entries.allSatisfy { $0.isEnabled && $0.action != nil })
     let compare = try #require(menu.items.firstIndex { $0.title == "Compare Models" })
     menu.performActionForItem(at: compare)
     #expect(state.selected == .comparison)
+    let recovery = try #require(menu.items.firstIndex { $0.title == "Recover Audio" })
+    menu.performActionForItem(at: recovery)
+    #expect(state.selected == .recovery)
   }
 
   // MARK: - The real main window

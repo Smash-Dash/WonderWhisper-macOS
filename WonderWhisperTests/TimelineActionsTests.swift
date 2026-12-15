@@ -33,14 +33,22 @@ struct RecordDeleteConfirmationTests {
 
 @MainActor
 struct TimelineActionsTests {
-  @Test func collapsedActionsWithoutHover() async throws {
-    let entry = PromptDetailsFixture.processed()
+  @Test(arguments: [false, true])
+  func collapsedActionsWithoutHover(recovery: Bool) async throws {
+    var entry = PromptDetailsFixture.processed()
+    if recovery {
+      entry.output = ""
+      entry.transcript = ""
+      entry.captureOutcome = .transcriptionFailed
+      entry.audioFilename = "backup.wav"
+    }
+    var revealed = 0
     var copies: [String] = []
     var reprocessed = 0
     let row = TimelineEntryRow(
       entry: entry, origin: nil, isImported: false, isExpanded: false, isBusy: false,
       onToggle: { Issue.record("Unexpected expansion") }, onReprocess: { reprocessed += 1 },
-      onCompare: {}, onViewPrompt: {}, onShowAudio: {}, onDelete: {},
+      onCompare: {}, onViewPrompt: {}, onShowAudio: { revealed += 1 }, onDelete: {},
       copy: { copies.append($0) }
     )
     let window = NSWindow(
@@ -64,7 +72,8 @@ struct TimelineActionsTests {
       return nil
     }
 
-    for id in ["timeline.copy", "timeline.reprocess", "timeline.more"] {
+    let actions = recovery ? ["timeline.retry", "timeline.audio"] : ["timeline.copy", "timeline.reprocess"]
+    for id in actions + ["timeline.more"] {
       let target = try #require(anchor(host, id: id), "Missing \(id)")
       #expect(target.bounds.width >= 26, "\(id)")
       #expect(target.bounds.height >= 26, "\(id)")
@@ -89,7 +98,8 @@ struct TimelineActionsTests {
         }
       }
     }
-    #expect(copies == [entry.displayText])
+    #expect(copies == (recovery ? [] : [entry.displayText]))
+    #expect(revealed == (recovery ? 1 : 0))
     #expect(reprocessed == 1)
     #expect(!window.isKeyWindow)
   }

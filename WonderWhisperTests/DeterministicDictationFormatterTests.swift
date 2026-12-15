@@ -89,7 +89,9 @@ struct DeterministicDictationFormatterTests {
     "Book the room for Tuesday. Scratch that. Book it for Wednesday. New line. "
     + "The trial period ends on the 15th."
 
-  private func runDictation(llmEnabled: Bool, formatting: Bool) async throws -> [String] {
+  private func runDictation(
+    llmEnabled: Bool, formatting: Bool, spoken: String = Self.spoken
+  ) async throws -> [String] {
     let suite = "WonderWhisperTests.Formatter.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -100,7 +102,7 @@ struct DeterministicDictationFormatterTests {
     let inserter = DictationControllerSessionTests.FakeInserter()
     let controller = DictationController(
       recorder: recorder,
-      transcriber: SpokenCommandsRuleTests.ScriptedTranscriber(Self.spoken),
+      transcriber: SpokenCommandsRuleTests.ScriptedTranscriber(spoken),
       transcriberSettings: TranscriptionSettings(
         endpoint: URL(string: "https://localhost")!, model: "parakeet-local"
       ),
@@ -120,6 +122,17 @@ struct DeterministicDictationFormatterTests {
     await controller.finish(userPrompt: "")
     if let url = recorder.recordingURL { try? FileManager.default.removeItem(at: url) }
     return inserter.inserted
+  }
+
+  @Test func localErasureAndBoundaryBreaksSurviveInsertion() async throws {
+    let erased = try await runDictation(
+      llmEnabled: false, formatting: true, spoken: "Forget this. Scratch that."
+    )
+    #expect(erased.isEmpty)
+    let breaks = try await runDictation(
+      llmEnabled: false, formatting: true, spoken: "New line. Keep this. New paragraph."
+    )
+    #expect(breaks == ["\nKeep this.\n\n"])
   }
 
   @Test func cleanupOffWithTheSettingAppliesTheCommands() async throws {

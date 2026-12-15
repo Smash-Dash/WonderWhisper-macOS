@@ -1995,7 +1995,7 @@ final class DictationViewModel {
         switch item {
         case .dictation: return .dictation
         case .command: return .command
-        case .vocabulary, .history, .dictations, .commands, .comparison, .meetings:
+        case .vocabulary, .history, .dictations, .commands, .recovery, .comparison, .meetings:
             return nil
         }
     }
@@ -2584,12 +2584,16 @@ final class DictationViewModel {
         }
     }
 
-    /// The newest History entry's cleaned output, or its transcript when there is none.
     private func newestHistoryText() -> String? {
-        history.entries.first.map { first in
-            first.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? first.transcript : first.output
+        let rules = AppConfig.defaults.string(forKey: "vocab.spelling") ?? ""
+        guard let last = HistoryEntry.lastPaste(in: history.entries, rules: rules) else {
+            dictationError = "No saved dictation to paste."
+            return nil
         }
+        if last.skipped {
+            dictationError = "The latest recording had no output. Using the previous result."
+        }
+        return last.text
     }
 
     // MARK: - Provider Cache Management

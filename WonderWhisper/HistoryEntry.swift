@@ -1,5 +1,11 @@
 import Foundation
 
+enum HistoryCaptureOutcome: String, Codable {
+    case transcriptionFailed
+    case silent
+    case cleared
+}
+
 struct HistoryEntry: Identifiable, Codable, Hashable {
     let id: UUID
     var date: Date
@@ -33,6 +39,9 @@ struct HistoryEntry: Identifiable, Codable, Hashable {
     /// before it was recorded, and for agent turns.
     var promptID: UUID? = nil
 
+    /// Absent on older entries and ordinary successes.
+    var captureOutcome: HistoryCaptureOutcome? = nil
+
     enum Kind {
         case dictation
         case command
@@ -42,5 +51,23 @@ struct HistoryEntry: Identifiable, Codable, Hashable {
     /// dictation.
     var kind: Kind {
         promptID == SimplePromptKind.command.promptID ? .command : .dictation
+    }
+}
+
+extension HistoryEntry {
+    /// HistoryStore.entries is local, with new recordings and reprocessed entries first.
+    static func lastPaste(in entries: [HistoryEntry], rules: String) -> (text: String, skipped: Bool)? {
+        for (index, entry) in entries.enumerated() where entry.captureOutcome == nil {
+            guard !entry.isBlank else { continue }
+            if !entry.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || entry.output.contains(where: \.isNewline) {
+                return (entry.output, index != 0)
+            }
+            // Older versions saved a spoken erasure as an empty output with a transcript.
+            guard DeterministicDictationFormatter.format(entry.transcript) != "" else { continue }
+            let text = TextReplacement.forInsertion(entry.transcript, rules: rules)
+            if !text.isEmpty { return (text, index != 0) }
+        }
+        return nil
     }
 }

@@ -121,11 +121,13 @@ erDiagram
         Double llmSeconds "optional"
         Double totalSeconds "optional"
         UUID promptID "optional"
+        HistoryCaptureOutcome captureOutcome "optional"
     }
 ```
 
 **HistoryEntry**: Records of completed dictation sessions. Each entry captures:
 - Raw transcription and processed output
+- Optional `captureOutcome` stores `transcriptionFailed`, `silent` or `cleared` (intentional empty output). Ordinary successes and older records omit the field. RecordSync carries it in the existing envelope and still omits audio filenames. Older readers ignore the field. More → Recover Audio includes local failures and legacy blank records with audio. A successful retry replaces the same record and clears its failure.
 - Application context (where dictation occurred)
 - Audio recording reference
 - Screen context and captures. Text context may be raw OCR or a comma-delimited term list generated from full-display OCR.

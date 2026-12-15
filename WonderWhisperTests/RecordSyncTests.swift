@@ -181,6 +181,20 @@ struct RecordSyncTests {
 
   /// History publishes under the date its listing reports, so an unchanged entry is not
   /// published again on every pass.
+  @Test func failureSyncRetainsOutcomeWithoutOfferingRemoteAudio() async throws {
+    let directory = Self.makeLibrary(at: SyncWorld.temporaryDirectory(), count: 0)
+    var entry = HistoryEntry(id: UUID(), date: Date(), transcript: "", output: "", audioFilename: "clip.wav")
+    let legacy = try JSONEncoder().encode(entry)
+    #expect(try JSONDecoder().decode(HistoryEntry.self, from: legacy).captureOutcome == nil)
+    entry.captureOutcome = .transcriptionFailed
+    try JSONEncoder().encode(entry).write(to: directory.appendingPathComponent("entries/\(entry.id).json"))
+    let local = HistorySyncLocal(historyDirectory: directory)
+    let synced = try #require(await local.read(entry.id)).record
+    #expect(synced.captureOutcome == .transcriptionFailed)
+    #expect(synced.audioFilename == nil)
+    #expect(synced.recoveryTitle == nil)
+  }
+
   @Test func historyReadsAnEntryWithItsListedDate() async throws {
     let directory = Self.makeLibrary(
       at: SyncWorld.temporaryDirectory().appendingPathComponent("Mac A"), count: 2
@@ -235,7 +249,12 @@ struct RecordSyncTests {
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(true, forKey: RecordSyncService.enabledKey)
-    let history = HistoryStore()
+    let directory = Self.makeLibrary(at: base.appendingPathComponent("History"), count: 1)
+    let history = HistoryStore(directory: directory, defaults: defaults)
+    for _ in 0..<200 where history.entries.isEmpty {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(history.entries.count == 1)
     let meetings = MeetingCoordinator(
       store: MeetingSessionStore(rootDirectory: base.appendingPathComponent("Meetings"))
     )

@@ -158,6 +158,8 @@ struct DictationReplayHarness {
   enum StreamEnding: Sendable {
     /// `finish_reason: stop`, then `[DONE]`.
     case complete
+    case finishOnly
+    case unwrapped
     /// The stream closes after the text, before any `finish_reason` or `[DONE]`.
     case endedEarly
     /// The model ran out of tokens: `finish_reason: length`, then `[DONE]`.
@@ -469,7 +471,7 @@ struct DictationReplayHarness {
       guard status == 200 else {
         return (status, Data(#"{"error":{"message":"replay stub failure"}}"#.utf8))
       }
-      let content = "<OUTPUT>\(answer)</OUTPUT>"
+      let content = ending == .unwrapped ? answer : "<OUTPUT>\(answer)</OUTPUT>"
       let sent = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
       guard sent?["stream"] as? Bool == true else {
         let reply: [String: Any] = [
@@ -481,6 +483,7 @@ struct DictationReplayHarness {
       var chunks: [[String: Any]] = [
         ["choices": [["index": 0, "delta": ["role": "assistant", "content": content]]]]
       ]
+      if ending == .finishOnly { chunks.removeAll() }
       if ending != .endedEarly {
         let reason = ending == .length ? "length" : "stop"
         chunks.append(["choices": [["index": 0, "delta": [String: Any](), "finish_reason": reason]]])

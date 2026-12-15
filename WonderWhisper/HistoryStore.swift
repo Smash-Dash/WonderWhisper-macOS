@@ -239,6 +239,7 @@ final class HistoryStore: ObservableObject {
                 llmSeconds: Double?,
                 totalSeconds: Double?,
                 promptID: UUID? = nil,
+                captureOutcome: HistoryCaptureOutcome? = nil,
                 copyFileOnly: Bool = false,
                 onPublished: (@Sendable () -> Void)? = nil) async {
         // Returns once the save is queued, so a dictation never waits on the disk; `onPublished`
@@ -326,7 +327,8 @@ final class HistoryStore: ObservableObject {
                 transcriptionSeconds: transcriptionSeconds,
                 llmSeconds: llmSeconds,
                 totalSeconds: totalSeconds,
-                promptID: promptID
+                promptID: promptID,
+                captureOutcome: captureOutcome
             )
             
             // Save to disk in background

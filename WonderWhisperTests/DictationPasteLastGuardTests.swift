@@ -152,7 +152,7 @@ struct DictationPasteLastGuardTests {
 
     #expect(await harness.controller.insert("  an older dictation  ") == true)
 
-    #expect(harness.inserter.inserted == ["an older dictation "])
+    #expect(harness.inserter.inserted == ["  an older dictation  "])
     #expect(harness.inserter.targets == [nil])
     #expect(await harness.controller.currentState() == .idle)
     #expect(harness.recorder.stopCount == 0)
@@ -330,5 +330,33 @@ struct DictationPasteLastGuardTests {
     #expect(pasted)
     #expect(historyRead.isSet)
     #expect(harness.inserter.inserted.last == "entry b ")
+  }
+
+  @Test func lastUsableOutputIsReplayedVerbatim() async throws {
+    let harness = try await Harness.make(pace: .scripted(Harness.ScriptedClock()))
+    defer { harness.cleanUp() }
+    let rules = "B -> C\nA -> B"
+    let raw = HistoryEntry(id: UUID(), date: Date(), transcript: "A", output: "")
+    #expect(HistoryEntry.lastPaste(in: [raw], rules: rules)?.text == "B ")
+    let blank = HistoryEntry(id: UUID(), date: Date(), transcript: "", output: " \n")
+    #expect(HistoryEntry.lastPaste(in: [blank], rules: rules) == nil)
+    var saved = raw
+    saved.output = "\nB\n\n"
+    var failed = HistoryEntry(id: UUID(), date: Date(), transcript: "", output: "")
+    failed.captureOutcome = .transcriptionFailed
+    var silent = HistoryEntry(id: UUID(), date: Date(), transcript: "", output: "")
+    silent.captureOutcome = .silent
+    let last = try #require(HistoryEntry.lastPaste(in: [failed, silent, saved], rules: rules))
+    #expect(last.skipped)
+    #expect(await harness.controller.pasteLast { last.text })
+    #expect(harness.inserter.inserted == ["\nB\n\n"])
+    saved.output = "\n\n"
+    #expect(HistoryEntry.lastPaste(in: [saved], rules: rules)?.text == "\n\n")
+    saved.output = ""
+    saved.transcript = "Delete this. Scratch that."
+    #expect(HistoryEntry.lastPaste(in: [saved], rules: rules) == nil)
+    saved.transcript = "Clear selection"
+    saved.captureOutcome = .cleared
+    #expect(HistoryEntry.lastPaste(in: [saved], rules: rules) == nil)
   }
 }
