@@ -109,6 +109,34 @@ struct DictationRecoveryTests {
     #expect(shouldUseSavedTranscript == true)
   }
 
+  @Test func retryAfterThrownDictationAndReprocessErrors() async throws {
+    var script = DictationReplayHarness.Script()
+    script.keepsHistory = true
+    let harness = try await DictationReplayHarness.make(script)
+    defer { harness.cleanUp() }
+    harness.transcriber.setReply(nil)
+    let run = await harness.dictate()
+    guard case .error = run.state else {
+      Issue.record("Expected a failed dictation")
+      return
+    }
+    let saved = try #require(await harness.newestHistoryEntry())
+    let controller = harness.controller
+    await controller.reprocess(entry: saved, userPrompt: "")
+    #expect(harness.transcriber.transcribedFiles.count == 2)
+    guard case .error = await controller.currentState() else {
+      Issue.record("Expected a failed retry")
+      return
+    }
+    #expect(await controller.hasActiveOperation() == false)
+    harness.transcriber.setReply("Recovered words")
+    await controller.reprocess(entry: saved, userPrompt: "")
+    #expect(await controller.currentState() == .idle)
+    let recovered = try #require(await harness.newestHistoryEntry())
+    #expect(recovered.id == saved.id)
+    #expect(recovered.output == "Recovered words ")
+  }
+
   @Test func failedASRRetainsAudioAndRetryDoesNotEraseFailure() async throws {
     var script = DictationReplayHarness.Script()
     script.keepsHistory = true

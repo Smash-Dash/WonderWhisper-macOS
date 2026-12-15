@@ -1620,7 +1620,11 @@ actor DictationController {
     }
 
     func reprocess(entry: HistoryEntry, userPrompt: String) async {
-        guard !isSessionActive, state == .idle, let history, !Task.isCancelled else { return }
+        guard !isSessionActive, let history, !Task.isCancelled else { return }
+        // Timeline Retry acknowledges a completed failure. Return to idle and reserve
+        // synchronously, so no start can slip between the reset and the new operation.
+        if case .error = state { state = .idle }
+        guard state == .idle else { return }
         applyDeferredConfigurationIfIdle()
         let id = UUID()
         reprocessID = id
