@@ -801,7 +801,8 @@ actor DictationController {
             // Skip LLM and insertion if transcript is still empty after all fallbacks
             if looksEmptyOrPunctuation(transcript) {
                 AppLog.dictation.warning("Transcript empty or punctuation-only; skipping LLM and insertion")
-                if stageTimings?.outcome != "silent" { stageTimings?.outcome = "empty" }
+                let silent = stageTimings?.outcome == "silent"
+                if !silent { stageTimings?.outcome = "empty" }
                 await endSession(.idle)
                 // Record history entry with empty transcript
                 var appNameHist: String? = nil
@@ -827,7 +828,8 @@ actor DictationController {
                     transcriptionSeconds: transcribeDT,
                     llmSeconds: nil,
                     totalSeconds: Date().timeIntervalSince(overallStart),
-                    promptID: currentPrompt?.id
+                    promptID: currentPrompt?.id,
+                    captureOutcome: silent ? .silent : .transcriptionFailed
                 )
                 return
             }
@@ -926,6 +928,11 @@ actor DictationController {
                         )
                         noteCleanup(answer)
                         output = try answer.result.get()
+                        if Self.isDictationCleanup(currentPrompt), Self.isBlank(output),
+                           DeterministicDictationFormatter.format(transcript) != "" {
+                            stageTimings?.llmOutcome = .error
+                            output = transcript
+                        }
                     }
 
                     llmDT = now() - llmStart
@@ -950,24 +957,18 @@ actor DictationController {
                 output = formatted
                 formattedLocally = true
             }
-            // Apply deterministic text replacements on final output
             let rules = AppConfig.defaults.string(forKey: "vocab.spelling") ?? ""
-            if !rules.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                output = TextReplacement.apply(to: output, withRules: rules)
-            }
             if formattedLocally {
-                // Keeps a spoken line break at either end.
-                output = DeterministicDictationFormatter.finishForInsertion(output)
+                let replaced = TextReplacement.apply(to: output, withRules: rules)
+                output = DeterministicDictationFormatter.finishForInsertion(replaced)
             } else {
-                // Ensure a single trailing space to facilitate continued dictation
-                output = output.trimmingCharacters(in: .whitespacesAndNewlines) + " "
+                output = TextReplacement.forInsertion(output, rules: rules)
             }
 
             state = .inserting
             os_signpost(.begin, log: spLog, name: "HW.insert.total", signpostID: pipeId)
             let pasteStart = now()
             var pasteMethod = DictationPasteMethod.none
-            // Empty only when "scratch that" removed everything.
             if !output.isEmpty {
                 pasteMethod = inserter.insert(
                     output, targetProcessIdentifier: insertionTargetProcessIdentifier
@@ -1022,6 +1023,7 @@ actor DictationController {
                 llmSeconds: llmEnabled ? llmDT : nil,
                 totalSeconds: totalDT,
                 promptID: currentPrompt?.id,
+                captureOutcome: output.isEmpty ? .cleared : nil,
                 onPublished: { Task { await self.clearUnpublishedOutput(unpublishedID) } }
             )
             if history == nil { clearUnpublishedOutput(unpublishedID) }
@@ -1058,7 +1060,8 @@ actor DictationController {
                 transcriptionSeconds: nil,
                 llmSeconds: nil,
                 totalSeconds: nil,
-                promptID: currentPrompt?.id
+                promptID: currentPrompt?.id,
+                captureOutcome: .transcriptionFailed
             )
             await endSession(.error(error.localizedDescription))
         }
@@ -1556,16 +1559,9 @@ actor DictationController {
             AppLog.dictation.log("Paste Last ignored: a dictation is in progress (state=\(String(describing: self.state), privacy: .public))")
             return false
         }
+        guard !text.isEmpty else { return false }
         state = .inserting
-        var output = text
-        // Apply deterministic text replacements
-        let rules = AppConfig.defaults.string(forKey: "vocab.spelling") ?? ""
-        if !rules.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            output = TextReplacement.apply(to: output, withRules: rules)
-        }
-        // Only add a single trailing space; no other formatting
-        output = output.trimmingCharacters(in: .whitespacesAndNewlines) + " "
-        inserter.insert(output, targetProcessIdentifier: nil)
+        inserter.insert(text, targetProcessIdentifier: nil)
         state = .idle
         return true
     }
@@ -1584,12 +1580,12 @@ actor DictationController {
         }
         let pending = unpublishedOutput?.text
         let text: String?
-        if let pending, !Self.isBlank(pending) {
+        if let pending {
             text = pending
         } else {
             text = await savedText()
         }
-        guard let text, !Self.isBlank(text) else { return false }
+        guard let text else { return false }
         return insert(text)
     }
 
@@ -1602,7 +1598,7 @@ actor DictationController {
 
     private func noteUnpublishedOutput(_ output: String) -> Int {
         unpublishedOutputCounter += 1
-        if !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if !output.isEmpty {
             unpublishedOutput = (unpublishedOutputCounter, output)
         }
         return unpublishedOutputCounter
@@ -1673,6 +1669,11 @@ actor DictationController {
                     to: try await recovery.provider.transcribe(fileURL: url, settings: recovery.settings)
                 )
                 transcribeDT = Date().timeIntervalSince(t0)
+                guard !looksEmptyOrPunctuation(transcript) else {
+                    await reportRecoveryFailure("No speech was transcribed. The recording is still available.")
+                    state = .idle
+                    return
+                }
             }
 
             var output = transcript
@@ -1724,14 +1725,14 @@ actor DictationController {
                 llmDT = now() - llmStart
             }
             state = .idle
-            // Apply deterministic text replacements on final output
-            let rules = AppConfig.defaults.string(forKey: "vocab.spelling") ?? ""
-            if !rules.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                output = TextReplacement.apply(to: output, withRules: rules)
+            if entry.kind == .dictation, Self.isBlank(output),
+               DeterministicDictationFormatter.format(transcript) != "" {
+                output = transcript
             }
-            // Ensure a single trailing space to facilitate continued dictation
-            output = output.trimmingCharacters(in: .whitespacesAndNewlines) + " "
+            let rules = AppConfig.defaults.string(forKey: "vocab.spelling") ?? ""
+            output = TextReplacement.forInsertion(output, rules: rules)
             var updated = entry
+            updated.captureOutcome = output.isEmpty ? .cleared : nil
             updated.date = Date()
             updated.transcript = transcript
             updated.output = output
@@ -1759,7 +1760,8 @@ actor DictationController {
         // An empty transcript has nothing for the LLM to reprocess, so when the audio is still
         // on disk always re-transcribe instead. Without this, a streaming entry that landed
         // empty re-runs the LLM on "" forever and can never be recovered.
-        if hasAudio, entry.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if hasAudio, entry.captureOutcome == .transcriptionFailed
+            || entry.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return false
         }
         if isRealtimeOnlyTranscriptionModel(entry.transcriptionModel) {

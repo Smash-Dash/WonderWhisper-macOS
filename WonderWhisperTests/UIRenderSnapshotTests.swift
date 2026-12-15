@@ -268,7 +268,7 @@ struct UIRenderSnapshotTests {
       ("minimum", CGSize(width: 780, height: 500))
     ]
     for (label, size) in sizes {
-      for item in SimpleSidebarItem.displayOrder + [.comparison] {
+      for item in SimpleSidebarItem.displayOrder + [.recovery, .comparison] {
         vm.simpleSidebarSelection = item
         try await render(
           AnyView(ContentView(vm: vm)),
@@ -322,13 +322,15 @@ struct UIRenderSnapshotTests {
        "remind me to send the roadmap draft to alex before friday",
        "Remind me to send the roadmap draft to Alex before Friday.", 26 * 3600),
       ("Messages", "com.apple.MobileSMS", "running ten minutes late see you soon",
-       "Running ten minutes late, see you soon.", 50 * 3600)
+       "Running ten minutes late, see you soon.", 50 * 3600),
+      ("Notes", "com.apple.Notes", "", "", 15 * 60),
+      ("TextEdit", "com.apple.TextEdit", "", "", 24 * 3600)
     ]
     for (index, sample) in samples.enumerated() {
       let date = now.addingTimeInterval(-sample.4)
       let entry = HistoryEntry(
         id: UUID(), date: date, appName: sample.0, bundleID: sample.1,
-        transcript: sample.2, output: sample.3, audioFilename: nil,
+        transcript: sample.2, output: sample.3, audioFilename: sample.2.isEmpty ? "clip.wav" : nil,
         screenContext: nil, screenContextMethod: nil, screenImageFilename: nil,
         screenImageMimeType: nil, screenImageWidth: nil, screenImageHeight: nil,
         selectedText: nil, activeTextField: nil,
@@ -336,7 +338,8 @@ struct UIRenderSnapshotTests {
         llmUserMessage: index == 1 ? sample.2 : nil,
         transcriptionModel: "parakeet-unified", llmModel: index == 1 ? "sample/model" : nil,
         transcriptionSeconds: 0.4, llmSeconds: index == 1 ? 0.9 : nil, totalSeconds: 1.4,
-        promptID: index == 2 ? SimplePromptKind.command.promptID : SimplePromptKind.dictation.promptID
+        promptID: index == 2 ? SimplePromptKind.command.promptID : SimplePromptKind.dictation.promptID,
+        captureOutcome: sample.2.isEmpty && sample.4 < 3600 ? .transcriptionFailed : nil
       )
       let url = entriesDirectory.appendingPathComponent("\(entry.id).json")
       try JSONEncoder().encode(entry).write(to: url)

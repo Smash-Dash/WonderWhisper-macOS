@@ -39,6 +39,12 @@ enum TextReplacement {
         return out
     }
 
+    /// One space for continued dictation only when there is text to paste.
+    static func forInsertion(_ text: String, rules: String) -> String {
+        let result = apply(to: text, withRules: rules).trimmingCharacters(in: .whitespacesAndNewlines)
+        return result.isEmpty ? "" : result + " "
+    }
+
     static func apply(to text: String, withRules rulesText: String) -> String {
         guard !text.isEmpty else { return text }
         let rules = compiledRules.value(for: rulesText) { compile(parseRules($0)) }

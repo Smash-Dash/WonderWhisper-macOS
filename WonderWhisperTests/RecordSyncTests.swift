@@ -181,6 +181,20 @@ struct RecordSyncTests {
 
   /// History publishes under the date its listing reports, so an unchanged entry is not
   /// published again on every pass.
+  @Test func failureSyncRetainsOutcomeWithoutOfferingRemoteAudio() async throws {
+    let directory = Self.makeLibrary(at: SyncWorld.temporaryDirectory(), count: 0)
+    var entry = HistoryEntry(id: UUID(), date: Date(), transcript: "", output: "", audioFilename: "clip.wav")
+    let legacy = try JSONEncoder().encode(entry)
+    #expect(try JSONDecoder().decode(HistoryEntry.self, from: legacy).captureOutcome == nil)
+    entry.captureOutcome = .transcriptionFailed
+    try JSONEncoder().encode(entry).write(to: directory.appendingPathComponent("entries/\(entry.id).json"))
+    let local = HistorySyncLocal(historyDirectory: directory)
+    let synced = try #require(await local.read(entry.id)).record
+    #expect(synced.captureOutcome == .transcriptionFailed)
+    #expect(synced.audioFilename == nil)
+    #expect(synced.recoveryTitle == nil)
+  }
+
   @Test func historyReadsAnEntryWithItsListedDate() async throws {
     let directory = Self.makeLibrary(
       at: SyncWorld.temporaryDirectory().appendingPathComponent("Mac A"), count: 2

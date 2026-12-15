@@ -38,7 +38,8 @@ struct TimelinePage: View {
       entries: history.displayEntries,
       meetings: filter.includesMeetings ? meetings.sessions + meetings.importedSessions : [],
       filter: filter,
-      search: search
+      search: search,
+      importedOrigins: history.importedOrigins
     )
   }
 
@@ -137,6 +138,11 @@ struct TimelinePage: View {
       EmptyStateView("No results", systemImage: "magnifyingglass", message: "Nothing matches \u{201C}\(search)\u{201D}.")
     } else {
       switch filter {
+      case .recovery:
+        EmptyStateView(
+          "No recordings to recover", systemImage: "waveform",
+          message: "Failed transcriptions and older audio-only recordings on this Mac appear here."
+        )
       case .all:
         EmptyStateView(
           "Nothing yet",
@@ -357,21 +363,45 @@ struct TimelineEntryRow: View {
 
   var body: some View {
     HStack(alignment: .top, spacing: 0) {
-      Button(action: onToggle) {
+      if let title = entry.recoveryTitle, !isImported {
         Text(entry.date.formatted(date: .omitted, time: .shortened))
           .font(.system(size: 11))
           .foregroundStyle(.secondary)
           .frame(width: TimelinePage.Layout.timeColumn, alignment: .leading)
-          .padding(.top, isExpanded ? 16 : 3)
-          .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .help(isExpanded ? "Collapse" : "Expand")
-      .accessibilityLabel(isExpanded ? "Collapse" : "Expand")
-      if isExpanded {
-        card
+          .padding(.top, 3)
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.small) {
+          Text(title).font(.body.weight(.medium))
+          meta(includesModel: false)
+        }
+        Spacer(minLength: DesignTokens.Spacing.small)
+        HStack(spacing: DesignTokens.Spacing.small) {
+          Button("Retry", action: onReprocess)
+            .controlSize(.large)
+            .disabled(isBusy)
+            .hitTestAnchor("timeline.retry")
+          Button("Show Audio", action: onShowAudio)
+            .controlSize(.large)
+            .hitTestAnchor("timeline.audio")
+          entryMenu(includeQuickActions: false)
+            .hitTestAnchor("timeline.more")
+        }
       } else {
-        collapsed
+        Button(action: onToggle) {
+          Text(entry.date.formatted(date: .omitted, time: .shortened))
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .frame(width: TimelinePage.Layout.timeColumn, alignment: .leading)
+            .padding(.top, isExpanded ? 16 : 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(isExpanded ? "Collapse" : "Expand")
+        .accessibilityLabel(isExpanded ? "Collapse" : "Expand")
+        if isExpanded {
+          card
+        } else {
+          collapsed
+        }
       }
     }
     .padding(.vertical, isExpanded ? 14 : 12)
@@ -527,11 +557,11 @@ struct TimelineEntryRow: View {
 
   @ViewBuilder
   private func menuItems(includeQuickActions: Bool) -> some View {
-    if isExpanded {
+    if isExpanded && entry.recoveryTitle == nil {
       Button("Collapse", systemImage: "chevron.up", action: onToggle)
       Divider()
     }
-    if includeQuickActions {
+    if includeQuickActions && entry.recoveryTitle == nil {
       Button("Copy Text", systemImage: "doc.on.doc") { copy(entry.displayText) }
       if !isImported {
         Button("Reprocess", systemImage: "arrow.clockwise", action: onReprocess)
@@ -540,12 +570,12 @@ struct TimelineEntryRow: View {
       Divider()
     }
     // Like Reprocess, only this Mac's own entries are sent to a model.
-    if !isImported {
+    if !isImported && entry.recoveryTitle == nil {
       Button("Compare Models\u{2026}", systemImage: "square.split.2x1", action: onCompare)
         .disabled(entry.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
     Button("Prompt Details\u{2026}", systemImage: "doc.text.magnifyingglass", action: onViewPrompt)
-    if entry.audioFilename != nil {
+    if !isImported && entry.audioFilename != nil {
       Button("Show Audio in Finder", systemImage: "waveform", action: onShowAudio)
     }
     Divider()

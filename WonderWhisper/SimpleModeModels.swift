@@ -35,6 +35,7 @@ enum SimpleSidebarItem: String, CaseIterable, Identifiable {
   case vocabulary
   /// Reachable from the header's More menu, not the sidebar.
   case comparison
+  case recovery
 
   /// Sidebar groups, in display order: the Timeline filters, then the pages that set up each
   /// mode. Configuration lives in the Settings window (Cmd+,).
@@ -73,6 +74,7 @@ enum SimpleSidebarItem: String, CaseIterable, Identifiable {
     case .dictation: return "Dictation"
     case .command: return "Command"
     case .vocabulary: return "Vocabulary"
+    case .recovery: return "Recover Audio"
     case .comparison: return "Compare Models"
     }
   }
@@ -91,6 +93,7 @@ enum SimpleSidebarItem: String, CaseIterable, Identifiable {
     case .dictation: return "text.alignleft"
     case .command: return "apple.terminal"
     case .vocabulary: return "doc.text"
+    case .recovery: return "waveform"
     case .comparison: return "square.split.2x1"
     }
   }
@@ -98,6 +101,7 @@ enum SimpleSidebarItem: String, CaseIterable, Identifiable {
   /// The Timeline filter this page shows, or nil for a page of its own.
   var timelineFilter: TimelineFilter? {
     switch self {
+    case .recovery: return .recovery
     case .history: return .all
     case .dictations: return .dictations
     case .commands: return .commands

@@ -178,7 +178,13 @@ extension OpenRouterHTTPClient {
 
       case .finished(let index, let text, let reason):
         guard kept == nil || kept == index else { continue }
-        // An answer with no text at all still ends the race.
+        // A finish before any usable content must not beat an outstanding sibling.
+        // A non-streaming endpoint can also finish without a token but supply a whole answer.
+        if kept == nil, requests.count > failures + 1,
+           !OpenRouterLLMProvider.hasAnswerPrefix(text) {
+          failures += 1
+          continue
+        }
         if kept == nil {
           kept = index
           report.hedgeWon = index > 0
@@ -254,8 +260,9 @@ extension OpenRouterHTTPClient {
         guard !piece.isEmpty else { return }
         text += piece
         guard !sawToken else { return }
-        sawToken = true
         stream.firstToken.note()
+        guard OpenRouterLLMProvider.hasAnswerPrefix(text) else { return }
+        sawToken = true
         sink.yield(.token(request: index, at: clock()))
       }
       func end(reason: String?) {

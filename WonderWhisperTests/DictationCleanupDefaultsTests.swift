@@ -410,4 +410,38 @@ struct DictationCleanupDefaultsTests {
     #expect(line.contains(" llmMs=- llmTtftMs=- llmHedged=- llmOutcome=- "))
     #expect(harness.chat.requestBodies.isEmpty)
   }
+
+  @Test(arguments: ["", " \n ", "<OUTPUT>  </OUTPUT>", "<FORMATTED_TEXT></FORMATTED_TEXT>"])
+  func blankCleanupFallsBackToTranscript(_ answer: String) async throws {
+    var script = Harness.Script()
+    script.transcript = "keep these words"
+    script.llmAnswer = answer
+    script.llmStreamEnding = answer.isEmpty ? .finishOnly : .unwrapped
+    let harness = try await Harness.make(script)
+    defer { harness.cleanUp() }
+    await Self.dictate(harness, prompt: Self.dictationPrompt())
+    #expect(harness.inserter.inserted == ["keep these words "])
+  }
+
+  @Test func cleanupCanHonorAnExplicitErasure() async throws {
+    var script = Harness.Script()
+    script.transcript = "Remove this. Scratch that."
+    script.llmAnswer = ""
+    let harness = try await Harness.make(script)
+    defer { harness.cleanUp() }
+    await Self.dictate(harness, prompt: Self.dictationPrompt())
+    #expect(harness.inserter.inserted.isEmpty)
+  }
+
+  @Test func emptyCommandDoesNotPasteASpace() async throws {
+    var script = Harness.Script()
+    script.llmAnswer = ""
+    let harness = try await Harness.make(script)
+    defer { harness.cleanUp() }
+    let command = PromptConfiguration(
+      id: SimplePromptKind.command.promptID, name: "Command", systemPrompt: "", userPrompt: ""
+    )
+    await Self.dictate(harness, prompt: command)
+    #expect(harness.inserter.inserted.isEmpty)
+  }
 }

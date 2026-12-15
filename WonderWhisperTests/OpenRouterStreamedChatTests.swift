@@ -460,6 +460,21 @@ struct OpenRouterStreamedChatTests {
 
   // MARK: - First-token hedge
 
+  @Test(arguments: ["", "  ", "<OUTPUT> </OUTPUT>"])
+  func emptyHedgeCannotBeatTheOriginal(_ empty: String) async throws {
+    let (server, url) = try await Self.server(
+      .stream([.wait(0.6)] + Self.answer),
+      .stream([.send(Server.delta(empty) + Server.finish() + Server.done), .end])
+    )
+    defer { server.stop() }
+    let streamed = await Self.client().completeStreamedChat(
+      to: url, body: Self.request(), deadlines: Self.deadlines(hedgeAfter: 0.1)
+    )
+    #expect(streamed.report.hedged)
+    #expect(!streamed.report.hedgeWon)
+    #expect(try streamed.result.get() == "Clean text.")
+  }
+
   /// The first request sends nothing: after the hedge delay one identical request starts,
   /// its answer is kept, and the stalled request is cancelled. There is never a third.
   @Test func stalledFirstRequestIsHedgedOnceAndTheFasterAnswerWins() async throws {

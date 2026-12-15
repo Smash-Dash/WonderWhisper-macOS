@@ -94,6 +94,7 @@ struct MainHeader: View {
   /// Pages that are not in the sidebar, meeting detection and Settings.
   private var moreMenu: some View {
     Menu {
+      Button("Recover Audio", systemImage: "waveform") { onSelect(.recovery) }
       Button("Compare Models", systemImage: "square.split.2x1") { onSelect(.comparison) }
       Divider()
       Toggle("Detect Meetings Automatically", isOn: $meetings.automaticDetectionEnabled)
