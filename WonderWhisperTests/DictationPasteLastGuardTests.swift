@@ -210,9 +210,9 @@ struct DictationPasteLastGuardTests {
   }
 
   /// A reprocess waits on History (its audio and image lookups, its final replacement) with
-  /// the state still idle. Paste Last in any of those gaps is ignored, without an event.
-  @Test(.timeLimit(.minutes(1)))
-  func pasteLastIsIgnoredWhileAReprocessWaitsOnHistory() async throws {
+  /// ownership reserved. A competing start, reprocess or paste cannot change its state.
+  @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+  func pasteLastIsIgnoredWhileAReprocessWaitsOnHistory(cancel: Bool) async throws {
     var script = Harness.Script()
     script.transcript = "saved words"
     script.keepsHistory = true
@@ -235,21 +235,45 @@ struct DictationPasteLastGuardTests {
     }
     try #require(gate.arrivalCount == 1, "the reprocess never reached History")
     #expect(await controller.hasActiveOperation())
-    #expect(await controller.currentState() == .idle)
+    await events.waitForCount(2)
+    #expect(await controller.currentState() == .processing)
+    func configuration(_ model: String) -> DictationConfiguration {
+      DictationConfiguration(
+        transcriber: harness.transcriber,
+        transcriberSettings: TranscriptionSettings(endpoint: harness.chat.url, model: model),
+        llm: OpenRouterLLMProvider(client: OpenRouterHTTPClient(apiKeyProvider: { nil })),
+        llmSettings: LLMSettings(endpoint: harness.chat.url, model: "test"),
+        llmEnabled: false, screenContextEnabled: false, screenContextCaptureMode: .text,
+        clipboardContextEnabled: false, selectedTextEnabled: false, activeTextFieldEnabled: false,
+        autoMuteEnabled: false
+      )
+    }
+    await controller.apply(configuration("deferred"))
+    await controller.toggle(userPrompt: "", configuration: configuration("competing"))
+    await controller.reprocess(entry: entry, userPrompt: "")
+    #expect(gate.arrivalCount == 1)
 
     #expect(await controller.pasteLast(savedText: { "an older dictation" }) == false)
     #expect(await controller.insert("an older dictation") == false)
     #expect(harness.inserter.inserted.count == pastesBefore)
-    #expect(events.events == [.state(.idle)])
+    #expect(events.events == [.state(.idle), .state(.processing)])
 
+    if cancel { reprocess.cancel() }
     gate.open()
     await reprocess.value
-    #expect(gate.arrivalCount == 3)
+    #expect(gate.arrivalCount == (cancel ? 1 : 3))
+    var expected: [DictationController.Event] = [.state(.idle), .state(.processing)]
+    if !cancel { expected.append(.state(.transcribing)) }
+    expected.append(.state(.idle))
+    await events.waitForCount(expected.count)
+    #expect(events.events == expected)
     #expect(await controller.hasActiveOperation() == false)
     #expect(!events.events.contains(.state(.inserting)))
     #expect(harness.inserter.inserted.count == pastesBefore)
     // Once it has finished, Paste Last works again.
     #expect(await controller.pasteLast(savedText: { "an older dictation" }) == true)
+    let run = await harness.dictate(waitForStartRead: false)
+    #expect(run.timings?.engine == "deferred")
   }
 
   /// History could not save the dictation, so it never appears there: Paste Last keeps

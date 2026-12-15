@@ -3,6 +3,20 @@ import AppKit
 import Testing
 @testable import WonderWhisper
 
+/// Deliberately ignores task cancellation so retired network replies can arrive late.
+private final class SuspendedPollClient: BeeperAPIClient {
+  let polls = AsyncStream<CheckedContinuation<BeeperMessagePage, Error>>.makeStream()
+
+  override func listMessages(
+    settings: BeeperSettings,
+    cursor: String? = nil,
+    direction: MessageListDirection? = nil
+  ) async throws -> BeeperMessagePage {
+    guard cursor != nil else { return BeeperMessagePage(items: [], newestCursor: "baseline") }
+    return try await withCheckedThrowingContinuation { polls.continuation.yield($0) }
+  }
+}
+
 private final class SuspendedBeeperAPIClient: BeeperAPIClient {
   private let lock = NSLock()
   private var didStart = false
@@ -344,6 +358,53 @@ struct BeeperResponseFilterTests {
       viewModel.beeper.chats = originalChats
       viewModel.beeper.isEnabled = originalEnabled
     })
+  }
+
+  @Test(.timeLimit(.minutes(1)), arguments: ["disable", "remove", "readd", "cancel"])
+  func retiredPollCannotPresent(_ action: String) async throws {
+    let client = SuspendedPollClient(accessTokenProvider: { nil })
+    let (model, restore) = viewModel(client: client)
+    let beeper = model.beeper
+    defer {
+      beeper.responseMonitoringEnabled = false
+      restore()
+    }
+    var errors: [String] = []
+    beeper.logMonitorError = { errors.append($0) }
+    var polls = client.polls.stream.makeAsyncIterator()
+    beeper.responseMonitoringEnabled = true
+    let retired = try #require(beeper.responseMonitorTasks.first)
+    let old = try #require(await polls.next())
+    let chats = beeper.chats
+    if action == "disable" || action == "cancel" {
+      beeper.isEnabled = false
+    } else {
+      beeper.chats = []
+      if action == "readd" { beeper.chats = chats }
+    }
+    func page(_ text: String) -> BeeperMessagePage {
+      BeeperMessagePage(items: [incoming("same", at: "2026-07-26T09:00:01Z", text: text)],
+                        newestCursor: "next")
+    }
+    if action == "cancel" {
+      old.resume(throwing: CancellationError())
+    } else {
+      old.resume(returning: page("retired"))
+    }
+    await retired.value
+    #expect(errors.isEmpty)
+    #expect(beeper.lastResponseText.isEmpty)
+    #expect(beeper.responseWindowStates.isEmpty)
+    if action == "readd" {
+      let current = try #require(await polls.next())
+      current.resume(returning: page("current"))
+      let deadline = Date().addingTimeInterval(5)
+      while beeper.responseWindowStates.isEmpty && Date() < deadline {
+        try await Task.sleep(nanoseconds: 1_000_000)
+      }
+      #expect(beeper.lastResponseText == "current")
+      #expect(beeper.responseWindowStates.count == 1)
+    }
   }
 
   private func turn(_ transcript: String = "Reply") -> DictationController.TranscriptionOnlyResult {

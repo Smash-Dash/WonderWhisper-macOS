@@ -82,19 +82,17 @@ actor DictationController {
             if state != oldValue { eventContinuation?.yield(.state(state)) }
             // A configuration that arrived mid-session lands once the session is over.
             guard deferredConfiguration != nil, !isSessionActive else { return }
-            Task { await self.applyDeferredConfigurationIfIdle() }
+            Task { self.applyDeferredConfigurationIfIdle() }
         }
     }
     /// The newest configuration received while a session was active (see `apply`).
     private var deferredConfiguration: DictationConfiguration?
-    /// Set before a reprocess's first suspension and cleared after its History replacement, so
-    /// Paste Last cannot run in any of the gaps where the state alone reads idle.
-    private var isReprocessing = false {
-        didSet {
-            guard !isReprocessing, deferredConfiguration != nil, !isSessionActive else { return }
-            Task { await self.applyDeferredConfigurationIfIdle() }
-        }
+    private var reprocessID: UUID?
+
+    private func ownsReprocess(_ id: UUID) -> Bool {
+        reprocessID == id && !Task.isCancelled
     }
+
     /// The output of the dictation that just finished, kept from before its outcome is
     /// reported until History has published it (`HistoryStore.append`'s `onPublished`), without
     /// holding the session open for the save, so Paste Last offered by a "Use Paste Last"
@@ -281,17 +279,16 @@ actor DictationController {
         trigger: DictationTriggerTimes? = nil,
         configuration: DictationConfiguration? = nil
     ) async {
+        guard reprocessID == nil else { return }
         self.currentPrompt = activePrompt
         switch state {
         case .idle, .error:
             // Apply the session's own configuration before anything else, in one step. It was
             // built from the latest settings, so it supersedes any deferred one.
             if let configuration {
-                deferredConfiguration = nil
-                await apply(configuration)
-            } else if let deferred = deferredConfiguration {
-                deferredConfiguration = nil
-                await apply(deferred)
+                apply(configuration)
+            } else {
+                applyDeferredConfigurationIfIdle()
             }
             sessionEpoch += 1
             recordingFinishedCleanly = false
@@ -1205,7 +1202,7 @@ actor DictationController {
     /// Whether a dictation is between its start and its end (recording through inserting), or
     /// a reprocess is running, including while it waits on History between its own stages.
     private var isSessionActive: Bool {
-        if isReprocessing { return true }
+        if reprocessID != nil { return true }
         switch state {
         case .idle, .error: return false
         case .recording, .transcribing, .processing, .inserting: return true
@@ -1218,20 +1215,20 @@ actor DictationController {
     /// Applies a whole configuration in one actor step. During a session it is kept for the next
     /// one instead, so a settings change (engine, model, prompt) never switches the provider or
     /// model a recording in progress finishes with.
-    func apply(_ configuration: DictationConfiguration) async {
+    func apply(_ configuration: DictationConfiguration) {
         if isSessionActive {
             deferredConfiguration = configuration
             return
         }
+        deferredConfiguration = nil
         applyNow(configuration)
-        await updateSelectedTextEnabled(configuration.selectedTextEnabled)
-        await updateActiveTextFieldEnabled(configuration.activeTextFieldEnabled)
+        updateSelectedTextEnabled(configuration.selectedTextEnabled)
+        updateActiveTextFieldEnabled(configuration.activeTextFieldEnabled)
     }
 
-    private func applyDeferredConfigurationIfIdle() async {
+    private func applyDeferredConfigurationIfIdle() {
         guard !isSessionActive, let deferred = deferredConfiguration else { return }
-        deferredConfiguration = nil
-        await apply(deferred)
+        apply(deferred)
     }
 
     private func applyNow(_ configuration: DictationConfiguration) {
@@ -1623,12 +1620,24 @@ actor DictationController {
     }
 
     func reprocess(entry: HistoryEntry, userPrompt: String) async {
-        guard !isSessionActive, let history else { return }
-        // Reserved before the first suspension; released after the History replacement below.
-        isReprocessing = true
-        defer { isReprocessing = false }
+        guard !isSessionActive, state == .idle, let history, !Task.isCancelled else { return }
+        applyDeferredConfigurationIfIdle()
+        let id = UUID()
+        reprocessID = id
+        var terminal: State = .idle
+        defer {
+            if reprocessID == id {
+                // Publish once, after History, and drain deferred settings in this actor turn.
+                state = Task.isCancelled ? .idle : terminal
+                reprocessID = nil
+                applyDeferredConfigurationIfIdle()
+            }
+        }
+        state = .processing
         await reprocessHistoryStep()
+        guard ownsReprocess(id) else { return }
         let audioURL = await history.audioURL(for: entry)
+        guard ownsReprocess(id) else { return }
         let useSavedTranscript = Self.shouldReprocessSavedTranscriptOnly(
             entry: entry,
             currentTranscriptionModel: transcriberSettings.model,
@@ -1662,16 +1671,16 @@ actor DictationController {
                 guard let recovery = fileRecovery(for: transcriber, settings: baseSettings) else {
                     AppLog.dictation.warning("Reprocess has no file-capable transcriber for the current engine")
                     await reportRecoveryFailure("Cannot re-transcribe: set a Groq API key to recover streaming recordings.")
-                    state = .idle
+                    guard ownsReprocess(id) else { return }
                     return
                 }
-                transcript = applyVocabularyCorrections(
-                    to: try await recovery.provider.transcribe(fileURL: url, settings: recovery.settings)
-                )
+                let raw = try await recovery.provider.transcribe(fileURL: url, settings: recovery.settings)
+                guard ownsReprocess(id) else { return }
+                transcript = applyVocabularyCorrections(to: raw)
                 transcribeDT = Date().timeIntervalSince(t0)
                 guard !looksEmptyOrPunctuation(transcript) else {
                     await reportRecoveryFailure("No speech was transcribed. The recording is still available.")
-                    state = .idle
+                    guard ownsReprocess(id) else { return }
                     return
                 }
             }
@@ -1691,7 +1700,10 @@ actor DictationController {
             ].contains(entry.screenContextMethod ?? "")
             var screenAttachment: LLMImageAttachment? = nil
             await reprocessHistoryStep()
-            if let imageURL = await history.imageURL(for: entry),
+            guard ownsReprocess(id) else { return }
+            let imageURL = await history.imageURL(for: entry)
+            guard ownsReprocess(id) else { return }
+            if let imageURL,
                let data = try? Data(contentsOf: imageURL) {
                 let inferredMime = entry.screenImageMimeType
                     ?? HistoryStore.mimeType(forExtension: imageURL.pathExtension)
@@ -1722,9 +1734,9 @@ actor DictationController {
                     settings: llmSettings,
                     imageAttachment: screenAttachment
                 )
+                guard ownsReprocess(id) else { return }
                 llmDT = now() - llmStart
             }
-            state = .idle
             if entry.kind == .dictation, Self.isBlank(output),
                DeterministicDictationFormatter.format(transcript) != "" {
                 output = transcript
@@ -1748,11 +1760,13 @@ actor DictationController {
             updated.llmSeconds = llmEnabled ? llmDT : nil
             updated.totalSeconds = Date().timeIntervalSince(overallStart)
             await reprocessHistoryStep()
-            if let message = await history.replace(id: entry.id, with: updated).message {
-                state = .error(message)
-            }
+            guard ownsReprocess(id) else { return }
+            let result = await history.replace(id: entry.id, with: updated)
+            guard ownsReprocess(id) else { return }
+            if let message = result.message { terminal = .error(message) }
         } catch {
-            state = .error(error.localizedDescription)
+            guard ownsReprocess(id), !(error is CancellationError) else { return }
+            terminal = .error(error.localizedDescription)
         }
     }
 
@@ -1925,11 +1939,11 @@ extension DictationController {
         resumeScreenContextWaiter()
     }
 
-    func updateSelectedTextEnabled(_ enabled: Bool) async {
+    func updateSelectedTextEnabled(_ enabled: Bool) {
         selectedTextEnabled = enabled
     }
 
-    func updateActiveTextFieldEnabled(_ enabled: Bool) async {
+    func updateActiveTextFieldEnabled(_ enabled: Bool) {
         activeTextFieldEnabled = enabled
     }
 }

@@ -267,7 +267,11 @@ final class BeeperController {
   /// The prompt a Beeper voice message is recording under; nil when none is. Tracked: Settings
   /// shows "Send Recording" while it is set.
   private(set) var activeRecordingPromptID: UUID?
-  @ObservationIgnored private var responseMonitorTasks: [Task<Void, Never>] = []
+  @ObservationIgnored var logMonitorError: (String) -> Void = { message in
+    AppLog.dictation.error("\(message, privacy: .public)")
+  }
+  @ObservationIgnored private var monitorGeneration: UInt64 = 0
+  @ObservationIgnored private(set) var responseMonitorTasks: [Task<Void, Never>] = []
   @ObservationIgnored private var focusedResponseSessionID: UUID?
   @ObservationIgnored private var clipboardTask: Task<String?, Never>?
   private struct BeeperReplyTarget {
@@ -958,7 +962,14 @@ final class BeeperController {
     )
   }
 
+  private func isCurrentMonitor(_ generation: UInt64, _ settings: BeeperSettings) -> Bool {
+    !Task.isCancelled && generation == monitorGeneration && isEnabled && responseMonitoringEnabled
+      && chatIDList.contains(settings.normalizedChatID)
+  }
+
   private func refreshBeeperResponseMonitor() {
+    monitorGeneration += 1
+    let generation = monitorGeneration
     responseMonitorTasks.forEach { $0.cancel() }
     responseMonitorTasks = []
     isAwaitingResponse = false
@@ -976,7 +987,7 @@ final class BeeperController {
       chatIDs.map { chatID in
         let settings = currentBeeperSettings(chatID: chatID)
         return Task { [weak self] in
-          await Self.monitorConfiguredBeeperChat(settings: settings) { self }
+          await Self.monitorConfiguredBeeperChat(settings: settings, generation: generation) { self }
         }
       }
     }
@@ -991,20 +1002,24 @@ final class BeeperController {
   /// never across `Task.sleep`, so dropping the last owner lets `deinit` run and cancel the task.
   private static func monitorConfiguredBeeperChat(
     settings: BeeperSettings,
+    generation: UInt64,
     owner: () -> BeeperController?
   ) async {
-    guard let start = await owner()?.startAmbientMonitor(settings: settings) else { return }
+    guard owner()?.isCurrentMonitor(generation, settings) == true,
+          let start = await owner()?.startAmbientMonitor(settings: settings, generation: generation),
+          owner()?.isCurrentMonitor(generation, settings) == true else { return }
     var cursor = start.cursor
     var seenMessageIDs = start.seenMessageIDs
 
-    while !Task.isCancelled {
+    while owner()?.isCurrentMonitor(generation, settings) == true {
       let cycleStartedAt = Date()
       guard let pollResult = await owner()?.pollConfiguredBeeperChatOnce(
         settings: settings,
+        generation: generation,
         baselineDate: start.baselineDate,
         cursor: cursor,
         seenMessageIDs: seenMessageIDs
-      ) else { return }
+      ), owner()?.isCurrentMonitor(generation, settings) == true else { return }
       cursor = pollResult.cursor
       seenMessageIDs = pollResult.seenMessageIDs
       let remainingInterval = start.interval - Date().timeIntervalSince(cycleStartedAt)
@@ -1014,8 +1029,8 @@ final class BeeperController {
     }
   }
 
-  private func startAmbientMonitor(settings: BeeperSettings) async
-    -> (interval: Double, baselineDate: Date, cursor: String?, seenMessageIDs: Set<String>) {
+  private func startAmbientMonitor(settings: BeeperSettings, generation: UInt64) async
+    -> (interval: Double, baselineDate: Date, cursor: String?, seenMessageIDs: Set<String>)? {
     let interval = Self.clampedBeeperPollingInterval(responsePollingIntervalSeconds)
     let baselineDate = Date()
     var cursor: String?
@@ -1023,24 +1038,25 @@ final class BeeperController {
 
     do {
       let page = try await client.listMessages(settings: settings)
+      guard isCurrentMonitor(generation, settings) else { return nil }
       cursor = page.newestCursor
       page.items.forEach { seenMessageIDs.insert($0.id) }
       AppLog.dictation.log(
         "Beeper ambient monitor started chat=\(settings.normalizedChatID, privacy: .public)"
       )
     } catch {
-      AppLog.dictation.error(
-        "Beeper ambient monitor baseline failed: \(error.localizedDescription, privacy: .public)"
-      )
+      guard isCurrentMonitor(generation, settings), !(error is CancellationError) else { return nil }
+      logMonitorError("Beeper ambient monitor baseline failed: \(error.localizedDescription)")
     }
     return (interval, baselineDate, cursor, seenMessageIDs)
   }
 
   private func pollConfiguredBeeperChatOnce(settings: BeeperSettings,
+                                            generation: UInt64,
                                             baselineDate: Date,
                                             cursor: String?,
                                             seenMessageIDs: Set<String>)
-    async -> (cursor: String?, seenMessageIDs: Set<String>) {
+    async -> (cursor: String?, seenMessageIDs: Set<String>)? {
     var nextCursor = cursor
     var nextSeenMessageIDs = seenMessageIDs
     let hadCursor = cursor != nil
@@ -1050,6 +1066,7 @@ final class BeeperController {
         cursor: nextCursor,
         direction: cursor == nil ? nil : .after
       )
+      guard isCurrentMonitor(generation, settings) else { return nil }
       if let newestCursor = page.newestCursor {
         nextCursor = newestCursor
       }
@@ -1065,9 +1082,8 @@ final class BeeperController {
 
       showBeeperResponses(candidates, chatID: settings.normalizedChatID)
     } catch {
-      AppLog.dictation.error(
-        "Beeper ambient poll failed: \(error.localizedDescription, privacy: .public)"
-      )
+      guard isCurrentMonitor(generation, settings), !(error is CancellationError) else { return nil }
+      logMonitorError("Beeper ambient poll failed: \(error.localizedDescription)")
     }
     return (nextCursor, nextSeenMessageIDs)
   }

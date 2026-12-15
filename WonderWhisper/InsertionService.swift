@@ -29,7 +29,16 @@ final class InsertionService: DictationTextInserting {
     private let pasteScript = PasteAppleScript.shared
     private let targetGate: InsertionTargetGate
 
-    init(targetGate: InsertionTargetGate = .live) {
+    struct FocusedEditor {
+        let pid: pid_t
+        let isSettable: (CFString) -> Bool
+        let write: (CFString, String) -> Bool
+    }
+    private let focusedEditor: () -> FocusedEditor?
+
+    init(targetGate: InsertionTargetGate = .live,
+         focusedEditor: @escaping () -> FocusedEditor? = InsertionService.liveFocusedEditor) {
+        self.focusedEditor = focusedEditor
         self.targetGate = targetGate
     }
 
@@ -94,14 +103,24 @@ final class InsertionService: DictationTextInserting {
             }
             return onTarget
         }
-        // Strategy 1: AX direct insertion when enabled
-        if useAXInsertion {
-            guard isOnTarget() else { return .targetUnavailable }
-            if setFocusedAXValue(text) {
-                AppLog.dictation.log("Insertion: AX direct value set succeeded")
-                return .axValue
-            }
+        return insertExternally(text, target: targetProcessIdentifier, isOnTarget: isOnTarget) {
+            paste(text, targetProcessIdentifier: targetProcessIdentifier, isOnTarget: isOnTarget)
         }
+    }
+
+    func insertExternally(_ text: String, target: pid_t?, isOnTarget: () -> Bool,
+                          fallback: () -> DictationPasteMethod) -> DictationPasteMethod {
+        guard useAXInsertion else { return fallback() }
+        guard isOnTarget() else { return .targetUnavailable }
+        // The editor owns the selection and its UTF-16 offsets. Never rewrite the draft.
+        let attribute = kAXSelectedTextAttribute as CFString
+        guard let editor = focusedEditor(), target == nil || target == editor.pid,
+              editor.isSettable(attribute) else { return fallback() }
+        guard isOnTarget() else { return .targetUnavailable }
+        return editor.write(attribute, text) ? .axValue : fallback()
+    }
+
+    private func paste(_ text: String, targetProcessIdentifier: pid_t?, isOnTarget: @escaping () -> Bool) -> DictationPasteMethod {
         // Fallback: write to pasteboard (optionally as rich text) + Command-V with clipboard restore
         let pb = NSPasteboard.general
         var snapshot: PasteboardSnapshot?
@@ -241,18 +260,24 @@ final class InsertionService: DictationTextInserting {
         return success
     }
 
-    private func setFocusedAXValue(_ text: String) -> Bool {
+    private static func liveFocusedEditor() -> FocusedEditor? {
         let sys = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(sys, 0.25)
         var focused: AnyObject?
         let err = AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute as CFString, &focused)
         guard err == .success,
               let element = focused,
-              CFGetTypeID(element) == AXUIElementGetTypeID() else { return false }
+              CFGetTypeID(element) == AXUIElementGetTypeID() else { return nil }
         let axElement = (element as! AXUIElement)
         AXUIElementSetMessagingTimeout(axElement, 0.25)
-        let res = AXUIElementSetAttributeValue(axElement, kAXValueAttribute as CFString, text as CFTypeRef)
-        return res == .success
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(axElement, &pid) == .success else { return nil }
+        return FocusedEditor(pid: pid, isSettable: { attribute in
+            var settable = DarwinBoolean(false)
+            return AXUIElementIsAttributeSettable(axElement, attribute, &settable) == .success && settable.boolValue
+        }, write: { attribute, text in
+            AXUIElementSetAttributeValue(axElement, attribute, text as CFString) == .success
+        })
     }
 
     /// False when the key event was not sent because Accessibility is not trusted.
