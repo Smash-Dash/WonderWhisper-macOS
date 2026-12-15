@@ -985,6 +985,69 @@ struct MeetingFeatureTests {
     #expect(loaded[0].manualNotesMarkdown == nil)
   }
 
+  @MainActor
+  @Test func copyDoesNotOverwriteANewerClipboardChangeDuringTranscriptLoad() async throws {
+    let folder = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = MeetingSessionStore(rootDirectory: folder)
+    let original = MeetingSession(title: "Copy", startedAt: Date(), status: .completed)
+    try await store.save(original)
+    let coordinator = try await loadedCoordinator(store: store)
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    let copy = try #require(coordinator.copyMarkdown(original, to: pasteboard))
+    pasteboard.clearContents()
+    pasteboard.setString("Later copy", forType: .string)
+    await copy.value
+    #expect(pasteboard.string(forType: .string) == "Later copy")
+    await coordinator.copyMarkdown(original, to: pasteboard)?.value
+    #expect(pasteboard.string(forType: .string)?.contains("# Copy") == true)
+  }
+
+  @MainActor
+  @Test func editDuringCopyLeavesTheClipboardUntouched() async throws {
+    let folder = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = MeetingSessionStore(rootDirectory: folder)
+    let original = MeetingSession(title: "Before", startedAt: Date(), status: .completed)
+    try await store.save(original)
+    let coordinator = try await loadedCoordinator(store: store)
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    pasteboard.setString("Untouched", forType: .string)
+    let changeCount = pasteboard.changeCount
+    coordinator.renderForCopy = { [weak coordinator] snapshot in
+      await Task.yield()
+      coordinator?.updateTitle("After", for: snapshot.session.id)
+      return snapshot.render()
+    }
+    await coordinator.copyMarkdown(original, to: pasteboard)?.value
+    #expect(coordinator.sessions.first { $0.id == original.id }?.title == "After")
+    #expect(pasteboard.changeCount == changeCount)
+    #expect(pasteboard.string(forType: .string) == "Untouched")
+  }
+
+  @MainActor
+  @Test func delayedExportCannotApplyAPathAfterAnEdit() async throws {
+    let folder = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = MeetingSessionStore(rootDirectory: folder)
+    let original = MeetingSession(title: "Before", startedAt: Date(), status: .completed)
+    try await store.save(original)
+    let coordinator = try await loadedCoordinator(store: store)
+    let loaded = await coordinator.loadTranscript(for: original.id)
+    let session = try #require(loaded)
+    coordinator.writeMarkdown = { [weak coordinator] snapshot, destination in
+      await Task.yield()
+      coordinator?.updateTitle("After", for: snapshot.session.id)
+      return .success(destination.appendingPathComponent("Before.md"))
+    }
+    await coordinator.exportSnapshot(session, to: folder)
+    let latest = try #require(coordinator.sessions.first { $0.id == original.id })
+    #expect(latest.title == "After")
+    #expect(latest.exportedMarkdownPath == nil)
+  }
+
   @Test func obsidianDocumentContainsNotesAndTranscript() {
     var session = MeetingSession(title: "Planning", startedAt: Date(timeIntervalSince1970: 0))
     session.endedAt = Date(timeIntervalSince1970: 300)

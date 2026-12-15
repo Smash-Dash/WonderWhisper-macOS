@@ -1,6 +1,41 @@
 import AppKit
 import Foundation
 
+struct MeetingMarkdownSnapshot: Sendable {
+  let session: MeetingSession
+  let userName = MeetingSpeakerDirectory.currentUserName()
+  private let duration: TimeInterval
+
+  init(session: MeetingSession) {
+    self.session = session
+    duration = session.duration
+  }
+
+  func render() -> String {
+    MeetingObsidianExporter.document(for: session, duration: duration) {
+      MeetingTranscriptFormatter.markdown(
+        tokens: session.transcriptTokens,
+        speakers: MeetingSpeakerDirectory(session: session, userName: userName)
+      )
+    }
+  }
+
+  func matches(_ current: MeetingSession) -> Bool {
+    current.id == session.id && current.tokenRevision == session.tokenRevision
+      && current == session && userName == MeetingSpeakerDirectory.currentUserName()
+  }
+}
+
+/// One writer across automatic and manual exports, including filename selection.
+actor MeetingMarkdownWriter {
+  static let shared = MeetingMarkdownWriter()
+
+  func export(_ snapshot: MeetingMarkdownSnapshot, to folder: URL) throws -> URL {
+    try Task.checkCancellation()
+    return try MeetingObsidianExporter.export(snapshot, to: folder)
+  }
+}
+
 enum MeetingObsidianExporter {
   // Built once and never changed afterwards, which keeps sharing them thread-safe.
   /// Front-matter `date:` (UTC internet date-time).
@@ -14,11 +49,12 @@ enum MeetingObsidianExporter {
     return formatter
   }()
 
-  static func export(session: MeetingSession, to folder: URL) throws -> URL {
+  fileprivate static func export(_ snapshot: MeetingMarkdownSnapshot, to folder: URL) throws -> URL {
+    let markdown = snapshot.render()
+    try Task.checkCancellation()
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let filename = uniqueFilename(for: session, in: folder)
+    let filename = uniqueFilename(for: snapshot.session, in: folder)
     let destination = folder.appendingPathComponent(filename)
-    let markdown = document(for: session)
     try Data(markdown.utf8).write(to: destination, options: .atomic)
     return destination
   }
@@ -26,9 +62,14 @@ enum MeetingObsidianExporter {
   /// The exported note. Without the transcript it is the same document minus the
   /// `## Transcript` section (front matter, title, generated and manual notes stay); the
   /// section is left out structurally, never stripped from the text afterwards.
-  static func document(for session: MeetingSession, includeTranscript: Bool = true) -> String {
+  static func document(
+    for session: MeetingSession,
+    includeTranscript: Bool = true,
+    duration: TimeInterval? = nil,
+    formatTranscript: (() -> String)? = nil
+  ) -> String {
     let iso = isoFormatter.string(from: session.startedAt)
-    let durationMinutes = max(1, Int((session.duration / 60).rounded()))
+    let durationMinutes = max(1, Int(((duration ?? session.duration) / 60).rounded()))
     let source = session.detectedApp ?? "Manual"
     let escapedTitle = yamlDoubleQuoted(session.title)
     let escapedSource = yamlDoubleQuoted(source)
@@ -63,13 +104,11 @@ enum MeetingObsidianExporter {
       """)
     }
     if includeTranscript {
-      let transcript = session.transcriptMarkdown.isEmpty
-        ? "_No transcript was captured._"
-        : session.transcriptMarkdown
+      let transcript = formatTranscript?() ?? session.transcriptMarkdown
       sections.append("""
       ## Transcript
 
-      \(transcript)
+      \(transcript.isEmpty ? "_No transcript was captured._" : transcript)
       """)
     }
     let body = sections.joined(separator: "\n\n")

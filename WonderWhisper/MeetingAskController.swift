@@ -46,8 +46,10 @@ struct MeetingAskPreparedQuestion: Sendable {
   let notesWarning: String?
 }
 
-enum MeetingAskPreparation {
-  static func prepare(
+/// One synchronous actor turn per scan. Stop cancels the caller directly and a replacement
+/// question waits for any outstanding file read to return before starting another scan.
+private actor MeetingAskPreparation {
+  func prepare(
     session: MeetingSession,
     livePreviews: [MeetingAudioSource: String],
     history: [MeetingAskTurn],
@@ -55,7 +57,8 @@ enum MeetingAskPreparation {
     model: String,
     vault: MeetingAskNoteSearching?,
     budget: MeetingAskBudget = .standard
-  ) -> MeetingAskPreparedQuestion {
+  ) -> MeetingAskPreparedQuestion? {
+    guard !Task.isCancelled else { return nil }
     let context = MeetingAskContextBuilder.meetingContext(
       session: session,
       livePreviews: livePreviews,
@@ -63,6 +66,7 @@ enum MeetingAskPreparation {
     )
     var notes: [MeetingAskNoteExcerpt]?
     var warning: String?
+    guard !Task.isCancelled else { return nil }
     if let vault {
       do {
         notes = try vault.search(
@@ -75,6 +79,7 @@ enum MeetingAskPreparation {
         warning = "Your Obsidian notes could not be read, so this answer uses the transcript only."
       }
     }
+    guard !Task.isCancelled else { return nil }
     let request = MeetingAskRequestBuilder.build(
       model: model,
       meetingContext: context.text,
@@ -156,6 +161,7 @@ final class MeetingAskController: ObservableObject {
   var notesSearchActive: Bool { notesAvailable && searchNotes }
 
   private let environment: Environment
+  private let preparation = MeetingAskPreparation()
   private var task: Task<Void, Never>?
   private var cancellables: Set<AnyCancellable> = []
 
@@ -306,18 +312,15 @@ final class MeetingAskController: ObservableObject {
     )
 
     task?.cancel()
-    task = Task { [weak self] in
-      let prepared = await Task.detached(priority: .utility) {
-        MeetingAskPreparation.prepare(
-          session: session,
-          livePreviews: previews,
-          history: history,
-          question: question,
-          model: model,
-          vault: vault
-        )
-      }.value
-      guard let self, !Task.isCancelled, self.pending?.id == turnID else { return }
+    task = Task { [weak self, preparation] in
+      guard let prepared = await preparation.prepare(
+        session: session,
+        livePreviews: previews,
+        history: history,
+        question: question,
+        model: model,
+        vault: vault
+      ), let self, !Task.isCancelled, self.pending?.id == turnID else { return }
       if let warning = prepared.notesWarning { self.pending?.notesWarning = warning }
       self.pending?.phase = .thinking
 

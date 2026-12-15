@@ -1008,20 +1008,14 @@ final class BeeperController {
     guard owner()?.isCurrentMonitor(generation, settings) == true,
           let start = await owner()?.startAmbientMonitor(settings: settings, generation: generation),
           owner()?.isCurrentMonitor(generation, settings) == true else { return }
-    var cursor = start.cursor
-    var seenMessageIDs = start.seenMessageIDs
 
     while owner()?.isCurrentMonitor(generation, settings) == true {
       let cycleStartedAt = Date()
-      guard let pollResult = await owner()?.pollConfiguredBeeperChatOnce(
+      guard await owner()?.pollConfiguredBeeperChatOnce(
         settings: settings,
         generation: generation,
-        baselineDate: start.baselineDate,
-        cursor: cursor,
-        seenMessageIDs: seenMessageIDs
-      ), owner()?.isCurrentMonitor(generation, settings) == true else { return }
-      cursor = pollResult.cursor
-      seenMessageIDs = pollResult.seenMessageIDs
+        window: start.window
+      ) == true, owner()?.isCurrentMonitor(generation, settings) == true else { return }
       let remainingInterval = start.interval - Date().timeIntervalSince(cycleStartedAt)
       if remainingInterval > 0 {
         try? await Task.sleep(nanoseconds: UInt64(remainingInterval * 1_000_000_000))
@@ -1030,17 +1024,14 @@ final class BeeperController {
   }
 
   private func startAmbientMonitor(settings: BeeperSettings, generation: UInt64) async
-    -> (interval: Double, baselineDate: Date, cursor: String?, seenMessageIDs: Set<String>)? {
+    -> (interval: Double, window: PollWindow)? {
     let interval = Self.clampedBeeperPollingInterval(responsePollingIntervalSeconds)
-    let baselineDate = Date()
-    var cursor: String?
-    var seenMessageIDs = Set<String>()
+    let window = PollWindow(baselineDate: Date())
 
     do {
       let page = try await client.listMessages(settings: settings)
       guard isCurrentMonitor(generation, settings) else { return nil }
-      cursor = page.newestCursor
-      page.items.forEach { seenMessageIDs.insert($0.id) }
+      _ = window.consume(page)
       AppLog.dictation.log(
         "Beeper ambient monitor started chat=\(settings.normalizedChatID, privacy: .public)"
       )
@@ -1048,63 +1039,80 @@ final class BeeperController {
       guard isCurrentMonitor(generation, settings), !(error is CancellationError) else { return nil }
       logMonitorError("Beeper ambient monitor baseline failed: \(error.localizedDescription)")
     }
-    return (interval, baselineDate, cursor, seenMessageIDs)
+    return (interval, window)
   }
 
-  private func pollConfiguredBeeperChatOnce(settings: BeeperSettings,
-                                            generation: UInt64,
-                                            baselineDate: Date,
-                                            cursor: String?,
-                                            seenMessageIDs: Set<String>)
-    async -> (cursor: String?, seenMessageIDs: Set<String>)? {
-    var nextCursor = cursor
-    var nextSeenMessageIDs = seenMessageIDs
-    let hadCursor = cursor != nil
+  private func pollConfiguredBeeperChatOnce(
+    settings: BeeperSettings, generation: UInt64, window: PollWindow
+  ) async -> Bool {
     do {
       let page = try await client.listMessages(
         settings: settings,
-        cursor: nextCursor,
-        direction: cursor == nil ? nil : .after
+        cursor: window.cursor,
+        direction: window.cursor == nil ? nil : .after
       )
-      guard isCurrentMonitor(generation, settings) else { return nil }
-      if let newestCursor = page.newestCursor {
-        nextCursor = newestCursor
-      }
-
-      let candidates = Self.beeperPollCandidates(
-        page: page.items,
-        seenMessageIDs: nextSeenMessageIDs,
-        baselineDate: baselineDate,
-        hadCursor: hadCursor
-      )
-
-      page.items.forEach { nextSeenMessageIDs.insert($0.id) }
-
-      showBeeperResponses(candidates, chatID: settings.normalizedChatID)
+      guard isCurrentMonitor(generation, settings) else { return false }
+      showBeeperResponses(window.consume(page), chatID: settings.normalizedChatID)
     } catch {
-      guard isCurrentMonitor(generation, settings), !(error is CancellationError) else { return nil }
+      guard isCurrentMonitor(generation, settings), !(error is CancellationError) else { return false }
       logMonitorError("Beeper ambient poll failed: \(error.localizedDescription)")
     }
-    return (nextCursor, nextSeenMessageIDs)
+    return true
   }
 
-  /// The unseen incoming messages on a polled page, oldest first. Pure over the page
-  /// so burst ordering is testable without a live Beeper.
-  /// Before a cursor exists the baseline drops backfill from the first page; after that
-  /// the cursor already scopes the page to new messages.
-  static func beeperPollCandidates(page: [BeeperMessage],
-                                   seenMessageIDs: Set<String>,
-                                   baselineDate: Date,
-                                   hadCursor: Bool) -> [BeeperMessage] {
-    page
-      .filter { !seenMessageIDs.contains($0.id) }
-      .filter { message in
-        if hadCursor { return true }
-        guard let timestamp = message.timestamp else { return false }
-        return timestamp.isOnOrAfter(baselineDate)
+  /// Owned by one monitor. Cursors are opaque, so a reset never clears history. Keep two
+  /// cursor boundary pages plus a FIFO of recent IDs, including arrivals on a stalled cursor.
+  /// An ID replayed outside both windows is indistinguishable from a late, unseen message.
+  @MainActor
+  final class PollWindow {
+    private let baselineDate: Date
+    private(set) var cursor: String?
+    private var previous: Set<String> = []
+    private var current: Set<String> = []
+    private var recent: Set<String> = []
+    private var ring: [String] = []
+    private var oldest = 0
+
+    init(baselineDate: Date) {
+      self.baselineDate = baselineDate
+    }
+
+    var retainedCount: Int { previous.union(current).union(recent).count }
+
+    private func remember(_ id: String) {
+      guard recent.insert(id).inserted else { return }
+      if ring.count < 2_000 {
+        ring.append(id)
+      } else {
+        recent.remove(ring[oldest])
+        ring[oldest] = id
+        oldest = (oldest + 1) % ring.count
       }
-      .filter(\.isIncomingText)
-      .sorted(by: sortBeeperMessagesAscending)
+    }
+
+    func consume(_ page: BeeperMessagePage) -> [BeeperMessage] {
+      var ids: Set<String> = []
+      var candidates: [BeeperMessage] = []
+      for message in page.items {
+        let id = message.id
+        guard ids.insert(id).inserted else { continue }
+        let seen = recent.contains(id) || current.contains(id) || previous.contains(id)
+        guard !seen, message.isIncomingText else { continue }
+        if cursor == nil, message.timestamp?.isOnOrAfter(baselineDate) != true { continue }
+        candidates.append(message)
+      }
+      // Admit against the window at poll start. A large burst must not evict an ID
+      // before a duplicate at the end of that same page is checked.
+      for message in page.items { remember(message.id) }
+      if let next = page.newestCursor, next != cursor {
+        previous = current
+        current = ids
+        cursor = next
+      } else if !ids.isEmpty {
+        current = ids
+      }
+      return candidates.sorted(by: BeeperController.sortBeeperMessagesAscending)
+    }
   }
 
   /// The candidates the keyword filter would let through, oldest first. Both the pick and

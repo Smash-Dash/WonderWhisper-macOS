@@ -1174,15 +1174,22 @@ final class MeetingCoordinator {
     session.status = .completed
     resumedSessionIDs.remove(sessionID)
     if !Task.isCancelled, autoExport, let exportFolder {
-      do {
-        let exported = try MeetingObsidianExporter.export(
-          session: session,
-          to: exportFolder
-        )
-        session.exportedMarkdownPath = exported.path
-      } catch {
-        let message = "Obsidian export failed: \(error.localizedDescription)"
-        session.errorMessage = session.errorMessage ?? message
+      replace(session)
+      let snapshot = MeetingMarkdownSnapshot(session: session)
+      let result = await writeMarkdown(snapshot, exportFolder)
+      guard let latest = self.session(withID: sessionID) else {
+        finalizationTasks.removeValue(forKey: sessionID)
+        return
+      }
+      session = latest
+      if !Task.isCancelled, snapshot.matches(latest) {
+        switch result {
+        case .success(let url):
+          session.exportedMarkdownPath = url.path
+        case .failure(let error):
+          let message = "Obsidian export failed: \(error.localizedDescription)"
+          session.errorMessage = session.errorMessage ?? message
+        }
       }
     }
 
@@ -1359,15 +1366,33 @@ final class MeetingCoordinator {
       await exportToObsidian(currentSession)
       return
     }
+    await exportSnapshot(currentSession, to: folder)
+  }
+
+  @ObservationIgnored var writeMarkdown: (MeetingMarkdownSnapshot, URL) async -> Result<URL, Error> = {
+    snapshot, folder in
     do {
-      var updated = currentSession
-      let url = try MeetingObsidianExporter.export(session: updated, to: folder)
+      return .success(try await MeetingMarkdownWriter.shared.export(snapshot, to: folder))
+    } catch {
+      return .failure(error)
+    }
+  }
+
+  func exportSnapshot(_ session: MeetingSession, to folder: URL) async {
+    let snapshot = MeetingMarkdownSnapshot(session: session)
+    let result = await writeMarkdown(snapshot, folder)
+    guard !Task.isCancelled, var updated = self.session(withID: session.id),
+          isIdleForContent(updated), !deleting.contains(session.id),
+          snapshot.matches(updated) else { return }
+    switch result {
+    case .success(let url):
       updated.exportedMarkdownPath = url.path
       replace(updated)
-      await persist(updated)
+      guard await persist(updated), self.session(withID: session.id)?.exportedMarkdownPath == url.path
+      else { return }
       MeetingObsidianExporter.open(url)
       statusMessage = "Exported to Obsidian"
-    } catch {
+    case .failure(let error):
       lastError = "Obsidian export failed: \(error.localizedDescription)"
     }
   }
@@ -1581,20 +1606,34 @@ final class MeetingCoordinator {
     MeetingObsidianExporter.open(URL(fileURLWithPath: path))
   }
 
-  func copyMarkdown(_ session: MeetingSession) {
-    guard canUseMeetingContent(session.id),
-          !noteGenerationSessionIDs.contains(session.id),
-          let currentSession = self.session(withID: session.id) else { return }
-    guard currentSession.isTranscriptLoaded else {
-      afterLoadingTranscript(of: session.id) { $0.copyMarkdown(session) }
-      return
+  @ObservationIgnored private var copyRequest = UUID()
+  @ObservationIgnored var renderForCopy: (MeetingMarkdownSnapshot) async -> String = { snapshot in
+    await Task.detached(priority: .userInitiated) { snapshot.render() }.value
+  }
+
+  @discardableResult
+  func copyMarkdown(
+    _ session: MeetingSession, to pasteboard: NSPasteboard = .general
+  ) -> Task<Void, Never>? {
+    guard canUseMeetingContent(session.id), !noteGenerationSessionIDs.contains(session.id) else {
+      return nil
     }
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(
-      MeetingObsidianExporter.document(for: currentSession),
-      forType: .string
-    )
-    statusMessage = "Meeting Markdown copied"
+    let request = UUID()
+    copyRequest = request
+    let changeCount = pasteboard.changeCount
+    return Task { [weak self] in
+      guard let self, let current = await loadTranscript(for: session.id),
+            copyRequest == request, canUseMeetingContent(session.id) else { return }
+      let snapshot = MeetingMarkdownSnapshot(session: current)
+      let markdown = await renderForCopy(snapshot)
+      guard !Task.isCancelled, copyRequest == request, canUseMeetingContent(session.id),
+            !deleting.contains(session.id), !noteGenerationSessionIDs.contains(session.id),
+            let latest = self.session(withID: session.id), snapshot.matches(latest),
+            pasteboard.changeCount == changeCount else { return }
+      pasteboard.clearContents()
+      pasteboard.setString(markdown, forType: .string)
+      statusMessage = "Meeting Markdown copied"
+    }
   }
 
   func revealAudio(_ session: MeetingSession) async {
