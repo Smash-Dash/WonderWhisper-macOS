@@ -224,8 +224,11 @@ truncate a transcript here or on another Mac. Sync records stay full `MeetingSes
 `transcript.json`) read unchanged and are never rewritten by reading; their next save moves the
 inline tokens to `transcript.json` before the manifest that held them is replaced. When both
 exist, a `transcript.json` that decodes for this meeting wins; a damaged or foreign one never
-hides the inline tokens, and a summary save over it migrates them first (or refuses). Timeline search matches title, notes and app only, so it never
-needs a transcript.
+hides the inline tokens, and a summary save over it migrates them first (or refuses). The Timeline
+observes only row metadata and searches titles, generated and manual notes, attendees and app.
+After a successful read or save, a terminal meeting can return to a summary when idle. The
+local and imported lists share a four-meeting, 50,000-token cache. Visible, selected, editing,
+recording, resuming, processing and exporting or copying meetings stay loaded during a trim.
 System and microphone audio are kept as separate one-minute, 16 kHz mono CAF segments. A private
 Core Audio process tap captures system audio before output volume and device routing; manual meetings
 use a global tap excluding WonderWhisper, while automatic meetings include only matching meeting-app
@@ -829,6 +832,13 @@ Local state, never synced, under `Application Support/HermesWhisper/Sync/`:
   published), `tombstones` and `importedIDs`, the index of other Macs' copies. Each copy (with
   its folder and file date) is its own file, `history-state-imported/<uuid>.json` or
   `meetings-state-imported/<uuid>.json`, so a change rewrites only the copies that changed.
+  Each full imported meeting has a rebuildable `<uuid>.summary.json` beside it containing
+  the owner, folder, file date, envelope modification date, a token-free manifest (base64
+  JSON data), and the full file's inode, byte count and modification date. A missing or
+  stale summary is rebuilt from the local full copy. New downloads are staged as
+  `<uuid>.pending` until the winning version replaces the full copy atomically. An iCloud
+  placeholder keeps the last readable version. Detail, copy and export load that version
+  on demand. Tombstones and switch-off retire both files. Cloud envelopes are unchanged.
   `imported` is written empty so an older build still reads the file; a state from an earlier
   build (no `importedIDs`, copies inline in `imported`) is moved into per-copy files at its next
   save. Imported copies are a cache: never written into `History/` or `Meetings/`, never

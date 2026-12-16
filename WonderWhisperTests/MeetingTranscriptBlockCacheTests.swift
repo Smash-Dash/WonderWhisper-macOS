@@ -31,15 +31,14 @@ struct MeetingTranscriptBlockCacheTests {
     let session = Self.session(Self.tokens)
     let speakers = cache.speakerDirectory(for: session, userName: "Dana")
 
-    let first = cache.blocks(sessionID: session.id, tokens: session.transcriptTokens, speakers: speakers)
+    let first = cache.blocks(for: session, speakers: speakers)
     #expect(first == MeetingTranscriptFormatter.blocks(tokens: session.transcriptTokens, speakers: speakers))
     #expect(cache.blockComputations == 1)
 
     // Re-renders with the same session (a preview, a focus change) reuse the blocks.
     for _ in 0..<5 {
       let again = cache.blocks(
-        sessionID: session.id,
-        tokens: session.transcriptTokens,
+        for: session,
         speakers: cache.speakerDirectory(for: session, userName: "Dana")
       )
       #expect(again == first)
@@ -51,13 +50,13 @@ struct MeetingTranscriptBlockCacheTests {
     let cache = MeetingTranscriptBlockCache()
     var session = Self.session(Self.tokens)
     _ = cache.blocks(
-      sessionID: session.id, tokens: session.transcriptTokens,
+      for: session,
       speakers: cache.speakerDirectory(for: session, userName: "Dana")
     )
 
     session.transcriptTokens.append(Self.token(" More.", at: 5, source: .systemAudio))
     let grown = cache.blocks(
-      sessionID: session.id, tokens: session.transcriptTokens,
+      for: session,
       speakers: cache.speakerDirectory(for: session, userName: "Dana")
     )
     #expect(cache.blockComputations == 2)
@@ -66,7 +65,7 @@ struct MeetingTranscriptBlockCacheTests {
     // A vocabulary correction keeps the token count but changes the text.
     session.transcriptTokens[0] = Self.token("Hullo ", at: 0)
     let corrected = cache.blocks(
-      sessionID: session.id, tokens: session.transcriptTokens,
+      for: session,
       speakers: cache.speakerDirectory(for: session, userName: "Dana")
     )
     #expect(cache.blockComputations == 3)
@@ -75,7 +74,7 @@ struct MeetingTranscriptBlockCacheTests {
     let remote = MeetingSpeakerKey(token: Self.tokens[2]).rawValue
     session.speakerNames = [remote: "Priya"]
     let renamed = cache.blocks(
-      sessionID: session.id, tokens: session.transcriptTokens,
+      for: session,
       speakers: cache.speakerDirectory(for: session, userName: "Dana")
     )
     #expect(cache.blockComputations == 4)
@@ -87,11 +86,11 @@ struct MeetingTranscriptBlockCacheTests {
     let first = Self.session(Self.tokens)
     let second = Self.session(Self.tokens)
     _ = cache.blocks(
-      sessionID: first.id, tokens: first.transcriptTokens,
+      for: first,
       speakers: cache.speakerDirectory(for: first, userName: nil)
     )
     _ = cache.blocks(
-      sessionID: second.id, tokens: second.transcriptTokens,
+      for: second,
       speakers: cache.speakerDirectory(for: second, userName: nil)
     )
     #expect(cache.blockComputations == 2)

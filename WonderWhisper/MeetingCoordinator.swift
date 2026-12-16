@@ -174,6 +174,7 @@ enum MeetingDetectionPolicy {
 @MainActor
 @Observable
 final class MeetingCoordinator {
+  private(set) var timelineMeetingSummaries: [TimelineMeetingSummary] = []
   private(set) var sessions: [MeetingSession] = []
   /// Other Macs' meetings from iCloud sync: shown read-only, never saved here.
   private(set) var importedSessions: [MeetingSession] = []
@@ -571,6 +572,7 @@ final class MeetingCoordinator {
       let currentIDs = Set(sessions.map(\.id))
       sessions.append(contentsOf: loaded.filter { !currentIDs.contains($0.id) })
       sessions.sort { $0.startedAt > $1.startedAt }
+      rebuildTimeline()
       if selectedSessionID == nil {
         selectedSessionID = sessions.first?.id
       }
@@ -646,6 +648,8 @@ final class MeetingCoordinator {
   }
 
   func resumeMeeting(_ session: MeetingSession) async {
+    pinTranscript(session.id)
+    defer { unpinTranscript(session.id) }
     guard let currentSession = await prepareResume(session.id, audioFiles: {
       await self.store.audioFiles(for: session.id)
     }) else { return }
@@ -663,6 +667,8 @@ final class MeetingCoordinator {
   func prepareResume(
     _ id: UUID, audioFiles: () async -> [String]
   ) async -> MeetingSession? {
+    pinTranscript(id)
+    defer { unpinTranscript(id) }
     guard let summary = session(withID: id), canResumeMeeting(summary),
           await loadTranscript(for: id) != nil else { return nil }
     let files = await audioFiles()
@@ -970,9 +976,11 @@ final class MeetingCoordinator {
         guard session(withID: sessionID) != nil else { return }
         if let restored {
           replace(restored)
+          rememberPersisted(restored)
           selectedSessionID = sessionID
         } else {
           sessions.removeAll { $0.id == sessionID }
+          rebuildTimeline()
           selectedSessionID = sessions.first?.id
         }
         forcedFullRecoverySources.removeValue(forKey: sessionID)
@@ -1223,6 +1231,7 @@ final class MeetingCoordinator {
       webhooks.send(session, event: .noteCompleted)
     }
     finalizationTasks.removeValue(forKey: sessionID)
+    trimTranscripts()
     if finalizationTasks.isEmpty,
        activeSessionID == nil,
        !isStarting,
@@ -1355,6 +1364,14 @@ final class MeetingCoordinator {
   }
 
   func exportToObsidian(_ session: MeetingSession) async {
+    pinTranscript(session.id)
+    defer { unpinTranscript(session.id) }
+    if importedOrigins[session.id] != nil {
+      if obsidianExportFolderURL == nil { chooseObsidianVault() }
+      guard let folder = obsidianExportFolderURL else { return }
+      await exportSnapshot(session, to: folder)
+      return
+    }
     guard await loadTranscriptIfEligible(session.id, { $0.isIdleForContent($1) }) else {
       if self.session(withID: session.id).map(isIdleForContent) != true {
         lastError = "Wait for the meeting transcript to finish saving before exporting it."
@@ -1389,17 +1406,28 @@ final class MeetingCoordinator {
   }
 
   func exportSnapshot(_ session: MeetingSession, to folder: URL) async {
-    let snapshot = MeetingMarkdownSnapshot(session: session)
+    pinTranscript(session.id)
+    defer { unpinTranscript(session.id) }
+    let snapshot: MeetingMarkdownSnapshot
+    if importedOrigins[session.id] != nil {
+      guard let current = await loadTranscript(for: session.id), current.status.isTerminal else { return }
+      snapshot = MeetingMarkdownSnapshot(session: current)
+    } else {
+      guard session.isTranscriptLoaded else { return }
+      snapshot = MeetingMarkdownSnapshot(session: session)
+    }
     let result = await writeMarkdown(snapshot, folder)
-    guard !Task.isCancelled, var updated = self.session(withID: session.id),
-          isIdleForContent(updated), !deleting.contains(session.id),
+    guard !Task.isCancelled, var updated = displaySession(session.id),
+          (isIdleForContent(updated) || importedOrigins[session.id] != nil), !deleting.contains(session.id),
           snapshot.matches(updated) else { return }
     switch result {
     case .success(let url):
-      updated.exportedMarkdownPath = url.path
-      replace(updated)
-      guard await persist(updated), self.session(withID: session.id)?.exportedMarkdownPath == url.path
-      else { return }
+      if importedOrigins[session.id] == nil {
+        updated.exportedMarkdownPath = url.path
+        replace(updated)
+        guard await persist(updated), self.session(withID: session.id)?.exportedMarkdownPath == url.path
+        else { return }
+      }
       MeetingObsidianExporter.open(url)
       statusMessage = "Exported to Obsidian"
     case .failure(let error):
@@ -1408,6 +1436,8 @@ final class MeetingCoordinator {
   }
 
   func regenerateNotes(for session: MeetingSession) async {
+    pinTranscript(session.id)
+    defer { unpinTranscript(session.id) }
     guard await loadTranscriptIfEligible(session.id, { $0.isIdleForContent($1) }) else {
       return
     }
@@ -1469,6 +1499,7 @@ final class MeetingCoordinator {
         return
       }
       replace(updated)
+      rememberPersisted(updated)
       updateNoteGenerationStatus(
         updated.exportedMarkdownPath == nil
           ? "Meeting summary generated"
@@ -1492,6 +1523,7 @@ final class MeetingCoordinator {
         do {
           try await store.save(updated)
           replace(updated)
+          rememberPersisted(updated)
         } catch {
           updateNoteGenerationStatus(
             "Meeting summary failed and the warning could not be saved",
@@ -1621,6 +1653,10 @@ final class MeetingCoordinator {
     await Task.detached(priority: .userInitiated) { snapshot.render() }.value
   }
 
+  private func canReadMarkdown(_ id: UUID) -> Bool {
+    canUseMeetingContent(id) || importedSessions.contains { $0.id == id && $0.status.isTerminal }
+  }
+
   func canCopyNotes(_ session: MeetingSession) -> Bool {
     session.hasNotes && isIdleForContent(session) && activeSessionID != session.id
       && !deleting.contains(session.id)
@@ -1630,24 +1666,26 @@ final class MeetingCoordinator {
   func copyMarkdown(
     _ session: MeetingSession, includeTranscript: Bool = true, to pasteboard: NSPasteboard = .general
   ) -> Task<Void, Never>? {
-    guard canUseMeetingContent(session.id), !noteGenerationSessionIDs.contains(session.id) else {
+    guard canReadMarkdown(session.id), !noteGenerationSessionIDs.contains(session.id) else {
       return nil
     }
     guard includeTranscript || canCopyNotes(session) else { return nil }
     let request = UUID()
     copyRequest = request
     let changeCount = pasteboard.changeCount
+    pinTranscript(session.id)
     return Task { [weak self] in
       guard let self else { return }
+      defer { unpinTranscript(session.id) }
       let source = includeTranscript
-        ? await loadTranscript(for: session.id) : self.session(withID: session.id)
-      guard let current = source, copyRequest == request, canUseMeetingContent(session.id),
+        ? await loadTranscript(for: session.id) : displaySession(session.id)
+      guard let current = source, copyRequest == request, canReadMarkdown(session.id),
             includeTranscript || canCopyNotes(current) else { return }
       let snapshot = MeetingMarkdownSnapshot(session: current, includeTranscript: includeTranscript)
       let markdown = await renderForCopy(snapshot)
-      guard !Task.isCancelled, copyRequest == request, canUseMeetingContent(session.id),
+      guard !Task.isCancelled, copyRequest == request, canReadMarkdown(session.id),
             !deleting.contains(session.id), !noteGenerationSessionIDs.contains(session.id),
-            let latest = self.session(withID: session.id), snapshot.matches(latest),
+            let latest = displaySession(session.id), snapshot.matches(latest),
             includeTranscript || canCopyNotes(latest),
             pasteboard.changeCount == changeCount else { return }
       pasteboard.clearContents()
@@ -1690,6 +1728,8 @@ final class MeetingCoordinator {
     }
     if isImported {
       importedSessions.removeAll { $0.id == session.id }
+      importedOrigins[session.id] = nil
+      rebuildTimeline()
       selectedSessionID = sessions.first?.id
       return
     }
@@ -1703,6 +1743,7 @@ final class MeetingCoordinator {
       }
       clearPendingSave(session.id)
       sessions.removeAll { $0.id == session.id }
+      rebuildTimeline()
       forcedFullRecoverySources.removeValue(forKey: session.id)
       generatedTitleEligibleSessionIDs.remove(session.id)
       manualNotesDrafts.removeValue(forKey: session.id)
@@ -1771,6 +1812,8 @@ final class MeetingCoordinator {
 
   /// Asks the summary model for names for the meeting's unnamed speakers.
   func requestSpeakerNameSuggestions(for sessionID: UUID) async {
+    pinTranscript(sessionID)
+    defer { unpinTranscript(sessionID) }
     guard await loadTranscriptIfEligible(sessionID, { coordinator, session in
       coordinator.canUseMeetingContent(session.id) && session.status.isTerminal
     }) else { return }
@@ -1941,6 +1984,10 @@ final class MeetingCoordinator {
           session(withID: sessionID) != nil else { return }
     let savedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : notes
     manualNotesDrafts[sessionID] = savedNotes
+    if var current = session(withID: sessionID) {
+      current.manualNotesMarkdown = savedNotes.isEmpty ? nil : savedNotes
+      replace(current)
+    }
     let revision = (manualNotesRevisions[sessionID] ?? 0) + 1
     manualNotesRevisions[sessionID] = revision
     if let session = session(withID: sessionID) {
@@ -2074,6 +2121,7 @@ final class MeetingCoordinator {
         microphoneGateMode: microphoneGateMode
       )
       sessions.insert(session, at: 0)
+      rebuildTimeline()
     }
     if resumedSession == nil {
       try? await store.beginRecording(session, runID: runID, resuming: false)
@@ -2299,29 +2347,18 @@ final class MeetingCoordinator {
     recordingRunIDs[sessionID] == runID
   }
 
-  private func receive(tokens: [MeetingTranscriptToken], for sessionID: UUID, runID: UUID) {
-    guard acceptsRecordingCallback(sessionID, runID: runID),
-          var session = session(withID: sessionID),
-          !tokens.isEmpty else { return }
-    let incoming = MeetingTranscriptFormatter.chronologicalTokens(tokens)
-    let existingLastStartTime = session.transcriptTokens.last?.startTime
-    session.transcriptTokens.append(contentsOf: incoming)
-    if let existingLastStartTime,
-       let incomingFirstStartTime = incoming.first?.startTime,
-       incomingFirstStartTime < existingLastStartTime {
-      session.transcriptTokens = MeetingTranscriptFormatter.chronologicalTokens(
-        session.transcriptTokens
-      )
-    }
-    replace(session)
-    schedulePersist(session)
+  func receive(tokens: [MeetingTranscriptToken], for sessionID: UUID, runID: UUID) {
+    guard acceptsRecordingCallback(sessionID, runID: runID), !tokens.isEmpty,
+          let index = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+    sessions[index].appendTranscriptBatch(tokens)
+    schedulePersist(sessions[index])
     if activeSessionID == sessionID {
-      discoverContext(in: session)
+      discoverContext(in: sessions[index])
     }
   }
 
   /// Apply Parakeet vocabulary corrections to tokens already received live.
-  private func receive(corrections: [MeetingTokenCorrection], for sessionID: UUID, runID: UUID) {
+  func receive(corrections: [MeetingTokenCorrection], for sessionID: UUID, runID: UUID) {
     guard acceptsRecordingCallback(sessionID, runID: runID),
           var session = session(withID: sessionID), !corrections.isEmpty else { return }
     let corrected = MeetingVocabularyCorrector.apply(corrections, to: session.transcriptTokens)
@@ -2879,6 +2916,7 @@ final class MeetingCoordinator {
         manualNotesDrafts[id] = nil
       }
       if let revision, dirtyRevisions[id] == revision { clearPendingSave(id) }
+      if self.session(withID: id) == latest { rememberPersisted(latest) }
       return true
     } catch {
       lastError = "Meeting could not be saved: \(error.localizedDescription)"
@@ -2892,11 +2930,22 @@ final class MeetingCoordinator {
     persisted && !isCancelled
   }
 
+  /// Structural changes only. Token batches bypass both this and the per-row comparison.
+  private func rebuildTimeline() {
+    let rows = sessions.map { TimelineMeetingSummary($0) }
+      + importedSessions.map { TimelineMeetingSummary($0, origin: importedOrigins[$0.id]) }
+    if rows != timelineMeetingSummaries { timelineMeetingSummaries = rows }
+  }
+
   private func replace(_ session: MeetingSession) {
+    persistedTranscripts.removeAll { $0 == session.id }
     if let index = sessions.firstIndex(where: { $0.id == session.id }) {
       sessions[index] = session
+      let row = TimelineMeetingSummary(session)
+      if timelineMeetingSummaries[index] != row { timelineMeetingSummaries[index] = row }
     } else {
       sessions.insert(session, at: 0)
+      rebuildTimeline()
     }
   }
 
@@ -2904,16 +2953,98 @@ final class MeetingCoordinator {
     sessions.first(where: { $0.id == id })
   }
 
-  /// Loads a meeting's transcript into `sessions` when only its summary is there (as after
-  /// launch), for its page, an export, a resume or a model pass. Returns the meeting with its
-  /// transcript, or nil when it is gone or the transcript can't be read; a meeting from
-  /// another Mac always has its transcript.
+  // Only successful reads and acknowledged writes enter this LRU. A replacement
+  // invalidates that proof until the new value is saved. Pins are counted because a
+  // page, an export and a copy can all hold the same meeting across suspensions.
+  @ObservationIgnored private var persistedTranscripts: [UUID] = []
+  @ObservationIgnored private var transcriptPins: [UUID: Int] = [:]
+  @ObservationIgnored var readImportedMeeting: ((UUID, UUID) async -> MeetingSession?)?
+
+  func showMeetingDetail(_ id: UUID) {
+    selectedSessionID = id
+    pinTranscript(id)
+  }
+
+  func hideMeetingDetail(_ id: UUID) {
+    if selectedSessionID == id { selectedSessionID = nil }
+    unpinTranscript(id)
+  }
+
+  private func pinTranscript(_ id: UUID) {
+    transcriptPins[id, default: 0] += 1
+  }
+
+  private func unpinTranscript(_ id: UUID) {
+    if let count = transcriptPins[id] { transcriptPins[id] = count > 1 ? count - 1 : nil }
+    trimTranscripts()
+  }
+
+  private func rememberPersisted(_ session: MeetingSession) {
+    guard session.isTranscriptLoaded, session.status.isTerminal else { return }
+    persistedTranscripts.removeAll { $0 == session.id }
+    persistedTranscripts.append(session.id)
+    trimTranscripts()
+  }
+
+  /// Keep the most recent four idle transcripts, subject to a combined token budget.
+  /// A pressure warning drops every eligible transcript. A pinned one costs no cache slot.
+  func trimTranscripts(memoryPressure: Bool = false) {
+    var slots = memoryPressure ? 0 : 4
+    var tokens = 50_000
+    for id in persistedTranscripts.reversed() {
+      guard transcriptPins[id] == nil, selectedSessionID != id, !deleting.contains(id),
+            recordingRunIDs[id] == nil, activeSessionID != id, discardingSessionID != id,
+            !finalizingSessionIDs.contains(id), !noteGenerationSessionIDs.contains(id),
+            dirtyRevisions[id] == nil, persistTasks[id] == nil, manualNotesDrafts[id] == nil
+      else { continue }
+      let local = sessions.firstIndex { $0.id == id }
+      let remote = local == nil ? importedSessions.firstIndex { $0.id == id } : nil
+      guard let session = local.map({ sessions[$0] }) ?? remote.map({ importedSessions[$0] }),
+            session.isTranscriptLoaded, session.status.isTerminal, session.pendingDiscard == nil
+      else {
+        persistedTranscripts.removeAll { $0 == id }
+        continue
+      }
+      if slots > 0, tokens >= session.transcriptTokens.count {
+        slots -= 1
+        tokens -= session.transcriptTokens.count
+        continue
+      }
+      if let local { sessions[local] = session.summarized() }
+      if let remote {
+        var summary = session.summarized()
+        summary.setImportRevision(session.tokenRevision)
+        importedSessions[remote] = summary
+      }
+      persistedTranscripts.removeAll { $0 == id }
+    }
+  }
+
+  private func displaySession(_ id: UUID) -> MeetingSession? {
+    session(withID: id) ?? importedSessions.first { $0.id == id }
+  }
+
+  /// Re-read the current row after disk IO. An import's revision belongs to its
+  /// cache version, so a late read cannot resurrect a replaced or deleted meeting.
   @discardableResult
   func loadTranscript(for id: UUID) async -> MeetingSession? {
-    guard let current = session(withID: id) else {
-      return importedSessions.first { $0.id == id }
+    guard let current = displaySession(id) else { return nil }
+    if current.isTranscriptLoaded {
+      if persistedTranscripts.contains(id) { rememberPersisted(current) }
+      return current
     }
-    if current.isTranscriptLoaded { return current }
+    if importedOrigins[id] != nil, session(withID: id) == nil {
+      let loaded = await readImportedMeeting?(id, current.tokenRevision)
+      guard let index = importedSessions.firstIndex(where: { $0.id == id }),
+            importedSessions[index].tokenRevision == current.tokenRevision else { return nil }
+      guard let loaded else {
+        lastError = "The imported meeting transcript could not be read."
+        return nil
+      }
+      importedSessions[index] = loaded
+      rememberPersisted(loaded)
+      return loaded
+    }
     do {
       let revision = UUID()
       let tokens = try await store.loadTranscript(for: id, revision: revision)
@@ -2921,6 +3052,7 @@ final class MeetingCoordinator {
       if !latest.isTranscriptLoaded {
         latest.attachTranscript(tokens, revision: revision)
         replace(latest)
+        rememberPersisted(latest)
       }
       return latest
     } catch {
@@ -2952,7 +3084,10 @@ final class MeetingCoordinator {
     of id: UUID, _ action: @escaping @MainActor (MeetingCoordinator) -> Void
   ) {
     Task { [weak self] in
-      guard let self, await self.loadTranscript(for: id)?.isTranscriptLoaded == true else {
+      guard let self else { return }
+      pinTranscript(id)
+      defer { unpinTranscript(id) }
+      guard await loadTranscript(for: id)?.isTranscriptLoaded == true else {
         return
       }
       action(self)
@@ -3305,9 +3440,11 @@ extension MeetingCoordinator {
     guard idleSession(id) != nil,
           let index = sessions.firstIndex(where: { $0.id == id }) else { return false }
     let session = sessions.remove(at: index)
+    rebuildTimeline()
     if selectedSessionID == id { selectedSessionID = sessions.first?.id }
     guard (try? await store.trash(id, if: allowed)) != nil else {
       sessions.insert(session, at: min(index, sessions.count))
+      rebuildTimeline()
       return false
     }
     clearPendingSave(id)
@@ -3318,7 +3455,17 @@ extension MeetingCoordinator {
     let own = Set(sessions.map(\.id))
     let shown = imported.filter { !own.contains($0.record.id) }
     importedOrigins = Dictionary(shown.map { ($0.record.id, $0.owner) }) { first, _ in first }
-    importedSessions = shown.map(\.record).sorted { $0.startedAt > $1.startedAt }
+    let loaded = Dictionary(importedSessions.filter(\.isTranscriptLoaded).map { ($0.id, $0) }) {
+      first, _ in first
+    }
+    importedSessions = shown.map { item in
+      if let previous = loaded[item.record.id], previous.tokenRevision == item.record.tokenRevision {
+        return previous
+      }
+      return item.record
+    }.sorted { $0.startedAt > $1.startedAt }
+    trimTranscripts()
+    rebuildTimeline()
   }
 }
 
@@ -3339,14 +3486,19 @@ extension MeetingCoordinator {
     (.microphone, nil, "Who owns chasing those numbers, is that with finance this week?"),
   ]
 
+  func startSimulatedRecording(_ session: MeetingSession, runID: UUID) {
+    replace(session)
+    recordingRunIDs[session.id] = runID
+    selectedSessionID = session.id
+    activeSessionID = session.id
+  }
+
   func startQASimulatedMeetingIfRequested() {
     guard AppConfig.isQABuild,
           AppConfig.defaults.bool(forKey: QADefaultsKey.simulatedLiveTranscript),
           activeSessionID == nil else { return }
     let session = MeetingSession(title: "QA simulated meeting", recordingStartedAt: Date())
-    replace(session)
-    selectedSessionID = session.id
-    activeSessionID = session.id
+    startSimulatedRecording(session, runID: UUID())
     statusMessage = "QA simulated meeting"
     AppLog.dictation.log("QASimulatedMeeting: started \(session.id.uuidString, privacy: .public)")
     let sessionID = session.id

@@ -12,11 +12,11 @@ struct TimelineDayGroupTests {
     #expect(!summary.isTranscriptLoaded)
     for filter in [TimelineFilter.all, .meetings] {
       let matches = TimelineItem.items(
-        entries: [], meetings: [summary], filter: filter, search: "GUEST milestones"
+        entries: [], meetings: [TimelineMeetingSummary(summary)], filter: filter, search: "GUEST milestones"
       )
       #expect(matches.map(\.id) == [meeting.id])
       #expect(TimelineItem.items(
-        entries: [], meetings: [summary], filter: filter, search: "Casey absent"
+        entries: [], meetings: [TimelineMeetingSummary(summary)], filter: filter, search: "Casey absent"
       ).isEmpty)
     }
   }
@@ -118,7 +118,7 @@ struct TimelineDayGroupTests {
         entry("Dictated", at: date(2026, 12, 8, 9)),
         entry("Ran", at: date(2026, 12, 8, 11), promptID: SimplePromptKind.command.promptID)
       ],
-      meetings: [meeting("Weekly sync", at: date(2026, 12, 8, 10))],
+      meetings: [TimelineMeetingSummary(meeting("Weekly sync", at: date(2026, 12, 8, 10)))],
       filter: .all
     )
     let groups = TimelineDayGroup.groups(for: items, now: now, calendar: calendar)
@@ -132,7 +132,7 @@ struct TimelineDayGroupTests {
     // Entries from before the prompt was recorded count as dictations.
     let legacy = entry("Legacy", at: date(2026, 12, 8, 8))
     let blank = entry("", at: date(2026, 12, 8, 7))
-    let meetings = [meeting("Weekly sync", at: date(2026, 12, 8, 10))]
+    let meetings = [TimelineMeetingSummary(meeting("Weekly sync", at: date(2026, 12, 8, 10)))]
     let entries = [dictation, command, legacy, blank]
 
     func ids(_ filter: TimelineFilter, search: String = "") -> Set<UUID> {

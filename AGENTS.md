@@ -550,6 +550,13 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-16 (#200) The Timeline and sidebar observe `timelineMeetingSummaries`. Final
+  batches append in place, and the companion caches transcript revisions and formatted
+  blocks. The coordinator keeps up to four idle persisted transcripts (50,000 tokens total)
+  across local and imported meetings. Memory pressure drops unpinned clean transcripts.
+  Record Sync stores rebuildable `<uuid>.summary.json` files beside full imported meetings
+  and reads individual full files on demand. Cloud records remain full. Release-tail
+  frames use a 1,500-slot ring with ordered snapshots.
 - 2026-12-16 (#198) Timeline searches attendees and manual notes. Copy Notes Only skips
   transcript loading. Record sync has its own manual status. Documented detection intervals.
 - 2026-12-16 (#196) Copy and Obsidian export render a meeting snapshot once off the main

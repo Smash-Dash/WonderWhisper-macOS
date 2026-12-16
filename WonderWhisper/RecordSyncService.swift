@@ -76,6 +76,9 @@ final class RecordSyncService: ObservableObject {
       stateURL: stateDirectory.appendingPathComponent("meetings-state.json"),
       journalURL: journalURL, isOn: isOn
     )
+    meetings.readImportedMeeting = { [meetingEngine] id, revision in
+      await meetingEngine.importedMeeting(id, revision: revision)
+    }
     history.onUserDelete = { [weak self] id in self?.recordUserDelete(id) ?? .remove }
     meetings.onUserDelete = { [weak self] id in self?.recordUserDelete(id) ?? .remove }
   }

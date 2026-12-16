@@ -158,31 +158,40 @@ final class DictationReleaseTailFrames: @unchecked Sendable {
   }
 
   private let lock = NSLock()
-  private var frames: [DictationReleaseTail.Frame] = []
+  private var frames = Array(
+    repeating: DictationReleaseTail.Frame(start: 0, levelDBFS: 0), count: capacity
+  )
   /// 30 s of frames; the floor only needs the recent past.
-  private let capacity = 1_500
+  private static let capacity = 1_500
   /// Frames appended since the last reset, including any the capacity has dropped.
   private var appended = 0
   private var waits: [UUID: Wait] = [:]
 
   func reset() {
     wake {
-      frames.removeAll(keepingCapacity: true)
       appended = 0
     }
   }
 
   func append(_ frame: DictationReleaseTail.Frame) {
     wake {
-      frames.append(frame)
+      frames[appended % Self.capacity] = frame
       appended += 1
-      if frames.count > capacity { frames.removeFirst(frames.count - capacity) }
     }
   }
 
   /// The frames and how many have been appended so far, read together.
   func snapshotAndCount() -> (frames: [DictationReleaseTail.Frame], appended: Int) {
-    lock.withLock { (frames, appended) }
+    lock.withLock {
+      let count = min(appended, Self.capacity)
+      let start = (appended - count) % Self.capacity
+      // Copy even before wraparound so a reader never shares storage with the audio queue.
+      var ordered: [DictationReleaseTail.Frame] = []
+      ordered.reserveCapacity(count)
+      ordered.append(contentsOf: frames[start..<count])
+      ordered.append(contentsOf: frames[..<start])
+      return (ordered, appended)
+    }
   }
 
   /// Returns when a frame has been appended after the `seen`th, when `timeoutNanoseconds`

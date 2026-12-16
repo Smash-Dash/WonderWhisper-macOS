@@ -1332,6 +1332,7 @@ final class DictationViewModel {
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         source.setEventHandler { [weak self] in
             Task { @MainActor in
+                self?.meetingCoordinator.trimTranscripts(memoryPressure: true)
                 await CohereNanoTranscriptionProvider.shared.unload(reason: "memory pressure")
                 await Self.releaseSharedLocalModels(reason: "memory pressure")
                 guard let provider = self?.dictationParakeet else { return }

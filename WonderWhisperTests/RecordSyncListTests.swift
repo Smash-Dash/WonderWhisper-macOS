@@ -139,6 +139,97 @@ struct RecordSyncListTests {
     #expect(history.entries.isEmpty)
   }
 
+  @Test func sixtyCachedMeetingsOpenOfflineAndInvalidateByVersion() async throws {
+    let world = try ListWorld()
+    defer { try? FileManager.default.removeItem(at: world.base) }
+    let history = HistoryStore(directory: world.base.appendingPathComponent("History"))
+    let ids = try world.publishMeetings(count: 60)
+    let id = ids[0]
+    let first = world.meetings()
+    await world.service(history: history, meetings: first).syncNow()
+    #expect(first.importedSessions.count == 60)
+    #expect(first.importedSessions.allSatisfy { !$0.isTranscriptLoaded })
+    let coordinator = world.meetings()
+    let service = world.service(history: history, meetings: coordinator)
+    await service.showCachedImports()
+    #expect(coordinator.importedSessions.count == 60)
+    #expect(coordinator.importedSessions.allSatisfy { $0.transcriptTokens.isEmpty })
+    #expect(await service.meetingEngine.fullMeetingReads == 0)
+    #expect(await service.meetingEngine.importedRecords.allSatisfy { !$0.record.isTranscriptLoaded })
+
+    let remote = RecordSyncFolder(iCloudRoot: world.iCloud).root.appendingPathComponent("other-mac")
+    let file = remote.appendingPathComponent("meetings/\(id).json")
+    let pending = remote.appendingPathComponent("meetings/.\(id).json.icloud")
+    try FileManager.default.moveItem(at: file, to: pending)
+    coordinator.showMeetingDetail(id)
+    var call = try #require(await coordinator.loadTranscript(for: id))
+    #expect(call.transcriptTokens.first?.text == "Original")
+    #expect(await service.meetingEngine.fullMeetingReads == 1)
+    await service.syncNow()
+    #expect(coordinator.importedSessions.first { $0.id == id }?.transcriptTokens == call.transcriptTokens)
+    coordinator.hideMeetingDetail(id)
+    coordinator.trimTranscripts(memoryPressure: true)
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    await coordinator.copyMarkdown(call, to: board)?.value
+    #expect(board.string(forType: .string)?.contains("Original") == true)
+    #expect(await service.meetingEngine.fullMeetingReads == 2)
+
+    coordinator.trimTranscripts(memoryPressure: true)
+    let summary = try #require(coordinator.importedSessions.first { $0.id == id })
+    coordinator.writeMarkdown = { [weak coordinator] snapshot, _ in
+      coordinator?.trimTranscripts(memoryPressure: true)
+      #expect(coordinator?.importedSessions.first { $0.id == id }?.isTranscriptLoaded == true)
+      #expect(snapshot.render().contains("Original"))
+      return .failure(CocoaError(.userCancelled))
+    }
+    await coordinator.exportSnapshot(summary, to: world.base)
+    #expect(await service.meetingEngine.fullMeetingReads == 3)
+    #expect(coordinator.sessions.isEmpty)
+
+    try FileManager.default.removeItem(at: pending)
+    call.transcriptTokens = [.init(source: .microphone, startTime: 0, endTime: 1, text: "Revised")]
+    try world.write(call, id: id, area: "meetings")
+    try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(30)],
+                                          ofItemAtPath: file.path)
+    await service.syncNow()
+    #expect(coordinator.importedSessions.first { $0.id == id }?.isTranscriptLoaded == false)
+    #expect(await coordinator.loadTranscript(for: id)?.transcriptTokens == call.transcriptTokens)
+    let tombstones = remote.appendingPathComponent("tombstones")
+    try FileManager.default.createDirectory(at: tombstones, withIntermediateDirectories: true)
+    try JSONEncoder().encode(RecordSyncTombstone(id: id))
+      .write(to: tombstones.appendingPathComponent("\(id).json"))
+    await service.syncNow()
+    #expect(await coordinator.loadTranscript(for: id) == nil)
+    #expect(coordinator.importedSessions.count == 59)
+    _ = try #require(await coordinator.loadTranscript(for: ids[1]))
+    await service.setEnabled(false)
+    #expect(coordinator.importedSessions.isEmpty)
+    #expect(await coordinator.loadTranscript(for: ids[1]) == nil)
+    let cache = world.base.appendingPathComponent("Sync/meetings-state-imported")
+    #expect(try FileManager.default.contentsOfDirectory(atPath: cache.path).isEmpty)
+  }
+
+  @Test func missingOrStaleSummaryMigratesOnceFromTheLocalCopy() async throws {
+    let world = try ListWorld()
+    defer { try? FileManager.default.removeItem(at: world.base) }
+    let history = HistoryStore(directory: world.base.appendingPathComponent("History"))
+    let ids = try world.publishMeetings(count: 3)
+    await world.service(history: history, meetings: world.meetings()).syncNow()
+    let cache = world.base.appendingPathComponent("Sync/meetings-state-imported")
+    try FileManager.default.removeItem(at: cache.appendingPathComponent("\(ids[0]).summary.json"))
+    let file = cache.appendingPathComponent("\(ids[1]).json")
+    try Data(contentsOf: file).write(to: file, options: .atomic)
+    for count in [2, 0] {
+      let coordinator = world.meetings()
+      let service = world.service(history: history, meetings: coordinator)
+      await service.showCachedImports()
+      #expect(await service.meetingEngine.fullMeetingReads == count)
+      #expect(coordinator.importedSessions.count == 3)
+      #expect(coordinator.importedSessions.allSatisfy { !$0.isTranscriptLoaded })
+    }
+  }
+
   /// A relaunch shows the cached copies at once instead of after a full pass.
   @Test func aRelaunchShowsCachedImportsBeforeAnyPass() async throws {
     let world = try ListWorld()
@@ -247,14 +338,15 @@ private struct ListWorld {
     try (0..<count).map { index in
       let session = MeetingSession(
         title: "Sample \(index)", startedAt: Date(timeIntervalSince1970: 2_000_000 + Double(index)),
-        automaticallyStarted: false, status: .completed
+        automaticallyStarted: false, status: .completed,
+        transcriptTokens: [.init(source: .microphone, startTime: 0, endTime: 1, text: "Original")]
       )
       try write(session, id: session.id, area: "meetings")
       return session.id
     }
   }
 
-  private func write<Record: Codable & Sendable>(_ record: Record, id: UUID, area: String) throws {
+  func write<Record: Codable & Sendable>(_ record: Record, id: UUID, area: String) throws {
     let folder = RecordSyncFolder(iCloudRoot: iCloud).root
       .appendingPathComponent("other-mac").appendingPathComponent(area)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
