@@ -5,6 +5,31 @@
     <description>Most recent updates to WonderWhisper</description>
     <language>en</language>
     <item>
+      <title>2026-12-20.1</title>
+      <pubDate>Sun, 20 Dec 2026 16:10:14 +0000</pubDate>
+      <sparkle:version>2026122001</sparkle:version>
+      <sparkle:shortVersionString>2026-12-20.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.5</sparkle:minimumSystemVersion>
+      <description><![CDATA[<h2>A smaller app that starts faster</h2>
+<p>WonderWhisper takes up less space and still formats numbers and currency as before. It opens without waiting for a network lookup, loads microphone menus and floating windows when needed, and does less work while idle. It also frees memory when other apps need it.</p>
+<h2>Smoother dictation and faster uploads</h2>
+<p>The audio meter and app icons take less work to display, so the main window stays responsive while you speak. Cloud dictation uploads use lossless FLAC where supported, with WAV as a fallback. On your Mac, dictation skips extra passes over the recording.</p>
+<h2>Meetings and Timeline</h2>
+<ul>
+<li>Large meeting libraries open faster. Timeline loads transcripts and imported summaries as needed and stays responsive during live meetings.</li>
+<li>Search by attendee or manual note, use Copy Notes Only, or choose Sync Records Now to bring your records up to date.</li>
+<li>Copying and exporting Markdown now runs in the background. Meeting edits save promptly, including when you quit or resume a meeting.</li>
+</ul>
+<h2>More reliable pasting and recovery</h2>
+<ul>
+<li>Paste Last repeats the original text exactly and waits until dictation or reprocessing has finished before becoming available.</li>
+<li>WonderWhisper checks the destination app before changing the clipboard or pasting. If the destination changes, you can recover your text immediately. The recording bar shows Done only once a paste is sent.</li>
+<li>Timeline now shows failed dictations you can recover. Optional Accessibility insertion only replaces selected text.</li>
+<li>History saves and retention are more reliable, and sync protects records written in newer formats. Clearer messages explain synced deletions, microphone pauses and Obsidian exports.</li>
+</ul>]]></description>
+      <enclosure url="https://github.com/Smash-Dash/WonderWhisper-macOS/releases/download/2026-12-20.1/WonderWhisper-2026-12-20.1.dmg" sparkle:edSignature="WaGDyvOMtzkguVGT9tdwy16QF5/ZRJjLERsEBGUr00KoZneYdOMZ2A1BsuY6k5rVu+vPeE0xbRpK1Nn623gVCQ==" length="21695471" type="application/octet-stream" />
+    </item>
+    <item>
       <title>2026-12-10.1</title>
       <pubDate>Thu, 10 Dec 2026 01:26:32 +0000</pubDate>
       <sparkle:version>2026121001</sparkle:version>
