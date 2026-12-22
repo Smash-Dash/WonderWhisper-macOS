@@ -403,16 +403,18 @@ struct MeetingSession: Codable, Identifiable, Equatable, Sendable {
   /// One observed mutation per batch. The usual ordered append keeps the existing
   /// buffer. For overlapping sources, insert only within the affected suffix and
   /// keep already emitted tokens before incoming tokens with the same timestamp.
-  mutating func appendTranscriptBatch(_ batch: [MeetingTranscriptToken]) {
+  /// Returns whether every earlier token kept its place, so the result extends the old transcript.
+  mutating func appendTranscriptBatch(_ batch: [MeetingTranscriptToken]) -> Bool {
     let incoming = MeetingTranscriptFormatter.chronologicalTokens(batch)
-    guard let first = incoming.first else { return }
+    guard let first = incoming.first else { return true }
     guard let last = transcriptTokens.last, first.startTime < last.startTime else {
       transcriptTokens.append(contentsOf: incoming)
-      return
+      return true
     }
     let start = transcriptTokens.lastIndex { $0.startTime <= first.startTime }.map { $0 + 1 } ?? 0
     let tail = Array(transcriptTokens[start...]) + incoming
     transcriptTokens.replaceSubrange(start..., with: MeetingTranscriptFormatter.chronologicalTokens(tail))
+    return false
   }
 
   /// Imported rows keep their cache identity across hydration and eviction.

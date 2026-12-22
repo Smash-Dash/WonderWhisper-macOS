@@ -3,6 +3,17 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-22: Shared live transcript display (issue #209)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| One display model on the coordinator for the companion and the meeting page | A cache in each view | Both grouped the whole transcript on the main thread for every token batch. |
+| Publish a finished computation even when newer tokens have arrived, if they were only appended | Publish only when nothing changed since | In fast speech something always has changed, so the display would never move. |
+| Decide "only appended" where the tokens are changed, and order results with a counter | Compare revisions afterwards | The token revision is a random id. It can tell two states apart but not which is newer. |
+| Drop a running computation after a correction, late insert, rename or merge | Publish it as well | It would show a word or a name the user has just seen replaced. |
+| At most one rebuild a second, also after a rename | Rebuild at once for edits | One simple limit on the work. A finished meeting still updates at once. |
+| Regroup the whole transcript each time | Freeze the part older than 2.75 s | Echo matching has no limit on the pause between matching words, so older text can still change. |
+
 ## 2026-12-22: Screen context repairs (issue #203)
 
 | Choice | Rejected | Why |

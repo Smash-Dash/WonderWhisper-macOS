@@ -581,6 +581,15 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-22 (#209) The companion and the meeting page share one live transcript,
+  `MeetingCoordinator.liveTranscript` (`MeetingLiveTranscript`). It groups the tokens once, off the
+  main actor, at most once a second and only while a view subscribes (`readsLiveTranscript`). It
+  publishes the speaker directory and blocks together (`MeetingTranscriptDisplay`). An append never
+  drops a running computation; a correction, late insert, rename, merge, attendee or name change
+  does. Any new code that changes the live meeting must go through `replace` or `appendTokens`,
+  which report the change. Stop refreshes at once. `MeetingTranscriptBlockCache` now serves
+  finished meetings only and adopts the last live display. Edits, exports, notes and saves still
+  read `sessions`.
 - 2026-12-22 (#203) Screen context repairs. An answer with reversed or unclosed `<OUTPUT>` tags no
   longer crashes or pastes a tag, and a one-piece answer with `finish_reason: error` throws.
   `ScreenContextTermExtractor` keeps acronyms (`LLM`, `CI`, `XML`), names with numbers (`p95`,
