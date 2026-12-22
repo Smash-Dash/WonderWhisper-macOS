@@ -1,0 +1,124 @@
+import ApplicationServices
+import Foundation
+
+/// One answer from Accessibility: a value, or why there is none.
+struct ContextAXAnswer {
+  var error: AXError
+  var value: AnyObject?
+
+  /// The value as text, plain or attributed.
+  var text: String? {
+    (value as? String) ?? (value as? NSAttributedString)?.string
+  }
+
+  var range: CFRange? {
+    guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+    var range = CFRange(location: 0, length: 0)
+    // CFGetTypeID check above ensures this is an AXValue
+    guard AXValueGetValue(value as! AXValue, .cfRange, &range) else { return nil }
+    return range
+  }
+}
+
+/// The Accessibility calls that context reads are made of. `LiveContextAXElement` is the real
+/// one; tests substitute scripted elements that record what was asked of them.
+protocol ContextAXElement {
+  /// The element with the keyboard focus; only an application element has one.
+  func focusedElement() -> (error: AXError, element: (any ContextAXElement)?)
+  /// Several attributes in one round trip, by name.
+  func answers(for attributes: [String]) -> [String: ContextAXAnswer]
+  /// The text in a UTF-16 range, without fetching the rest of the document.
+  func string(in range: CFRange) -> ContextAXAnswer
+  /// At most the first `limit` children.
+  func children(limit: Int) -> [any ContextAXElement]
+}
+
+struct LiveContextAXElement: ContextAXElement {
+  /// How long one call may wait for the app. Set on each element: on the system-wide element
+  /// it would change the timeout of every Accessibility call this process makes.
+  private static let messagingTimeout: Float = 0.25
+
+  private let element: AXUIElement
+
+  init(processIdentifier: pid_t) {
+    self.init(AXUIElementCreateApplication(processIdentifier))
+  }
+
+  private init(_ element: AXUIElement) {
+    self.element = element
+    AXUIElementSetMessagingTimeout(element, Self.messagingTimeout)
+  }
+
+  func focusedElement() -> (error: AXError, element: (any ContextAXElement)?) {
+    let answer = self.answer(for: kAXFocusedUIElementAttribute as String)
+    guard let value = answer.value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
+      return (answer.error, nil)
+    }
+    // CFGetTypeID check above ensures this is an AXUIElement
+    return (answer.error, LiveContextAXElement(value as! AXUIElement))
+  }
+
+  func answers(for attributes: [String]) -> [String: ContextAXAnswer] {
+    var copied: CFArray?
+    let error = AXUIElementCopyMultipleAttributeValues(
+      element, attributes as CFArray, AXCopyMultipleAttributeOptions(), &copied
+    )
+    if error == .success, let values = copied as? [AnyObject], values.count == attributes.count {
+      return Dictionary(zip(attributes, values.map(Self.answer(fromBatched:))), uniquingKeysWith: { first, _ in first })
+    }
+    switch error {
+    case .cannotComplete, .apiDisabled, .invalidUIElement:
+      // The app is hung or gone; asking again one by one would only wait longer.
+      return Dictionary(
+        attributes.map { ($0, ContextAXAnswer(error: error, value: nil)) },
+        uniquingKeysWith: { first, _ in first }
+      )
+    default:
+      return Dictionary(
+        attributes.map { ($0, answer(for: $0)) }, uniquingKeysWith: { first, _ in first }
+      )
+    }
+  }
+
+  func string(in range: CFRange) -> ContextAXAnswer {
+    var range = range
+    guard let parameter = AXValueCreate(.cfRange, &range) else {
+      return ContextAXAnswer(error: .illegalArgument, value: nil)
+    }
+    var value: AnyObject?
+    let error = AXUIElementCopyParameterizedAttributeValue(
+      element, kAXStringForRangeParameterizedAttribute as CFString, parameter, &value
+    )
+    return ContextAXAnswer(error: error, value: value)
+  }
+
+  func children(limit: Int) -> [any ContextAXElement] {
+    var copied: CFArray?
+    let error = AXUIElementCopyAttributeValues(
+      element, kAXChildrenAttribute as CFString, 0, limit, &copied
+    )
+    guard error == .success, let children = copied as? [AXUIElement] else { return [] }
+    return children.map { LiveContextAXElement($0) }
+  }
+
+  private func answer(for attribute: String) -> ContextAXAnswer {
+    var value: AnyObject?
+    let error = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+    return ContextAXAnswer(error: error, value: value)
+  }
+
+  /// One entry of a batched read. A missing attribute comes back as an AXValue holding its error.
+  static func answer(fromBatched value: AnyObject) -> ContextAXAnswer {
+    if CFGetTypeID(value) == CFNullGetTypeID() { return ContextAXAnswer(error: .noValue, value: nil) }
+    if CFGetTypeID(value) == AXValueGetTypeID() {
+      // CFGetTypeID check above ensures this is an AXValue
+      let axValue = value as! AXValue
+      var error = AXError.failure
+      if AXValueGetType(axValue) == .axError {
+        AXValueGetValue(axValue, .axError, &error)
+        return ContextAXAnswer(error: error, value: nil)
+      }
+    }
+    return ContextAXAnswer(error: .success, value: value)
+  }
+}

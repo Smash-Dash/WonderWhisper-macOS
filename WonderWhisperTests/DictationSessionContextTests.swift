@@ -91,6 +91,13 @@ struct DictationSessionContextTests {
     let entry = try #require(await harness.newestHistoryEntry())
     #expect(entry.appName == "Replay Notes")
     #expect(entry.bundleID == "test.wonderwhisper.replay-notes")
+    // Every read, the capture and the paste were about the one target frozen at key-down.
+    let asked = harness.screen.askedTargets
+    #expect(asked.count == 3)
+    #expect(Set(asked.map(\.processIdentifier)) == [90_001])
+    #expect(Set(asked.map(\.sessionEpoch)).count == 1)
+    #expect(Set(asked.map { $0.window?.windowNumber }) == [90_002])
+    #expect(harness.inserter.targets == [90_001])
 
     // The next dictation is for the app in front by then.
     await harness.dictate()

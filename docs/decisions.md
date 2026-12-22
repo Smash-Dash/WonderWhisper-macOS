@@ -3,6 +3,23 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-22: One target window and one privacy gate for context (issue #207)
+
+These replace the 500 ms wait for screen terms, the display-sized capture and "History keeps the
+full field" from issue #164 below.
+
+| Choice | Rejected | Why |
+|---|---|---|
+| Freeze the process and front window before the recorder starts; drop an Accessibility read when another window of the app is in front | Read again at key-up; follow the focus | The text is pasted into the key-down target, so context from any other window is wrong. |
+| Capture the target window alone, or nothing | Fall back to the display or to the app's largest window | A display holds other people's messages, and the largest window is not always the one typed in. |
+| Longest edge 2,560 pixels | Full Retina size; one pixel per point | Text at one pixel per point is misread, and a full 5K picture holds up text recognition. |
+| An app that does not say what has the focus is treated like a password field | Capture anyway | The screen would then be read exactly when nothing is known about it. "Nothing is focused" is an answer and is allowed, unless secure keyboard entry is on. |
+| Secure keyboard entry blocks unless an ordinary text field has the focus | Ignore it; always block | A browser that hides its page still turns it on for a password. Terminal can leave it on all the time. |
+| Read 3,000 UTF-16 units around the cursor; the whole value only when the app has no range read | Fetch the document, then cut it | A document of several megabytes was copied between processes to use a few thousand characters. |
+| Use the context that is there when the transcript arrives; make sure only that a cancelled copy has given the clipboard back | Wait up to 500 ms for terms, or for the start read | Context improves a dictation and is not worth delaying it. Pasting during a copy would lose the user's clipboard. |
+| Cache local terms as soon as they exist | Cache only a capture that ran to the end | The end is usually cancelled, so the finished terms were thrown away. |
+| WonderWhisper's own windows are never captured | `sharingType = .none` on its overlays | One rule covers every window, and the overlays stay visible in the user's own screen sharing. |
+
 ## 2026-12-22: Screen context repairs (issue #203)
 
 | Choice | Rejected | Why |

@@ -29,10 +29,9 @@ The stop-to-paste part of the line is a full breakdown (issue #162), every time 
 monotonic clock (`DictationClock`, injected into `DictationController` as `clock`):
 `keyUpToStopEnterMs` (stop key event to the controller's stop entry: the toggle chord guard plus
 the hops from the hotkey callback), `releaseTailMs`, `captureStopMs`, `audioPrepMs`, `asrMs`,
-`vocabMs`, `contextGatherMs` (waiting for the selected text and active field read that started
-with the recording, normally nothing, plus building the prompt), `screenContextWaitMs` with
-`screenContextState` (`disabled`, `ready`, `noTerms`, `readyAfterWait`, `noTermsAfterWait`,
-`timeout`) and `screenContextTier` (the term method), `llmMs` (with `llmTtftMs`, the first
+`vocabMs`, `contextGatherMs` (collecting what was read while recording, never waited for, plus
+building the prompt), `screenContextState` (`disabled`, `ready`, `noTerms`, `notReady`) and
+`screenContextTier` (the term method), `llmMs` (with `llmTtftMs`, the first
 generated token of the request that answered; `llmHedged`; and `llmOutcome`: `ok`,
 `noFirstToken`, `stalled`, `endedEarly`, `truncated`, `error`), `pasteMs` with `pasteMethod`
 (`DictationPasteMethod`: `axMenu`, `appleScript`, `cgEvent`, `axValue`, `firstResponder`,
@@ -52,11 +51,11 @@ legacy recorder. `DictationTapMonitor` collects them on the audio queue, never i
 
 What a dictation prepares while the user is still talking (issue #164), so the stop path does
 not: the selection and the focused field are read once at recording start, off the actor and
-whatever the Screen Context setting (`TextContextCapture`: unstarted, in flight, resolved; a
-resolved nil is final and a read in flight is awaited, never repeated); the screen terms arrive in
-two tiers (`captureFullScreenContextTerms(preferAccurate:onLocalTerms:)`: local terms as soon as
-the screen is read, Apple Intelligence terms if they are back in time; terms in place are used
-without waiting and the capture is cancelled for real); `ConnectionPrewarmer` opens the cleanup
+whatever the Screen Context setting (`TextContextRead`: a finished read is final, and one still
+running when the transcript arrives is cancelled, never awaited or repeated); the screen terms
+arrive in two tiers (`captureWindowContextTerms(for:preferAccurate:onLocalTerms:)`: local terms as
+soon as the window is read, Apple Intelligence terms if they are back in time; the terms in place
+when the transcript arrives are used, without waiting, and the capture is cancelled for real); `ConnectionPrewarmer` opens the cleanup
 and upload connections (one unauthenticated `HEAD` per host, at most every 20 s, off under the
 test host); `DictationTextInserting.prepareInsertion` snapshots the clipboard
 (`PreparedPasteboardSnapshot`, used only if `changeCount` is unchanged at the paste), resolves
@@ -65,6 +64,15 @@ compiles `PasteAppleScript` when Automation is already granted. Nothing is sent 
 before the paste. `DictationController.events()` pushes every state change and `.inserted`, in
 order. There is no polling timer: the view model re-applies the last pushed state itself when
 the Beeper flags change, when startup ends, and once when the 1.5 s start grace window ends.
+
+All of that context is about one `ContextTarget` (process, front window, app name, session epoch),
+frozen in `toggle` before the recorder starts and also the paste target. `ContextPrivacyGate` is
+asked before every read: a protected field or an app that does not say what has the focus blocks the
+field, the selection, child elements, the copy fallback, cached terms and the capture.
+`ContextTextReader` reads 2,000 UTF-16 units before the cursor and 1,000 after it through
+`ContextAXElement`, within 0.75 s in total. Set Accessibility timeouts on app elements, never on
+the system-wide one (that changes the whole process). `ScreenCaptureService.captureWindow` captures
+that window alone at its display's scale, longest edge 2,560 pixels, or nothing.
 
 `outcome=pasteIssued` means a paste was sent. An insertion that sent none has its own outcome
 (`pasteBlocked` for the QA guard, `pasteUntrusted` when Accessibility is not trusted,
@@ -573,6 +581,14 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-22 (#207) Context reads are bound to the window in front at key-down (`ContextTarget`) and
+  pass one privacy gate (`ContextPrivacyGate`) that blocks protected fields and unknown focus,
+  screen text recognition included. The capture is of that window alone, at Retina scale up to
+  2,560 pixels, never the display and never WonderWhisper's own windows. The focused field is read
+  as a window around the cursor (`ContextTextReader`), with per-app Accessibility timeouts and one
+  deadline. Nothing waits for context after the transcript: `[Timing]` drops `screenContextWaitMs`
+  and `screenContextState` gains `notReady` in place of `readyAfterWait`, `noTermsAfterWait` and
+  `timeout`. Local screen terms are cached as soon as they exist, even when the refinement is cancelled.
 - 2026-12-22 (#203) Screen context repairs. An answer with reversed or unclosed `<OUTPUT>` tags no
   longer crashes or pastes a tag, and a one-piece answer with `finish_reason: error` throws.
   `ScreenContextTermExtractor` keeps acronyms (`LLM`, `CI`, `XML`), names with numbers (`p95`,
