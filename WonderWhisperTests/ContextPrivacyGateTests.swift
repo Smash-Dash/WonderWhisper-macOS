@@ -240,6 +240,41 @@ struct ContextPrivacyGateTests {
     }
   }
 
+  /// A field in sheet B, which is attached to window A. When B's number cannot be read, the
+  /// field is not taken to be in A.
+  @Test func aFailedLookupOfASheetIsNotAnsweredWithItsParentWindow() {
+    // Stand-ins to tell apart; no call is made to any of them.
+    let field = AXUIElementCreateApplication(1)
+    let sheet = AXUIElementCreateApplication(2)
+    let parent = AXUIElementCreateApplication(3)
+    let missing = ContextAXAnswer(error: .attributeUnsupported, value: nil)
+    let inSheet = ContextAXAnswer(error: .success, value: sheet)
+    let inParent = ContextAXAnswer(error: .success, value: parent)
+
+    func number(
+      topLevel: ContextAXAnswer, window: ContextAXAnswer, unreadable: AXUIElement? = nil
+    ) -> Int? {
+      LiveContextAXElement.windowNumber(
+        of: field,
+        owners: [kAXTopLevelUIElementAttribute: topLevel, kAXWindowAttribute: window]
+      ) { asked in
+        if let unreadable, CFEqual(asked, unreadable) { return nil }
+        if CFEqual(asked, sheet) { return Self.otherWindow }
+        return CFEqual(asked, parent) ? Self.window : 9
+      }
+    }
+
+    #expect(number(topLevel: inSheet, window: inParent) == Self.otherWindow)
+    #expect(number(topLevel: inSheet, window: inParent, unreadable: sheet) == nil)
+    // Nor when the app would not say what the top-level element is.
+    let hung = ContextAXAnswer(error: .cannotComplete, value: nil)
+    #expect(number(topLevel: hung, window: inParent) == nil)
+    // An app without that attribute is asked for the window, and without either, for the element.
+    #expect(number(topLevel: missing, window: inParent) == Self.window)
+    #expect(number(topLevel: missing, window: inParent, unreadable: parent) == nil)
+    #expect(number(topLevel: missing, window: missing) == 9)
+  }
+
   /// The user moves to another window of the app, or into a password field, during the read.
   @Test func aReadIsDroppedWhenTheFocusMovedMeanwhile() {
     let destinations = [Self.field(in: Self.otherWindow), Self.secureElements()[0]]

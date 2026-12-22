@@ -118,18 +118,39 @@ struct LiveContextAXElement: ContextAXElement {
   }
 
   func windowNumber() -> Int? {
-    // The top-level element first: for a sheet that is the sheet, which is a window of its own.
-    let names = [kAXTopLevelUIElementAttribute as String, kAXWindowAttribute as String]
-    let owners = answers(for: names)
-    for name in names {
-      guard let owner = owners[name]?.value, CFGetTypeID(owner) == AXUIElementGetTypeID() else {
-        continue
-      }
-      // CFGetTypeID check above ensures this is an AXUIElement
-      let window = LiveContextAXElement(owner as! AXUIElement)
-      if let number = window.ownWindowNumber() { return number }
+    Self.windowNumber(of: element, owners: answers(for: Self.ownerAttributes)) {
+      LiveContextAXElement($0).ownWindowNumber()
     }
-    return ownWindowNumber()
+  }
+
+  /// The top-level element first: for a sheet that is the sheet, a window of its own, while the
+  /// window attribute names the window it is attached to.
+  private static let ownerAttributes = [
+    kAXTopLevelUIElementAttribute as String, kAXWindowAttribute as String
+  ]
+
+  /// The number `lookup` gives for the innermost owner that `element` reports. When that one's
+  /// number or the owner itself cannot be read, the window is unknown: the next owner can be
+  /// another window. Only an attribute the element does not have is passed over.
+  static func windowNumber(
+    of element: AXUIElement, owners: [String: ContextAXAnswer], lookup: (AXUIElement) -> Int?
+  ) -> Int? {
+    for name in ownerAttributes {
+      guard let answer = owners[name] else { return nil }
+      switch answer.error {
+      case .success:
+        guard let owner = answer.value, CFGetTypeID(owner) == AXUIElementGetTypeID() else {
+          return nil
+        }
+        // CFGetTypeID check above ensures this is an AXUIElement
+        return lookup(owner as! AXUIElement)
+      case .noValue, .attributeUnsupported:
+        continue
+      default:
+        return nil
+      }
+    }
+    return lookup(element)
   }
 
   private func ownWindowNumber() -> Int? {
