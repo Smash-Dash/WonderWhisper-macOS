@@ -16,6 +16,7 @@ struct SelectionCopyFallbackTests {
     private var menuPresses = 0
     private var keyPresses = 0
     private var cancelled = false
+    private var allowed = true
 
     var menuCopies: Int { lock.withLock { menuPresses } }
     var commandCs: Int { lock.withLock { keyPresses } }
@@ -23,6 +24,9 @@ struct SelectionCopyFallbackTests {
 
     func noteMenuCopy() { lock.withLock { menuPresses += 1 } }
     func noteCommandC() { lock.withLock { keyPresses += 1 } }
+    /// Whether the focus is still in the window the read is for.
+    var isAllowed: Bool { lock.withLock { allowed } }
+    func moveToAnotherWindow() { lock.withLock { allowed = false } }
     func cancel() { lock.withLock { cancelled = true } }
   }
 
@@ -58,25 +62,31 @@ struct SelectionCopyFallbackTests {
     pb.changeCount > base ? pb.changeCount : nil
   }
 
-  /// A fallback over `pb` whose menu copy and Command-C do what the closures say.
+  /// A fallback over `pb` whose menu copy and Command-C do what the closures say. `menuSearch`
+  /// says whether the menu has a Copy item.
   private static func fallback(
     on pb: NSPasteboard,
     desk: Desk,
+    menuSearch: @escaping () -> Bool = { true },
     menuCopy: @escaping () -> Bool = { false },
     commandC: @escaping () -> Void = {},
     wait: ((NSPasteboard, Int, TimeInterval) -> Int?)? = look
   ) -> SelectionCopyFallback {
     SelectionCopyFallback(
       pasteboard: pb,
-      pressCopy: {
-        desk.noteMenuCopy()
-        return menuCopy()
+      findCopyItem: {
+        guard menuSearch() else { return nil }
+        return {
+          desk.noteMenuCopy()
+          return menuCopy()
+        }
       },
       sendCommandC: {
         desk.noteCommandC()
         commandC()
       },
       isCancelled: { desk.isCancelled },
+      isAllowed: { desk.isAllowed },
       waitForChange: wait
     )
   }
@@ -132,9 +142,85 @@ struct SelectionCopyFallbackTests {
     }
   }
 
-  /// Cancelled while the Edit menu was searched, which found no Copy item: Command-C is not
-  /// sent in its place, nothing is retried, and the cleared clipboard is put back.
-  @Test func aReadCancelledDuringTheMenuSearchSendsNoKeys() {
+  /// Cancelled, or the focus moved to another window of the app, while the menu was searched:
+  /// a Copy item that was found is not pressed, Command-C is not sent in its place, and the
+  /// clipboard was never cleared.
+  @Test func aReadOverDuringTheMenuSearchPressesNothingAndKeepsTheClipboard() {
+    for end in [Desk.cancel, Desk.moveToAnotherWindow] {
+      for hasCopyItem in [true, false] {
+        Self.withPrivatePasteboard { pb in
+          Self.writeUserClipboard(to: pb)
+          let before = Self.contents(of: pb)
+          let countBefore = pb.changeCount
+          let desk = Desk()
+
+          let text = Self.fallback(
+            on: pb, desk: desk,
+            menuSearch: {
+              end(desk)()
+              return hasCopyItem
+            },
+            menuCopy: {
+              Self.copy("another window's words", to: pb)
+              return true
+            },
+            commandC: { Self.copy("another window's words", to: pb) }
+          ).run()
+
+          #expect(text == nil)
+          #expect(desk.menuCopies == 0 && desk.commandCs == 0)
+          #expect(pb.changeCount == countBefore)
+          #expect(Self.contents(of: pb) == before)
+        }
+      }
+    }
+  }
+
+  /// The user copies something while the menu is searched or the focus checked: it is not
+  /// cleared for the read's own copy.
+  @Test func aUserCopyBeforeTheClearIsLeftAlone() {
+    Self.withPrivatePasteboard { pb in
+      Self.writeUserClipboard(to: pb)
+      let desk = Desk()
+
+      var fallback = Self.fallback(on: pb, desk: desk, menuCopy: { true })
+      fallback.isAllowed = {
+        Self.copy("what the user copied just now", to: pb)
+        return true
+      }
+
+      #expect(fallback.run() == nil)
+      #expect(desk.menuCopies == 0 && desk.commandCs == 0)
+      #expect(pb.string(forType: .string) == "what the user copied just now")
+    }
+  }
+
+  /// The focus moves to another window while the first copy is waited for: no retry with the
+  /// keys, which would copy that window's selection.
+  @Test func aWindowSwitchWhileWaitingNeverRetries() {
+    Self.withPrivatePasteboard { pb in
+      Self.writeUserClipboard(to: pb)
+      let before = Self.contents(of: pb)
+      let desk = Desk()
+
+      let text = Self.fallback(
+        on: pb, desk: desk,
+        menuCopy: { true },
+        wait: { _, _, _ in
+          desk.moveToAnotherWindow()
+          return nil
+        }
+      ).run()
+
+      #expect(text == nil)
+      #expect(desk.menuCopies == 1 && desk.commandCs == 0)
+      #expect(Self.contents(of: pb) == before)
+    }
+  }
+
+  /// Cancelled while the app handled the press, which failed: Command-C is not sent in its
+  /// place, nothing is retried, and the cleared clipboard is put back.
+  @Test func aReadCancelledDuringAFailedMenuCopySendsNoKeys() {
     Self.withPrivatePasteboard { pb in
       Self.writeUserClipboard(to: pb)
       let before = Self.contents(of: pb)
@@ -230,6 +316,25 @@ struct SelectionCopyFallbackTests {
 
   /// No Copy item in the menu: Command-C is sent instead, once.
   @Test func withoutAMenuCopyTheKeysAreSent() {
+    Self.withPrivatePasteboard { pb in
+      Self.writeUserClipboard(to: pb)
+      let before = Self.contents(of: pb)
+      let desk = Desk()
+
+      let text = Self.fallback(
+        on: pb, desk: desk,
+        menuSearch: { false },
+        commandC: { Self.copy("selected words", to: pb) }
+      ).run()
+
+      #expect(text == "selected words")
+      #expect(desk.menuCopies == 0 && desk.commandCs == 1)
+      #expect(Self.contents(of: pb) == before)
+    }
+  }
+
+  /// The menu has a Copy item but pressing it fails: Command-C is sent instead, once.
+  @Test func aFailedMenuCopyIsReplacedByTheKeys() {
     Self.withPrivatePasteboard { pb in
       Self.writeUserClipboard(to: pb)
       let before = Self.contents(of: pb)

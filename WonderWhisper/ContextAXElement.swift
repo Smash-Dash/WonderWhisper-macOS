@@ -31,12 +31,28 @@ protocol ContextAXElement {
   func string(in range: CFRange) -> ContextAXAnswer
   /// At most the first `limit` children.
   func children(limit: Int) -> [any ContextAXElement]
+  /// The window-server number of the window the element is in; nil when it cannot be told.
+  func windowNumber() -> Int?
 }
 
 struct LiveContextAXElement: ContextAXElement {
   /// How long one call may wait for the app. Set on each element: on the system-wide element
   /// it would change the timeout of every Accessibility call this process makes.
   private static let messagingTimeout: Float = 0.25
+
+  private typealias WindowLookup = @convention(c) (
+    AXUIElement, UnsafeMutablePointer<CGWindowID>
+  ) -> AXError
+
+  /// The public API has no way from an element to its window number, so this uses a private
+  /// function of the Accessibility framework, looked up at run time. On a macOS without it no
+  /// window is ever known, and `ContextPrivacyGate` then blocks every read.
+  private static let windowLookup: WindowLookup? = {
+    let everyLoadedImage = UnsafeMutableRawPointer(bitPattern: -2)  // RTLD_DEFAULT
+    return dlsym(everyLoadedImage, "_AXUIElementGetWindow").map {
+      unsafeBitCast($0, to: WindowLookup.self)
+    }
+  }()
 
   private let element: AXUIElement
 
@@ -99,6 +115,29 @@ struct LiveContextAXElement: ContextAXElement {
     )
     guard error == .success, let children = copied as? [AXUIElement] else { return [] }
     return children.map { LiveContextAXElement($0) }
+  }
+
+  func windowNumber() -> Int? {
+    // The top-level element first: for a sheet that is the sheet, which is a window of its own.
+    let names = [kAXTopLevelUIElementAttribute as String, kAXWindowAttribute as String]
+    let owners = answers(for: names)
+    for name in names {
+      guard let owner = owners[name]?.value, CFGetTypeID(owner) == AXUIElementGetTypeID() else {
+        continue
+      }
+      // CFGetTypeID check above ensures this is an AXUIElement
+      let window = LiveContextAXElement(owner as! AXUIElement)
+      if let number = window.ownWindowNumber() { return number }
+    }
+    return ownWindowNumber()
+  }
+
+  private func ownWindowNumber() -> Int? {
+    var number = CGWindowID(0)
+    guard let lookup = Self.windowLookup, lookup(element, &number) == .success, number != 0 else {
+      return nil
+    }
+    return Int(number)
   }
 
   private func answer(for attribute: String) -> ContextAXAnswer {

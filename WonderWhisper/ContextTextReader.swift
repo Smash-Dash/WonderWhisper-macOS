@@ -1,9 +1,10 @@
 import ApplicationServices
 import Foundation
 
-/// Reads the selection and the focused field of one app through Accessibility. Nothing is read
-/// before `ContextPrivacyGate` allows it, only the text around the cursor is fetched, and the
-/// whole read ends at its deadline however many calls the app is slow to answer.
+/// Reads the selection and the focused field of one window through Accessibility. Nothing is
+/// read before `ContextPrivacyGate` allows it, and what was read is dropped unless the gate still
+/// does afterwards. Only the text around the cursor is fetched, and the read ends at its deadline
+/// however many calls the app is slow to answer.
 struct ContextTextReader {
   /// UTF-16 units read on each side of the cursor.
   static let leadingUnits = 2_000
@@ -13,22 +14,31 @@ struct ContextTextReader {
   static let timeBudget: TimeInterval = 0.75
 
   private let application: any ContextAXElement
+  private let windowNumber: Int?
   private let gate: ContextPrivacyGate
   private let deadline: TimeInterval
   private let now: () -> TimeInterval
 
   init(
     application: any ContextAXElement,
+    windowNumber: Int?,
     gate: ContextPrivacyGate = ContextPrivacyGate(),
     now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
   ) {
     self.application = application
+    self.windowNumber = windowNumber
     self.gate = gate
     self.now = now
     self.deadline = now() + Self.timeBudget
   }
 
   private var hasTimeLeft: Bool { now() < deadline }
+
+  /// Accessibility only knows the focus of now. Once it has left the window (or moved to a
+  /// protected field) while something was read, that is no longer known to be about the window.
+  private var isStillAllowed: Bool {
+    gate.verdict(for: application, in: windowNumber) == .allowed
+  }
 
   // MARK: - Focused field
 
@@ -37,30 +47,32 @@ struct ContextTextReader {
   /// (`DictationController.readTextContext`), and with the Selected Text setting off the field
   /// is all the model gets.
   func activeTextField() -> ActiveTextFieldContext? {
-    switch gate.focus(of: application) {
+    switch gate.focus(of: application, in: windowNumber) {
     case .blocked(let verdict):
       AppLog.screen.log("Focused field not read: \(verdict.rawValue, privacy: .public)")
       return nil
-    case .nothingExposed:
-      return nil
     case .element(let element):
-      if let own = text(around: element) { return own }
       // The cursor belongs to the focused element, so it is not reported with a child's text.
-      return childText(of: element).map { ActiveTextFieldContext(text: $0, cursorLocation: nil) }
+      let field = text(around: element)
+        ?? childText(of: element).map { ActiveTextFieldContext(text: $0, cursorLocation: nil) }
+      guard let field, isStillAllowed else { return nil }
+      return field
     }
   }
 
   private func childText(of element: any ContextAXElement, depth: Int = 0) -> String? {
     guard hasTimeLeft else { return nil }
-    let children = element.children(limit: Self.childLimit)
-    for child in children {
+    // A child that may not be read is not looked into either: what is below a password field
+    // can hold its text under an ordinary role.
+    var readable: [any ContextAXElement] = []
+    for child in element.children(limit: Self.childLimit) {
       guard hasTimeLeft else { return nil }
-      if ContextPrivacyGate.allowsReading(child), let text = text(around: child)?.text, !text.isEmpty {
-        return text
-      }
+      guard ContextPrivacyGate.allowsReading(child) else { continue }
+      if let text = text(around: child)?.text, !text.isEmpty { return text }
+      readable.append(child)
     }
     guard depth == 0 else { return nil }
-    for child in children {
+    for child in readable {
       if let text = childText(of: child, depth: depth + 1) { return text }
     }
     return nil
@@ -73,7 +85,8 @@ struct ContextTextReader {
     let position = element.answers(
       for: [kAXSelectedTextRangeAttribute as String, kAXNumberOfCharactersAttribute as String]
     )
-    let count = (position[kAXNumberOfCharactersAttribute as String]?.value as? NSNumber)?.intValue
+    let count = (position[kAXNumberOfCharactersAttribute as String]?.value as? NSNumber)
+      .flatMap { $0.intValue >= 0 ? $0.intValue : nil }
     let caret = position[kAXSelectedTextRangeAttribute as String]?.range?.location
     if count == 0 { return ActiveTextFieldContext(text: "", cursorLocation: nil) }
 
@@ -92,18 +105,28 @@ struct ContextTextReader {
     return value?.text.map { Self.excerpt(of: $0, caret: caret) }
   }
 
+  /// The cursor offset an app reported, if a document of `count` units can have it. Apps answer
+  /// anything here, `NSNotFound` and `Int.min` included, so every offset passes this before it
+  /// is added to or subtracted from. One outside the document is unknown rather than moved to
+  /// the nearest end, where the text would show a cursor that is not there.
+  private static func validCaret(_ caret: Int?, count: Int?) -> Int? {
+    guard let caret, caret >= 0, caret != NSNotFound, caret <= count ?? caret else { return nil }
+    return caret
+  }
+
   /// The part of a document to read: around the cursor, or its end when the cursor is unknown
   /// (where a dictation usually continues). With no character count only the text before the
   /// cursor is sure to exist. Nil when neither is known.
   static func window(caret: Int?, count: Int?) -> CFRange? {
-    let caret = caret.flatMap { $0 >= 0 && $0 <= count ?? $0 && $0 != NSNotFound ? $0 : nil }
-    guard let caret else {
+    let count = count.flatMap { $0 >= 0 ? $0 : nil }
+    guard let caret = validCaret(caret, count: count) else {
       guard let count, count > 0 else { return nil }
       let length = min(count, leadingUnits + trailingUnits)
       return CFRange(location: count - length, length: length)
     }
     let start = max(0, caret - leadingUnits)
-    let end = count.map { min($0, caret + trailingUnits) } ?? caret
+    // `caret` is at most `count`, so neither this nor the sum can overflow.
+    let end = caret + min(trailingUnits, (count ?? caret) - caret)
     return end > start ? CFRange(location: start, length: end - start) : nil
   }
 
@@ -113,8 +136,8 @@ struct ContextTextReader {
     _ text: String, from window: CFRange, caret: Int?, count: Int?
   ) -> ActiveTextFieldContext {
     var cursor: Int?
-    if let caret, text.utf16.count == window.length,
-       caret >= window.location, caret <= window.location + window.length {
+    if let caret = validCaret(caret, count: count), text.utf16.count == window.length,
+       caret >= window.location, caret - window.location <= window.length {
       cursor = caret - window.location
     }
     // The window can start or end inside a surrogate pair, which leaves half a character.
@@ -141,7 +164,7 @@ struct ContextTextReader {
     let range = whole.rangeOfComposedCharacterSequences(
       for: NSRange(location: window.location, length: window.length)
     )
-    let offset = caret.map { $0 - range.location }
+    let offset = validCaret(caret, count: whole.length).map { $0 - range.location }
     return ActiveTextFieldContext(
       text: whole.substring(with: range),
       cursorLocation: offset.flatMap { $0 >= 0 && $0 <= range.length ? $0 : nil }
@@ -154,14 +177,16 @@ struct ContextTextReader {
   /// and Accessibility could not read the selection (see `selectionNeedsCopyFallback`), never
   /// when it answered that nothing is selected.
   func selection() -> (text: String?, canFallBack: Bool) {
-    switch gate.focus(of: application) {
+    switch gate.focus(of: application, in: windowNumber) {
     case .blocked(let verdict):
       AppLog.screen.log("Selection not read: \(verdict.rawValue, privacy: .public)")
       return (nil, false)
-    case .nothingExposed:
-      return (nil, true)
     case .element(let element):
-      return selection(of: element)
+      let selection = selection(of: element)
+      guard selection.text != nil || selection.canFallBack, isStillAllowed else {
+        return (nil, false)
+      }
+      return selection
     }
   }
 
@@ -175,7 +200,7 @@ struct ContextTextReader {
 
     let rangeAnswer = answers[kAXSelectedTextRangeAttribute as String] ?? missing
     let range = rangeAnswer.range
-    if let range, range.length > 0, hasTimeLeft,
+    if let range, range.location >= 0, range.length > 0, hasTimeLeft,
        let text = element.string(in: range).text, !text.isEmpty {
       return (text, true)
     }

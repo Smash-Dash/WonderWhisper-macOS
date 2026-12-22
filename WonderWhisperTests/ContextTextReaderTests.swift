@@ -11,6 +11,7 @@ struct ContextTextReaderTests {
   private static func reader(_ element: ScriptedAXElement) -> ContextTextReader {
     ContextTextReader(
       application: ScriptedAXElement.app(focusing: element),
+      windowNumber: ScriptedAXElement.ordinaryWindow,
       gate: ContextPrivacyGate(isSecureInputOn: { false })
     )
   }
@@ -78,6 +79,53 @@ struct ContextTextReaderTests {
     #expect(window(NSNotFound, nil) == nil)
   }
 
+  /// Apps report any number as an offset. None of them may overflow, and one that the document
+  /// cannot have is no cursor.
+  @Test func impossibleOffsetsNeverOverflow() {
+    let atTheEnd = CFRange(location: 7_000, length: 3_000)
+    let text = String(repeating: "a", count: 10_000)
+    for caret in [Int.max, Int.max - 1, Int.min, Int.min + 1, -1, 10_001] {
+      let window = ContextTextReader.window(caret: caret, count: 10_000)
+      #expect(window?.location == 7_000 && window?.length == 3_000)
+      let cut = ActiveTextFieldContext(text: String(text.suffix(3_000)), cursorLocation: nil)
+      #expect(ContextTextReader.excerpt(of: text, caret: caret) == cut)
+      #expect(
+        ContextTextReader.context(cut.text, from: atTheEnd, caret: caret, count: 10_000) == cut
+      )
+      for supportsRanges in [true, false] {
+        let element = ScriptedAXElement()
+        element.setText(text, caret: caret, supportsRanges: supportsRanges)
+        #expect(Self.reader(element).activeTextField() == cut)
+      }
+    }
+    // The count is just as unreliable.
+    for count in [Int.min, -1] {
+      #expect(ContextTextReader.window(caret: nil, count: count) == nil)
+      #expect(ContextTextReader.window(caret: 0, count: count) == nil)
+    }
+    let huge = ContextTextReader.window(caret: Int.max - 1, count: Int.max)
+    #expect(huge?.location == Int.max - 2_001 && huge?.length == 2_001)
+    #expect(ContextTextReader.window(caret: Int.max - 1, count: nil)?.length == 2_000)
+    for (count, expected) in [(Int.min, "Hello "), (Int.max, "Hello Tamsin")] {
+      let element = ScriptedAXElement()
+      element.setText("Hello Tamsin", caret: 6)
+      element.set(kAXNumberOfCharactersAttribute, NSNumber(value: count))
+      #expect(
+        Self.reader(element).activeTextField()
+          == ActiveTextFieldContext(text: expected, cursorLocation: 6)
+      )
+    }
+  }
+
+  @Test func impossibleSelectionRangesReadNothing() {
+    for (location, length) in [(Int.max, Int.max), (Int.min, Int.max), (0, Int.min), (-1, 5)] {
+      let element = ScriptedAXElement()
+      element.setText("Hello Tamsin", caret: nil)
+      element.setSelectedRange(location: location, length: length)
+      #expect(Self.reader(element).selection().text == nil)
+    }
+  }
+
   @Test func aShortFieldIsReadWholeWithItsCursor() {
     let element = ScriptedAXElement()
     element.setText("Hello Tamsin", caret: 6)
@@ -131,6 +179,7 @@ struct ContextTextReaderTests {
     var time: TimeInterval = 100
     let reader = ContextTextReader(
       application: ScriptedAXElement.app(focusing: group),
+      windowNumber: ScriptedAXElement.ordinaryWindow,
       gate: ContextPrivacyGate(isSecureInputOn: { false }),
       now: {
         time += 0.1

@@ -8,8 +8,8 @@ struct ContextTarget: Equatable, Sendable {
   let processIdentifier: pid_t
   let appName: String?
   let bundleID: String?
-  /// The app's front window; nil when it had no ordinary window on screen, in which case the
-  /// screen is not captured at all.
+  /// The app's front window; nil when it had no ordinary window on screen, in which case
+  /// nothing is read from the app and the screen is not captured.
   let window: ScreenContextWindowKey?
   /// The recording session this target belongs to.
   let sessionEpoch: Int

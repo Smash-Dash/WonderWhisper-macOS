@@ -7,18 +7,19 @@ enum FrontmostAppMenu {
   /// whole menu bar.
   static let editMenuTitle = "Edit"
 
-  /// Presses the first menu item (depth-first) of `processIdentifier`'s menu bar for which
-  /// `isMatch` returns true. `isMatch` runs only for elements whose role is a menu item and
-  /// reads whatever attributes it needs.
-  static func pressItem(
+  /// Finds the first menu item (depth-first) of `processIdentifier`'s menu bar for which
+  /// `isMatch` returns true, and returns what presses it. Walking the menus takes a while, so
+  /// the caller decides after it whether the press is still wanted. `isMatch` runs only for
+  /// elements whose role is a menu item and reads whatever attributes it needs.
+  static func findPress(
     in processIdentifier: pid_t, where isMatch: (AXUIElement) -> Bool
-  ) -> Bool {
+  ) -> (() -> Bool)? {
     guard let menubar = menuBar(of: processIdentifier),
-          let item = findItem(in: menubar, where: isMatch) else { return false }
-    return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+          let item = findItem(in: menubar, where: isMatch) else { return nil }
+    return { AXUIElementPerformAction(item, kAXPressAction as CFString) == .success }
   }
 
-  /// Like `pressItem`, but looks in the Edit menu first, which is where Paste lives. That
+  /// Presses a matching item, looking in the Edit menu first, which is where Paste lives. That
   /// skips walking the Apple, app and File menus (and their submenus) on the way, the bulk of
   /// the search. The menu bar is read fresh on every call, so no element is ever kept across
   /// a focus change. When there is no menu titled Edit, or it holds no match, the whole menu

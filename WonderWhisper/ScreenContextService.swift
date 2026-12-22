@@ -23,32 +23,12 @@ final class ScreenContextService {
     }
 
     func activeTextField(in target: ContextTarget) -> ActiveTextFieldContext? {
-        pinned(to: target) { Self.reader(for: target).activeTextField() }
+        reader(for: target).activeTextField()
     }
 
     func selectedText(in target: ContextTarget) -> String? {
-        pinned(to: target) { readSelection(in: target) }
-    }
-
-    /// What `read` found, provided the target window was its app's front window before and after
-    /// it. Accessibility only knows the focus of now, so once the user has moved to another
-    /// window of the app its answer is about that window, and is dropped.
-    private func pinned<Value>(to target: ContextTarget, _ read: () -> Value?) -> Value? {
-        let isInFront = {
-            ScreenContextWindowKey.front(of: target.processIdentifier)?.windowNumber
-                == target.window?.windowNumber
-        }
-        guard isInFront(), let value = read(), isInFront() else { return nil }
-        return value
-    }
-
-    private static func reader(for target: ContextTarget) -> ContextTextReader {
-        ContextTextReader(application: LiveContextAXElement(processIdentifier: target.processIdentifier))
-    }
-
-    private func readSelection(in target: ContextTarget) -> String? {
         // Try Accessibility APIs first (fast, non-destructive)
-        let ax = Self.reader(for: target).selection()
+        let ax = reader(for: target).selection()
         if let text = ax.text { return text }
         guard ax.canFallBack else { return nil }
         // AX could not read this app's selection at all; copy it through the pasteboard instead.
@@ -62,6 +42,14 @@ final class ScreenContextService {
                 copySelectedTextNonDestructively(in: target, isCancelled: isCancelled)
             }
         }
+    }
+
+    private func reader(for target: ContextTarget) -> ContextTextReader {
+        ContextTextReader(
+            application: LiveContextAXElement(processIdentifier: target.processIdentifier),
+            windowNumber: target.window?.windowNumber,
+            gate: privacyGate
+        )
     }
 
     /// Returns once no copy fallback is using the clipboard. A cancelled one stops within a
@@ -99,7 +87,8 @@ final class ScreenContextService {
                 cache: cache,
                 isAllowed: {
                     let verdict = gate.verdict(
-                        for: LiveContextAXElement(processIdentifier: target.processIdentifier)
+                        for: LiveContextAXElement(processIdentifier: target.processIdentifier),
+                        in: window.windowNumber
                     )
                     if verdict != .allowed {
                         AppLog.screen.log("Screen not read: \(verdict.rawValue, privacy: .public)")
@@ -178,25 +167,31 @@ private extension ScreenContextService {
     ) -> String? {
         // Avoid copying from ourselves
         guard !target.isOwnApp else { return nil }
-        // Another copy may have run first; the focus can have moved to a protected field since.
         let app = LiveContextAXElement(processIdentifier: target.processIdentifier)
-        guard privacyGate.verdict(for: app) == .allowed else { return nil }
         // Keys go to whatever app is in front, so the copy is over once that is not the target.
         let isOver = {
             isCancelled()
                 || NSWorkspace.shared.frontmostApplication?.processIdentifier != target.processIdentifier
         }
+        // Another copy may have run first, and searching the menu takes a while: the focus can
+        // have moved to another window or a protected field since the last look.
+        let isAllowed = {
+            self.privacyGate.verdict(for: app, in: target.window?.windowNumber) == .allowed
+        }
         // AX menu "Copy" first, Command-C when the menu has none; see `SelectionCopyFallback`
         // for when it stops and when it puts the clipboard back.
-        return SelectionCopyFallback(
-            pressCopy: { self.axPressCopy(in: target.processIdentifier) },
+        let text = SelectionCopyFallback(
+            findCopyItem: { self.axFindCopy(in: target.processIdentifier) },
             sendCommandC: synthesizeCmdC,
-            isCancelled: isOver
+            isCancelled: isOver,
+            isAllowed: isAllowed
         ).run()
+        // As after an Accessibility read: the app may have copied from the window it is in now.
+        return text != nil && isAllowed() ? text : nil
     }
 
-    func axPressCopy(in processIdentifier: pid_t) -> Bool {
-        FrontmostAppMenu.pressItem(in: processIdentifier) { item in
+    func axFindCopy(in processIdentifier: pid_t) -> (() -> Bool)? {
+        FrontmostAppMenu.findPress(in: processIdentifier) { item in
             var titleObj: CFTypeRef?
             _ = AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &titleObj)
             let t = titleObj as? String ?? ""

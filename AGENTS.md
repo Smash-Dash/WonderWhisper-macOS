@@ -67,8 +67,13 @@ the Beeper flags change, when startup ends, and once when the 1.5 s start grace 
 
 All of that context is about one `ContextTarget` (process, front window, app name, session epoch),
 frozen in `toggle` before the recorder starts and also the paste target. `ContextPrivacyGate` is
-asked before every read: a protected field or an app that does not say what has the focus blocks the
-field, the selection, child elements, the copy fallback, cached terms and the capture.
+asked before every read, and after it for the field and the selection: a protected field, an app
+that does not say what has the focus (`noValue` and `attributeUnsupported` included), and a focus in
+another or an unknown window block the field, the selection, child elements, the copy fallback,
+cached terms and the capture. Nothing below a blocked child is looked into. The window of a focused
+element comes from the private `_AXUIElementGetWindow`, looked up with `dlsym` in
+`LiveContextAXElement`; without it every read is blocked. `SelectionCopyFallback` finds the Copy
+menu item before it clears the clipboard and asks the gate again right before each copy.
 `ContextTextReader` reads 2,000 UTF-16 units before the cursor and 1,000 after it through
 `ContextAXElement`, within 0.75 s in total. Set Accessibility timeouts on app elements, never on
 the system-wide one (that changes the whole process). `ScreenCaptureService.captureWindow` captures
@@ -590,13 +595,15 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
 
 ## Changelog
 - 2026-12-22 (#207) Context reads are bound to the window in front at key-down (`ContextTarget`) and
-  pass one privacy gate (`ContextPrivacyGate`) that blocks protected fields and unknown focus,
-  screen text recognition included. The capture is of that window alone, at Retina scale up to
-  2,560 pixels, never the display and never WonderWhisper's own windows. The focused field is read
-  as a window around the cursor (`ContextTextReader`), with per-app Accessibility timeouts and one
-  deadline. Nothing waits for context after the transcript: `[Timing]` drops `screenContextWaitMs`
-  and `screenContextState` gains `notReady` in place of `readyAfterWait`, `noTermsAfterWait` and
-  `timeout`. Local screen terms are cached as soon as they exist, even when the refinement is cancelled.
+  pass one privacy gate (`ContextPrivacyGate`) that blocks protected fields, unknown focus and a
+  focus in any other window, screen text recognition included. An app that exposes no focused
+  element gives no context and is never sent a copy. The capture is of that window alone, at Retina
+  scale up to 2,560 pixels, never the display and never WonderWhisper's own windows. The focused
+  field is read as a window around the cursor (`ContextTextReader`), with per-app Accessibility
+  timeouts and one deadline. Nothing waits for context after the transcript: `[Timing]` drops
+  `screenContextWaitMs` and `screenContextState` gains `notReady` in place of `readyAfterWait`,
+  `noTermsAfterWait` and `timeout`. Local screen terms are cached as soon as they exist, even when
+  the refinement is cancelled.
 - 2026-12-22 (#203) Screen context repairs. An answer with reversed or unclosed `<OUTPUT>` tags no
   longer crashes or pastes a tag, and a one-piece answer with `finish_reason: error` throws.
   `ScreenContextTermExtractor` keeps acronyms (`LLM`, `CI`, `XML`), names with numbers (`p95`,

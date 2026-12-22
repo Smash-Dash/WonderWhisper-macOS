@@ -50,10 +50,11 @@ engine menu). Issue #23.
 ### Dictation context for cleanup
 
 - Everything below is about the app and window in front when recording started, which is also
-  where the text is pasted. If another window of that app comes to the front before a read ends,
-  that read is dropped.
+  where the text is pasted. If the focus moves to another window of that app before a read ends,
+  that read is dropped. Without an ordinary window in front, nothing is read.
 - Nothing is read while a password or other protected field has the focus, or when the app does
-  not say what has the focus: not the field, the selection, a copy, or the screen.
+  not say what has the focus and in which window: not the field, the selection, a copy, or the
+  screen. Nothing inside a protected field is read either.
 - The selection and the focused text field are read once, when recording starts, whether or
   not Screen Context is on. What that read finds (including nothing) is what the dictation
   uses; nothing is read again after the transcript arrives, and a read that has not ended by
@@ -62,6 +63,8 @@ engine menu). Issue #23.
 - The app named in the request and saved in History is the one in front when recording started.
 - The selection is copied through the clipboard (and the clipboard restored) only when
   Accessibility cannot read the app's selection. "Nothing is selected" never triggers a copy.
+  A dictation that ends, or a focus that moves, before the copy is sent leaves the clipboard as
+  it was and sends no copy.
 - The cleanup request carries at most 12,000 characters of selected text and 6,000 characters
   of the focused field. A longer field is cut to a window around the cursor (about two thirds
   before it), with a note on each side that was cut.
