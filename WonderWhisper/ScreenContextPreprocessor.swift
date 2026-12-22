@@ -11,11 +11,24 @@ enum ScreenContextPreprocessingMethod: String, Codable, Equatable, Sendable {
 }
 
 struct ScreenContextPreprocessingResult: Equatable, Sendable {
+  /// The best terms of the window, highest-ranked first.
   let terms: [String]
   let method: ScreenContextPreprocessingMethod
+  /// Everything extracted from the window, `terms` or not: where `ScreenContextTermSelector`
+  /// looks for what the transcript says.
+  var candidates: [String] = []
 
   var contextText: String {
     terms.joined(separator: ", ")
+  }
+
+  /// What History keeps: the terms that were sent, then the window's other best ones, so that
+  /// Reprocess can choose again for a new transcript. Never more terms than the window's list.
+  func historyText(sent: [String]) -> String {
+    let isSent = Set(sent.map { $0.lowercased() })
+    return (sent + terms.filter { !isSent.contains($0.lowercased()) })
+      .prefix(max(terms.count, sent.count))
+      .joined(separator: ", ")
   }
 }
 
@@ -25,6 +38,8 @@ final class ScreenContextPreprocessor {
 
   private let useAppleIntelligence: Bool
   private let maxTerms: Int
+  /// A dense window has a few hundred terms. More would cost time after the transcript.
+  private let maxCandidates = 240
   private let correctionHints: [String]
   private let maxInputCharacters = 10_000
   /// Stands in for Apple Intelligence in tests.
@@ -81,13 +96,15 @@ final class ScreenContextPreprocessor {
     let trimmed = ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
 
-    let localTerms = ScreenContextTermExtractor.extract(
+    let candidates = ScreenContextTermExtractor.extract(
       from: trimmed,
-      limit: maxTerms,
+      limit: max(maxTerms, maxCandidates),
       correctionHints: correctionHints
     )
-    let localResult = localTerms.isEmpty
-      ? nil : ScreenContextPreprocessingResult(terms: localTerms, method: .localKeywords)
+    let localTerms = Array(candidates.prefix(maxTerms))
+    let localResult = localTerms.isEmpty ? nil : ScreenContextPreprocessingResult(
+      terms: localTerms, method: .localKeywords, candidates: candidates
+    )
     if let localResult { onLocalTerms?(localResult) }
 
     if useAppleIntelligence, !Task.isCancelled,
@@ -95,7 +112,9 @@ final class ScreenContextPreprocessor {
        !Task.isCancelled {
       let refined = normalizedRefinement(appleTerms)
       if !refined.isEmpty {
-        return ScreenContextPreprocessingResult(terms: refined, method: .appleIntelligence)
+        return ScreenContextPreprocessingResult(
+          terms: refined, method: .appleIntelligence, candidates: candidates
+        )
       }
     }
 
@@ -175,7 +194,10 @@ enum ScreenContextTermExtractor {
     return candidates.values
       .sorted { lhs, rhs in
         if lhs.score == rhs.score {
-          if lhs.count == rhs.count { return lhs.location < rhs.location }
+          if lhs.count == rhs.count {
+            // Terms can start at the same place, and a dictionary has no order of its own.
+            return (lhs.location, lhs.text) < (rhs.location, rhs.text)
+          }
           return lhs.count > rhs.count
         }
         return lhs.score > rhs.score

@@ -130,7 +130,7 @@ erDiagram
 - Optional `captureOutcome` stores `transcriptionFailed`, `silent` or `cleared` (intentional empty output). Ordinary successes and older records omit the field. RecordSync carries it in the existing envelope and still omits audio filenames. Older readers ignore the field. More → Recover Audio includes local failures and legacy blank records with audio. A successful retry replaces the same record and clears its failure.
 - Application context (where dictation occurred)
 - Audio recording reference
-- Screen context and captures. Text context may be raw OCR or a comma-delimited term list generated from full-display OCR.
+- Screen context and captures. Text context is a comma-delimited term list read from the target window, the terms sent to the cleanup model first (raw OCR in older entries); `llmUserMessage` holds exactly what was sent.
 - Focused text field contents
 - Performance metrics
 - LLM prompts used (for transparency)
