@@ -88,6 +88,11 @@ engine menu). Issue #23.
   spelling with characters OCR confuses. Terms Apple Intelligence leaves out are not added back.
   The recognition level is never reduced for speed. Terms for the same window are reused for
   15 seconds, local ones too when the refinement was cancelled.
+- At most 20 screen terms are sent with a dictation: first those the transcript says, exactly,
+  misspelled or alike in sound, then up to 8 of the window's other highest-ranked terms, for
+  names heard too differently to match. A term with another number is never a match (`GPT-4o` for
+  "GPT five o"). History keeps the window's list with the sent terms first; Reprocess selects from
+  it again.
 - The clipboard is restored after a paste from a complete snapshot (every item and type). The
   snapshot may be taken while recording and is used only if the clipboard has not changed since.
 

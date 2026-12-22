@@ -3,6 +3,31 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-22: Real-time-safe system audio tap (issue #214)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| The IOProc copies mono audio into a preallocated lock-free ring that a 20 ms timer empties | Dispatching each buffer from the callback; waking the reader from the callback | Core Audio's IO thread must never wait. A timer needs no call from it, and the ring holds over 0.5 s at any supported rate. |
+| Drop the newest whole buffer when the ring is full, and count its frames | Overwrite the oldest audio | The reader may be copying the oldest audio. An exact count lets the saved file keep its length. |
+| One ring per IOProc run, with a fixed rate | A shared format the callback reads | Queued audio always keeps the rate it was captured at. |
+| Read the channel layout from every buffer | Compare it with the tap's format | Everything is mixed to mono, so any consistent layout is usable and a mismatch need not lose audio. |
+| The tap's own serial queue sleeps while it waits for the device, woken by a notification or a cancel | Polling on a Swift concurrency thread; a fully event-driven start | The caller never blocks and the start stays one readable sequence. A check every 50 ms covers a notification that never comes. |
+| A newer rebuild cancels the running one and waits for it to finish | Let both run and discard the stale one | Two taps never run at once, so audio cannot be delivered twice or out of order. |
+| Never free a ring whose IOProc could not be destroyed | Free it anyway | A leak of about 2 MB in a case that should not happen is better than a write to freed memory. |
+
+## 2026-12-22: Screen terms chosen for the transcript (issue #215)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| Pick terms after transcription, by what the transcript says | The same top 40 for every dictation, which keeps the prompt prefix stable for provider caching | Most of the 40 were buttons and file names, and on a dense window the name that was said could be number 41. |
+| Keep up to 8 terms nobody seems to have said | Matched terms only | `voy check` for `Wojciech` cannot be matched. On the benchmark, 16 of 16 such names reach the model with the quota and 10 without it. |
+| Rank the quota by the extractor's own order, names first | Distance from the cursor | Recognised text reaches the extractor without positions, and its order interleaves columns. |
+| Compare letters, then a rough sound key with all vowels alike | Soundex or Metaphone | They keep or code the first letter and ignore where vowels are, so `see oh marra` and `Xiomara` differ and unrelated words match. |
+| Different digits never match | Count a digit as one edit | `GPT-5o` and `GPT-4o` are one edit apart and are different models. |
+| Cut a phrase to the part that was said | Send the extracted phrase | Phrases run across columns (`Weather Project Meridian Cutover Cycle`). |
+| Test with synthetic screens through the real extractor, no time limits | Hand-written term lists; asserted latency | Hand-written terms hide extraction misses, and wall-clock limits fail on a busy runner. |
+| The prompt keeps its order | Move the terms to the end | A separate change that needs its own measurement. |
+
 ## 2026-12-22: One target window and one privacy gate for context (issue #207)
 
 These replace the 500 ms wait for screen terms, the display-sized capture and "History keeps the
@@ -438,15 +463,3 @@ full field" from issue #164 below.
 | Ship a receiver helper and `part.sha256` now | Leave assembly to each receiver after release | A run only sees its own part; without durable assembly a long note arrives as unrelated fragments. The checksum lets the helper prove the bot copied each part exactly. |
 | An unsplit send to a MausBot address that would be cut fails with "turn on Split" | Split it anyway | Splitting changes the payload shape the user chose to turn off; failing is honest and the fix is one toggle. |
 | Take the status as soon as the response headers arrive (per-task `URLSession` delegate) | `URLSession.bytes(for:)` | A connection that drops after a 2xx status must still count as delivered; the async bytes call can throw before handing back the status. |
-
-## 2026-12-22: Real-time-safe system audio tap (issue #214)
-
-| Choice | Rejected | Why |
-|---|---|---|
-| The IOProc copies mono audio into a preallocated lock-free ring that a 20 ms timer empties | Dispatching each buffer from the callback; waking the reader from the callback | Core Audio's IO thread must never wait. A timer needs no call from it, and the ring holds over 0.5 s at any supported rate. |
-| Drop the newest whole buffer when the ring is full, and count its frames | Overwrite the oldest audio | The reader may be copying the oldest audio. An exact count lets the saved file keep its length. |
-| One ring per IOProc run, with a fixed rate | A shared format the callback reads | Queued audio always keeps the rate it was captured at. |
-| Read the channel layout from every buffer | Compare it with the tap's format | Everything is mixed to mono, so any consistent layout is usable and a mismatch need not lose audio. |
-| The tap's own serial queue sleeps while it waits for the device, woken by a notification or a cancel | Polling on a Swift concurrency thread; a fully event-driven start | The caller never blocks and the start stays one readable sequence. A check every 50 ms covers a notification that never comes. |
-| A newer rebuild cancels the running one and waits for it to finish | Let both run and discard the stale one | Two taps never run at once, so audio cannot be delivered twice or out of order. |
-| Never free a ring whose IOProc could not be destroyed | Free it anyway | A leak of about 2 MB in a case that should not happen is better than a write to freed memory. |
