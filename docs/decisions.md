@@ -218,7 +218,7 @@ in [spec.md](spec.md).
 |---|---|---|
 | Rebuild the system audio tap after a default-output change or wake, stopping the old tap first | An overlapping in-place swap | Stop-then-start cannot duplicate audio; the short gap is padded in the saved file and stays visible in transcript times. |
 | Event triggers only | A callback or digital-silence watchdog | Telling a broken tap from a quiet call needs output-activity probes that only real hardware can validate; churn during silence would cost gaps and CPU. |
-| Keep the IOProc as is | A lock-free ring buffer rewrite | No observed defect; any glitch would touch only our own capture. |
+| Keep the IOProc as is (replaced on 2026-12-22, issue #214) | A lock-free ring buffer rewrite | No observed defect; any glitch would touch only our own capture. |
 | Three retries, then a warning in the meeting overlay and status | Stop the meeting, or fall back to ScreenCaptureKit audio | The microphone keeps recording; a later output change or wake tries again. |
 
 ## 2026-12-08: Local server LLM cleanup (issue #94)
@@ -418,3 +418,13 @@ in [spec.md](spec.md).
 | Ship a receiver helper and `part.sha256` now | Leave assembly to each receiver after release | A run only sees its own part; without durable assembly a long note arrives as unrelated fragments. The checksum lets the helper prove the bot copied each part exactly. |
 | An unsplit send to a MausBot address that would be cut fails with "turn on Split" | Split it anyway | Splitting changes the payload shape the user chose to turn off; failing is honest and the fix is one toggle. |
 | Take the status as soon as the response headers arrive (per-task `URLSession` delegate) | `URLSession.bytes(for:)` | A connection that drops after a 2xx status must still count as delivered; the async bytes call can throw before handing back the status. |
+
+## 2026-12-22: Real-time-safe system audio tap (issue #214)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| The IOProc copies mono audio into a preallocated lock-free ring that a 20 ms timer empties | Dispatching each buffer from the callback; waking the reader from the callback | Core Audio's IO thread must never wait. A timer needs no call from it, and the ring holds over 0.5 s at any supported rate. |
+| Drop the newest whole buffer when the ring is full, and count its frames | Overwrite the oldest audio | The reader may be copying the oldest audio. An exact count lets the saved file keep its length. |
+| One ring per IOProc run, with a fixed rate | A shared format the callback reads | Queued audio always keeps the rate it was captured at. |
+| Read the channel layout from every buffer | Compare it with the tap's format | Everything is mixed to mono, so any consistent layout is usable and a mismatch need not lose audio. |
+| Never free a ring whose IOProc could not be destroyed | Free it anyway | A leak of about 2 MB in a case that should not happen is better than a write to freed memory. |

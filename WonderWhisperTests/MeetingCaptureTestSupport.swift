@@ -134,15 +134,26 @@ enum MeetingTestAudio {
 /// A Core Audio tap whose buffers the test delivers itself.
 final class ScriptedSystemTap: MeetingSystemAudioTapping {
   var samplesHandler: HWSystemAudioTapSamplesHandler?
+  var interruptionHandler: ((Error) -> Void)?
   func start(withProcessIDs processIDs: [NSNumber]) throws {}
   func stop() {}
 
-  /// Delivers `samples` in buffers sized by `sizes`, stamped from `hostTime` on.
-  func emit(_ samples: [Float], rate: Double, hostTime: Double, sizes: [Int] = [512]) {
+  /// Delivers `samples` in buffers sized by `sizes`, stamped from `hostTime` on. `loss` is what
+  /// the tap dropped just before them.
+  func emit(
+    _ samples: [Float],
+    rate: Double,
+    hostTime: Double,
+    sizes: [Int] = [512],
+    after loss: HWSystemTapLoss = HWSystemTapLoss()
+  ) {
     var delivered = 0
     for slice in MeetingTestAudio.split(samples, sizes: sizes) {
       let data = slice.withUnsafeBufferPointer { Data(buffer: $0) }
-      samplesHandler?(data, rate, hostTime + Double(delivered) / rate)
+      samplesHandler?(
+        data, rate, hostTime + Double(delivered) / rate,
+        delivered == 0 ? loss : HWSystemTapLoss()
+      )
       delivered += slice.count
     }
   }

@@ -5,6 +5,7 @@ import Testing
 
 private final class FakeSystemTap: MeetingSystemAudioTapping {
   var samplesHandler: HWSystemAudioTapSamplesHandler?
+  var interruptionHandler: ((Error) -> Void)?
   var failuresRemaining = 0
   private(set) var startCount = 0
   private(set) var isRunning = false
@@ -25,7 +26,7 @@ private final class FakeSystemTap: MeetingSystemAudioTapping {
     guard isRunning else { return }
     let samples = [Float](repeating: value, count: Int(seconds * 16_000))
     let data = samples.withUnsafeBufferPointer { Data(buffer: $0) }
-    samplesHandler?(data, 16_000, hostTime)
+    samplesHandler?(data, 16_000, hostTime, HWSystemTapLoss())
   }
 }
 

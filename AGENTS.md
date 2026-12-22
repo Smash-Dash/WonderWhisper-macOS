@@ -581,6 +581,14 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-22 (#214) The system audio tap's IOProc no longer runs Objective-C, allocates, locks or
+  dispatches. It mixes each buffer (interleaved or planar) to mono into a lock-free ring
+  (`SystemTapRing`, plain C++; the compiler rejects blocking calls there), and `HWSystemTapRun`
+  empties it every 20 ms on the delivery queue. A full ring drops the newest whole buffer and counts
+  it. `MeetingCaptureService` saves a counted loss as the same length of silence, however short, and
+  leaves the hole in live audio; a late delivery alone adds nothing. A rate change delivers the old
+  audio at the old rate, then restarts the IOProc; if that fails, the tap is rebuilt with the usual
+  retries. Core Audio calls go through `HWSystemTapHardware`, so tests use a fake device.
 - 2026-12-22 (#209) The companion and the meeting page share one live transcript,
   `MeetingCoordinator.liveTranscript` (`MeetingLiveTranscript`). It groups the tokens once, off the
   main actor, at most once a second and only while a view subscribes (`readsLiveTranscript`). It

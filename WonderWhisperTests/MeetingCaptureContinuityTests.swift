@@ -59,6 +59,92 @@ struct MeetingCaptureContinuityTests {
     #expect(stretches(rig.chunks(of: .systemAudio)) == [0..<16_000, 136_000..<152_000])
   }
 
+  @Test func aShortTapLossIsPaddedOnceAndStaysVisibleLive() async throws {
+    let rig = try MeetingCaptureRig()
+    try rig.startTap()
+    // 480 lost frames are 10 ms, well inside what a clock step may be.
+    var hostTime = 60.0
+    for index in 0..<5 {
+      let loss = HWSystemTapLoss(packets: 1, frames: 480)
+      rig.tap.emit(
+        constant(24_000), rate: 48_000, hostTime: hostTime,
+        after: index == 0 ? HWSystemTapLoss() : loss
+      )
+      hostTime += 0.51
+    }
+    let files = await rig.service.stop()
+
+    let saved = try rig.saved(files, .systemAudio)
+    #expect(saved.count == 40_640)
+    let expected: [Range<Int>] = [
+      0..<8_000, 8_160..<16_160, 16_320..<24_320, 24_480..<32_480, 32_640..<40_640
+    ]
+    #expect(stretches(rig.chunks) == expected)
+    for stretch in expected.dropLast() {
+      let end = stretch.upperBound
+      let hole = saved[(end + 1)..<(end + 159)]
+      #expect(hole.allSatisfy { $0 == 0 })
+      #expect(saved[end - 40] > 0.4)
+    }
+  }
+
+  @Test func aLossIsReconciledWithTheClockNotAddedToIt() async throws {
+    // The clock says half a second passed while the tap counted 10 ms: the clock is right.
+    let rig = try MeetingCaptureRig()
+    try rig.startTap()
+    rig.tap.emit(constant(16_000), rate: 16_000, hostTime: 5)
+    rig.tap.emit(
+      constant(16_000), rate: 16_000, hostTime: 6.5,
+      after: HWSystemTapLoss(packets: 1, frames: 160)
+    )
+    // A count far beyond the clock only counts up to it, plus jitter.
+    rig.tap.emit(
+      constant(16_000), rate: 16_000, hostTime: 7.6,
+      after: HWSystemTapLoss(packets: 1, frames: 9_000_000)
+    )
+    let files = await rig.service.stop()
+    #expect(try rig.saved(files, .systemAudio).count == 58_080)
+    #expect(stretches(rig.chunks) == [0..<16_000, 24_000..<40_000, 42_080..<58_080])
+  }
+
+  @Test func aLossBeforeTheFirstAudioOrOfUnknownLengthAddsNothing() async throws {
+    let rig = try MeetingCaptureRig()
+    try rig.startTap()
+    rig.tap.emit(
+      constant(16_000), rate: 16_000, hostTime: 5, after: HWSystemTapLoss(packets: 3, frames: 900)
+    )
+    rig.tap.emit(
+      constant(16_000), rate: 16_000, hostTime: 6, after: HWSystemTapLoss(packets: 1, frames: 0)
+    )
+    let files = await rig.service.stop()
+    #expect(try rig.saved(files, .systemAudio).count == 32_000)
+    #expect(stretches(rig.chunks) == [0..<32_000])
+  }
+
+  @Test func aLossAtTheEndIsSavedAsSilence() async throws {
+    let rig = try MeetingCaptureRig()
+    try rig.startTap()
+    rig.tap.emit(constant(48_000), rate: 48_000, hostTime: 5)
+    rig.tap.samplesHandler?(Data(), 48_000, .nan, HWSystemTapLoss(packets: 2, frames: 2_400))
+    let files = await rig.service.stop()
+    let saved = try rig.saved(files, .systemAudio)
+    #expect(saved.count == 16_800)
+    #expect(saved[16_002...].allSatisfy { $0 == 0 })
+    #expect(stretches(rig.chunks) == [0..<16_000])
+  }
+
+  @Test func aDelayBetweenDeliveriesAddsNothing() async throws {
+    let rig = try MeetingCaptureRig()
+    try rig.startTap()
+    rig.tap.emit(constant(8_000), rate: 16_000, hostTime: 5)
+    // Late to arrive, but captured on time.
+    try await Task.sleep(nanoseconds: 120_000_000)
+    rig.tap.emit(constant(8_000), rate: 16_000, hostTime: 5.5)
+    let files = await rig.service.stop()
+    #expect(try rig.saved(files, .systemAudio).count == 16_000)
+    #expect(stretches(rig.chunks) == [0..<16_000])
+  }
+
   @Test func aSameRateRebuildFlushesEverythingInOrderAndDoesNotPadTheConverter() async throws {
     let rig = try MeetingCaptureRig()
     try rig.startTap()

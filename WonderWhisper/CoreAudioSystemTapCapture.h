@@ -1,12 +1,9 @@
 #import <Foundation/Foundation.h>
 
-NS_ASSUME_NONNULL_BEGIN
+#import "SystemTapHardware.h"
+#import "SystemTapRun.h"
 
-typedef void (^HWSystemAudioTapSamplesHandler)(
-  NSData *samples,
-  double sampleRate,
-  double hostTime
-);
+NS_ASSUME_NONNULL_BEGIN
 
 /// Captures outgoing process audio before it reaches the selected output device.
 ///
@@ -14,10 +11,18 @@ typedef void (^HWSystemAudioTapSamplesHandler)(
 /// list captures only those process identifiers.
 @interface HWSystemAudioTapCapture : NSObject
 
-@property(nonatomic, copy, nullable) HWSystemAudioTapSamplesHandler samplesHandler;
+/// Read when capture starts.
+@property(atomic, copy, nullable) HWSystemAudioTapSamplesHandler samplesHandler;
+/// Capture stopped by itself: the tap's format changed and it could not go on. Called on a
+/// private queue; do not call `stop` or `start` from it directly.
+@property(atomic, copy, nullable) void (^interruptionHandler)(NSError *error);
+
+- (instancetype)init;
+- (instancetype)initWithHardware:(id<HWSystemTapHardware>)hardware NS_DESIGNATED_INITIALIZER;
 
 - (BOOL)startWithProcessIDs:(NSArray<NSNumber *> *)processIDs
                       error:(NSError **)error;
+/// Returns once all captured audio has been delivered. Not from `samplesHandler`.
 - (void)stop;
 
 @end
