@@ -27,8 +27,15 @@ final class FakeTailscale: MCPProcessRunning, @unchecked Sendable {
   var startHangs = false
   /// How long each status command takes, so a start can be caught while under way.
   var statusDelay: TimeInterval = 0
+  private var _statusHeld = false
   private var _stopsHeld = false
   private var _stopRequests = 0
+
+  /// While held, no command finishes until `releaseStatus()`: a check that is certain to
+  /// outlast whatever the test does meanwhile, without depending on timing.
+  func holdStatus() { lock.withLock { _statusHeld = true } }
+  func releaseStatus() { lock.withLock { _statusHeld = false } }
+  private var statusHeld: Bool { lock.withLock { _statusHeld } }
 
   /// While held, a started Funnel asked to stop (not `stopNow`) keeps running until
   /// `releaseStops()`: a Funnel that is slow to end, without depending on timing.
@@ -60,6 +67,7 @@ final class FakeTailscale: MCPProcessRunning, @unchecked Sendable {
     -> MCPProcessResult {
     lock.withLock { _calls.append(arguments) }
     if statusDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(statusDelay * 1e9)) }
+    while statusHeld { try? await Task.sleep(nanoseconds: 10_000_000) }
     switch arguments {
     case MCPTailscaleFunnel.statusArguments:
       var object: [String: Any] = ["BackendState": backendRunning ? "Running" : "Stopped"]

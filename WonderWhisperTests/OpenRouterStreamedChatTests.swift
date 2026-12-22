@@ -15,7 +15,7 @@ struct OpenRouterStreamedChatTests {
     func add(_ metrics: OpenRouterRequestMetrics) { lock.withLock { stored.append(metrics) } }
 
     /// The metrics arrive on the session's delegate queue once a request's stream has closed.
-    func wait(count: Int, timeout: TimeInterval = 20) async -> [OpenRouterRequestMetrics] {
+    func wait(count: Int, timeout: TimeInterval = 30) async -> [OpenRouterRequestMetrics] {
       let deadline = Date().addingTimeInterval(timeout)
       while all.count < count, Date() < deadline {
         try? await Task.sleep(nanoseconds: 10_000_000)
@@ -41,9 +41,10 @@ struct OpenRouterStreamedChatTests {
     )
   }
 
-  /// Generous limits: a test that is not about a deadline never meets one.
+  /// Generous limits: a test that is not about a deadline never meets one, even when the
+  /// whole suite starting at once holds everything up for ten seconds or more.
   private static func deadlines(
-    firstToken: TimeInterval = 10, idle: TimeInterval = 10, hedgeAfter: TimeInterval? = nil
+    firstToken: TimeInterval = 60, idle: TimeInterval = 60, hedgeAfter: TimeInterval? = nil
   ) -> ChatStreamDeadlines {
     ChatStreamDeadlines(firstToken: firstToken, idle: idle, hedgeAfter: hedgeAfter)
   }
@@ -65,14 +66,16 @@ struct OpenRouterStreamedChatTests {
   /// on their way; the stream is then read to its end, so the connection is reused by the next
   /// request. `</OUTPUT>` in the text ends nothing.
   @Test func answerReturnsAtFinishReasonAndTheStreamIsReadThroughDone() async throws {
+    let answerReturned = MCPTestFlag()
     let (server, url) = try await Self.server(
       .stream([
         .send(Server.comment),
-        .wait(0.3),
+        .wait(2),
         .send(Server.delta("<OUTPUT>Clean") + Server.delta(" text.</OUTPUT>")),
         .send(Server.delta(" Trailing words.")),
         .send(Server.finish()),
-        .wait(1.0),
+        .waitUntil { _ in answerReturned.isSet },
+        .wait(0.5),
         .send(Server.usage + Server.done),
         .end
       ]),
@@ -85,10 +88,11 @@ struct OpenRouterStreamedChatTests {
     let streamed = await client.completeStreamedChat(to: url, body: Self.request(), deadlines: Self.deadlines())
 
     #expect(try streamed.result.get() == "<OUTPUT>Clean text.</OUTPUT> Trailing words.")
-    // Returned at `finish_reason`: the server has not sent `[DONE]` yet.
+    // Returned at `finish_reason`: the server sends `[DONE]` only once told of the return.
     #expect(server.finishedResponses.isEmpty)
+    answerReturned.set()
     #expect(!streamed.report.hedged)
-    #expect(try #require(streamed.report.firstToken) >= 0.25)
+    #expect(try #require(streamed.report.firstToken) >= 1.95)
 
     // The client keeps reading: the response is written to its end and never abandoned.
     #expect(await server.wait { $0.finishedResponses.contains(0) })
@@ -96,13 +100,15 @@ struct OpenRouterStreamedChatTests {
     #expect(server.abandonedRequests.isEmpty)
     #expect(first.kind == .stream)
     #expect(first.status == 200)
-    // Headers and the keep-alive came at once; the first token 300 ms later.
+    // Headers and the keep-alive came at once; the first token two seconds later.
     let firstByte = try #require(first.ttfb)
     let firstToken = try #require(first.ttft)
-    #expect(firstToken >= 0.25)
-    #expect(firstByte < 0.25)
+    #expect(firstToken >= 1.95)
+    // Measured at the token instead of at the headers, this could never be under two seconds.
+    #expect(firstByte < 1.95)
     #expect(firstToken - firstByte >= 0.05)
-    #expect(first.total >= 1.2)
+    // The total runs to `[DONE]`, half a second or more after the answer.
+    #expect(first.total - firstToken >= 0.45)
     #expect(first.logLine().contains(" ttfbMs="))
     #expect(first.logLine().contains(" ttftMs="))
     #expect(!first.logLine().contains("ttftMs=-"))
@@ -231,7 +237,8 @@ struct OpenRouterStreamedChatTests {
       await provider().processStreamed(
         text: "tidy this up", userPrompt: "",
         settings: LLMSettings(endpoint: url, model: model, openRouterReasoning: .off),
-        dictation: DictationCleanupRequest(transcriptWords: 3)
+        dictation: DictationCleanupRequest(transcriptWords: 3),
+        deadlines: Self.deadlines()
       )
     }
 
@@ -343,12 +350,12 @@ struct OpenRouterStreamedChatTests {
 
   // MARK: - Idle timeout
 
-  /// The limit is on silence, not on the answer: a stream four times longer than the idle
+  /// The limit is on silence, not on the answer: a stream twice as long as the idle
   /// timeout completes as long as chunks keep arriving.
   @Test func steadyStreamOutlastsTheIdleTimeout() async throws {
     var steps: [Server.Step] = []
-    for index in 0..<12 {
-      steps += [.send(Server.delta("w\(index) ")), .wait(0.2)]
+    for index in 0..<34 {
+      steps += [.send(Server.delta("w\(index) ")), .wait(0.5)]
     }
     steps += [.send(Server.finish() + Server.done), .end]
     let (server, url) = try await Self.server(.stream(steps))
@@ -356,12 +363,12 @@ struct OpenRouterStreamedChatTests {
     let start = DictationClock.now()
 
     let streamed = await Self.client().completeStreamedChat(
-      to: url, body: Self.request(), deadlines: Self.deadlines(firstToken: 0.6, idle: 0.6)
+      to: url, body: Self.request(), deadlines: Self.deadlines(firstToken: 8, idle: 8)
     )
 
     let text = try streamed.result.get()
-    #expect(text == (0..<12).map { "w\($0) " }.joined())
-    #expect(DictationClock.now() - start >= 2.2)
+    #expect(text == (0..<34).map { "w\($0) " }.joined())
+    #expect(DictationClock.now() - start >= 16)
   }
 
   /// URLSession's resource limit applies to the whole response, however steadily it is
@@ -424,7 +431,8 @@ struct OpenRouterStreamedChatTests {
   /// returned. Keep-alive comments are not the answer arriving.
   @Test func stalledStreamTimesOutEvenWhileKeepAlivesArrive() async throws {
     var steps: [Server.Step] = [.send(Server.delta("Half an ans"))]
-    for _ in 0..<20 {
+    // A minute of keep-alives: were they to count, the stall could not be seen before that.
+    for _ in 0..<600 {
       steps += [.wait(0.1), .send(Server.comment)]
     }
     steps.append(.stall)
@@ -433,12 +441,12 @@ struct OpenRouterStreamedChatTests {
     let start = DictationClock.now()
 
     let streamed = await Self.client().completeStreamedChat(
-      to: url, body: Self.request(), deadlines: Self.deadlines(firstToken: 5, idle: 0.4)
+      to: url, body: Self.request(), deadlines: Self.deadlines(idle: 0.4)
     )
 
     #expect(throws: ChatStreamError.stalled) { try streamed.result.get() }
     let elapsed = DictationClock.now() - start
-    #expect(elapsed >= 0.35 && elapsed < 1.8)
+    #expect(elapsed >= 0.35 && elapsed < 30)
     #expect(streamed.report.firstToken != nil)
     // The request is cancelled, not left open.
     #expect(await server.wait { $0.abandonedRequests.contains(0) })
@@ -450,7 +458,7 @@ struct OpenRouterStreamedChatTests {
     defer { server.stop() }
 
     let streamed = await Self.client().completeStreamedChat(
-      to: url, body: Self.request(), deadlines: Self.deadlines(firstToken: 0.4, idle: 5)
+      to: url, body: Self.request(), deadlines: Self.deadlines(firstToken: 2)
     )
 
     #expect(throws: ChatStreamError.noFirstToken) { try streamed.result.get() }
@@ -463,12 +471,13 @@ struct OpenRouterStreamedChatTests {
   @Test(arguments: ["", "  ", "<OUTPUT> </OUTPUT>"])
   func emptyHedgeCannotBeatTheOriginal(_ empty: String) async throws {
     let (server, url) = try await Self.server(
-      .stream([.wait(0.6)] + Self.answer),
+      // Answers only after the whole empty hedge was sent, with time for it to be read.
+      .stream([.waitUntil { $0.finishedResponses.contains(1) }, .wait(0.5)] + Self.answer),
       .stream([.send(Server.delta(empty) + Server.finish() + Server.done), .end])
     )
     defer { server.stop() }
     let streamed = await Self.client().completeStreamedChat(
-      to: url, body: Self.request(), deadlines: Self.deadlines(hedgeAfter: 0.1)
+      to: url, body: Self.request(), deadlines: Self.deadlines(hedgeAfter: 1)
     )
     #expect(streamed.report.hedged)
     #expect(!streamed.report.hedgeWon)
@@ -485,14 +494,14 @@ struct OpenRouterStreamedChatTests {
     defer { server.stop() }
 
     let streamed = await Self.client().completeStreamedChat(
-      to: url, body: Self.request(), deadlines: Self.deadlines(hedgeAfter: 0.3)
+      to: url, body: Self.request(), deadlines: Self.deadlines(hedgeAfter: 1)
     )
 
     #expect(try streamed.result.get() == "Clean text.")
     #expect(streamed.report.hedged)
     #expect(streamed.report.hedgeWon)
     let hedgeStart = try #require(streamed.report.hedgeStartedAfter)
-    #expect(hedgeStart >= 0.28)
+    #expect(hedgeStart >= 0.98)
     let firstToken = try #require(streamed.report.firstToken)
     #expect(firstToken >= hedgeStart)
     #expect(try #require(streamed.report.requestFirstToken) < firstToken)
@@ -512,13 +521,14 @@ struct OpenRouterStreamedChatTests {
   /// the hedge is the one cancelled.
   @Test func slowFirstRequestStillWinsWhenItAnswersFirst() async throws {
     let (server, url) = try await Self.server(
-      .stream([.wait(0.7)] + Self.answer),
+      // Answers only once the hedge has reached the server.
+      .stream([.waitUntil { $0.requests.count == 2 }] + Self.answer),
       .stream([.send(Server.comment), .stall])
     )
     defer { server.stop() }
 
     let streamed = await Self.client().completeStreamedChat(
-      to: url, body: Self.request(), deadlines: Self.deadlines(hedgeAfter: 0.3)
+      to: url, body: Self.request(), deadlines: Self.deadlines(hedgeAfter: 1)
     )
 
     #expect(try streamed.result.get() == "Clean text.")
@@ -533,14 +543,14 @@ struct OpenRouterStreamedChatTests {
   @Test func answerThatStartsInTimeIsNeverHedged() async throws {
     let (server, url) = try await Self.server(
       .stream([
-        .send(Server.delta("Slow")), .wait(0.6), .send(Server.delta(" answer.")),
+        .send(Server.delta("Slow")), .wait(9), .send(Server.delta(" answer.")),
         .send(Server.finish() + Server.done), .end
       ])
     )
     defer { server.stop() }
 
     let streamed = await Self.client().completeStreamedChat(
-      to: url, body: Self.request(), deadlines: Self.deadlines(hedgeAfter: 0.3)
+      to: url, body: Self.request(), deadlines: Self.deadlines(hedgeAfter: 8)
     )
 
     #expect(try streamed.result.get() == "Slow answer.")
@@ -558,7 +568,7 @@ struct OpenRouterStreamedChatTests {
     let start = DictationClock.now()
 
     let streamed = await Self.client().completeStreamedChat(
-      to: url, body: Self.request(), deadlines: Self.deadlines(hedgeAfter: 2)
+      to: url, body: Self.request(), deadlines: Self.deadlines(hedgeAfter: 30)
     )
 
     guard case .failure(ProviderError.http(let status, _)) = streamed.result else {
@@ -566,7 +576,8 @@ struct OpenRouterStreamedChatTests {
       return
     }
     #expect(status == 503)
-    #expect(DictationClock.now() - start < 1.5)
+    // Far sooner than the hedge or the first-token deadline could have ended it.
+    #expect(DictationClock.now() - start < 20)
     #expect(!streamed.report.hedged)
     #expect(server.requests.count == 1)
   }
@@ -579,7 +590,7 @@ struct OpenRouterStreamedChatTests {
     defer { server.stop() }
 
     let streamed = await Self.client().completeStreamedChat(
-      to: url, body: Self.request(), deadlines: Self.deadlines(hedgeAfter: 2)
+      to: url, body: Self.request(), deadlines: Self.deadlines(hedgeAfter: 30)
     )
 
     #expect(throws: OpenRouterStreamParser.StreamError.endedEarly) { try streamed.result.get() }
