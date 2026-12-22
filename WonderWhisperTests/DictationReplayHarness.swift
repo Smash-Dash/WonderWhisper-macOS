@@ -151,9 +151,6 @@ struct DictationReplayHarness {
     var method = ScreenContextPreprocessingMethod.localKeywords
     /// When set, the screen capture does not return until the gate opens.
     var captureGate: Gate?
-    /// When set, the gate opens this long after the transcript comes back: a capture that
-    /// finishes a moment after the controller starts waiting for it.
-    var openGateAfterTranscription: TimeInterval?
   }
 
   /// How a streamed cleanup answer ends.
@@ -295,19 +292,15 @@ struct DictationReplayHarness {
     private let delay: TimeInterval
     private var reply: String?
     private var files: [URL] = []
-    /// Runs as each transcript is handed back.
-    private let onReturn: (@Sendable () -> Void)?
     private let gate: Gate?
 
     init(
-      reply: String, pace: Pace, delay: TimeInterval, gate: Gate? = nil,
-      onReturn: (@Sendable () -> Void)? = nil
+      reply: String, pace: Pace, delay: TimeInterval, gate: Gate? = nil
     ) {
       self.reply = reply
       self.pace = pace
       self.delay = delay
       self.gate = gate
-      self.onReturn = onReturn
     }
 
     var transcribedFiles: [URL] { lock.withLock { files } }
@@ -320,7 +313,6 @@ struct DictationReplayHarness {
       }
       await pace.wait(delay)
       await gate?.wait()
-      onReturn?()
       guard let text else { throw URLError(.timedOut) }
       return text
     }
@@ -378,8 +370,11 @@ struct DictationReplayHarness {
     private var fieldReads = 0
     private var captures = 0
     private var cancelledCaptures = 0
-    private var frontmost: (name: String?, bundleId: String?) =
-      ("Replay Notes", "test.wonderwhisper.replay-notes")
+    private var frontmost = ScreenContext.target(
+      name: "Replay Notes", bundleId: "test.wonderwhisper.replay-notes", processIdentifier: 90_001
+    )
+    private var targets: [ContextTarget] = []
+    private var clipboardWaits = 0
 
     init(screen: Screen, pace: Pace, delays: StageDelays) {
       self.screen = screen
@@ -413,17 +408,45 @@ struct DictationReplayHarness {
       }
     }
 
-    func frontmostAppNameAndBundle() -> (name: String?, bundleId: String?) {
-      lock.withLock { frontmost }
+    static func target(
+      name: String, bundleId: String, processIdentifier: pid_t, sessionEpoch: Int = 0
+    ) -> ContextTarget {
+      ContextTarget(
+        processIdentifier: processIdentifier, appName: name, bundleID: bundleId,
+        window: ScreenContextWindowKey(
+          processIdentifier: processIdentifier, windowNumber: Int(processIdentifier) + 1,
+          title: name, bounds: CGRect(x: 0, y: 0, width: 800, height: 600)
+        ),
+        sessionEpoch: sessionEpoch
+      )
+    }
+
+    /// The target every read and capture was asked about, in order.
+    var askedTargets: [ContextTarget] { lock.withLock { targets } }
+    /// How often the paste waited for a cancelled copy to give the clipboard back.
+    var clipboardWaitCount: Int { lock.withLock { clipboardWaits } }
+
+    func keyDownTarget(sessionEpoch: Int) -> ContextTarget? {
+      let front = lock.withLock { frontmost }
+      return ContextTarget(
+        processIdentifier: front.processIdentifier, appName: front.appName,
+        bundleID: front.bundleID, window: front.window, sessionEpoch: sessionEpoch
+      )
     }
 
     /// Brings another app to the front.
-    func switchApp(name: String, bundleId: String) {
-      lock.withLock { frontmost = (name, bundleId) }
+    func switchApp(name: String, bundleId: String, processIdentifier: pid_t = 90_101) {
+      let target = Self.target(name: name, bundleId: bundleId, processIdentifier: processIdentifier)
+      lock.withLock { frontmost = target }
     }
 
-    func selectedText() -> String? {
-      lock.withLock { selectedReadsBegun += 1 }
+    func clipboardCopyEnded() async { lock.withLock { clipboardWaits += 1 } }
+
+    func selectedText(in target: ContextTarget) -> String? {
+      lock.withLock {
+        selectedReadsBegun += 1
+        targets.append(target)
+      }
       pace.spend(delays.selectedText)
       screen.selectedTextGate?.wait()
       let cancelled = Task.isCancelled
@@ -434,19 +457,26 @@ struct DictationReplayHarness {
       return screen.selectedText
     }
 
-    func activeTextField() -> ActiveTextFieldContext? {
+    func activeTextField(in target: ContextTarget) -> ActiveTextFieldContext? {
       pace.spend(delays.activeTextField)
-      lock.withLock { fieldReads += 1 }
+      lock.withLock {
+        fieldReads += 1
+        targets.append(target)
+      }
       return screen.activeTextField.map {
         ActiveTextFieldContext(text: $0, cursorLocation: screen.activeTextFieldCursor)
       }
     }
 
-    func captureFullScreenContextTerms(
+    func captureWindowContextTerms(
+      for target: ContextTarget,
       preferAccurate: Bool,
       onLocalTerms: @escaping @Sendable (ScreenContextPreprocessingResult) -> Void
     ) async -> ScreenContextPreprocessingResult? {
-      lock.withLock { captures += 1 }
+      lock.withLock {
+        captures += 1
+        targets.append(target)
+      }
       if let local = screen.localTerms {
         onLocalTerms(ScreenContextPreprocessingResult(terms: local, method: .localKeywords))
       }
@@ -636,18 +666,8 @@ struct DictationReplayHarness {
       fixture: fixture, directory: directory, pace: pace, stopDelay: script.delays.captureStop,
       tapDiagnostics: script.tapDiagnostics
     )
-    var openGate: (@Sendable () -> Void)?
-    if let delay = script.screen.openGateAfterTranscription, let gate = script.screen.captureGate {
-      openGate = {
-        Task {
-          try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-          gate.open()
-        }
-      }
-    }
     let transcriber = Transcriber(
-      reply: script.transcript, pace: pace, delay: script.delays.asr, gate: script.asrGate,
-      onReturn: openGate
+      reply: script.transcript, pace: pace, delay: script.delays.asr, gate: script.asrGate
     )
     let screen = ScreenContext(screen: script.screen, pace: pace, delays: script.delays)
     let inserter = Inserter(pace: pace, delay: script.delays.paste, method: script.pasteMethod)

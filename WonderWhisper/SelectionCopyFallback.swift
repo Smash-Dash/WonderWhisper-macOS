@@ -5,20 +5,25 @@ import AppKit
 /// pasteboard and then putting the previous contents back.
 ///
 /// It borrows the user's clipboard and sends keys to the frontmost app, so it keeps three rules:
-/// - Once `isCancelled` answers true (the dictation it reads for is over) it starts nothing more:
-///   no clear, no copy, no retry. It asks right before each of them, so a cancel that arrives
-///   while the clipboard is being read or the menu searched is seen. A read cancelled before
-///   its clear touches nothing; one cancelled after it puts the clipboard back and stops.
+/// - Once `isCancelled` answers true (the dictation it reads for is over) or `isAllowed` answers
+///   false (the focus left the window, or is in a protected field) it starts nothing more: no
+///   clear, no copy, no retry. It asks after the slow steps (searching the menu, reading the
+///   clipboard) and right before each copy. A read stopped before its clear touches nothing;
+///   one stopped after it puts the clipboard back.
 /// - It clears the pasteboard only when the pasteboard is still as this read left it. A change it
 ///   did not make is somebody else's copy.
 /// - It puts the old contents back only while the change count is still the one its own clear or
 ///   copy left. A later change is the user's (or another app's) and is never overwritten.
 struct SelectionCopyFallback {
   var pasteboard: NSPasteboard = .general
-  /// Asks the frontmost app to copy through its Edit menu; false when that was not possible.
-  var pressCopy: () -> Bool
+  /// Finds the app's Copy menu item and returns what presses it (false when that failed); nil
+  /// when there is none. Finding it changes nothing.
+  var findCopyItem: () -> (() -> Bool)?
   var sendCommandC: () -> Void
-  var isCancelled: () -> Bool = { false }
+  /// Cheap: also asked every few milliseconds while waiting.
+  var isCancelled: () -> Bool
+  /// Whether the target window may still be copied from. Asks the app, so only before a copy.
+  var isAllowed: () -> Bool
   /// Waits for the change count to pass `base` and returns the new count, or nil when nothing
   /// changed in time. Tests replace it; the default polls (see `pollForChange`).
   var waitForChange: ((_ pasteboard: NSPasteboard, _ base: Int, _ timeout: TimeInterval) -> Int?)?
@@ -27,21 +32,27 @@ struct SelectionCopyFallback {
   static let retryTimeout: TimeInterval = 0.25
   private static let pollInterval: useconds_t = 10_000
 
-  /// The selected text, or nil when the app copied none (or the read was cancelled).
+  /// The selected text, or nil when the app copied none (or the read was over first).
   func run() -> String? {
     guard !isCancelled() else { return nil }
+    // Everything slow comes before the clear, so that nothing but the clear itself is between
+    // the last check and the copy.
+    let pressCopy = findCopyItem()
+    let before = pasteboard.changeCount
     let snapshot = PasteboardSnapshot(from: pasteboard)
-    // Reading a large clipboard takes a while, and so does walking the Edit menu below. The
-    // cancellation is asked again after each, right before the step that would act on it.
-    guard !isCancelled() else { return nil }
+    guard mayCopy(), pasteboard.changeCount == before else { return nil }
 
     // The change count after the last change this read made or caused.
     var ours = clear()
-    if !pressCopy(), !isCancelled() { sendCommandC() }
+    if let pressCopy {
+      if !pressCopy(), mayCopy() { sendCommandC() }
+    } else {
+      sendCommandC()
+    }
     var text = copiedText(ours: &ours, timeout: Self.firstCopyTimeout)
 
     // Some apps ignore the menu path now and then: once more with the keys.
-    if text == nil, !isCancelled(), pasteboard.changeCount == ours {
+    if text == nil, mayCopy(), pasteboard.changeCount == ours {
       ours = clear()
       sendCommandC()
       text = copiedText(ours: &ours, timeout: Self.retryTimeout)
@@ -50,6 +61,9 @@ struct SelectionCopyFallback {
     if pasteboard.changeCount == ours { snapshot.restore(to: pasteboard) }
     return text
   }
+
+  /// The cancellation is asked again last, because `isAllowed` can wait on a slow app.
+  private func mayCopy() -> Bool { !isCancelled() && isAllowed() && !isCancelled() }
 
   private func clear() -> Int {
     pasteboard.clearContents()

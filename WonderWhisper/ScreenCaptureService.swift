@@ -1,5 +1,5 @@
 import Foundation
-import AppKit
+import CoreGraphics
 import ScreenCaptureKit
 import OSLog
 import CoreImage
@@ -25,94 +25,86 @@ final class ScreenCaptureService: NSObject {
   private static let ciContext = CIContext()
   private let sampleQueue = DispatchQueue(label: "ScreenCaptureService.Sample", qos: .userInitiated)
 
-  /// One frame of the display under the frontmost window, at the size the display reports,
-  /// as an image ready for text recognition. Nil when nothing could be captured or the task
-  /// was cancelled.
-  func captureActiveDisplayImage() async -> CGImage? {
+  /// Longest edge of a capture, in pixels. An ordinary window keeps every Retina pixel; a
+  /// window that fills a 5K display is scaled down so text recognition stays quick.
+  static let maximumPixelEdge: CGFloat = 2_560
+
+  /// One frame of `target` alone, as an image ready for text recognition: no other window, no
+  /// overlay and no desktop. Nil when that exact window cannot be found or captured, or when
+  /// the task was cancelled; nothing else is ever captured in its place.
+  func captureWindow(_ target: ScreenContextWindowKey) async -> CGImage? {
     if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
 
     do {
       let sid = Self.signposter.makeSignpostID()
-      let state = Self.signposter.beginInterval("SCShareableContent.current", id: sid)
-      let content = try await SCShareableContent.current
-      Self.signposter.endInterval("SCShareableContent.current", state)
+      let state = Self.signposter.beginInterval("SCShareableContent.windows", id: sid)
+      let windows = try await SCShareableContent.excludingDesktopWindows(
+        true, onScreenWindowsOnly: true
+      ).windows
+      Self.signposter.endInterval("SCShareableContent.windows", state)
       try Task.checkCancellation()
 
-      guard let display = activeDisplay(in: content) else { return nil }
-      return try await captureDisplay(display)
+      let candidates = windows.map {
+        WindowIdentity(windowID: $0.windowID, processIdentifier: $0.owningApplication?.processID)
+      }
+      guard let index = Self.matchingWindow(target, in: candidates) else {
+        AppLog.screen.log("Screen context: the target window is not available; nothing captured")
+        return nil
+      }
+      return try await capture(windows[index])
     } catch is CancellationError {
       return nil
     } catch {
-      AppLog.screen.error("Full display screen capture failed: \(error.localizedDescription)")
+      AppLog.screen.error("Window capture failed: \(error.localizedDescription)")
       return nil
     }
+  }
+
+  struct WindowIdentity: Equatable {
+    var windowID: CGWindowID
+    var processIdentifier: pid_t?
+  }
+
+  /// The one window with the target's number and owner. WonderWhisper's own windows (the
+  /// recording bar, the live transcript) never match.
+  static func matchingWindow(
+    _ target: ScreenContextWindowKey, in windows: [WindowIdentity],
+    ownProcessIdentifier: pid_t = ProcessInfo.processInfo.processIdentifier
+  ) -> Int? {
+    guard target.processIdentifier != ownProcessIdentifier else { return nil }
+    return windows.firstIndex {
+      Int($0.windowID) == target.windowNumber && $0.processIdentifier == target.processIdentifier
+    }
+  }
+
+  /// The capture size in pixels for a window of `size` points on a display with `scale` pixels
+  /// per point, scaled down evenly when its longest edge would pass `maximumPixelEdge`.
+  static func pixelSize(forPoints size: CGSize, scale: CGFloat) -> (width: Int, height: Int)? {
+    guard size.width > 0, size.height > 0, scale > 0 else { return nil }
+    let longest = max(size.width, size.height) * scale
+    let factor = scale * min(1, maximumPixelEdge / longest)
+    return (
+      max(1, Int((size.width * factor).rounded())), max(1, Int((size.height * factor).rounded()))
+    )
   }
 }
 
 // MARK: - Private helpers
 private extension ScreenCaptureService {
-  func activeDisplay(in content: SCShareableContent) -> SCDisplay? {
-    if let window = frontmostWindow(in: content),
-       let display = display(containing: window.frame, in: content) {
-      return display
-    }
-
-    let mainID = CGMainDisplayID()
-    return content.displays.first(where: { $0.displayID == mainID }) ?? content.displays.first
-  }
-
-  func display(containing frame: CGRect, in content: SCShareableContent) -> SCDisplay? {
-    let displaysByArea = content.displays.map { display -> (display: SCDisplay, area: CGFloat) in
-      let displayFrame = CGDisplayBounds(display.displayID)
-      let intersection = displayFrame.intersection(frame)
-      return (display, intersection.isNull ? 0 : intersection.area)
-    }
-
-    if let best = displaysByArea.max(by: { $0.area < $1.area }), best.area > 0 {
-      return best.display
-    }
-
-    let mainID = CGMainDisplayID()
-    return content.displays.first(where: { $0.displayID == mainID }) ?? content.displays.first
-  }
-
-  func frontmostWindow(in content: SCShareableContent) -> SCWindow? {
-    guard let frontmost = NSWorkspace.shared.frontmostApplication else { return nil }
-    let pid = frontmost.processIdentifier
-
-    let candidates = content.windows.filter {
-      $0.owningApplication?.processID == pid && $0.isOnScreen
-    }
-
-    if candidates.isEmpty { return nil }
-
-    // Prefer windows that roughly match standard document-style sizing
-    let minimumSize = CGSize(width: 320, height: 240)
-    let filtered = candidates.filter {
-      $0.frame.width >= minimumSize.width && $0.frame.height >= minimumSize.height
-    }
-
-    let meaningfulTitleWindows = filtered.filter { ($0.title?.count ?? 0) > 3 }
-    if let window = meaningfulTitleWindows.max(by: { $0.frame.area < $1.frame.area }) {
-      return window
-    }
-
-    if let window = filtered.max(by: { $0.frame.area < $1.frame.area }) {
-      return window
-    }
-
-    return candidates.max(by: { $0.frame.area < $1.frame.area })
-  }
-
-  /// A single screenshot of `display`. The size and pixel format are the ones the stream
-  /// capture used, so text recognition sees the same picture; only the stream start, wait and
-  /// stop around it are gone. If the screenshot call fails, one stream frame is taken instead.
-  func captureDisplay(_ display: SCDisplay) async throws -> CGImage? {
-    let filter = SCContentFilter(display: display, excludingWindows: [])
+  /// A single screenshot of `window`. If the screenshot call fails, one stream frame of the same
+  /// window is taken instead.
+  func capture(_ window: SCWindow) async throws -> CGImage? {
+    let filter = SCContentFilter(desktopIndependentWindow: window)
+    guard let size = Self.pixelSize(
+      forPoints: filter.contentRect.size, scale: CGFloat(filter.pointPixelScale)
+    ) else { return nil }
     let config = SCStreamConfiguration()
-    config.width = Int(display.width)
-    config.height = Int(display.height)
+    config.width = size.width
+    config.height = size.height
     config.pixelFormat = kCVPixelFormatType_32BGRA
+    config.captureResolution = .best
+    config.ignoreShadowsSingleWindow = true
+    config.showsCursor = false
 
     do {
       let sid = Self.signposter.makeSignpostID()
@@ -458,10 +450,6 @@ private extension String {
     let pieces = components(separatedBy: CharacterSet.whitespacesAndNewlines).filter { !$0.isEmpty }
     return pieces.joined(separator: " ")
   }
-}
-
-private extension CGRect {
-  var area: CGFloat { width * height }
 }
 
 private final class OneShotOutput: NSObject, SCStreamOutput {

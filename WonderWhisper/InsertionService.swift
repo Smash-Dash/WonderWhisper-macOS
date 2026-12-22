@@ -261,10 +261,13 @@ final class InsertionService: DictationTextInserting {
     }
 
     private static func liveFocusedEditor() -> FocusedEditor? {
-        let sys = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(sys, 0.25)
+        // Asked of the app itself: a timeout set on the system-wide element would apply to every
+        // Accessibility call this process makes.
+        guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
+        let app = AXUIElementCreateApplication(front.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.25)
         var focused: AnyObject?
-        let err = AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute as CFString, &focused)
+        let err = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused)
         guard err == .success,
               let element = focused,
               CFGetTypeID(element) == AXUIElementGetTypeID() else { return nil }

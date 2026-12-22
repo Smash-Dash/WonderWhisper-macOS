@@ -49,16 +49,28 @@ engine menu). Issue #23.
 
 ### Dictation context for cleanup
 
+- Everything below is about the app and window in front when recording started, which is also
+  where the text is pasted. If the focus moves to another window of that app before a read ends,
+  that read is dropped. Without an ordinary window in front, nothing is read.
+- Nothing is read while a password or other protected field has the focus, or when the app does
+  not say what has the focus and in which window: not the field, the selection, a copy, or the
+  screen. Nothing inside a protected field is read either.
 - The selection and the focused text field are read once, when recording starts, whether or
   not Screen Context is on. What that read finds (including nothing) is what the dictation
-  uses; nothing is read again after the transcript arrives. With a selection, the focused field
+  uses; nothing is read again after the transcript arrives, and a read that has not ended by
+  then is cancelled and left out. With a selection, the focused field
   is not read. With Selected Text off, the field is read whether or not text is highlighted.
 - The app named in the request and saved in History is the one in front when recording started.
 - The selection is copied through the clipboard (and the clipboard restored) only when
   Accessibility cannot read the app's selection. "Nothing is selected" never triggers a copy.
+  A dictation that ends, or a focus that moves, before the copy is sent leaves the clipboard as
+  it was and sends no copy.
 - The cleanup request carries at most 12,000 characters of selected text and 6,000 characters
   of the focused field. A longer field is cut to a window around the cursor (about two thirds
-  before it), with a note on each side that was cut. History keeps the whole field.
+  before it), with a note on each side that was cut.
+- A live read takes the field's text around the cursor only: 2,000 UTF-16 units before it and
+  1,000 after it, or the last 3,000 when the app does not report the cursor. History keeps what
+  was read, and Reprocess uses it.
 - `<CURSOR/>` marks the insertion point in the focused field when the app reports it. The default
   dictation prompt explains both as reference only, and a marker the model copies is removed
   from its answer.
@@ -66,13 +78,16 @@ engine menu). Issue #23.
   when it can have happened before the recording started; text already on the clipboard when
   monitoring began never counts.
 - The request's own tags are escaped inside context text. The transcript is sent as spoken.
-- Screen terms come in two tiers: terms extracted locally as soon as the screen has been read,
-  replaced by Apple Intelligence terms if those are ready before the transcript. Terms that are
-  ready are used without waiting; with none yet, cleanup waits at most 500 ms for the first.
+- Only the target window is captured, at its display's scale with a longest edge of 2,560
+  pixels. Without that exact window nothing is captured: never the display, another window or
+  WonderWhisper itself.
+- Screen terms come in two tiers: terms extracted locally as soon as the window has been read,
+  replaced by Apple Intelligence terms if those are ready before the transcript. Cleanup uses
+  the terms that are ready when the transcript arrives and never waits for more.
   Terms are spelled as on the screen; a term is changed to a known spelling only when it is that
   spelling with characters OCR confuses. Terms Apple Intelligence leaves out are not added back.
-  The capture's size and recognition level are never reduced for speed. Terms for the same
-  window are reused for 15 seconds.
+  The recognition level is never reduced for speed. Terms for the same window are reused for
+  15 seconds, local ones too when the refinement was cancelled.
 - The clipboard is restored after a paste from a complete snapshot (every item and type). The
   snapshot may be taken while recording and is used only if the clipboard has not changed since.
 

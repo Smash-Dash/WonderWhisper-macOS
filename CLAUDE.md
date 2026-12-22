@@ -34,7 +34,7 @@ open build/Build/Products/Debug/WonderWhisper.app
 ### Core Architecture
 - `DictationViewModel` - Main orchestrator (recording → transcription → LLM → insertion)
 - `AudioRecorder` - Audio capture
-- `ScreenContextService` - Screen capture for context
+- `ScreenContextService` - Selection, focused field and window capture for context
 - `InsertionService` - Text insertion into active apps
 - `HotkeyManager` / `PromptHotkeyManager` - Global keyboard shortcuts
 - Providers: `GroqTranscriptionProvider`, `ParakeetTranscriptionProvider`, `OpenRouterLLMProvider`
