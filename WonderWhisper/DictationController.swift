@@ -731,6 +731,7 @@ actor DictationController {
         let capture = await recorder.stopRecordingAndWaitForFinish() // Always have file as backup
         let recordingFileURL = capture.url
         recordingFinishedCleanly = capture.finishedSuccessfully
+        stageTimings?.tap = capture.tapDiagnostics
         noteCaptureStopped(since: captureStopStart, then: onCaptureStopped)
         shadow?.captureStopped()
         if let recordingFileURL {
@@ -1438,6 +1439,7 @@ actor DictationController {
         let capture = await recorder.stopRecordingAndWaitForFinish()
         let recordingFileURL = capture.url
         recordingFinishedCleanly = capture.finishedSuccessfully
+        stageTimings?.tap = capture.tapDiagnostics
         noteCaptureStopped(since: captureStopStart, then: onCaptureStopped)
         if autoMuteEnabled {
             SystemAudioController.shared.endRecordingHold()

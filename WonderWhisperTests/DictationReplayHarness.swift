@@ -179,6 +179,8 @@ struct DictationReplayHarness {
     var audioSeconds = 1.2
     var releaseTail: TimeInterval = 0
     var pasteMethod = DictationPasteMethod.axMenu
+    /// What the stand-in recorder says its tap delivered; nil like the legacy recorder.
+    var tapDiagnostics: DictationTapDiagnostics?
     /// When set, the transcript is not handed back until the gate opens.
     var asrGate: Gate?
     /// When set, the cleanup endpoint does not answer until the gate opens.
@@ -206,15 +208,18 @@ struct DictationReplayHarness {
     private let directory: URL
     private let pace: Pace
     private let stopDelay: TimeInterval
+    private let tapDiagnostics: DictationTapDiagnostics?
     private var current: URL?
     private var recordings: [URL] = []
     private var stops = 0
 
-    init(fixture: URL, directory: URL, pace: Pace, stopDelay: TimeInterval) {
+    init(fixture: URL, directory: URL, pace: Pace, stopDelay: TimeInterval,
+         tapDiagnostics: DictationTapDiagnostics?) {
       self.fixture = fixture
       self.directory = directory
       self.pace = pace
       self.stopDelay = stopDelay
+      self.tapDiagnostics = tapDiagnostics
     }
 
     var recordedFiles: [URL] { lock.withLock { recordings } }
@@ -249,7 +254,9 @@ struct DictationReplayHarness {
         return DictationCaptureStop(url: nil, finishedSuccessfully: false)
       }
       lock.withLock { recordings.append(target) }
-      return DictationCaptureStop(url: target, finishedSuccessfully: true)
+      return DictationCaptureStop(
+        url: target, finishedSuccessfully: true, tapDiagnostics: tapDiagnostics
+      )
     }
 
     func startStreamingPCM16(onFrame: @escaping (Data) -> Void) throws {}
@@ -593,7 +600,8 @@ struct DictationReplayHarness {
     )
 
     let recorder = Recorder(
-      fixture: fixture, directory: directory, pace: pace, stopDelay: script.delays.captureStop
+      fixture: fixture, directory: directory, pace: pace, stopDelay: script.delays.captureStop,
+      tapDiagnostics: script.tapDiagnostics
     )
     var openGate: (@Sendable () -> Void)?
     if let delay = script.screen.openGateAfterTranscription, let gate = script.screen.captureGate {

@@ -36,6 +36,14 @@ stage on that path must be added to `DictationStageTimings.stopToPasteStages`.
 `onCaptureStoppedMs` (the caller's main-actor callback, from the capture stopping to its return)
 is logged too, but the callback runs alongside transcription, so it is not one of those stages.
 
+Four fields say what the microphone tap delivered (`DictationTapDiagnostics`, issue #202). They
+are not stages and change no total: `tapFrames` and `tapRatesHz` (frame length and sample rate of
+the first five accepted buffers, comma separated), `tapGenerationChanges` (taps replaced by a
+route change) and `tapEndGapMs` (tap removal minus the end of the last delivered audio, signed
+and never clamped). The gap estimates coverage, not dropped samples. It reads `-` when the last
+buffer had no valid host time or no buffer followed a route change; all four read `-` on the
+legacy recorder. `DictationTapMonitor` collects them on the audio queue, never in the tap callback.
+
 What a dictation prepares while the user is still talking (issue #164), so the stop path does
 not: the selection and the focused field are read once at recording start, off the actor and
 whatever the Screen Context setting (`TextContextCapture`: unstarted, in flight, resolved; a
@@ -560,6 +568,9 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   transcript previews, Soniox's start message, payloads, JSON keys, server error and close
   text, and raw error descriptions, `userInfo` and model paths. `DictationController` logs
   engine failures by kind and code. Counts, callbacks, requests and user-facing errors are unchanged.
+- 2026-12-22 (#202) `[Timing]` gains `tapFrames`, `tapRatesHz`, `tapGenerationChanges` and
+  `tapEndGapMs`, collected on the audio queue. Existing fields, totals and the final
+  `specHit*` flags are unchanged, and so is capture.
 - 2026-12-16 (#200) The Timeline and sidebar observe `timelineMeetingSummaries`. Final
   batches append in place, and the companion caches transcript revisions and formatted
   blocks. The coordinator keeps up to four idle persisted transcripts (50,000 tokens total)

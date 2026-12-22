@@ -186,6 +186,8 @@ struct DictationStageTimings: Sendable, Equatable {
   var audioSeconds: Double?
   var modelWarmAtStart: Bool?
   var modelWarmAtASR: Bool?
+  /// What the microphone tap delivered. Not a stage: nothing here is added to the totals.
+  var tap: DictationTapDiagnostics?
   var screenContextState: DictationScreenContextState?
   /// The method that produced the screen terms (`ScreenContextPreprocessingMethod`).
   var screenContextTier: String?
@@ -260,6 +262,14 @@ struct DictationStageTimings: Sendable, Equatable {
       ("keyUpToPasteIssuedMs", Self.ms(Self.span(keyUp, pasteIssued))),
       ("unaccountedMs", Self.ms(unaccounted))
     ]
+    let buffers = tap?.firstBuffers ?? []
+    fields += [
+      ("tapFrames", Self.list(buffers.map(\.frames))),
+      ("tapRatesHz", Self.list(buffers.map { $0.sampleRate.isFinite ? Int($0.sampleRate.rounded()) : 0 })),
+      ("tapGenerationChanges", tap.map { "\($0.generationChanges)" } ?? "-"),
+      ("tapEndGapMs", Self.ms(tap?.endGap))
+    ]
+    // The shadow flags stay last on the line.
     fields += [
       ("specHitKeyUp", Self.flag(specHitKeyUp)),
       ("specHit150ms", Self.flag(specHit150ms)),
@@ -276,6 +286,10 @@ struct DictationStageTimings: Sendable, Equatable {
   private static func ms(_ seconds: TimeInterval?) -> String {
     guard let seconds else { return "-" }
     return "\(Int((seconds * 1_000).rounded()))"
+  }
+
+  private static func list(_ values: [Int]) -> String {
+    values.isEmpty ? "-" : values.map(String.init).joined(separator: ",")
   }
 
   private static func flag(_ value: Bool?) -> String {
