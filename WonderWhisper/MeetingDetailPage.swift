@@ -141,6 +141,7 @@ struct MeetingDetailPage: View {
       session: session,
       origin: coordinator.importedOrigins[session.id],
       isActive: isActive,
+      liveTranscript: coordinator.liveTranscript,
       livePreviews: livePreviews,
       transcriptLoadFailed: transcriptLoadFailed,
       loadTranscript: {
@@ -222,6 +223,7 @@ private struct MeetingDetailView: View {
   /// The Mac an imported meeting came from; nil for this Mac's own.
   let origin: String?
   let isActive: Bool
+  let liveTranscript: MeetingLiveTranscript
   let livePreviews: [MeetingAudioSource: String]
   let transcriptLoadFailed: Bool
   let loadTranscript: () async -> Void
@@ -263,8 +265,16 @@ private struct MeetingDetailView: View {
   @State private var speakerPendingRename: MeetingSpeakerKey?
   @State private var speakerNameDraft = ""
   @State private var contentTab: MeetingContentTab = .notes
-  /// Speaker directory and transcript blocks between renders.
+  /// Speaker directory and transcript blocks between renders, once the meeting is finished.
   @State private var transcriptCache = MeetingTranscriptBlockCache()
+
+  private struct ShownTranscript {
+    let speakers: MeetingSpeakerDirectory
+    let blocks: [MeetingTranscriptBlock]
+    let tokenCount: Int
+    /// The first live display is still being computed and there is nothing older to show.
+    var isPending = false
+  }
 
   /// A finished meeting with notes shows Notes and Transcript as two tabs; a live meeting, or
   /// one without notes, shows everything in one scroll as before.
@@ -275,12 +285,51 @@ private struct MeetingDetailView: View {
   private var showsNotes: Bool { !showsContentTabs || contentTab == .notes }
   private var showsTranscript: Bool { !showsContentTabs || contentTab == .transcript }
 
+  /// Recording and finalizing read the shared live transcript. A finished meeting groups its own
+  /// tokens, from the moment the final display has arrived.
+  private var readsLiveTranscript: Bool {
+    guard showsTranscript, liveTranscript.sessionID == session.id else { return false }
+    return !session.status.isTerminal || !liveDisplayIsExact
+  }
+
+  private var liveDisplayIsExact: Bool {
+    liveTranscript.display?.key == MeetingTranscriptKey(session: session)
+  }
+
+  private func shownTranscript(isLive: Bool) -> ShownTranscript {
+    let display = liveTranscript.display(for: session.id)
+    if let display, isLive || liveDisplayIsExact { transcriptCache.adopt(display) }
+    guard isLive else {
+      let speakers = transcriptCache.speakerDirectory(for: session)
+      return ShownTranscript(
+        speakers: speakers,
+        // The Notes tab never shows the blocks, so it never groups the tokens.
+        blocks: showsTranscript ? transcriptCache.blocks(for: session, speakers: speakers) : [],
+        tokenCount: session.transcriptTokens.count
+      )
+    }
+    if let display {
+      return ShownTranscript(
+        speakers: display.speakers, blocks: display.blocks, tokenCount: display.key.tokenCount
+      )
+    }
+    let latest = transcriptCache.latest(for: session.id)
+    return ShownTranscript(
+      speakers: latest?.speakers ?? MeetingSpeakerDirectory(
+        tokens: [], names: session.speakerNames, merges: session.speakerMerges,
+        attendees: session.attendees
+      ),
+      blocks: latest?.blocks ?? [],
+      tokenCount: 0,
+      isPending: latest == nil && !session.transcriptTokens.isEmpty
+    )
+  }
+
   var body: some View {
-    let speakers = transcriptCache.speakerDirectory(for: session)
-    // The Notes tab never shows the blocks, so it never groups the tokens.
-    let blocks = showsTranscript
-      ? transcriptCache.blocks(for: session, speakers: speakers)
-      : []
+    let isLive = readsLiveTranscript
+    let shown = shownTranscript(isLive: isLive)
+    let speakers = shown.speakers
+    let blocks = shown.blocks
     VStack(alignment: .leading, spacing: 0) {
       header(speakers: speakers)
         .padding(.bottom, 12)
@@ -296,7 +345,7 @@ private struct MeetingDetailView: View {
         FollowingTranscriptScrollView(
           isLive: isActive,
           trigger: MeetingTranscriptFollowTrigger(
-            tokenCount: session.transcriptTokens.count,
+            tokenCount: shown.tokenCount,
             previews: livePreviews
           ),
           sessionID: session.id,
@@ -328,7 +377,8 @@ private struct MeetingDetailView: View {
                     Button("Retry") { transcriptLoadAttempt += 1 }
                   }
                 } else {
-                  Text(isActive ? "Listening…"
+                  Text(shown.isPending ? "Loading transcript…"
+                    : isActive ? "Listening…"
                     : session.isTranscriptLoaded ? "No transcript was captured."
                     : "Loading transcript…")
                     .foregroundStyle(.secondary)
@@ -374,6 +424,7 @@ private struct MeetingDetailView: View {
         }
       }
     }
+    .readsLiveTranscript(liveTranscript, when: isLive)
     // A summary is enough for the Notes tab, including copying it.
     .task(id: showsTranscript && !session.isTranscriptLoaded ? "\(session.tokenRevision)-\(transcriptLoadAttempt)" : nil) {
       if showsTranscript && !session.isTranscriptLoaded { await loadTranscript() }

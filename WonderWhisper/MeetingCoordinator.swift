@@ -225,6 +225,11 @@ final class MeetingCoordinator {
   /// Live previews and audio levels, observed on their own so their 10-30 Hz updates never
   /// invalidate the views that read the coordinator.
   let liveTelemetry = MeetingLiveTelemetry()
+  /// The live transcript the companion and the meeting page share. Display only: edits, exports,
+  /// notes and saves read `sessions`.
+  @ObservationIgnored private(set) lazy var liveTranscript = MeetingLiveTranscript(
+    readSession: { [weak self] in self?.session(withID: $0) }
+  )
   private(set) var triggerRules: [MeetingTriggerRule] = MeetingTriggerRule.load()
   private(set) var liveMicrophoneApplications: [MeetingMicrophoneApplication] = []
   private(set) var overlayMinimizedSessionID: UUID? {
@@ -396,6 +401,7 @@ final class MeetingCoordinator {
   }() {
     didSet {
       AppConfig.defaults.set(userName, forKey: MeetingSpeakerDirectory.userNameDefaultsKey)
+      liveTranscript.inputsChanged()
     }
   }
 
@@ -804,6 +810,7 @@ final class MeetingCoordinator {
     session.endedAt = endedAt
     session.status = .processing
     replace(session)
+    liveTranscript.refreshNow()
     self.activeSessionID = nil
     automaticCandidate = nil
     suppressedAutomaticFamily = suppressCurrentAutomaticCall ? familyToSuppress : nil
@@ -910,6 +917,7 @@ final class MeetingCoordinator {
     preparationMonitorTask?.cancel()
     preparationMonitorTask = nil
 
+    liveTranscript.unfollow()
     activeSessionID = nil
     automaticCandidate = nil
     suppressedAutomaticFamily = familyToSuppress
@@ -2269,6 +2277,7 @@ final class MeetingCoordinator {
           }
         }
       )
+      liveTranscript.follow(session.id)
       activeSessionID = session.id
       refreshVaultIndexIfNeeded()
       statusMessage = "Recording meeting • \(activeTranscriptionEngine.recordingLabel)"
@@ -2350,11 +2359,16 @@ final class MeetingCoordinator {
   func receive(tokens: [MeetingTranscriptToken], for sessionID: UUID, runID: UUID) {
     guard acceptsRecordingCallback(sessionID, runID: runID), !tokens.isEmpty,
           let index = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
-    sessions[index].appendTranscriptBatch(tokens)
+    appendTokens(tokens, at: index)
     schedulePersist(sessions[index])
     if activeSessionID == sessionID {
       discoverContext(in: sessions[index])
     }
+  }
+
+  private func appendTokens(_ tokens: [MeetingTranscriptToken], at index: Int) {
+    let isAppend = sessions[index].appendTranscriptBatch(tokens)
+    liveTranscript.tokensReceived(for: sessions[index].id, isAppend: isAppend)
   }
 
   /// Apply Parakeet vocabulary corrections to tokens already received live.
@@ -2940,7 +2954,9 @@ final class MeetingCoordinator {
   private func replace(_ session: MeetingSession) {
     persistedTranscripts.removeAll { $0 == session.id }
     if let index = sessions.firstIndex(where: { $0.id == session.id }) {
+      let previous = sessions[index]
       sessions[index] = session
+      liveTranscript.sessionReplaced(previous, with: session)
       let row = TimelineMeetingSummary(session)
       if timelineMeetingSummaries[index] != row { timelineMeetingSummaries[index] = row }
     } else {
@@ -3490,6 +3506,7 @@ extension MeetingCoordinator {
     replace(session)
     recordingRunIDs[session.id] = runID
     selectedSessionID = session.id
+    liveTranscript.follow(session.id)
     activeSessionID = session.id
   }
 
@@ -3537,16 +3554,15 @@ extension MeetingCoordinator {
     at time: TimeInterval,
     sessionID: UUID
   ) -> TimeInterval {
-    guard var current = session(withID: sessionID) else { return time }
+    guard let index = sessions.firstIndex(where: { $0.id == sessionID }) else { return time }
     let duration = Double(line.2.split(separator: " ").count) * 0.4
-    current.transcriptTokens.append(MeetingTranscriptToken(
+    appendTokens([MeetingTranscriptToken(
       source: line.0,
       startTime: time,
       endTime: time + duration,
       text: " " + line.2,
       speaker: line.1
-    ))
-    replace(current)
+    )], at: index)
     return time + duration + 0.5
   }
 }
