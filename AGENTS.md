@@ -590,6 +590,9 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   which report the change. Stop refreshes at once. `MeetingTranscriptBlockCache` now serves
   finished meetings only and adopts the last live display. Edits, exports, notes and saves still
   read `sessions`.
+- 2026-12-22 (#212) Timing tests hold up when the whole suite starts at once on CI. Order comes from
+  events (`ChatStreamStubServer.Step.waitUntil`, `FakeTailscale.holdStatus`), tight ceilings take the
+  fastest of several runs, and wall-clock limits sit far from the failure they detect.
 - 2026-12-22 (#203) Screen context repairs. An answer with reversed or unclosed `<OUTPUT>` tags no
   longer crashes or pastes a tag, and a one-piece answer with `finish_reason: error` throws.
   `ScreenContextTermExtractor` keeps acronyms (`LLM`, `CI`, `XML`), names with numbers (`p95`,

@@ -11,6 +11,9 @@ final class ChatStreamStubServer: @unchecked Sendable {
     /// One HTTP chunk carrying this text (usually one or more SSE events).
     case send(String)
     case wait(TimeInterval)
+    /// Holds the rest of the script until the condition is true, so a test can order events by
+    /// what has happened instead of by how long a busy machine takes to get there.
+    case waitUntil(@Sendable (ChatStreamStubServer) -> Bool)
     /// Ends the HTTP response properly. The connection stays open for another request.
     case end
     /// Sends nothing more and keeps the connection open.
@@ -106,7 +109,7 @@ final class ChatStreamStubServer: @unchecked Sendable {
   }
 
   /// Waits until `condition` holds or `timeout` passes.
-  func wait(timeout: TimeInterval = 10, until condition: (ChatStreamStubServer) -> Bool) async -> Bool {
+  func wait(timeout: TimeInterval = 30, until condition: (ChatStreamStubServer) -> Bool) async -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
       if condition(self) { return true }
@@ -208,6 +211,14 @@ final class ChatStreamStubServer: @unchecked Sendable {
       queue.asyncAfter(deadline: .now() + seconds) {
         self.run(rest, request: request, on: connection)
       }
+    case .waitUntil(let condition):
+      guard condition(self) else {
+        queue.asyncAfter(deadline: .now() + 0.01) {
+          self.run(steps, request: request, on: connection)
+        }
+        return
+      }
+      run(rest, request: request, on: connection)
     case .end:
       send(Data("0\r\n\r\n".utf8), on: connection) { self.ended(request, on: connection) }
     case .stall:

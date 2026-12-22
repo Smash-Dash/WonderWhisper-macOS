@@ -1093,15 +1093,16 @@ struct MCPPublicAccessControllerTests {
     let (controller, cleanUp) = try makeController(fake: fake)
     defer { cleanUp() }
     await start(controller)
-    // A status check that outlasts the quit's limit.
-    fake.statusDelay = 2
+    // A status check that outlasts the quit's limit, however late the quit's timers fire.
+    fake.holdStatus()
+    defer { fake.releaseStatus() }
     controller.refreshPublicAccess()
     let quitting = try #require(controller.beginQuitShutdown(limit: 0.2))
     #expect(await quitting.value == false)
-    fake.statusDelay = 0
 
     // The user keeps the app running: the controls must not stay stuck on that check.
     controller.quitWasCancelled()
+    fake.releaseStatus()
     await controller.waitForPublicAccessWork()
     #expect(controller.publicAccess == .off)
   }
