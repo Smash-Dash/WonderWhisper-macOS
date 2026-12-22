@@ -595,6 +595,13 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-22 (#218) The app target's Release configuration sets `DEAD_CODE_STRIPPING = YES`, so the
+  linker drops code and data nothing refers to. The effective value was `NO`. Release archive,
+  ad-hoc signed, arm64: executable 37.11 → 27.46 MiB, DMG 20.66 → 13.21 MiB. Most of it is data in
+  FluidAudio's text-processing library (`libtext_processing_rs.a`) for functions the app never
+  calls, then unused MLX code. Debug, tests and packages keep their settings. Code reached only by
+  a name looked up at run time (`dlsym`, `NSClassFromString`) is invisible to the linker, so refer
+  to it directly.
 - 2026-12-22 (#214) The system audio tap's IOProc no longer runs Objective-C, allocates, locks or
   dispatches. It mixes each buffer (interleaved or planar) to mono into a lock-free ring
   (`SystemTapRing`, plain C++; the compiler rejects blocking calls there), and `HWSystemTapRun`
