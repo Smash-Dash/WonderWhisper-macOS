@@ -3,6 +3,18 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-22: Real-time-safe system audio tap (issue #214)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| The IOProc copies mono audio into a preallocated lock-free ring that a 20 ms timer empties | Dispatching each buffer from the callback; waking the reader from the callback | Core Audio's IO thread must never wait. A timer needs no call from it, and the ring holds over 0.5 s at any supported rate. |
+| Drop the newest whole buffer when the ring is full, and count its frames | Overwrite the oldest audio | The reader may be copying the oldest audio. An exact count lets the saved file keep its length. |
+| One ring per IOProc run, with a fixed rate | A shared format the callback reads | Queued audio always keeps the rate it was captured at. |
+| Read the channel layout from every buffer | Compare it with the tap's format | Everything is mixed to mono, so any consistent layout is usable and a mismatch need not lose audio. |
+| The tap's own serial queue sleeps while it waits for the device, woken by a notification or a cancel | Polling on a Swift concurrency thread; a fully event-driven start | The caller never blocks and the start stays one readable sequence. A check every 50 ms covers a notification that never comes. |
+| A newer rebuild cancels the running one and waits for it to finish | Let both run and discard the stale one | Two taps never run at once, so audio cannot be delivered twice or out of order. |
+| Never free a ring whose IOProc could not be destroyed | Free it anyway | A leak of about 2 MB in a case that should not happen is better than a write to freed memory. |
+
 ## 2026-12-22: Screen terms chosen for the transcript (issue #215)
 
 | Choice | Rejected | Why |
@@ -251,7 +263,7 @@ full field" from issue #164 below.
 |---|---|---|
 | Rebuild the system audio tap after a default-output change or wake, stopping the old tap first | An overlapping in-place swap | Stop-then-start cannot duplicate audio; the short gap is padded in the saved file and stays visible in transcript times. |
 | Event triggers only | A callback or digital-silence watchdog | Telling a broken tap from a quiet call needs output-activity probes that only real hardware can validate; churn during silence would cost gaps and CPU. |
-| Keep the IOProc as is | A lock-free ring buffer rewrite | No observed defect; any glitch would touch only our own capture. |
+| Keep the IOProc as is (replaced on 2026-12-22, issue #214) | A lock-free ring buffer rewrite | No observed defect; any glitch would touch only our own capture. |
 | Three retries, then a warning in the meeting overlay and status | Stop the meeting, or fall back to ScreenCaptureKit audio | The microphone keeps recording; a later output change or wake tries again. |
 
 ## 2026-12-08: Local server LLM cleanup (issue #94)

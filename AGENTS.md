@@ -362,7 +362,8 @@ builds that lack them; use `isOnOrAfter` / `isOnOrBefore` (`DateOrdering.swift`)
   or format change, a tap rebuild, a stream restart or stop ends the epoch: partial native batch,
   converter tail, partial live chunk, then a new anchor. Smaller steps are jitter; an earlier or
   invalid time never moves the timeline. Output times are the epoch start plus emitted frames, never
-  the time of the buffer that pushed the audio out. Audio
+  the time of the buffer that pushed the audio out. Audio the tap had to drop (counted by its ring)
+  also ends the epoch and is saved as the same length of silence, however short. Audio
   is retained as bounded one-minute CAF segments under `Meetings/<uuid>/`. Manual sessions capture
   all Mac system audio; automatically detected sessions restrict capture to the detected
   application scope. Trigger apps are editable: Slack and supported browsers retain strict
@@ -601,6 +602,19 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   calls, then unused MLX code. Debug, tests and packages keep their settings. Code reached only by
   a name looked up at run time (`dlsym`, `NSClassFromString`) is invisible to the linker, so refer
   to it directly.
+- 2026-12-22 (#214) The system audio tap's IOProc no longer runs Objective-C, allocates, locks or
+  dispatches. It mixes each buffer (interleaved or planar) to mono into a lock-free ring
+  (`SystemTapRing`, plain C++; the compiler rejects blocking calls there), and `HWSystemTapRun`
+  empties it every 20 ms on the delivery queue. A full ring drops the newest whole buffer and counts
+  it. `MeetingCaptureService` saves a counted loss as the same length of silence, however short, and
+  leaves the hole in live audio; a late delivery alone adds nothing. A rate change delivers the old
+  audio at the old rate, then restarts the IOProc; if that fails, the tap is rebuilt with the usual
+  retries. Core Audio calls go through `HWSystemTapHardware`, so tests use a fake device.
+  Starting and stopping the tap is async: the wait for the device (woken by a stream notification,
+  1 s limit), its retries and all Core Audio calls run on the tap's own control queue. A newer start,
+  a stop or task cancellation ends a waiting start at once and undoes what it made. Rebuilds run one
+  at a time (`beginSystemTapRebuild`); cancelling the first start is not a reason to fall back to
+  ScreenCaptureKit.
 - 2026-12-22 (#215) Screen terms are chosen for each transcript. `ScreenContextTermSelector` (pure, in
   memory, right after transcription) sends the terms the transcript says, by letters, small edits,
   number words or sound, then up to 8 of the window's other top terms, at most 20 in all instead of
