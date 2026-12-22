@@ -134,15 +134,26 @@ enum MeetingTestAudio {
 /// A Core Audio tap whose buffers the test delivers itself.
 final class ScriptedSystemTap: MeetingSystemAudioTapping {
   var samplesHandler: HWSystemAudioTapSamplesHandler?
-  func start(withProcessIDs processIDs: [NSNumber]) throws {}
-  func stop() {}
+  var interruptionHandler: ((Error) -> Void)?
+  func start(processIDs: [NSNumber]) async throws {}
+  func stop() async {}
 
-  /// Delivers `samples` in buffers sized by `sizes`, stamped from `hostTime` on.
-  func emit(_ samples: [Float], rate: Double, hostTime: Double, sizes: [Int] = [512]) {
+  /// Delivers `samples` in buffers sized by `sizes`, stamped from `hostTime` on. `loss` is what
+  /// the tap dropped just before them.
+  func emit(
+    _ samples: [Float],
+    rate: Double,
+    hostTime: Double,
+    sizes: [Int] = [512],
+    after loss: HWSystemTapLoss = HWSystemTapLoss()
+  ) {
     var delivered = 0
     for slice in MeetingTestAudio.split(samples, sizes: sizes) {
       let data = slice.withUnsafeBufferPointer { Data(buffer: $0) }
-      samplesHandler?(data, rate, hostTime + Double(delivered) / rate)
+      samplesHandler?(
+        data, rate, hostTime + Double(delivered) / rate,
+        delivered == 0 ? loss : HWSystemTapLoss()
+      )
       delivered += slice.count
     }
   }
@@ -182,7 +193,7 @@ final class MeetingCaptureRig {
     )
   }
 
-  func startTap() throws { try service.startSystemTap(processIDs: [], scope: nil) }
+  func startTap() async throws { try await service.startSystemTap(processIDs: [], scope: nil) }
 
   func chunks(of source: MeetingAudioSource) -> [MeetingAudioChunk] {
     chunks.filter { $0.source == source }

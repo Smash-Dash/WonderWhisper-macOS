@@ -121,6 +121,18 @@ final class MeetingStreamResampler {
     return emit(output)
   }
 
+  /// Moves the timeline on over audio that was counted but lost, after `finish()`, and returns
+  /// where it then ends. When the time of the next audio is known, the count never puts the end
+  /// more than jitter past it. The next epoch still starts at that time if it is later, so the
+  /// loss is never counted twice.
+  func skip(_ duration: TimeInterval, resumingAt startTime: TimeInterval?) -> TimeInterval {
+    let end = timelineEnd / Self.outputRate
+    let latest = startTime.map { max($0, end) + MeetingAudioGapPadding.minimumGap }
+      ?? end + MeetingAudioGapPadding.maximumGap
+    timelineEnd = min(end + duration, latest) * Self.outputRate
+    return timelineEnd / Self.outputRate
+  }
+
   /// Forgets everything, including the timeline, for a new capture.
   func reset() {
     endEpoch()

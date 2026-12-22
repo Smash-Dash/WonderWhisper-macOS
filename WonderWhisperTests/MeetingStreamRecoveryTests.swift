@@ -358,8 +358,9 @@ private final class Backoff: @unchecked Sendable {
 
 private final class IdleSystemTap: MeetingSystemAudioTapping {
   var samplesHandler: HWSystemAudioTapSamplesHandler?
-  func start(withProcessIDs processIDs: [NSNumber]) throws {}
-  func stop() {}
+  var interruptionHandler: ((Error) -> Void)?
+  func start(processIDs: [NSNumber]) async throws {}
+  func stop() async {}
 }
 
 private final class FakeStream: MeetingCaptureStream, @unchecked Sendable {
