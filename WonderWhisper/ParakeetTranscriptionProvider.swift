@@ -114,7 +114,7 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
     private let boostingEnabled: @Sendable () -> Bool
     private let vocabularyTerms: @Sendable () -> [String]
     private var modelsDirectory: URL
-    private let log = Logger(subsystem: AppConfig.bundleIdentifier, category: "Parakeet")
+    private let log: SpeechEngineLog
     // Idle unload after inactivity (`.idleUnload`, or `.whileSelected` while not selected).
     private var idleUnloadTask: Task<Void, Never>?
     private let residency: Residency
@@ -195,8 +195,10 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
         keepResidentSeconds: @escaping @Sendable () -> TimeInterval? = { nil },
         idleSleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-        }
+        },
+        log: SpeechEngineLog = .engine(category: "Parakeet")
     ) {
+        self.log = log
         self.keepResidentSeconds = keepResidentSeconds
         self.idleSleep = idleSleep
         self.backendLoader = backendLoader
@@ -309,9 +311,7 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
             }
             scheduleIdleUnload()
         } catch {
-            let ns = error as NSError
-            log.notice("[Parakeet] warmUp failed: \(ns.localizedDescription, privacy: .public) domain=\(ns.domain, privacy: .public) code=\(ns.code, privacy: .public)")
-            AppLog.dictation.error("[Parakeet] warmUp failed: domain=\(ns.domain) code=\(ns.code) userInfo=\(ns.userInfo)")
+            log.error(Self.errorLine("warmUp", error))
         }
     }
 
@@ -355,8 +355,7 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
         let hadModels = (asrManager != nil) || (unifiedManager != nil) || (streamingManager != nil)
         retireTdtBoostingSlot()
         if hadModels {
-            log.notice("[Parakeet] Unloading models: \(reason, privacy: .public)")
-            AppLog.dictation.log("[Parakeet] unload reason=\(reason, privacy: .public)")
+            log.log("[Parakeet] unload reason=\(reason)")
         }
         // UnifiedAsrManager releases its CoreML models when deallocated.
         unifiedManager = nil
@@ -436,7 +435,7 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
         do {
             try await ensureModelsLoaded(kind: kind)
         } catch {
-            AppLog.dictation.error("[Parakeet] background load failed: \(error.localizedDescription, privacy: .public)")
+            log.error(Self.errorLine("background load", error))
             return
         }
         guard generation == residencyGeneration, isSelected, !memoryPressureHold else {
@@ -629,13 +628,11 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
         // FluidAudio places TDT models canonically under FluidAudio/Models/<Repo.folderName>.
         modelsDirectory = ParakeetManager.modelDirectory(for: kind)
         let name = kind.rawValue
-        log.notice("[Parakeet] ensureModelsLoaded (\(name, privacy: .public)) dir=\(self.modelsDirectory.path, privacy: .public)")
-        AppLog.dictation.log("[Parakeet] ensureModelsLoaded (\(name)) dir=\(self.modelsDirectory.path)")
+        log.log("[Parakeet] ensureModelsLoaded (\(name))")
         let missing = ParakeetManager.missingFiles(kind.requiredFiles, in: modelsDirectory)
         if !missing.isEmpty {
             // Not an error: downloadAndLoad fetches whatever is missing.
-            log.notice("[Parakeet] \(name, privacy: .public) files missing=\(String(describing: missing), privacy: .public); downloading")
-            AppLog.dictation.log("[Parakeet] \(name) files missing=\(String(describing: missing)); downloading")
+            log.log("[Parakeet] \(name) files missing=\(missing); downloading")
             try ModelDownloadPreflight.ensureSpace(into: modelsDirectory)
         }
         // Ultra and Bark Clean each ship a single encoder build (no precision variants).
@@ -648,8 +645,7 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
         let mgr = AsrManager(config: kind == .barkClean ? Self.barkCleanConfig : .default)
         try await mgr.loadModels(models)
         let available = await mgr.isAvailable
-        log.notice("[Parakeet] manager available=\(available, privacy: .public)")
-        AppLog.dictation.log("[Parakeet] manager available=\(available)")
+        log.log("[Parakeet] manager available=\(available)")
         asrManager = mgr
     }
 
@@ -681,10 +677,8 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
     private func loadUnifiedModel(kind: ParakeetModelKind) async throws {
         guard let family = kind.unifiedFamily else { throw ProviderError.notImplemented }
         let baseDir = ParakeetManager.modelsDirectory
-        let unifiedDir = ParakeetManager.modelDirectory(for: kind)
         let name = kind.rawValue
-        log.notice("[Parakeet] ensureModelsLoaded (\(name, privacy: .public)) dir=\(unifiedDir.path, privacy: .public)")
-        AppLog.dictation.log("[Parakeet] ensureModelsLoaded (\(name)) dir=\(unifiedDir.path)")
+        log.log("[Parakeet] ensureModelsLoaded (\(name))")
         // int8 encoder (default): identical WER to fp16, half the download.
         let mgr = UnifiedAsrManager(config: UnifiedConfig(family: family))
         if !ParakeetManager.modelsPresent(for: kind) {
@@ -896,7 +890,7 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
     private func loadUnifiedLiveModel() async throws {
         let kind = ParakeetModelKind.unifiedLive
         let directory = ParakeetManager.modelDirectory(for: kind)
-        AppLog.dictation.log("[Parakeet] ensureModelsLoaded (\(kind.rawValue)) dir=\(directory.path)")
+        log.log("[Parakeet] ensureModelsLoaded (\(kind.rawValue))")
         if !isInstalled(kind) {
             try ModelDownloadPreflight.ensureSpace(into: ParakeetManager.modelsDirectory)
             try await ParakeetManager.downloadUnifiedLive(progress: downloadProgressHandler(for: kind))
@@ -988,9 +982,7 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
             var decoderState = TdtDecoderState.make(decoderLayers: await mgr.decoderLayerCount)
             result = try await mgr.transcribe(samples, decoderState: &decoderState, language: nil)
         } catch {
-            let ns = error as NSError
-            log.notice("[Parakeet] Bark transcribe error=\(ns.localizedDescription, privacy: .public) domain=\(ns.domain, privacy: .public) code=\(ns.code, privacy: .public)")
-            AppLog.dictation.error("[Parakeet] Bark transcribe error domain=\(ns.domain) code=\(ns.code) userInfo=\(ns.userInfo)")
+            log.error(Self.errorLine("Bark transcribe", error))
             throw error
         }
         var text = result.text
@@ -1001,7 +993,7 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
             }
             text = rescored.text
         }
-        AppLog.dictation.log("[Parakeet] Bark result length=\(text.count)")
+        log.log(Self.resultLine("Bark", text))
         scheduleIdleUnload()
         return text
     }
@@ -1014,8 +1006,7 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
     ) {
         switch outcome {
         case .configured(let terms):
-            log.notice("[ParakeetVocab] boosting configured terms=\(terms.count, privacy: .public)")
-            AppLog.dictation.log("[ParakeetVocab] boosting configured terms=\(terms.count)")
+            log.log("[ParakeetVocab] boosting configured terms=\(terms.count)")
         case .neutralized:
             scheduleUnboostedReplacement(for: manager)
         case .unchanged, .skipped, .stale:
@@ -1030,15 +1021,13 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
     private func scheduleUnboostedReplacement(for old: UnifiedAsrManager) {
         guard replacementTask == nil else { return }
         let boosting = self.boosting
-        replacementTask = Task { [weak self] in
+        replacementTask = Task { [weak self, log] in
             // Only an English Parakeet Unified manager is ever replaced (`commitReplacement`).
             let fresh = UnifiedAsrManager(config: UnifiedConfig(family: .parakeetEnglish))
             do {
                 try await fresh.loadModels(to: ParakeetManager.modelsDirectory)
             } catch {
-                AppLog.dictation.error(
-                    "[ParakeetVocab] unboosted replacement failed to load: \(error.localizedDescription)"
-                )
+                log.error(Self.errorLine("unboosted replacement load", error))
                 await self?.finishReplacement()
                 return
             }
@@ -1078,6 +1067,17 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
               currentTermsToBoost().isEmpty else { return false }
         unifiedManager = fresh
         return true
+    }
+
+    // MARK: - Log lines
+
+    /// A finished decode: how much text came back, never the text.
+    static func resultLine(_ stage: String, _ text: String) -> String {
+        "[Parakeet] \(stage) result length=\(text.count)"
+    }
+
+    static func errorLine(_ stage: String, _ error: Error) -> String {
+        "[Parakeet] \(stage) failed: \(SpeechEngineLog.describe(error))"
     }
 
     // MARK: - Test support
@@ -1127,8 +1127,7 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
             let frameCount = AVAudioFrameCount(file.length)
             guard frameCount > 0,
                   let unpadded = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frameCount) else {
-                log.notice("[Parakeet] Unified: empty/invalid audio file frames=\(file.length, privacy: .public)")
-                AppLog.dictation.log("[Parakeet] Unified: empty/invalid audio file")
+                log.log("[Parakeet] Unified: empty/invalid audio file frames=\(file.length)")
                 return ""
             }
             try file.read(into: unpadded)
@@ -1138,14 +1137,10 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
         do {
             result = try await mgr.transcribe(buffer)
         } catch {
-            let ns = error as NSError
-            log.notice("[Parakeet] Unified transcribe error=\(ns.localizedDescription, privacy: .public) domain=\(ns.domain, privacy: .public) code=\(ns.code, privacy: .public)")
-            AppLog.dictation.error("[Parakeet] Unified transcribe error domain=\(ns.domain) code=\(ns.code) userInfo=\(ns.userInfo)")
+            log.error(Self.errorLine("Unified transcribe", error))
             throw error
         }
-        let preview = result.prefix(120)
-        log.notice("[Parakeet] Unified result length=\(result.count, privacy: .public) preview=\(String(preview), privacy: .public)")
-        AppLog.dictation.log("[Parakeet] Unified result length=\(result.count) preview=\(String(preview))")
+        log.log(Self.resultLine("Unified", result))
         scheduleIdleUnload()
         return result
     }
@@ -1170,15 +1165,11 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
                 result = try await mgr.transcribe(fileURL, decoderState: &decoderState, language: language)
             }
         } catch {
-            let ns = error as NSError
-            log.notice("[Parakeet] mgr.transcribe error=\(ns.localizedDescription, privacy: .public) domain=\(ns.domain, privacy: .public) code=\(ns.code, privacy: .public) userInfo=\(String(describing: ns.userInfo), privacy: .public)")
-            AppLog.dictation.error("[Parakeet] transcribe error domain=\(ns.domain) code=\(ns.code) userInfo=\(ns.userInfo)")
+            log.error(Self.errorLine("transcribe", error))
             throw error
         }
         AppLog.dictation.log("[Parakeet] ASR done")
-        let preview = result.text.prefix(120)
-        log.notice("[Parakeet] result length=\(result.text.count, privacy: .public) preview=\(String(preview), privacy: .public)")
-        AppLog.dictation.log("[Parakeet] result length=\(result.text.count) preview=\(String(preview))")
+        log.log(Self.resultLine("ASR", result.text))
         // Keep models warm for subsequent transcriptions to avoid re-initialization errors
         let text = result.text
         scheduleIdleUnload()
@@ -1231,8 +1222,7 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
         }
         
         let stats = Self.stats(samples: samples)
-        log.notice("[Parakeet] Raw mode samples=\(samples.count, privacy: .public) meanAbs=\(stats.meanAbs, format: .fixed(precision: 4)) peak=\(stats.peak, format: .fixed(precision: 4))")
-        AppLog.dictation.log("[Parakeet] Raw mode: samples=\(samples.count) meanAbs=\(String(format: "%.4f", stats.meanAbs)) peak=\(String(format: "%.4f", stats.peak))")
+        log.log("[Parakeet] Raw mode: samples=\(samples.count) meanAbs=\(String(format: "%.4f", stats.meanAbs)) peak=\(String(format: "%.4f", stats.peak))")
         
         // Dictation pads like the other paths: max(n, 1.5 s) + 400 ms of trailing silence.
         if padsInput {
@@ -1285,15 +1275,11 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
             var decoderState = TdtDecoderState.make(decoderLayers: decoderLayers)
             result = try await mgr.transcribe(samples, decoderState: &decoderState)
         } catch {
-            let ns = error as NSError
-            log.notice("[Parakeet] Raw mode transcribe error=\(ns.localizedDescription, privacy: .public)")
-            AppLog.dictation.error("[Parakeet] Raw mode error: \(ns.localizedDescription)")
+            log.error(Self.errorLine("Raw mode transcribe", error))
             throw error
         }
         
-        let preview = result.text.prefix(120)
-        log.notice("[Parakeet] Raw mode result length=\(result.text.count, privacy: .public) preview=\(String(preview), privacy: .public)")
-        AppLog.dictation.log("[Parakeet] Raw mode: result length=\(result.text.count) preview=\(String(preview))")
+        log.log(Self.resultLine("Raw mode", result.text))
         return result.text
     }
     

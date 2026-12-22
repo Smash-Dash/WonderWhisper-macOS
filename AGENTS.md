@@ -531,6 +531,12 @@ a prompt and model over the set (`expectGoldenPassRate`). The set's fingerprint 
 Write imperative, focused commits such as `fix: handle microphone permission denial`. In PRs, describe the approach, link related issues, and flag risks. Include screenshots or GIFs for UI updates and confirm build, tests, and lint all succeed locally. Note any gaps explicitly.
 
 ## Security & Configuration Tips
+Speech engine logs are content-free: Parakeet, Soniox and Qwen write through `SpeechEngineLog`,
+whose lines are public in the unified log, so a line holds counts, fixed categories, model names and
+numeric codes only. Never log transcript text, vocabulary, a payload or its keys, server or close
+text, an error description, `userInfo` or a file path; use `SpeechEngineLog.describe(error)`. The user
+still sees the full error. `SpeechEngineLogPrivacyTests` plants canaries and reads the exact lines.
+
 Never commit secrets; use local `.xcconfig` files or Keychain values instead. Review entitlements and Hardened Runtime settings when adding capabilities. Avoid private macOS APIs and audit third-party dependencies periodically.
 
 ## Documentation Index
@@ -550,6 +556,10 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-22 (#202) Speech engine logs no longer hold content. Removed the Parakeet and Qwen
+  transcript previews, Soniox's start message, payloads, JSON keys, server error and close
+  text, and raw error descriptions, `userInfo` and model paths. `DictationController` logs
+  engine failures by kind and code. Counts, callbacks, requests and user-facing errors are unchanged.
 - 2026-12-16 (#200) The Timeline and sidebar observe `timelineMeetingSummaries`. Final
   batches append in place, and the companion caches transcript revisions and formatted
   blocks. The coordinator keeps up to four idle persisted transcripts (50,000 tokens total)

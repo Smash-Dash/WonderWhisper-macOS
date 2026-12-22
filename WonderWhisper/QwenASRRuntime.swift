@@ -1,5 +1,4 @@
 import Foundation
-import OSLog
 
 #if canImport(Qwen3ASR)
 import AudioCommon
@@ -50,7 +49,7 @@ actor QwenASRRuntime {
     case retired
   }
 
-  private let log = Logger(subsystem: AppConfig.bundleIdentifier, category: "QwenASR")
+  private let log: SpeechEngineLog
   private let loader: QwenASREngineLoader
   private let inference: QwenInferenceQueue
   private let modelDirectory: @Sendable () -> URL?
@@ -81,8 +80,10 @@ actor QwenASRRuntime {
     canary: @escaping @Sendable () -> QwenCanary? = { QwenASRRuntime.bundledCanary() },
     idleSeconds: @escaping @Sendable () -> TimeInterval? = { ParakeetKeepInMemory.current().idleSeconds },
     unhealthyRetryCooldown: TimeInterval = 60,
-    inference: QwenInferenceQueue = QwenInferenceQueue()
+    inference: QwenInferenceQueue = QwenInferenceQueue(),
+    log: SpeechEngineLog = .engine(category: "QwenASR")
   ) {
+    self.log = log
     self.loader = loader
     self.modelDirectory = modelDirectory
     self.canaryProvider = canary
@@ -136,7 +137,7 @@ actor QwenASRRuntime {
       case .degenerate(let reason, let chunk, let part):
         record(
           "degenerate decode load#\(box.generation) chunk \(chunk + 1)/\(ranges.count) "
-            + "(\(reason)) length=\(part.count) preview=\"\(part.prefix(60))\" "
+            + "(\(reason)) length=\(part.count) "
             + "— retiring model, reloading for next time",
           error: true
         )
@@ -271,8 +272,7 @@ actor QwenASRRuntime {
           canary: canary,
           generation: loadGeneration
         ) { line in
-          logger.notice("[QwenASR] \(line, privacy: .public)")
-          AppLog.dictation.log("[QwenASR] \(line, privacy: .public)")
+          logger.log("[QwenASR] \(line)")
         }
       }
       let box = EngineBox(engine: loaded, generation: loadGeneration)
@@ -297,7 +297,7 @@ actor QwenASRRuntime {
       }
       health = .unhealthy(reason)
       lastFailureAt = Date()
-      record("Qwen marked unhealthy: \(reason)", error: true)
+      record("Qwen marked unhealthy: \(SpeechEngineLog.describe(error))", error: true)
       throw QwenASRError.unhealthy(reason)
     }
   }
@@ -394,11 +394,10 @@ actor QwenASRRuntime {
   // MARK: - Logging
 
   private func record(_ message: String, error: Bool = false) {
-    log.notice("[QwenASR] \(message, privacy: .public)")
     if error {
-      AppLog.dictation.error("[QwenASR] \(message, privacy: .public)")
+      log.error("[QwenASR] \(message)")
     } else {
-      AppLog.dictation.log("[QwenASR] \(message, privacy: .public)")
+      log.log("[QwenASR] \(message)")
     }
   }
 
@@ -434,7 +433,7 @@ actor QwenASRRuntime {
       for: QwenASRManager.modelId,
       basePath: AppConfig.isQABuild ? QwenASRManager.cacheRoot : nil
     )
-    AppLog.dictation.log("[QwenASR] downloading weights to \(cacheDir.path)")
+    AppLog.dictation.log("[QwenASR] downloading weights")
     try await HuggingFaceDownloader.downloadWeights(
       modelId: QwenASRManager.modelId,
       to: cacheDir,

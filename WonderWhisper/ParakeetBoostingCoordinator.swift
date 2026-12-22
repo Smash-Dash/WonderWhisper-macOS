@@ -137,7 +137,7 @@ actor ParakeetBoostingCoordinator<Manager: AnyObject & Sendable> {
       } catch {
         // Can't clear in place: the next transcription keeps the old terms,
         // which is stale but never blocks or breaks dictation.
-        log("neutralize failed: \(error.localizedDescription)")
+        log("neutralize failed: \(SpeechEngineLog.describe(error))")
         return .skipped
       }
     }
@@ -151,7 +151,7 @@ actor ParakeetBoostingCoordinator<Manager: AnyObject & Sendable> {
       record(desired, for: manager)
       return .configured(desired)
     } catch {
-      log("configure failed; transcribing without updating boosting: \(error.localizedDescription)")
+      log("configure failed; transcribing without updating boosting: \(SpeechEngineLog.describe(error))")
       return .skipped
     }
   }
