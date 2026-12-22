@@ -5,6 +5,29 @@
     <description>Most recent updates to WonderWhisper</description>
     <language>en</language>
     <item>
+      <title>2026-12-22.1</title>
+      <pubDate>Tue, 22 Dec 2026 15:15:34 +0000</pubDate>
+      <sparkle:version>2026122201</sparkle:version>
+      <sparkle:shortVersionString>2026-12-22.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.5</sparkle:minimumSystemVersion>
+      <description><![CDATA[<h2>Highlights</h2>
+<h2>Performance and Audio Reliability</h2>
+<ul>
+<li>26% smaller app binary and 36% smaller download: Enabled Release dead-code stripping, cutting unused language tables from the shipping binary while preserving all speech and MLX capabilities (#219).</li>
+<li>Real-time-safe meeting audio capture: Moved CoreAudio system-audio tap callbacks to a lock-free ring buffer and moved tap startup off Swift concurrency threads to eliminate audio thread stalls (#216).</li>
+<li>Smoother meeting audio resampling: Kept persistent audio converters per meeting stream to remove frame-boundary artefacts across all capture paths (#208).</li>
+<li>Lighter live meeting transcripts: Moved live transcript grouping off the main thread with a shared throttled display model (#211).</li>
+<li>Tighter hotkey and release-tail timing: Switched dictation timers to zero-slack scheduling and redacted transcript content from speech-engine logs (#204).</li>
+</ul>
+<h2>Screen Context Redesign</h2>
+<ul>
+<li>Smarter spelling term selection: Replaced the static screen word list with transcript-conditioned term selection, cutting irrelevant screen terms by 69% and prompt tokens by 52% (#217).</li>
+<li>Single-window, privacy-gated capture: Scoped screen capture to the active window at native Retina scale with bounded Accessibility reads and a unified privacy gate (#210).</li>
+<li>Parser and context fixes: Fixed a reversed output-tag crash, repaired term extractor corruptions (such as Roman-numeral drops and fuzzy rewrites), added cursor markers to active text fields, and capped live clipboard reads (#206).</li>
+</ul>]]></description>
+      <enclosure url="https://github.com/Smash-Dash/WonderWhisper-macOS/releases/download/2026-12-22.1/WonderWhisper-2026-12-22.1.dmg" sparkle:edSignature="tsgWwAG/2s3ExvRPrYwMlDEMEfQDAgg8ibZns/0ojY/l2d2lJorCmD+XXzJ9i2gjC8IJHPZjqCOm2AGCuRrKBw==" length="13961824" type="application/octet-stream" />
+    </item>
+    <item>
       <title>2026-12-20.1</title>
       <pubDate>Sun, 20 Dec 2026 16:10:14 +0000</pubDate>
       <sparkle:version>2026122001</sparkle:version>
