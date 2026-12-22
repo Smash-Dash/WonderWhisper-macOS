@@ -139,8 +139,7 @@ actor DictationController {
     /// The app and window in front when recording started: what is being dictated into, read
     /// for context and pasted into, whatever is in front by the time the transcript arrives.
     private var contextTarget: ContextTarget?
-    private var preCapturedScreenText: String?
-    private var preCapturedScreenMethod: String?
+    private var preCapturedScreen: ScreenContextPreprocessingResult?
     /// The read of the selection and the focused field that starts with every recording.
     /// `result` is set the moment the read ends, so the stop path can look without waiting;
     /// "read and found nothing" is a result with nil fields, and nothing is ever read again.
@@ -398,8 +397,7 @@ actor DictationController {
                 }
 
                 // Pre-capture screen context early so it is ready once recording stops
-                preCapturedScreenText = nil
-                preCapturedScreenMethod = nil
+                preCapturedScreen = nil
                 cancelTextContextCapture()
                 clipboardSnapshotForSession = nil
                 screenContextCaptureGeneration += 1
@@ -763,7 +761,7 @@ actor DictationController {
         // Kept locally: once this session ends, the next one may start while its entry is saved.
         let app = contextTarget
         let captureModeForSession: ScreenContextCaptureMode = {
-            if preCapturedScreenText != nil { return .text }
+            if preCapturedScreen != nil { return .text }
             return screenContextCaptureMode
         }()
         var activeTextFieldForHistory: String? = nil
@@ -839,7 +837,7 @@ actor DictationController {
 
             if llmEnabled && screenContextEnabled {
                 stageTimings?.screenContextState = settleScreenContext()
-                stageTimings?.screenContextTier = preCapturedScreenMethod
+                stageTimings?.screenContextTier = preCapturedScreen?.method.rawValue
             } else {
                 stageTimings?.screenContextState = .disabled
             }
@@ -847,18 +845,20 @@ actor DictationController {
             var output = transcript
             var llmDT: TimeInterval = 0
             
-            var screenContentsForPrompt: String? = nil
+            var screenTermsForPrompt: String? = nil
+            var screenTermsForHistory: String? = nil
             var screenMethod: String? = nil
             var userMsgForHistory: String? = nil
             let systemForHistory = llmEnabled ? llmSettings.systemPrompt : nil
             if llmEnabled {
                 state = .processing
                 let promptStart = now()
-                if screenContextEnabled {
-                    if let text = preCapturedScreenText?.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines), !text.isEmpty {
-                        screenContentsForPrompt = text
-                        screenMethod = preCapturedScreenMethod
-                    }
+                if screenContextEnabled, let screen = preCapturedScreen {
+                    // Only what this transcript may need goes to the model.
+                    let terms = ScreenContextTermSelector.select(from: screen, transcript: transcript)
+                    screenTermsForPrompt = terms.joined(separator: ", ")
+                    screenTermsForHistory = screen.historyText(sent: terms)
+                    screenMethod = screen.method.rawValue
                 }
                 let userMsg = PromptBuilder.buildUserMessage(
                     transcription: transcript,
@@ -867,11 +867,11 @@ actor DictationController {
                     activeTextFieldCursor: activeTextField?.cursorLocation,
                     appName: app?.appName,
                     screenContents: nil,
-                    screenContextTerms: screenContentsForPrompt,
+                    screenContextTerms: screenTermsForPrompt,
                     customVocabulary: AppConfig.defaults.string(forKey: "vocab.custom"),
                     clipboardText: clipboardSnapshotForSession
                 )
-                AppLog.dictation.log("Prompt context lengths: transcript=\(transcript.count) selected=\(selected?.count ?? 0) activeField=\(activeTextField?.text.count ?? 0) screen=\(screenContentsForPrompt?.count ?? 0) clipboard=\(self.clipboardSnapshotForSession?.count ?? 0)")
+                AppLog.dictation.log("Prompt context lengths: transcript=\(transcript.count) selected=\(selected?.count ?? 0) activeField=\(activeTextField?.text.count ?? 0) screen=\(screenTermsForPrompt?.count ?? 0) clipboard=\(self.clipboardSnapshotForSession?.count ?? 0)")
                 // Capture full user message for history
                 userMsgForHistory = userMsg
                 AppLog.dictation.log("LLM processing start")
@@ -1005,7 +1005,7 @@ actor DictationController {
                 bundleID: screenContextEnabled ? app?.bundleID : nil,
                 transcript: transcript,
                 output: output,
-                screenContext: screenContentsForPrompt,
+                screenContext: screenTermsForHistory,
                 screenContextMethod: screenMethod,
                 screenImage: imageForHistory,
                 selectedText: selected,
@@ -1027,7 +1027,7 @@ actor DictationController {
             stageTimings?.outcome = "error"
             // Persist audio so the user can reprocess later even on failure
             let imageForHistory: ScreenCaptureSnapshot? = nil
-            let textForHistory = (captureModeForSession == .text) ? preCapturedScreenText : nil
+            let textForHistory = (captureModeForSession == .text) ? preCapturedScreen?.contextText : nil
             // Whatever the read at recording start found; a failure never starts another read.
             let textContextForHistory = takeTextContext()
             await history?.append(
@@ -1037,7 +1037,7 @@ actor DictationController {
                 transcript: "",
                 output: "",
                 screenContext: textForHistory,
-                screenContextMethod: (captureModeForSession == .text) ? preCapturedScreenMethod : imageForHistory?.method.rawValue,
+                screenContextMethod: (captureModeForSession == .text) ? preCapturedScreen?.method.rawValue : imageForHistory?.method.rawValue,
                 screenImage: imageForHistory,
                 selectedText: textContextForHistory.selectedText,
                 activeTextField: activeTextFieldForHistory ?? textContextForHistory.activeTextField?.text,
@@ -1087,8 +1087,7 @@ actor DictationController {
         activeStreamingProvider = nil
         currentRecordingURL = nil
         contextTarget = nil
-        preCapturedScreenText = nil
-        preCapturedScreenMethod = nil
+        preCapturedScreen = nil
         clipboardSnapshotForSession = nil
         screenContextCaptureGeneration += 1
         discardSessionPreparation()
@@ -1112,7 +1111,7 @@ actor DictationController {
         let isRunning = screenContextCaptureTask != nil
         stopScreenContextCapture()
         let state: DictationScreenContextState =
-            preCapturedScreenText != nil ? .ready : isRunning ? .notReady : .noTerms
+            preCapturedScreen != nil ? .ready : isRunning ? .notReady : .noTerms
         AppLog.dictation.log("Screen context after transcription: \(state.rawValue, privacy: .public)")
         return state
     }
@@ -1429,8 +1428,8 @@ actor DictationController {
                 appName: app?.appName,
                 bundleID: screenContextEnabled ? app?.bundleID : nil,
                 transcript: transcript,
-                screenContext: preCapturedScreenText,
-                screenContextMethod: preCapturedScreenMethod,
+                screenContext: preCapturedScreen?.contextText,
+                screenContextMethod: preCapturedScreen?.method.rawValue,
                 selectedText: selected,
                 activeTextField: activeTextFieldForHistory,
                 transcriptionModel: transcriberSettings.model,
@@ -1472,8 +1471,7 @@ actor DictationController {
         currentRecordingURL = nil
         logStageTimings(outcome: "cancelled", recordingURL: nil)
         // Reset any pre-captured context, and stop the screen capture if it is still running.
-        preCapturedScreenText = nil
-        preCapturedScreenMethod = nil
+        preCapturedScreen = nil
         clipboardSnapshotForSession = nil
         stopScreenContextCapture()
         contextTarget = nil
@@ -1628,10 +1626,18 @@ actor DictationController {
             let selected = entry.selectedText
             let screenInstruction = entry.screenContext
             let appNameForPrompt = entry.appName
-            let screenContextWasTermList = [
-                ScreenContextPreprocessingMethod.appleIntelligence.rawValue,
-                ScreenContextPreprocessingMethod.localKeywords.rawValue
-            ].contains(entry.screenContextMethod ?? "")
+            // A saved term list is chosen from again for this transcript, like a live one.
+            let screenTerms = entry.screenContextMethod
+                .flatMap(ScreenContextPreprocessingMethod.init(rawValue:))
+                .map { method in
+                    ScreenContextTermSelector.select(
+                        from: ScreenContextPreprocessingResult(
+                            terms: (screenInstruction ?? "").components(separatedBy: ", "),
+                            method: method
+                        ),
+                        transcript: transcript
+                    ).joined(separator: ", ")
+                }
             var screenAttachment: LLMImageAttachment? = nil
             await reprocessHistoryStep()
             guard ownsReprocess(id) else { return }
@@ -1655,8 +1661,8 @@ actor DictationController {
                     selectedText: selected,
                     activeTextField: entry.activeTextField,
                     appName: appNameForPrompt,
-                    screenContents: screenContextWasTermList ? nil : screenInstruction,
-                    screenContextTerms: screenContextWasTermList ? screenInstruction : nil,
+                    screenContents: screenTerms == nil ? screenInstruction : nil,
+                    screenContextTerms: screenTerms,
                     customVocabulary: AppConfig.defaults.string(forKey: "vocab.custom")
                 )
                 // Capture full user message for history
@@ -1843,12 +1849,11 @@ extension DictationController {
         generation: Int,
         isFinal: Bool
     ) {
-        guard generation == screenContextCaptureGeneration, !result.contextText.isEmpty else { return }
+        guard generation == screenContextCaptureGeneration, !result.terms.isEmpty else { return }
         // Quick terms that arrive after the final result never replace it.
-        guard isFinal || preCapturedScreenText == nil else { return }
-        preCapturedScreenText = result.contextText
-        preCapturedScreenMethod = result.method.rawValue
-        AppLog.dictation.log("Screen context terms captured via \(result.method.rawValue, privacy: .public): \(result.contextText.count, privacy: .public) chars")
+        guard isFinal || preCapturedScreen == nil else { return }
+        preCapturedScreen = result
+        AppLog.dictation.log("Screen context terms captured via \(result.method.rawValue, privacy: .public): \(result.terms.count, privacy: .public) terms, \(result.candidates.count, privacy: .public) candidates")
     }
 
     func updateSelectedTextEnabled(_ enabled: Bool) {

@@ -3,6 +3,19 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-22: Screen terms chosen for the transcript (issue #215)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| Pick terms after transcription, by what the transcript says | The same top 40 for every dictation, which keeps the prompt prefix stable for provider caching | Most of the 40 were buttons and file names, and on a dense window the name that was said could be number 41. |
+| Keep up to 8 terms nobody seems to have said | Matched terms only | `voy check` for `Wojciech` cannot be matched. On the benchmark, 16 of 16 such names reach the model with the quota and 10 without it. |
+| Rank the quota by the extractor's own order, names first | Distance from the cursor | Recognised text reaches the extractor without positions, and its order interleaves columns. |
+| Compare letters, then a rough sound key with all vowels alike | Soundex or Metaphone | They keep or code the first letter and ignore where vowels are, so `see oh marra` and `Xiomara` differ and unrelated words match. |
+| Different digits never match | Count a digit as one edit | `GPT-5o` and `GPT-4o` are one edit apart and are different models. |
+| Cut a phrase to the part that was said | Send the extracted phrase | Phrases run across columns (`Weather Project Meridian Cutover Cycle`). |
+| Test with synthetic screens through the real extractor, no time limits | Hand-written term lists; asserted latency | Hand-written terms hide extraction misses, and wall-clock limits fail on a busy runner. |
+| The prompt keeps its order | Move the terms to the end | A separate change that needs its own measurement. |
+
 ## 2026-12-22: One target window and one privacy gate for context (issue #207)
 
 These replace the 500 ms wait for screen terms, the display-sized capture and "History keeps the

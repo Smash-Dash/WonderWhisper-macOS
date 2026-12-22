@@ -594,6 +594,15 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-22 (#215) Screen terms are chosen for each transcript. `ScreenContextTermSelector` (pure, in
+  memory, right after transcription) sends the terms the transcript says, by letters, small edits,
+  number words or sound, then up to 8 of the window's other top terms, at most 20 in all instead of
+  the same 40. It matches against up to 240 extracted terms
+  (`ScreenContextPreprocessingResult.candidates`); a term Apple Intelligence left out is sent only
+  when it is said. History keeps the sent terms first, then the rest of the window's list, and
+  Reprocess selects again. `ScreenContextBenchmarkTests` compares no terms, the static 40 and the
+  selection on synthetic screens through the real extractor (table attached to the test result);
+  run it for any change to extraction or selection. `extract` no longer orders ties at random.
 - 2026-12-22 (#207) Context reads are bound to the window in front at key-down (`ContextTarget`) and
   pass one privacy gate (`ContextPrivacyGate`) that blocks protected fields, unknown focus and a
   focus in any other window, screen text recognition included. An app that exposes no focused
