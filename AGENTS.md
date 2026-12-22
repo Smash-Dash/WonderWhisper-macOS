@@ -581,6 +581,9 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-22 (#212) Timing tests hold up when the whole suite starts at once on CI. Order comes from
+  events (`ChatStreamStubServer.Step.waitUntil`, `FakeTailscale.holdStatus`), tight ceilings take the
+  fastest of several runs, and wall-clock limits sit far from the failure they detect.
 - 2026-12-22 (#203) Screen context repairs. An answer with reversed or unclosed `<OUTPUT>` tags no
   longer crashes or pastes a tag, and a one-piece answer with `finish_reason: error` throws.
   `ScreenContextTermExtractor` keeps acronyms (`LLM`, `CI`, `XML`), names with numbers (`p95`,
