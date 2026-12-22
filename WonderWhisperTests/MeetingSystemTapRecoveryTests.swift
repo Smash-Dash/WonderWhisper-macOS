@@ -4,13 +4,17 @@ import Testing
 @testable import WonderWhisper
 
 private final class FakeSystemTap: MeetingSystemAudioTapping {
+  /// When set, a start waits here until the test lets it go on or its task is cancelled.
+  var startGate: StartGate?
   var samplesHandler: HWSystemAudioTapSamplesHandler?
   var interruptionHandler: ((Error) -> Void)?
   var failuresRemaining = 0
   private(set) var startCount = 0
   private(set) var isRunning = false
 
-  func start(withProcessIDs processIDs: [NSNumber]) throws {
+  func start(processIDs: [NSNumber]) async throws {
+    #expect(!isRunning)
+    if let startGate { try await startGate.wait() }
     if failuresRemaining > 0 {
       failuresRemaining -= 1
       throw NSError(domain: "FakeSystemTap", code: 1)
@@ -19,7 +23,7 @@ private final class FakeSystemTap: MeetingSystemAudioTapping {
     isRunning = true
   }
 
-  func stop() { isRunning = false }
+  func stop() async { isRunning = false }
 
   /// Delivers `seconds` of 16 kHz audio as the IOProc would, stamped at `hostTime`.
   func emit(seconds: Double, hostTime: Double, value: Float = 0.5) {
@@ -27,6 +31,32 @@ private final class FakeSystemTap: MeetingSystemAudioTapping {
     let samples = [Float](repeating: value, count: Int(seconds * 16_000))
     let data = samples.withUnsafeBufferPointer { Data(buffer: $0) }
     samplesHandler?(data, 16_000, hostTime, HWSystemTapLoss())
+  }
+}
+
+/// Holds starts until opened, as a device that is slow to become ready would.
+private final class StartGate: @unchecked Sendable {
+  let waiting = Tally()
+  let cancelled = Tally()
+  private let opened = Tally()
+
+  func open() { opened.add(1) }
+
+  func wait() async throws {
+    waiting.add(1)
+    while opened.value == 0 {
+      do {
+        try await Task.sleep(nanoseconds: 1_000_000)
+      } catch {
+        cancelled.add(1)
+        throw error
+      }
+    }
+  }
+
+  /// Returns once `count` starts have arrived.
+  func arrivals(_ count: Int) async throws {
+    while waiting.value < count { try await Task.sleep(nanoseconds: 1_000_000) }
   }
 }
 
@@ -52,10 +82,10 @@ struct MeetingSystemTapRecoveryTests {
       onChunk: { chunks.append($0) },
       onError: { _ in }
     )
-    try service.startSystemTap(processIDs: [], scope: nil)
+    try await service.startSystemTap(processIDs: [], scope: nil)
 
     tap.emit(seconds: 1, hostTime: 100)
-    service.rebuildSystemTap(reason: "test")
+    await service.rebuildSystemTap(reason: "test")
     tap.emit(seconds: 1, hostTime: 103)
     let files = await service.stop()
 
@@ -81,10 +111,10 @@ struct MeetingSystemTapRecoveryTests {
     let tap = FakeSystemTap()
     let service = MeetingCaptureService(systemTap: tap, systemTapRetryDelays: [])
     service.prepareRecording(directory: directory, onChunk: { _ in }, onError: { _ in })
-    try service.startSystemTap(processIDs: [], scope: nil)
+    try await service.startSystemTap(processIDs: [], scope: nil)
 
     tap.emit(seconds: 1, hostTime: 100)
-    service.rebuildSystemTap(reason: "test")
+    await service.rebuildSystemTap(reason: "test")
     tap.emit(seconds: 1, hostTime: 801)  // 700 s outage, beyond the old 600 s padding cap
     let files = await service.stop()
 
@@ -98,14 +128,14 @@ struct MeetingSystemTapRecoveryTests {
     let tap = FakeSystemTap()
     let service = MeetingCaptureService(systemTap: tap, systemTapRetryDelays: [])
     service.prepareRecording(directory: directory, onChunk: { _ in }, onError: { _ in })
-    try service.startSystemTap(processIDs: [], scope: nil)
+    try await service.startSystemTap(processIDs: [], scope: nil)
 
     // Eleven seconds of audio with ten 25 ms gaps, each below the padding threshold.
     var hostTime = 100.0
     tap.emit(seconds: 1, hostTime: hostTime)
     for _ in 0..<10 {
       hostTime += 1.025
-      service.rebuildSystemTap(reason: "test")
+      await service.rebuildSystemTap(reason: "test")
       tap.emit(seconds: 1, hostTime: hostTime)
     }
     let files = await service.stop()
@@ -126,21 +156,118 @@ struct MeetingSystemTapRecoveryTests {
       onError: { _ in },
       onSystemAudioLost: { reports.append($0) }
     )
-    try service.startSystemTap(processIDs: [], scope: nil)
+    try await service.startSystemTap(processIDs: [], scope: nil)
 
     tap.failuresRemaining = 1
-    service.rebuildSystemTap(reason: "test")
+    await service.rebuildSystemTap(reason: "test")
     #expect(reports.all == [true])
     #expect(!tap.isRunning)
 
-    service.rebuildSystemTap(reason: "test")
+    await service.rebuildSystemTap(reason: "test")
     #expect(reports.all == [true, false])
     #expect(tap.isRunning)
 
     _ = await service.stop()
-    service.rebuildSystemTap(reason: "after stop")
+    await service.rebuildSystemTap(reason: "after stop")
     #expect(!tap.isRunning)
     #expect(tap.startCount == 2)
+  }
+
+  @Test func rapidWakesCancelTheWaitingRebuildAndOnlyTheLastOneFinishes() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let tap = FakeSystemTap()
+    let service = MeetingCaptureService(systemTap: tap, systemTapRetryDelays: [])
+    let reports = LostReports()
+    service.prepareRecording(
+      directory: directory, onChunk: { _ in }, onError: { _ in },
+      onSystemAudioLost: { reports.append($0) }
+    )
+    try await service.startSystemTap(processIDs: [], scope: nil)
+    tap.emit(seconds: 1, hostTime: 100)
+
+    let gate = StartGate()
+    tap.startGate = gate
+    var rebuilds: [Task<Void, Never>] = []
+    for wake in 1...3 {
+      rebuilds.append(Task { await service.rebuildSystemTap(reason: "wake \(wake)") })
+      try await gate.arrivals(wake)
+    }
+    gate.open()
+    for rebuild in rebuilds { await rebuild.value }
+    #expect(gate.cancelled.value == 2)
+    #expect(tap.startCount == 2)
+    #expect(tap.isRunning)
+    // Being replaced is not a failure.
+    #expect(reports.all.isEmpty)
+
+    tap.emit(seconds: 1, hostTime: 102)
+    let files = await service.stop()
+    #expect(try savedFrameCount(files, in: directory) == 3 * 16_000)
+  }
+
+  @Test func stopCancelsARebuildThatIsStillWaiting() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let tap = FakeSystemTap()
+    let service = MeetingCaptureService(systemTap: tap, systemTapRetryDelays: [])
+    service.prepareRecording(directory: directory, onChunk: { _ in }, onError: { _ in })
+    try await service.startSystemTap(processIDs: [], scope: nil)
+    tap.emit(seconds: 1, hostTime: 100)
+
+    let gate = StartGate()
+    tap.startGate = gate
+    let rebuild = Task { await service.rebuildSystemTap(reason: "wake") }
+    try await gate.arrivals(1)
+    let files = await service.stop()  // would never return if it waited for the gate
+    await rebuild.value
+    #expect(gate.cancelled.value == 1)
+    #expect(!tap.isRunning)
+    #expect(!service.isCapturing)
+    #expect(try savedFrameCount(files, in: directory) == 16_000)
+  }
+
+  @Test func aTapThatCannotStartLeavesScreenCaptureKitToTakeOver() async throws {
+    let tap = FakeSystemTap()
+    tap.failuresRemaining = 1
+    let service = MeetingCaptureService(systemTap: tap, systemTapRetryDelays: [])
+    await #expect(throws: NSError.self) {
+      try await service.startSystemTap(processIDs: [], scope: nil)
+    }
+    #expect(!service.isCapturing)
+    #expect(tap.samplesHandler == nil)
+    #expect(tap.interruptionHandler == nil)
+    // Recovery is off, so a wake does not bring the tap up next to ScreenCaptureKit.
+    await service.rebuildSystemTap(reason: "wake")
+    #expect(tap.startCount == 0)
+  }
+
+  @Test func cancellingTheFirstStartIsNotAFallback() async throws {
+    let tap = FakeSystemTap()
+    let gate = StartGate()
+    tap.startGate = gate
+    let service = MeetingCaptureService(systemTap: tap, systemTapRetryDelays: [])
+    let start = Task { try await service.startSystemTap(processIDs: [], scope: nil) }
+    try await gate.arrivals(1)
+    start.cancel()
+    await #expect(throws: CancellationError.self) { try await start.value }
+    #expect(!service.isCapturing)
+  }
+
+  @Test func anInterruptedTapIsRebuilt() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let tap = FakeSystemTap()
+    let service = MeetingCaptureService(systemTap: tap, systemTapRetryDelays: [])
+    service.prepareRecording(directory: directory, onChunk: { _ in }, onError: { _ in })
+    try await service.startSystemTap(processIDs: [], scope: nil)
+    tap.interruptionHandler?(NSError(domain: "FakeSystemTap", code: 2))
+    for _ in 0..<2_000 where tap.startCount < 2 {
+      try await Task.sleep(nanoseconds: 5_000_000)
+    }
+    #expect(tap.startCount == 2)
+    _ = await service.stop()
+    #expect(!tap.isRunning)
   }
 
   private func readSamples(_ filenames: [String], in directory: URL) throws -> [Float] {

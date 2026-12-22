@@ -3,6 +3,8 @@
 namespace {
 
 constexpr NSUInteger kStartAttempts = 3;
+constexpr NSTimeInterval kReadinessTimeout = 1;
+constexpr NSTimeInterval kRecheckInterval = 0.05;
 
 bool IsFloatPCM(const AudioStreamBasicDescription &format) {
   return format.mFormatID == kAudioFormatLinearPCM
@@ -12,14 +14,26 @@ bool IsFloatPCM(const AudioStreamBasicDescription &format) {
     && format.mChannelsPerFrame > 0;
 }
 
+NSError *CancelledError() {
+  return [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:nil];
+}
+
 }  // namespace
 
 @implementation HWSystemAudioTapCapture {
   id<HWSystemTapHardware> _hardware;
+  NSTimeInterval _readinessTimeout;
+  NSTimeInterval _recheckInterval;
   /// Start, stop and format changes run here one at a time. It may wait for `_deliveryQueue`,
   /// never the other way round.
   dispatch_queue_t _controlQueue;
   dispatch_queue_t _deliveryQueue;
+  /// Receives stream notifications while _controlQueue waits for them.
+  dispatch_queue_t _eventQueue;
+
+  /// Guards _currentAttempt and the order of requests on _controlQueue.
+  NSLock *_requestLock;
+  HWSystemTapStartAttempt *_currentAttempt;
 
   // Only touched on _controlQueue, and in dealloc.
   AudioObjectID _tapID;
@@ -33,21 +47,31 @@ bool IsFloatPCM(const AudioStreamBasicDescription &format) {
 }
 
 - (instancetype)init {
-  return [self initWithHardware:[[HWCoreAudioTapHardware alloc] init]];
+  return [self initWithHardware:[[HWCoreAudioTapHardware alloc] init]
+               readinessTimeout:kReadinessTimeout
+                recheckInterval:kRecheckInterval];
 }
 
-- (instancetype)initWithHardware:(id<HWSystemTapHardware>)hardware {
+- (instancetype)initWithHardware:(id<HWSystemTapHardware>)hardware
+                readinessTimeout:(NSTimeInterval)readinessTimeout
+                 recheckInterval:(NSTimeInterval)recheckInterval {
   self = [super init];
   if (self != nil) {
     dispatch_queue_attr_t attributes = dispatch_queue_attr_make_with_qos_class(
       DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0
     );
     _hardware = hardware;
+    _readinessTimeout = readinessTimeout;
+    _recheckInterval = recheckInterval;
+    _requestLock = [[NSLock alloc] init];
     _controlQueue = dispatch_queue_create(
       "com.wonderwhisper.meeting.system-tap-control", attributes
     );
     _deliveryQueue = dispatch_queue_create(
       "com.wonderwhisper.meeting.system-tap-delivery", attributes
+    );
+    _eventQueue = dispatch_queue_create(
+      "com.wonderwhisper.meeting.system-tap-events", attributes
     );
     _tapID = kAudioObjectUnknown;
     _deviceID = kAudioObjectUnknown;
@@ -62,39 +86,64 @@ bool IsFloatPCM(const AudioStreamBasicDescription &format) {
   [self destroyTap];
 }
 
-- (BOOL)startWithProcessIDs:(NSArray<NSNumber *> *)processIDs
-                      error:(NSError **)error {
-  __block NSError *failure = nil;
-  dispatch_sync(_controlQueue, ^{ failure = [self openWithProcessIDs:processIDs]; });
-  if (failure != nil && error != nullptr) { *error = failure; }
-  return failure == nil;
+- (void)startWithProcessIDs:(NSArray<NSNumber *> *)processIDs
+                    attempt:(HWSystemTapStartAttempt *)attempt
+          completionHandler:(void (^)(NSError *_Nullable error))completionHandler {
+  HWSystemAudioTapSamplesHandler handler = self.samplesHandler;
+  [self replaceAttemptWith:attempt thenPerform:^{
+    completionHandler([self openWithProcessIDs:processIDs handler:handler attempt:attempt]);
+  }];
 }
 
-- (void)stop {
-  dispatch_sync(_controlQueue, ^{ [self close]; });
+- (void)stopWithCompletionHandler:(void (^)(void))completionHandler {
+  [self replaceAttemptWith:nil thenPerform:^{
+    [self close];
+    completionHandler();
+  }];
+}
+
+/// Cancels a start still in progress, which frees the control queue for `request`. Requests run
+/// in the order in which they replaced each other.
+- (void)replaceAttemptWith:(nullable HWSystemTapStartAttempt *)attempt
+               thenPerform:(dispatch_block_t)request {
+  [_requestLock lock];
+  [_currentAttempt cancel];
+  _currentAttempt = attempt;
+  dispatch_async(_controlQueue, request);
+  [_requestLock unlock];
 }
 
 #pragma mark - On the control queue
 
 /// Opens a new tap, trying again when the device is not ready or does not start.
-- (nullable NSError *)openWithProcessIDs:(NSArray<NSNumber *> *)processIDs {
+- (nullable NSError *)openWithProcessIDs:(NSArray<NSNumber *> *)processIDs
+                                 handler:(nullable HWSystemAudioTapSamplesHandler)handler
+                                 attempt:(HWSystemTapStartAttempt *)attempt {
+  // A cancelled start changes nothing: the running tap may already belong to a newer one.
+  if (attempt.isCancelled) { return CancelledError(); }
   [self close];
-  HWSystemAudioTapSamplesHandler handler = self.samplesHandler;
-  for (NSUInteger attempt = 1;; ++attempt) {
+  for (NSUInteger round = 1;; ++round) {
     _activeHandler = handler;
-    useconds_t retryDelay = 0;
-    NSError *error = [self tryOpenWithProcessIDs:processIDs attempt:attempt retryDelay:&retryDelay];
-    if (error == nil) { return nil; }
+    NSTimeInterval retryDelay = 0;
+    NSError *error = [self tryOpenWithProcessIDs:processIDs
+                                           round:round
+                                         attempt:attempt
+                                      retryDelay:&retryDelay];
+    if (error == nil && !attempt.isCancelled) { return nil; }
     [self close];
-    if (retryDelay == 0 || attempt == kStartAttempts) { return error; }
-    usleep(retryDelay);
+    if (attempt.isCancelled) { return CancelledError(); }
+    if (retryDelay == 0 || round == kStartAttempts) { return error; }
+    [attempt pauseFor:retryDelay];
+    if (attempt.isCancelled) { return CancelledError(); }
   }
 }
 
-/// `retryDelay` is set when trying again may help.
+/// `retryDelay` is set when trying again may help. Any Core Audio call here can take a while, so
+/// cancellation is checked between them; the caller closes whatever was made.
 - (nullable NSError *)tryOpenWithProcessIDs:(NSArray<NSNumber *> *)processIDs
-                                    attempt:(NSUInteger)attempt
-                                 retryDelay:(useconds_t *)retryDelay {
+                                      round:(NSUInteger)round
+                                    attempt:(HWSystemTapStartAttempt *)attempt
+                                 retryDelay:(NSTimeInterval *)retryDelay {
   NSError *error = nil;
   if (![_hardware createTapForProcessIDs:processIDs tapID:&_tapID error:&error]) { return error; }
   // Listening starts before the format is first read, so no change is missed.
@@ -102,30 +151,55 @@ bool IsFloatPCM(const AudioStreamBasicDescription &format) {
   if (status != kAudioHardwareNoError) {
     return HWSystemTapStatusError(status, @"Monitoring the system audio tap format");
   }
+  if (attempt.isCancelled) { return CancelledError(); }
   if (![_hardware createDeviceForTap:_tapID deviceID:&_deviceID error:&error]) { return error; }
 
-  if (![self waitForInputStream]) {
-    *retryDelay = 100'000;
+  if (![self waitForInputStreamDuring:attempt]) {
+    *retryDelay = 0.1;
     return [NSError errorWithDomain:HWSystemAudioTapErrorDomain
                                code:-2
                            userInfo:@{
       NSLocalizedDescriptionKey: @"The system audio input device did not become ready."
     }];
   }
+  if (attempt.isCancelled) { return CancelledError(); }
   double sampleRate = 0;
   error = [self readSampleRate:&sampleRate];
   if (error != nil) { return error; }
   error = [self startIOWithSampleRate:sampleRate];
-  if (error != nil) { *retryDelay = static_cast<useconds_t>(attempt * 150'000); }
+  if (error != nil) { *retryDelay = 0.15 * round; }
   return error;
 }
 
-- (BOOL)waitForInputStream {
-  for (int attempt = 0; attempt < 100; ++attempt) {
-    if ([_hardware deviceHasInputStream:_deviceID]) { return YES; }
-    usleep(10'000);
+/// Waits until the device has an input stream; an output stream alone is not enough. False on
+/// timeout or cancellation.
+- (BOOL)waitForInputStreamDuring:(HWSystemTapStartAttempt *)attempt {
+  // Listening starts before the first check, and the count is read before each check, so a stream
+  // that appears at any moment is seen.
+  AudioObjectPropertyListenerBlock listener = ^(UInt32, const AudioObjectPropertyAddress *) {
+    [attempt wake];
+  };
+  OSStatus status = [_hardware addListener:listener
+                               forProperty:kAudioDevicePropertyStreams
+                                  ofObject:_deviceID
+                                     queue:_eventQueue];
+  NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + _readinessTimeout;
+  NSUInteger wakes = attempt.wakeCount;
+  BOOL isReady = [_hardware deviceHasInputStream:_deviceID];
+  while (!isReady && !attempt.isCancelled) {
+    NSTimeInterval remaining = deadline - NSProcessInfo.processInfo.systemUptime;
+    if (remaining <= 0) { break; }
+    [attempt waitForWakeAfter:wakes timeout:MIN(remaining, _recheckInterval)];
+    wakes = attempt.wakeCount;
+    isReady = [_hardware deviceHasInputStream:_deviceID];
   }
-  return NO;
+  if (status == kAudioHardwareNoError) {
+    [_hardware removeListener:listener
+                  forProperty:kAudioDevicePropertyStreams
+                     ofObject:_deviceID
+                        queue:_eventQueue];
+  }
+  return isReady;
 }
 
 /// Stops and forgets everything, delivering all captured audio first.

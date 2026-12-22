@@ -206,11 +206,22 @@ struct MeetingStreamStalledError: LocalizedError {
 protocol MeetingSystemAudioTapping: AnyObject {
   var samplesHandler: HWSystemAudioTapSamplesHandler? { get set }
   var interruptionHandler: ((Error) -> Void)? { get set }
-  func start(withProcessIDs processIDs: [NSNumber]) throws
-  func stop()
+  /// Throws when the tap is unavailable or the task is cancelled; nothing is left running then.
+  func start(processIDs: [NSNumber]) async throws
+  /// Returns once all captured audio has been delivered.
+  func stop() async
 }
 
-extension HWSystemAudioTapCapture: MeetingSystemAudioTapping {}
+extension HWSystemAudioTapCapture: MeetingSystemAudioTapping {
+  func start(processIDs: [NSNumber]) async throws {
+    let attempt = HWSystemTapStartAttempt()
+    try await withTaskCancellationHandler {
+      try await start(withProcessIDs: processIDs, attempt: attempt)
+    } onCancel: {
+      attempt.cancel()
+    }
+  }
+}
 
 /// When to try the system audio tap again after an output change or wake broke it.
 struct MeetingSystemTapRecovery {
@@ -276,6 +287,8 @@ final class MeetingCaptureService: NSObject {
   private var systemTapRecovery = MeetingSystemTapRecovery()
   private var systemTapLost = false
   private var pendingSystemTapRebuild: DispatchWorkItem?
+  /// The newest rebuild, running or finished.
+  private var systemTapRebuild: Task<Void, Never>?
   private var outputDeviceListener: AudioObjectPropertyListenerBlock?
   private var wakeObserver: NSObjectProtocol?
   private var isSystemTapCapturing = false
@@ -393,18 +406,18 @@ final class MeetingCaptureService: NSObject {
     )
 
     do {
-      try startSystemTap(
-        processIDs: systemAudioProcessIDs,
-        scope: includedApplicationScope
-      )
-    } catch {
-      configuration.capturesAudio = true
-      AppLog.dictation.warning(
-        "MeetingCapture: Core Audio system tap unavailable; using ScreenCaptureKit system audio: \(error.localizedDescription)"
-      )
-    }
+      do {
+        try await startSystemTap(
+          processIDs: systemAudioProcessIDs,
+          scope: includedApplicationScope
+        )
+      } catch let error where !(error is CancellationError) {
+        configuration.capturesAudio = true
+        AppLog.dictation.warning(
+          "MeetingCapture: Core Audio system tap unavailable; using ScreenCaptureKit system audio: \(error.localizedDescription)"
+        )
+      }
 
-    do {
       var isFirstStream = true
       let makeStream: () throws -> MeetingCaptureStream = { [weak self] in
         guard let self else { throw CancellationError() }
@@ -463,10 +476,8 @@ final class MeetingCaptureService: NSObject {
       for stream in endStreamRun() {
         if let stream = stream as? SCStream { removeOutputs(from: stream) }
       }
-      systemQueue.sync {
-        stopSystemTap()
-        resetSystemCapture()
-      }
+      await stopSystemTap()
+      await onSystemQueue { self.resetSystemCapture() }
       microphoneQueue.sync { resetMicrophoneCapture() }
       forgetSystemTap()
       isSystemStreamOutputInstalled = false
@@ -524,8 +535,16 @@ final class MeetingCaptureService: NSObject {
     microphoneWrittenEnd = 0
   }
 
-  /// Starts the Core Audio tap; throws when it is unavailable so ScreenCaptureKit takes over.
-  func startSystemTap(processIDs: [NSNumber], scope: MeetingApplicationScope?) throws {
+  /// Runs `work` on systemQueue without blocking the calling task's thread.
+  private func onSystemQueue<Result>(_ work: @escaping () -> Result) async -> Result {
+    await withCheckedContinuation { continuation in
+      systemQueue.async { continuation.resume(returning: work()) }
+    }
+  }
+
+  /// Starts the Core Audio tap; throws when it is unavailable so ScreenCaptureKit takes over, or
+  /// CancellationError when the task was cancelled.
+  func startSystemTap(processIDs: [NSNumber], scope: MeetingApplicationScope?) async throws {
     systemTap.samplesHandler = { [weak self] data, sampleRate, hostTime, loss in
       self?.handleSystemTapData(data, sampleRate: sampleRate, hostTime: hostTime, loss: loss)
     }
@@ -533,23 +552,24 @@ final class MeetingCaptureService: NSObject {
       AppLog.dictation.error(
         "MeetingCapture: system audio tap stopped: \(error.localizedDescription)"
       )
-      self?.systemQueue.async { self?.scheduleSystemTapRebuild(reason: "tap format changed") }
+      self?.systemTapWasInterrupted()
+    }
+    // Set before the start, so an interruption right after it is not missed.
+    await onSystemQueue {
+      self.systemTapScope = scope
+      self.systemTapProcessIDs = processIDs
+      self.systemTapRecovery.reset()
+      self.systemTapLost = false
+      self.systemTapRecoveryActive = true
     }
     do {
-      try systemTap.start(withProcessIDs: processIDs)
+      try await systemTap.start(processIDs: processIDs)
     } catch {
-      systemTap.stop()
-      isSystemTapCapturing = false
-      throw error
+      await onSystemQueue { self.endSystemTapRecovery() }
+      forgetSystemTap()
+      throw Task.isCancelled ? CancellationError() : error
     }
     isSystemTapCapturing = true
-    systemQueue.sync {
-      systemTapScope = scope
-      systemTapProcessIDs = processIDs
-      systemTapRecovery.reset()
-      systemTapLost = false
-      systemTapRecoveryActive = true
-    }
   }
 
   /// A tap made before an output change or sleep may stop delivering, so rebuild it after
@@ -592,52 +612,106 @@ final class MeetingCaptureService: NSObject {
     scheduleSystemTapRebuild(after: Self.systemTapRebuildDebounce, reason: reason)
   }
 
+  private func systemTapWasInterrupted() {
+    let work = DispatchWorkItem { [weak self] in
+      self?.scheduleSystemTapRebuild(reason: "tap format changed")
+    }
+    systemQueue.async(execute: work)
+  }
+
   private func scheduleSystemTapRebuild(after delay: TimeInterval, reason: String) {
     pendingSystemTapRebuild?.cancel()
     let work = DispatchWorkItem { [weak self] in
-      self?.rebuildSystemTap(reason: reason)
+      self?.beginSystemTapRebuild(reason: reason)
     }
     pendingSystemTapRebuild = work
     systemQueue.asyncAfter(deadline: .now() + delay, execute: work)
   }
 
-  /// On systemQueue. Stops the old tap before starting the new one, so audio never overlaps; the
-  /// gap between them is padded in the saved file and left visible in chunk times.
-  func rebuildSystemTap(reason: String) {
-    guard systemTapRecoveryActive else { return }
+  /// Rebuilds the tap now and returns once that finished or a newer rebuild took over.
+  func rebuildSystemTap(reason: String) async {
+    await onSystemQueue { self.beginSystemTapRebuild(reason: reason) }?.value
+  }
+
+  /// On systemQueue. Rebuilds run one at a time: a new one cancels the one before, which gives up
+  /// waiting at once, and starts when that has finished.
+  @discardableResult
+  private func beginSystemTapRebuild(reason: String) -> Task<Void, Never>? {
+    guard systemTapRecoveryActive else { return nil }
     pendingSystemTapRebuild = nil
-    systemTap.stop()
-    endEpoch(of: .systemAudio)
-    if let scope = systemTapScope {
-      let current = MeetingDetector.audioProcessIDs(matching: scope)
-      if !current.isEmpty { systemTapProcessIDs = current }
+    let previous = systemTapRebuild
+    previous?.cancel()
+    let rebuild = Task(priority: .userInitiated) { [weak self] in
+      await previous?.value
+      guard !Task.isCancelled else { return }
+      await self?.performSystemTapRebuild(reason: reason)
     }
+    systemTapRebuild = rebuild
+    return rebuild
+  }
+
+  /// Stops the old tap before starting the new one, so audio never overlaps; the gap between them
+  /// is padded in the saved file and left visible in chunk times.
+  private func performSystemTapRebuild(reason: String) async {
+    await systemTap.stop()
+    let processIDs = await onSystemQueue { () -> [NSNumber] in
+      self.endEpoch(of: .systemAudio)
+      if let scope = self.systemTapScope {
+        let current = MeetingDetector.audioProcessIDs(matching: scope)
+        if !current.isEmpty { self.systemTapProcessIDs = current }
+      }
+      return self.systemTapProcessIDs
+    }
+    var failure: Error?
     do {
-      try systemTap.start(withProcessIDs: systemTapProcessIDs)
+      try await systemTap.start(processIDs: processIDs)
+    } catch {
+      failure = error
+    }
+    // Whoever cancelled this decides what happens to the tap next.
+    guard !Task.isCancelled else { return }
+    await onSystemQueue { self.finishSystemTapRebuild(failure: failure, reason: reason) }
+  }
+
+  /// On systemQueue.
+  private func finishSystemTapRebuild(failure: Error?, reason: String) {
+    guard systemTapRecoveryActive else { return }
+    guard let failure else {
       systemTapRecovery.reset()
       AppLog.dictation.log("MeetingCapture: system audio tap rebuilt (\(reason))")
       if systemTapLost {
         systemTapLost = false
         onSystemAudioLost?(false)
       }
-    } catch {
-      AppLog.dictation.error(
-        "MeetingCapture: system audio tap rebuild failed (\(reason)): \(error.localizedDescription)"
-      )
-      if let delay = systemTapRecovery.recordFailure(delays: systemTapRetryDelays) {
-        scheduleSystemTapRebuild(after: delay, reason: reason)
-      } else if !systemTapLost {
-        systemTapLost = true
-        onSystemAudioLost?(true)
-      }
+      return
+    }
+    AppLog.dictation.error(
+      "MeetingCapture: system audio tap rebuild failed (\(reason)): \(failure.localizedDescription)"
+    )
+    if let delay = systemTapRecovery.recordFailure(delays: systemTapRetryDelays) {
+      scheduleSystemTapRebuild(after: delay, reason: reason)
+    } else if !systemTapLost {
+      systemTapLost = true
+      onSystemAudioLost?(true)
     }
   }
 
-  /// On systemQueue: ends recovery first so no rebuild can start the tap again.
-  private func stopSystemTap() {
+  /// Ends recovery first so no rebuild can start the tap again, then stops the tap.
+  private func stopSystemTap() async {
+    let rebuild = await onSystemQueue { () -> Task<Void, Never>? in
+      self.endSystemTapRecovery()
+      return self.systemTapRebuild
+    }
+    await rebuild?.value
+    await systemTap.stop()
+  }
+
+  /// On systemQueue.
+  private func endSystemTapRecovery() {
     systemTapRecoveryActive = false
     pendingSystemTapRebuild?.cancel()
     pendingSystemTapRebuild = nil
+    systemTapRebuild?.cancel()
     if let listener = outputDeviceListener {
       var address = Self.defaultOutputDeviceAddress
       AudioObjectRemovePropertyListenerBlock(
@@ -652,7 +726,6 @@ final class MeetingCaptureService: NSObject {
       NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
       self.wakeObserver = nil
     }
-    systemTap.stop()
   }
 
   private func forgetSystemTap() {
@@ -672,11 +745,11 @@ final class MeetingCaptureService: NSObject {
     }
     isSystemStreamOutputInstalled = false
 
-    let loss = systemQueue.sync { () -> HWSystemTapLoss in
-      stopSystemTap()
-      endEpoch(of: .systemAudio)
-      systemWriter?.finish()
-      return systemTapLoss
+    await stopSystemTap()
+    let loss = await onSystemQueue { () -> HWSystemTapLoss in
+      self.endEpoch(of: .systemAudio)
+      self.systemWriter?.finish()
+      return self.systemTapLoss
     }
     if loss.packets > 0 {
       AppLog.dictation.warning(

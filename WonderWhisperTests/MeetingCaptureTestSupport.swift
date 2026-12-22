@@ -135,8 +135,8 @@ enum MeetingTestAudio {
 final class ScriptedSystemTap: MeetingSystemAudioTapping {
   var samplesHandler: HWSystemAudioTapSamplesHandler?
   var interruptionHandler: ((Error) -> Void)?
-  func start(withProcessIDs processIDs: [NSNumber]) throws {}
-  func stop() {}
+  func start(processIDs: [NSNumber]) async throws {}
+  func stop() async {}
 
   /// Delivers `samples` in buffers sized by `sizes`, stamped from `hostTime` on. `loss` is what
   /// the tap dropped just before them.
@@ -193,7 +193,7 @@ final class MeetingCaptureRig {
     )
   }
 
-  func startTap() throws { try service.startSystemTap(processIDs: [], scope: nil) }
+  func startTap() async throws { try await service.startSystemTap(processIDs: [], scope: nil) }
 
   func chunks(of source: MeetingAudioSource) -> [MeetingAudioChunk] {
     chunks.filter { $0.source == source }

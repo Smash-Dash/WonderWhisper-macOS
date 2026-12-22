@@ -349,7 +349,8 @@ builds that lack them; use `isOnOrAfter` / `isOnOrBefore` (`DateOrdering.swift`)
   or format change, a tap rebuild, a stream restart or stop ends the epoch: partial native batch,
   converter tail, partial live chunk, then a new anchor. Smaller steps are jitter; an earlier or
   invalid time never moves the timeline. Output times are the epoch start plus emitted frames, never
-  the time of the buffer that pushed the audio out. Audio
+  the time of the buffer that pushed the audio out. Audio the tap had to drop (counted by its ring)
+  also ends the epoch and is saved as the same length of silence, however short. Audio
   is retained as bounded one-minute CAF segments under `Meetings/<uuid>/`. Manual sessions capture
   all Mac system audio; automatically detected sessions restrict capture to the detected
   application scope. Trigger apps are editable: Slack and supported browsers retain strict
@@ -589,6 +590,11 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   leaves the hole in live audio; a late delivery alone adds nothing. A rate change delivers the old
   audio at the old rate, then restarts the IOProc; if that fails, the tap is rebuilt with the usual
   retries. Core Audio calls go through `HWSystemTapHardware`, so tests use a fake device.
+  Starting and stopping the tap is async: the wait for the device (woken by a stream notification,
+  1 s limit), its retries and all Core Audio calls run on the tap's own control queue. A newer start,
+  a stop or task cancellation ends a waiting start at once and undoes what it made. Rebuilds run one
+  at a time (`beginSystemTapRebuild`); cancelling the first start is not a reason to fall back to
+  ScreenCaptureKit.
 - 2026-12-22 (#209) The companion and the meeting page share one live transcript,
   `MeetingCoordinator.liveTranscript` (`MeetingLiveTranscript`). It groups the tokens once, off the
   main actor, at most once a second and only while a view subscribes (`readsLiveTranscript`). It

@@ -11,7 +11,9 @@ struct SystemTapCaptureTests {
     let capture: HWSystemAudioTapCapture
 
     init() {
-      capture = HWSystemAudioTapCapture(hardware: hardware)
+      capture = HWSystemAudioTapCapture(
+        hardware: hardware, readinessTimeout: 1, recheckInterval: 0.05
+      )
       capture.samplesHandler = { [deliveries] in deliveries.receive($0, $1, $2, $3) }
     }
 
@@ -34,7 +36,7 @@ struct SystemTapCaptureTests {
 
   @Test func audioArrivesWhileRunningWithItsRateAndTime() async throws {
     let rig = Rig()
-    try rig.capture.start(withProcessIDs: [])
+    try await rig.capture.start(processIDs: [])
     for index in 0..<4 {
       try rig.play(index * 480, 480, at: 7 + Double(index) * 0.01)
     }
@@ -43,30 +45,31 @@ struct SystemTapCaptureTests {
     let first = try #require(rig.deliveries.all.first)
     #expect(first.sampleRate == 48_000)
     #expect(abs(first.hostTime - 7) < 1e-6)
-    rig.capture.stop()
+    await rig.capture.stop()
   }
 
-  @Test func stopTearsDownInOrderAndDeliversTheTail() throws {
+  @Test func stopTearsDownInOrderAndDeliversTheTail() async throws {
     let rig = Rig()
-    try rig.capture.start(withProcessIDs: [])
+    try await rig.capture.start(processIDs: [])
     try rig.play(0, 512, at: 1)
-    rig.capture.stop()
+    await rig.capture.stop()
     // Delivered before stop returned, without waiting for the timer.
     #expect(rig.deliveries.samples == ramp(0..<512))
     #expect(rig.hardware.calls == [
-      "createTap", "listen format", "createDevice", "createIOProc", "start",
+      "createTap", "listen format", "createDevice", "listen streams", "unlisten streams",
+      "createIOProc", "start",
       "stop", "destroyIOProc", "unlisten format", "destroyDevice", "destroyTap"
     ])
-    rig.capture.stop()
-    #expect(rig.hardware.calls.count == 10)
+    await rig.capture.stop()
+    #expect(rig.hardware.calls.count == 12)
   }
 
-  @Test func aLossAtTheVeryEndIsReportedWithoutAudio() throws {
+  @Test func aLossAtTheVeryEndIsReportedWithoutAudio() async throws {
     let rig = Rig()
-    try rig.capture.start(withProcessIDs: [])
+    try await rig.capture.start(processIDs: [])
     try rig.play(0, 512, at: 1)
     try rig.play(0, 20_000, at: 1.01)  // larger than any buffer the ring takes
-    rig.capture.stop()
+    await rig.capture.stop()
     let last = try #require(rig.deliveries.all.last)
     #expect(rig.deliveries.samples == ramp(0..<512))
     #expect(last.samples.isEmpty)
@@ -77,13 +80,13 @@ struct SystemTapCaptureTests {
 
   @Test func aRateChangeDeliversOldAudioAtTheOldRateFirst() async throws {
     let rig = Rig()
-    try rig.capture.start(withProcessIDs: [])
+    try await rig.capture.start(processIDs: [])
     try rig.play(0, 480, at: 1)
     rig.hardware.sampleRate = 24_000
     rig.hardware.notify(kAudioTapPropertyFormat)
     try await wait { rig.hardware.count("start") == 2 }
     try rig.play(480, 240, at: 1.05)
-    rig.capture.stop()
+    await rig.capture.stop()
     #expect(rig.deliveries.samples == ramp(0..<720))
     #expect(rig.deliveries.all.map(\.sampleRate) == [48_000, 24_000])
     // Same tap and device; only the IOProc and its ring were replaced.
@@ -93,10 +96,10 @@ struct SystemTapCaptureTests {
 
   @Test func aNotificationWithoutARateChangeKeepsTheIOProc() async throws {
     let rig = Rig()
-    try rig.capture.start(withProcessIDs: [])
+    try await rig.capture.start(processIDs: [])
     rig.hardware.notify(kAudioTapPropertyFormat)
     rig.hardware.notify(kAudioTapPropertyFormat)
-    rig.capture.stop()
+    await rig.capture.stop()
     #expect(rig.hardware.count("createIOProc") == 1)
   }
 
@@ -104,7 +107,7 @@ struct SystemTapCaptureTests {
     let rig = Rig()
     let interruptions = Tally()
     rig.capture.interruptionHandler = { _ in interruptions.add(1) }
-    try rig.capture.start(withProcessIDs: [])
+    try await rig.capture.start(processIDs: [])
     try rig.play(0, 480, at: 1)
     rig.hardware.sampleRate = 0
     rig.hardware.notify(kAudioTapPropertyFormat)
@@ -115,7 +118,7 @@ struct SystemTapCaptureTests {
     rig.hardware.sampleRate = 44_100
     rig.hardware.notify(kAudioTapPropertyFormat)
     try await wait { rig.hardware.ring != nil }
-    rig.capture.stop()
+    await rig.capture.stop()
     #expect(interruptions.value == 1)
   }
 
@@ -123,44 +126,44 @@ struct SystemTapCaptureTests {
     let rig = Rig()
     let interruptions = Tally()
     rig.capture.interruptionHandler = { _ in interruptions.add(1) }
-    try rig.capture.start(withProcessIDs: [])
+    try await rig.capture.start(processIDs: [])
     rig.hardware.sampleRate = 96_000
     rig.hardware.startFailures = 1
     rig.hardware.notify(kAudioTapPropertyFormat)
     try await wait { interruptions.value == 1 }
     #expect(rig.hardware.ring == nil)
-    rig.capture.stop()
+    await rig.capture.stop()
     #expect(rig.hardware.count("createIOProc") == rig.hardware.count("destroyIOProc"))
   }
 
-  @Test func aLateNotificationFromAnOldTapDoesNothing() throws {
+  @Test func aLateNotificationFromAnOldTapDoesNothing() async throws {
     let rig = Rig()
-    try rig.capture.start(withProcessIDs: [])
-    rig.capture.stop()
-    try rig.capture.start(withProcessIDs: [])
+    try await rig.capture.start(processIDs: [])
+    await rig.capture.stop()
+    try await rig.capture.start(processIDs: [])
     // The new tap runs at another rate than the notification would find.
     rig.hardware.sampleRate = 8_000
     rig.hardware.notifyRemovedListeners()
-    rig.capture.stop()
+    await rig.capture.stop()
     #expect(rig.hardware.count("createIOProc") == 2)
     #expect(rig.hardware.listenerCount == 0)
   }
 
-  @Test func aFailedStartIsTriedAgainOnANewTap() throws {
+  @Test func aFailedStartIsTriedAgainOnANewTap() async throws {
     let rig = Rig()
     rig.hardware.startFailures = 1
-    try rig.capture.start(withProcessIDs: [])
+    try await rig.capture.start(processIDs: [])
     try rig.play(0, 100, at: 1)
-    rig.capture.stop()
+    await rig.capture.stop()
     #expect(rig.deliveries.samples == ramp(0..<100))
     #expect(rig.hardware.count("start") == 2)
     #expect(rig.hardware.count("destroyTap") == 2)
   }
 
-  @Test func startThrowsWhenEveryAttemptFailsAndLeavesNothingBehind() {
+  @Test func startThrowsWhenEveryAttemptFailsAndLeavesNothingBehind() async {
     let rig = Rig()
     rig.hardware.startFailures = 3
-    #expect(throws: (any Error).self) { try rig.capture.start(withProcessIDs: []) }
+    await #expect(throws: (any Error).self) { try await rig.capture.start(processIDs: []) }
     for (made, undone) in [
       ("createTap", "destroyTap"), ("createDevice", "destroyDevice"),
       ("createIOProc", "destroyIOProc"), ("listen format", "unlisten format")
@@ -170,12 +173,12 @@ struct SystemTapCaptureTests {
     }
   }
 
-  @Test func repeatedStartAndStopUnderLoadLosesNothing() throws {
+  @Test func repeatedStartAndStopUnderLoadLosesNothing() async throws {
     let rig = Rig()
     var played = 0
     for round in 0..<40 {
-      try rig.capture.start(withProcessIDs: [])
-      let ring = try #require(rig.hardware.ring)
+      try await rig.capture.start(processIDs: [])
+      nonisolated(unsafe) let ring = try #require(rig.hardware.ring)
       // The IO thread keeps calling until Core Audio stops it.
       let stops = Tally()
       let isDone = DispatchSemaphore(value: 0)
@@ -197,7 +200,7 @@ struct SystemTapCaptureTests {
         isDone.wait()
       }
       while count.value < 640 { usleep(200) }
-      rig.capture.stop()
+      await rig.capture.stop()
       played += count.value
     }
     let lost = rig.deliveries.all.reduce(0) { $0 + $1.loss.frames }
@@ -206,21 +209,23 @@ struct SystemTapCaptureTests {
     #expect(rig.hardware.count("destroyTap") == 40)
   }
 
-  @Test func aCallbackAfterAFailedDestroyIsHarmless() throws {
+  @Test func aCallbackAfterAFailedDestroyIsHarmless() async throws {
     let rig = Rig()
     rig.hardware.destroyIOProcStatus = kAudioHardwareUnspecifiedError
-    try rig.capture.start(withProcessIDs: [])
+    try await rig.capture.start(processIDs: [])
     let ring = try #require(rig.hardware.ring)
-    rig.capture.stop()
+    await rig.capture.stop()
     // Core Audio kept the IOProc, so its ring must still be valid memory, and closed.
     FakeIOThread.call(ring, buffers: [([1, 2, 3], 1)], hostTime: 1)
     #expect(rig.deliveries.samples.isEmpty)
   }
 
-  @Test func releasingARunningCaptureTearsItDown() throws {
+  @Test func releasingARunningCaptureTearsItDown() async throws {
     let hardware = FakeTapHardware()
-    var capture: HWSystemAudioTapCapture? = HWSystemAudioTapCapture(hardware: hardware)
-    try capture?.start(withProcessIDs: [])
+    var capture: HWSystemAudioTapCapture? = HWSystemAudioTapCapture(
+      hardware: hardware, readinessTimeout: 1, recheckInterval: 0.05
+    )
+    try await capture?.start(processIDs: [])
     capture = nil
     #expect(hardware.calls.suffix(5) == [
       "stop", "destroyIOProc", "unlisten format", "destroyDevice", "destroyTap"

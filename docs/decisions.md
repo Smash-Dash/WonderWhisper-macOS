@@ -427,4 +427,6 @@ in [spec.md](spec.md).
 | Drop the newest whole buffer when the ring is full, and count its frames | Overwrite the oldest audio | The reader may be copying the oldest audio. An exact count lets the saved file keep its length. |
 | One ring per IOProc run, with a fixed rate | A shared format the callback reads | Queued audio always keeps the rate it was captured at. |
 | Read the channel layout from every buffer | Compare it with the tap's format | Everything is mixed to mono, so any consistent layout is usable and a mismatch need not lose audio. |
+| The tap's own serial queue sleeps while it waits for the device, woken by a notification or a cancel | Polling on a Swift concurrency thread; a fully event-driven start | The caller never blocks and the start stays one readable sequence. A check every 50 ms covers a notification that never comes. |
+| A newer rebuild cancels the running one and waits for it to finish | Let both run and discard the stale one | Two taps never run at once, so audio cannot be delivered twice or out of order. |
 | Never free a ring whose IOProc could not be destroyed | Free it anyway | A leak of about 2 MB in a case that should not happen is better than a write to freed memory. |

@@ -27,7 +27,7 @@ struct MeetingCaptureContinuityTests {
   @Test func aGapOfTwentyNineMillisecondsIsJitterAndThirtyOneIsAGap() async throws {
     for (gap, isGap) in [(0.029, false), (0.031, true)] {
       let rig = try MeetingCaptureRig()
-      try rig.startTap()
+      try await rig.startTap()
       // 1.0137 s, so a partial native batch is pending when the audio after the gap arrives.
       rig.tap.emit(constant(48_658), rate: 48_000, hostTime: 100)
       let resumed = 100 + 48_658.0 / 48_000 + gap
@@ -51,7 +51,7 @@ struct MeetingCaptureContinuityTests {
 
   @Test func aLongTapGapWithoutARebuildIsKeptOnTheTimeline() async throws {
     let rig = try MeetingCaptureRig()
-    try rig.startTap()
+    try await rig.startTap()
     rig.tap.emit(constant(44_100), rate: 44_100, hostTime: 10)
     rig.tap.emit(constant(44_100), rate: 44_100, hostTime: 18.5)
     let files = await rig.service.stop()
@@ -61,7 +61,7 @@ struct MeetingCaptureContinuityTests {
 
   @Test func aShortTapLossIsPaddedOnceAndStaysVisibleLive() async throws {
     let rig = try MeetingCaptureRig()
-    try rig.startTap()
+    try await rig.startTap()
     // 480 lost frames are 10 ms, well inside what a clock step may be.
     var hostTime = 60.0
     for index in 0..<5 {
@@ -91,7 +91,7 @@ struct MeetingCaptureContinuityTests {
   @Test func aLossIsReconciledWithTheClockNotAddedToIt() async throws {
     // The clock says half a second passed while the tap counted 10 ms: the clock is right.
     let rig = try MeetingCaptureRig()
-    try rig.startTap()
+    try await rig.startTap()
     rig.tap.emit(constant(16_000), rate: 16_000, hostTime: 5)
     rig.tap.emit(
       constant(16_000), rate: 16_000, hostTime: 6.5,
@@ -109,7 +109,7 @@ struct MeetingCaptureContinuityTests {
 
   @Test func aLossBeforeTheFirstAudioOrOfUnknownLengthAddsNothing() async throws {
     let rig = try MeetingCaptureRig()
-    try rig.startTap()
+    try await rig.startTap()
     rig.tap.emit(
       constant(16_000), rate: 16_000, hostTime: 5, after: HWSystemTapLoss(packets: 3, frames: 900)
     )
@@ -123,7 +123,7 @@ struct MeetingCaptureContinuityTests {
 
   @Test func aLossAtTheEndIsSavedAsSilence() async throws {
     let rig = try MeetingCaptureRig()
-    try rig.startTap()
+    try await rig.startTap()
     rig.tap.emit(constant(48_000), rate: 48_000, hostTime: 5)
     rig.tap.samplesHandler?(Data(), 48_000, .nan, HWSystemTapLoss(packets: 2, frames: 2_400))
     let files = await rig.service.stop()
@@ -135,7 +135,7 @@ struct MeetingCaptureContinuityTests {
 
   @Test func aDelayBetweenDeliveriesAddsNothing() async throws {
     let rig = try MeetingCaptureRig()
-    try rig.startTap()
+    try await rig.startTap()
     rig.tap.emit(constant(8_000), rate: 16_000, hostTime: 5)
     // Late to arrive, but captured on time.
     try await Task.sleep(nanoseconds: 120_000_000)
@@ -147,10 +147,10 @@ struct MeetingCaptureContinuityTests {
 
   @Test func aSameRateRebuildFlushesEverythingInOrderAndDoesNotPadTheConverter() async throws {
     let rig = try MeetingCaptureRig()
-    try rig.startTap()
+    try await rig.startTap()
     let first = MeetingTestAudio.tone(440, rate: 48_000, frames: 16_161)
     rig.tap.emit(first, rate: 48_000, hostTime: 50)
-    rig.service.rebuildSystemTap(reason: "test")
+    await rig.service.rebuildSystemTap(reason: "test")
     // Everything before the rebuild is out: three full chunks and the partial one.
     #expect(rig.chunks.map(\.samples.count) == [1_600, 1_600, 1_600, 587])
     rig.tap.emit(first, rate: 48_000, hostTime: 50 + 16_161.0 / 48_000)
@@ -166,7 +166,7 @@ struct MeetingCaptureContinuityTests {
 
   @Test func tapRateChangesWithPartialBuffersStayContiguous() async throws {
     let rig = try MeetingCaptureRig()
-    try rig.startTap()
+    try await rig.startTap()
     var hostTime = 7.0
     var exactFrames = 0.0
     for index in 0..<40 {
@@ -222,7 +222,7 @@ struct MeetingCaptureContinuityTests {
 
   @Test func stopKeepsTheFinalTail() async throws {
     let rig = try MeetingCaptureRig()
-    try rig.startTap()
+    try await rig.startTap()
     var signal = constant(10_001, 0)
     signal[9_999] = 1
     rig.tap.emit(signal, rate: 48_000, hostTime: 3)
@@ -235,7 +235,7 @@ struct MeetingCaptureContinuityTests {
 
   @Test func aResumedMeetingAppliesItsOffsetToFilesOnly() async throws {
     let rig = try MeetingCaptureRig(timelineOffset: 120)
-    try rig.startTap()
+    try await rig.startTap()
     rig.tap.emit(constant(48_000), rate: 48_000, hostTime: 900)
     let files = await rig.service.stop()
     #expect(files == ["\(MeetingAudioSource.systemAudio.filenamePrefix)-0001-120000.caf"])
@@ -245,11 +245,11 @@ struct MeetingCaptureContinuityTests {
 
   @Test func aNewRecordingStartsWithNothingFromTheLastOne() async throws {
     let rig = try MeetingCaptureRig()
-    try rig.startTap()
+    try await rig.startTap()
     rig.tap.emit(constant(7_000, 0.9), rate: 48_000, hostTime: 500)
     // No stop: a failed start leaves partial audio in the native batch and the converter.
     rig.prepare(segmentIndexes: [.systemAudio: 5])
-    try rig.startTap()
+    try await rig.startTap()
     rig.tap.emit(constant(48_000, 0.1), rate: 48_000, hostTime: 40)
     let files = await rig.service.stop()
     let saved = try rig.saved(files, .systemAudio)
@@ -264,7 +264,7 @@ struct MeetingCaptureContinuityTests {
       let name = String(format: "%@-%04d.caf", MeetingAudioSource.systemAudio.filenamePrefix, index)
       try Data().write(to: rig.directory.appendingPathComponent(name))
     }
-    try rig.startTap()
+    try await rig.startTap()
     rig.tap.emit(constant(48_000), rate: 48_000, hostTime: 1)
     _ = await rig.service.stop()
     #expect(rig.errors.count == 1)
@@ -273,7 +273,7 @@ struct MeetingCaptureContinuityTests {
 
   @Test func anInvalidTimeKeepsTheAudioAndTheSharedOrigin() async throws {
     let rig = try MeetingCaptureRig()
-    try rig.startTap()
+    try await rig.startTap()
     rig.tap.emit(constant(48_000), rate: 48_000, hostTime: 100)
     rig.tap.emit(constant(4_800), rate: 48_000, hostTime: .nan)
     // Still measured from 100 s: an invalid time must not restart the meeting's clock.
@@ -309,7 +309,7 @@ struct MeetingCaptureContinuityTests {
 
   @Test func theSameSoundInBothSourcesLinesUpInStereo() async throws {
     let rig = try MeetingCaptureRig()
-    try rig.startTap()
+    try await rig.startTap()
     func click(rate: Double, at time: Double) -> [Float] {
       var samples = constant(Int(rate * 2), 0)
       samples[Int((rate * time).rounded())] = 1

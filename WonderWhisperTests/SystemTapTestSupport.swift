@@ -77,6 +77,7 @@ final class FakeTapHardware: NSObject, HWSystemTapHardware, @unchecked Sendable 
   private var _destroyIOProcStatus: OSStatus = noErr
   private var _ring: OpaquePointer?
   private var _onCall: ((String) -> Void)?
+  private var _onMissingInput: (() -> Void)?
   private var listeners: [Listener] = []
   private var removedListeners: [Listener] = []
 
@@ -149,7 +150,20 @@ final class FakeTapHardware: NSObject, HWSystemTapHardware, @unchecked Sendable 
     deviceID.pointee = Self.device
   }
 
-  func deviceHasInputStream(_ deviceID: AudioObjectID) -> Bool { hasInput }
+  /// How often the device was asked for an input stream.
+  let inputChecks = Tally()
+  /// Runs after each check found no input stream, on the capture's own queue.
+  var onMissingInput: (() -> Void)? {
+    get { lock.withLock { _onMissingInput } }
+    set { lock.withLock { _onMissingInput = newValue } }
+  }
+
+  func deviceHasInputStream(_ deviceID: AudioObjectID) -> Bool {
+    let result = hasInput
+    inputChecks.add(1)
+    if !result { onMissingInput?() }
+    return result
+  }
 
   func readFormat(
     _ format: UnsafeMutablePointer<AudioStreamBasicDescription>,
@@ -207,7 +221,9 @@ final class FakeTapHardware: NSObject, HWSystemTapHardware, @unchecked Sendable 
     return noErr
   }
 
-  func startIOProcID(_ ioProcID: @escaping AudioDeviceIOProcID, onDevice: AudioObjectID) -> OSStatus {
+  func startIOProcID(
+    _ ioProcID: @escaping AudioDeviceIOProcID, onDevice: AudioObjectID
+  ) -> OSStatus {
     let fails = lock.withLock { () -> Bool in
       guard _startFailures > 0 else { return false }
       _startFailures -= 1
