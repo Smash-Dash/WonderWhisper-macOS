@@ -120,9 +120,10 @@ struct ScreenContextTwoTierTests {
     let refined = Terms(terms: ["Tamsin Okafor"], method: .appleIntelligence)
 
     let result = await ScreenContextService.screenContextTerms(
-      capture: { () -> Int? in
+      for: Self.key(), cache: ScreenContextTermsCache(), isAllowed: { true },
+      capture: { () -> (image: Int, isUnchanged: Bool)? in
         order.add("capture")
-        return 7
+        return (7, true)
       },
       recognize: { image in
         order.add("recognize \(image)")
@@ -144,7 +145,8 @@ struct ScreenContextTwoTierTests {
   @Test func thePipelineStopsWhenAStageFindsNothing() async {
     let order = Box<String>()
     let noImage = await ScreenContextService.screenContextTerms(
-      capture: { () -> Int? in nil },
+      for: Self.key(), cache: ScreenContextTermsCache(), isAllowed: { true },
+      capture: { () -> (image: Int, isUnchanged: Bool)? in nil },
       recognize: { _ in
         order.add("recognize")
         return "text"
@@ -158,7 +160,8 @@ struct ScreenContextTwoTierTests {
     #expect(noImage == nil)
 
     let noText = await ScreenContextService.screenContextTerms(
-      capture: { () -> Int? in 1 },
+      for: Self.key(), cache: ScreenContextTermsCache(), isAllowed: { true },
+      capture: { () -> (image: Int, isUnchanged: Bool)? in (1, true) },
       recognize: { _ in "   " },
       preprocess: { _, _ in
         order.add("preprocess")
@@ -180,7 +183,8 @@ struct ScreenContextTwoTierTests {
     let caller = Task { () -> Terms? in
       await ScreenContextService.runCancellable {
         await ScreenContextService.screenContextTerms(
-          capture: { () -> Int? in
+          for: Self.key(), cache: ScreenContextTermsCache(), isAllowed: { true },
+          capture: { () -> (image: Int, isUnchanged: Bool)? in
             started.open()
             // A capture that takes "forever" unless it is cancelled.
             do {
@@ -188,7 +192,7 @@ struct ScreenContextTwoTierTests {
             } catch {
               sawCancellation.set()
             }
-            return 1
+            return (1, true)
           },
           recognize: { _ in
             laterStageRan.set()
@@ -271,24 +275,30 @@ struct ScreenContextTwoTierTests {
       if let title { entry[kCGWindowName as String] = title }
       return entry
     }
+    var statusBubble = window(pid: 501, number: 5, layer: 0, title: nil, x: 120)
+    statusBubble[kCGWindowBounds as String] =
+      ["X": 120, "Y": 716, "Width": 300, "Height": 24] as NSDictionary
+    var invisible = window(pid: 501, number: 6, layer: 0, title: nil, x: 120)
+    invisible[kCGWindowAlpha as String] = NSNumber(value: 0)
     // Front to back, as the window server lists them.
     let windows = [
+      statusBubble, invisible,
       window(pid: 77, number: 1, layer: 0, title: "Another app", x: 0),
       window(pid: 501, number: 2, layer: 25, title: "A status item", x: 0),
       window(pid: 501, number: 3, layer: 0, title: "Roadmap", x: 120),
       window(pid: 501, number: 4, layer: 0, title: "Older window", x: 300)
     ]
 
-    let key = ScreenContextWindowKey.frontmost(in: windows, processIdentifier: 501)
+    let key = ScreenContextWindowKey.front(in: windows, processIdentifier: 501)
     #expect(key == ScreenContextWindowKey(
       processIdentifier: 501, windowNumber: 3, title: "Roadmap",
       bounds: CGRect(x: 120, y: 40, width: 900, height: 700)
     ))
-    #expect(ScreenContextWindowKey.frontmost(in: windows, processIdentifier: 999) == nil)
+    #expect(ScreenContextWindowKey.front(in: windows, processIdentifier: 999) == nil)
     // A window whose title cannot be read still has a key (its number and place).
     let untitled = [window(pid: 501, number: 9, layer: 0, title: nil, x: 5)]
-    #expect(ScreenContextWindowKey.frontmost(in: untitled, processIdentifier: 501)?.title == nil)
-    #expect(ScreenContextWindowKey.frontmost(in: untitled, processIdentifier: 501)?.windowNumber == 9)
+    #expect(ScreenContextWindowKey.front(in: untitled, processIdentifier: 501)?.title == nil)
+    #expect(ScreenContextWindowKey.front(in: untitled, processIdentifier: 501)?.windowNumber == 9)
   }
 
   // MARK: - The copy fallback
@@ -297,32 +307,32 @@ struct ScreenContextTwoTierTests {
   /// app whose selection Accessibility cannot read. "Nothing is selected" is an answer.
   @Test func theCopyFallbackRunsOnlyWhenAccessibilityCannotReadTheSelection() {
     // AX reported the selection range: empty means nothing is selected.
-    #expect(!ScreenContextService.selectionNeedsCopyFallback(
+    #expect(!ContextTextReader.selectionNeedsCopyFallback(
       selectedText: .success, selectedRange: .success, rangeLength: 0
     ))
-    #expect(!ScreenContextService.selectionNeedsCopyFallback(
+    #expect(!ContextTextReader.selectionNeedsCopyFallback(
       selectedText: .noValue, selectedRange: .success, rangeLength: 0
     ))
     // A non-empty range whose text could not be read: there is a selection to copy.
-    #expect(ScreenContextService.selectionNeedsCopyFallback(
+    #expect(ContextTextReader.selectionNeedsCopyFallback(
       selectedText: .noValue, selectedRange: .success, rangeLength: 14
     ))
     // No range, but selected text answered (with an empty string): nothing is selected.
-    #expect(!ScreenContextService.selectionNeedsCopyFallback(
+    #expect(!ContextTextReader.selectionNeedsCopyFallback(
       selectedText: .success, selectedRange: .attributeUnsupported, rangeLength: nil
     ))
     // The app exposes neither attribute: Accessibility cannot read it at all.
-    #expect(ScreenContextService.selectionNeedsCopyFallback(
+    #expect(ContextTextReader.selectionNeedsCopyFallback(
       selectedText: .attributeUnsupported, selectedRange: .attributeUnsupported, rangeLength: nil
     ))
-    #expect(ScreenContextService.selectionNeedsCopyFallback(
+    #expect(ContextTextReader.selectionNeedsCopyFallback(
       selectedText: .cannotComplete, selectedRange: .noValue, rangeLength: nil
     ))
     // Accessibility is off or the call was malformed: copying would not help.
-    #expect(!ScreenContextService.selectionNeedsCopyFallback(
+    #expect(!ContextTextReader.selectionNeedsCopyFallback(
       selectedText: .apiDisabled, selectedRange: .apiDisabled, rangeLength: nil
     ))
-    #expect(!ScreenContextService.selectionNeedsCopyFallback(
+    #expect(!ContextTextReader.selectionNeedsCopyFallback(
       selectedText: .attributeUnsupported, selectedRange: .invalidUIElement, rangeLength: nil
     ))
   }
@@ -332,11 +342,11 @@ struct ScreenContextTwoTierTests {
       .attributeUnsupported, .parameterizedAttributeUnsupported, .noValue, .notImplemented,
       .cannotComplete, .failure
     ]
-    for error in cannotRead { #expect(ScreenContextService.axCannotRead(error)) }
+    for error in cannotRead { #expect(ContextTextReader.axCannotRead(error)) }
     let answers: [AXError] = [
       .success, .apiDisabled, .illegalArgument, .invalidUIElement, .invalidUIElementObserver,
       .actionUnsupported, .notificationUnsupported, .notEnoughPrecision
     ]
-    for error in answers { #expect(!ScreenContextService.axCannotRead(error)) }
+    for error in answers { #expect(!ContextTextReader.axCannotRead(error)) }
   }
 }

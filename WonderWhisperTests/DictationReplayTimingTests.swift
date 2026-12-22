@@ -50,7 +50,6 @@ struct DictationReplayTimingTests {
     let reads = harness.screen.textReads
     #expect(reads.selected == 1 && reads.field == 1)
     #expect(timings.screenContextState == .disabled)
-    #expect(timings.screenContextWait == nil)
     #expect(Self.milliseconds(timings.llm) == 420)
     #expect(Self.milliseconds(timings.paste) == 35)
     #expect(timings.pasteMethod == .axMenu)
@@ -62,7 +61,7 @@ struct DictationReplayTimingTests {
     let line = timings.logLine()
     for field in [
       "keyUpToStopEnterMs=172", "captureStopMs=18", "onCaptureStoppedMs=", "asrMs=240",
-      "contextGatherMs=0", "screenContextWaitMs=-", "screenContextState=disabled",
+      "contextGatherMs=0", "screenContextState=disabled",
       "llmMs=420", "pasteMs=35", "pasteMethod=axMenu", "keyUpToPasteIssuedMs=885",
       "unaccountedMs=0", "audioMs=1200"
     ] {
@@ -134,7 +133,7 @@ struct DictationReplayTimingTests {
   }
 
   enum ScreenCase: String, CaseIterable {
-    case ready, noTerms, readyAfterWait, timeout
+    case ready, noTerms, notReady
     /// Quick terms are in and the refinement is still running when the transcript arrives.
     case quickTermsWhileRefining
     /// The refinement finished first, so its terms replaced the quick ones.
@@ -142,7 +141,7 @@ struct DictationReplayTimingTests {
   }
 
   @Test(arguments: ScreenCase.allCases)
-  func screenContextWaitReportsItsStateAndTier(_ screenCase: ScreenCase) async throws {
+  func screenContextIsUsedAsItStandsWhenTheTranscriptArrives(_ screenCase: ScreenCase) async throws {
     var script = Harness.Script()
     script.llmAnswer = "Hello world."
     script.screen.enabled = true
@@ -154,12 +153,8 @@ struct DictationReplayTimingTests {
       script.delays.asr = 0.15
     case .noTerms:
       script.delays.asr = 0.15
-    case .readyAfterWait:
-      // The capture finishes a moment after the controller starts waiting for it.
-      script.screen.terms = ["Quarterly Roadmap", "Tamsin"]
-      script.screen.captureGate = gate
-      script.screen.openGateAfterTranscription = 0.06
-    case .timeout:
+    case .notReady:
+      // Still capturing when the transcript arrives. The gate opens only after the dictation.
       script.screen.terms = ["Quarterly Roadmap", "Tamsin"]
       script.screen.captureGate = gate
     case .quickTermsWhileRefining:
@@ -183,7 +178,6 @@ struct DictationReplayTimingTests {
 
     #expect(run.inserted == ["Hello world. "])
     let timings = try #require(run.timings)
-    let wait = try #require(timings.screenContextWait)
     let prompt = harness.chat.userMessages.first?.first ?? ""
     let sentTerms = prompt.contains("Quarterly Roadmap, Tamsin")
     var expectedState = screenCase.rawValue
@@ -191,34 +185,23 @@ struct DictationReplayTimingTests {
     case .ready:
       #expect(timings.screenContextState == .ready)
       #expect(timings.screenContextTier == ScreenContextPreprocessingMethod.localKeywords.rawValue)
-      #expect(wait < 0.4)
       #expect(sentTerms == true)
     case .noTerms:
       #expect(timings.screenContextState == .noTerms)
       #expect(timings.screenContextTier == nil)
-      #expect(wait < 0.4)
       #expect(sentTerms == false)
-    case .readyAfterWait:
-      #expect(timings.screenContextState == .readyAfterWait)
-      #expect(timings.screenContextTier == ScreenContextPreprocessingMethod.localKeywords.rawValue)
-      #expect(wait >= 0.04)
-      #expect(sentTerms == true)
-    case .timeout:
-      #expect(timings.screenContextState == .timeout)
+    case .notReady:
+      // The dictation finished with the gate still closed: nothing waited for the capture.
+      #expect(timings.screenContextState == .notReady)
       #expect(timings.screenContextTier == nil)
-      #expect(wait >= 0.45)
       #expect(sentTerms == false)
-      // Abandoning the capture really cancels it.
       #expect(harness.screen.cancelledCaptureCount == 1)
     case .quickTermsWhileRefining:
       // The quick terms are used at once: no wait, nothing discarded, and the refinement
       // still running is cancelled instead of left to finish for nobody.
-      // (A runner that stalls until the transcript is back sees them a moment into the wait.)
-      let state = try #require(timings.screenContextState)
-      expectedState = state.rawValue
-      #expect(state == .ready || state == .readyAfterWait)
+      expectedState = "ready"
+      #expect(timings.screenContextState == .ready)
       #expect(timings.screenContextTier == ScreenContextPreprocessingMethod.localKeywords.rawValue)
-      if state == .ready { #expect(wait < 0.4) }
       #expect(sentTerms == true)
       #expect(!prompt.contains("Refined Roadmap"))
       #expect(harness.screen.cancelledCaptureCount == 1)
@@ -226,7 +209,6 @@ struct DictationReplayTimingTests {
       expectedState = "ready"
       #expect(timings.screenContextState == .ready)
       #expect(timings.screenContextTier == ScreenContextPreprocessingMethod.appleIntelligence.rawValue)
-      #expect(wait < 0.4)
       #expect(prompt.contains("Refined Roadmap"))
       #expect(sentTerms == false)
       #expect(harness.screen.cancelledCaptureCount == 0)

@@ -71,9 +71,8 @@ struct DictationStageTimingsTests {
     timings.audioPrep = 0.010
     timings.asr = 0.250
     timings.vocabulary = 0.001
-    timings.contextGather = 0.040
-    timings.screenContextWait = 0.075
-    timings.screenContextState = .readyAfterWait
+    timings.contextGather = 0.115
+    timings.screenContextState = .ready
     timings.screenContextTier = "LocalKeywordTerms"
     timings.llm = 0.600
     timings.paste = 0.044
@@ -88,8 +87,8 @@ struct DictationStageTimingsTests {
     for field in [
       "keyUpToStopEnterMs=165", "releaseTailMs=200", "captureStopMs=15",
       "keyUpToCaptureStoppedMs=380", "onCaptureStoppedMs=6", "audioPrepMs=10", "asrMs=250",
-      "vocabMs=1", "contextGatherMs=40", "screenContextWaitMs=75",
-      "screenContextState=readyAfterWait", "screenContextTier=LocalKeywordTerms", "llmMs=600",
+      "vocabMs=1", "contextGatherMs=115",
+      "screenContextState=ready", "screenContextTier=LocalKeywordTerms", "llmMs=600",
       "pasteMs=44", "pasteMethod=axMenu", "keyUpToPasteIssuedMs=1400", "unaccountedMs=0"
     ] {
       #expect(line.contains(field), "\(field) missing from \(line)")
@@ -163,7 +162,7 @@ struct DictationStageTimingsTests {
     let empty = DictationStageTimings(session: 1, engine: "parakeet-local").logLine()
     for field in [
       "keyUpToStopEnterMs=-", "onCaptureStoppedMs=-", "contextGatherMs=-",
-      "screenContextWaitMs=-", "screenContextState=-", "screenContextTier=-", "pasteMs=-",
+      "screenContextState=-", "screenContextTier=-", "pasteMs=-",
       "pasteMethod=-", "unaccountedMs=-"
     ] {
       #expect(empty.contains(field), "\(field)")

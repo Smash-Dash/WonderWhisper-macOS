@@ -23,6 +23,10 @@ struct DictationContextPreCaptureTests {
     try #require(condition(), "timed out waiting for \(what)")
   }
 
+  private static let target = Harness.ScreenContext.target(
+    name: "Replay Notes", bundleId: "test.wonderwhisper.replay-notes", processIdentifier: 90_001
+  )
+
   // MARK: - Selection and focused field
 
   /// Screen Context is off, and the selection is still read when recording starts: by the
@@ -78,13 +82,13 @@ struct DictationContextPreCaptureTests {
     #expect(readsAfterSecond.selected == 2 && readsAfterSecond.field == 2)
   }
 
-  /// A stop that arrives while the start read is still running waits for that one read. It
-  /// does not start a second one, and it does not go on without the selection.
-  @Test func aReadStillRunningAtTheStopIsWaitedForNotRepeated() async throws {
+  /// A read still running when the transcript arrives is cancelled, and the dictation goes on
+  /// without it: the gate stays closed until everything is pasted. The paste only makes sure
+  /// that the cancelled read is not using the clipboard.
+  @Test func aReadStillRunningWhenTheTranscriptArrivesIsNotWaitedFor() async throws {
     var script = Harness.Script()
     script.llmAnswer = "Rewritten."
     script.screen.selectedText = "the roadmap paragraph"
-    // The read cannot return until this opens, so the stop is sure to arrive while it runs.
     let readGate = Harness.BlockingGate()
     script.screen.selectedTextGate = readGate
     let harness = try await Harness.make(script, pace: .real)
@@ -93,21 +97,21 @@ struct DictationContextPreCaptureTests {
       harness.cleanUp()
     }
 
-    let dictation = Task { await harness.dictate(waitForStartRead: false) }
-    try await Task.sleep(nanoseconds: 150_000_000)
-    // The pipeline is held by the read: nothing went to the cleanup model, nothing was pasted.
-    #expect(harness.chat.userMessages.isEmpty)
-    #expect(harness.inserter.inserted.isEmpty)
+    await harness.startRecording(waitForStartRead: false)
+    try await Self.wait("the selection read to begin") { harness.screen.selectionReadsBegun == 1 }
+    await harness.controller.finish(userPrompt: "")
 
-    readGate.open()
-    let run = await dictation.value
-
-    // A second read would have waited at the same gate and counted here.
-    let reads = harness.screen.textReads
-    #expect(reads.selected == 1 && reads.field == 0)
+    #expect(harness.inserter.inserted == ["Rewritten. "])
+    #expect(harness.screen.textReads.selected == 0)
+    #expect(harness.screen.clipboardWaitCount == 1)
     let prompt = try #require(harness.chat.userMessages.first?.first)
-    #expect(prompt.contains("<SELECTED_TEXT>\nthe roadmap paragraph\n</SELECTED_TEXT>"))
-    #expect(run.inserted == ["Rewritten. "])
+    #expect(!prompt.contains("<SELECTED_TEXT>"))
+
+    // The late read sees that it was cancelled, and the field is not read after it.
+    readGate.open()
+    try await Self.wait("the selection read to return") { harness.screen.textReads.selected == 1 }
+    #expect(harness.screen.cancelledSelectionReads == 1)
+    #expect(harness.screen.textReads.field == 0)
   }
 
   /// Escape while the start read is still running cancels that read. The real read checks for
@@ -148,7 +152,7 @@ struct DictationContextPreCaptureTests {
 
     let read = Task.detached { () -> DictationTextContext in
       await begin.wait()
-      return DictationController.readTextContext(from: standIn, selection: true, field: true)
+      return DictationController.readTextContext(from: standIn, in: Self.target, selection: true, field: true)
     }
     read.cancel()
     begin.open()
@@ -171,7 +175,9 @@ struct DictationContextPreCaptureTests {
 
     let withSelection = standIn(selected: "  picked words \n", field: "Draft")
     #expect(
-      DictationController.readTextContext(from: withSelection, selection: true, field: true)
+      DictationController.readTextContext(
+        from: withSelection, in: Self.target, selection: true, field: true
+      )
         == DictationTextContext(selectedText: "picked words", activeTextField: nil)
     )
     #expect(withSelection.textReads.selected == 1 && withSelection.textReads.field == 0)
@@ -179,28 +185,36 @@ struct DictationContextPreCaptureTests {
     // A selection of only spaces is no selection, so the field is read.
     let blankSelection = standIn(selected: "   ", field: "Draft")
     #expect(
-      DictationController.readTextContext(from: blankSelection, selection: true, field: true)
+      DictationController.readTextContext(
+        from: blankSelection, in: Self.target, selection: true, field: true
+      )
         == DictationTextContext(selectedText: nil, activeTextField: draft)
     )
 
     // Each setting switches its own read off.
     let selectionOff = standIn(selected: "picked words", field: "Draft")
     #expect(
-      DictationController.readTextContext(from: selectionOff, selection: false, field: true)
+      DictationController.readTextContext(
+        from: selectionOff, in: Self.target, selection: false, field: true
+      )
         == DictationTextContext(selectedText: nil, activeTextField: draft)
     )
     #expect(selectionOff.textReads.selected == 0 && selectionOff.textReads.field == 1)
 
     let bothOff = standIn(selected: "picked words", field: "Draft")
     #expect(
-      DictationController.readTextContext(from: bothOff, selection: false, field: false)
+      DictationController.readTextContext(
+        from: bothOff, in: Self.target, selection: false, field: false
+      )
         == DictationTextContext()
     )
     #expect(bothOff.textReads.selected == 0 && bothOff.textReads.field == 0)
 
     let emptyField = standIn(selected: nil, field: "")
     #expect(
-      DictationController.readTextContext(from: emptyField, selection: true, field: true)
+      DictationController.readTextContext(
+        from: emptyField, in: Self.target, selection: true, field: true
+      )
         == DictationTextContext()
     )
   }

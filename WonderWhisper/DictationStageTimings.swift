@@ -42,20 +42,16 @@ struct DictationTriggerTimes: Sendable, Equatable {
   }
 }
 
-/// What the screen-context wait after transcription found.
+/// What the screen capture had produced when the transcript arrived. It is never waited for.
 enum DictationScreenContextState: String, Sendable {
-  /// Cleanup or screen context is off for this dictation, so nothing was waited for.
+  /// Cleanup or screen context is off for this dictation, so nothing was captured.
   case disabled
   /// Terms were captured before transcription finished.
   case ready
   /// The capture had already finished without terms.
   case noTerms
-  /// Terms arrived during the wait.
-  case readyAfterWait
-  /// The capture finished during the wait without terms.
-  case noTermsAfterWait
-  /// The wait ran out and the capture was abandoned.
-  case timeout
+  /// The capture was still running without terms and was abandoned.
+  case notReady
 }
 
 /// How a dictation's text was handed to the target app.
@@ -172,11 +168,8 @@ struct DictationStageTimings: Sendable, Equatable {
   var audioPrep: TimeInterval?
   var asr: TimeInterval?
   var vocabulary: TimeInterval?
-  /// Waiting for the selected text and active text field read that started with the recording
-  /// (nothing, unless it is still running), plus building the prompt (frontmost app,
-  /// clipboard, vocabulary).
+  /// Collecting the context read while recording (never waited for), plus building the prompt.
   var contextGather: TimeInterval?
-  var screenContextWait: TimeInterval?
   var llm: TimeInterval?
   /// Streamed cleanup only: from sending the request to the first content token of the answer
   /// that was kept. It is part of `llm`, not a stage of its own.
@@ -214,7 +207,7 @@ struct DictationStageTimings: Sendable, Equatable {
   var stopToPasteStages: [TimeInterval?] {
     [
       Self.span(keyUp, stopEntered), releaseTail, captureStop, audioPrep, asr, vocabulary,
-      contextGather, screenContextWait, llm, paste
+      contextGather, llm, paste
     ]
   }
 
@@ -250,7 +243,6 @@ struct DictationStageTimings: Sendable, Equatable {
     ]
     fields += [
       ("contextGatherMs", Self.ms(contextGather)),
-      ("screenContextWaitMs", Self.ms(screenContextWait)),
       ("screenContextState", screenContextState?.rawValue ?? "-"),
       ("screenContextTier", screenContextTier ?? "-"),
       ("llmMs", Self.ms(llm)),
