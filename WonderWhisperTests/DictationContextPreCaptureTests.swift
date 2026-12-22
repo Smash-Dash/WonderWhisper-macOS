@@ -222,7 +222,7 @@ struct DictationContextPreCaptureTests {
     let prompt = try #require(harness.chat.userMessages.first?.first)
     #expect(prompt.contains("<ACTIVE_TEXT_FIELD>\n" + PromptBuilder.activeTextFieldEarlierOmitted))
     #expect(prompt.contains(PromptBuilder.activeTextFieldLaterOmitted + "\n</ACTIVE_TEXT_FIELD>"))
-    #expect(prompt.contains("|1999|2000|2001|"))
+    #expect(prompt.contains("|1999|2000|<CURSOR/>2001|"))
     #expect(!prompt.contains("0000|0001"))
     #expect(prompt.count < 7_000)
 

@@ -3,6 +3,18 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-22: Screen context repairs (issue #203)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| Repair a screen term to a correction hint only when both are the same characters, or characters OCR confuses (0/o, 1/i/l, 5/s, 8/b, 3/e, I/l) | Edit distance of 1 or 2 | One letter is the difference between `Grok` and `Groq`, `Mark` and `Marc`, `GPT-5o` and `GPT-4o`. A missed repair costs less than a wrong name. |
+| Roman numerals: I, V and X alone, or a well-formed numeral of 4 or more letters | Any word of the letters IVXLCDM | That rule dropped `LLM`, `CLI`, `XML`, `CI`, `CD` and `ID`. |
+| Use the refined terms alone | Fill up to the limit with local terms | The refiner saw the local terms and left some out on purpose. |
+| No "Key Terms" line in the screen text | Filter it out later | Only the extractor reads that text, so the line added a false term and counted 6 real ones twice. |
+| Date a copy by the interval between two looks at the pasteboard | Accept any small negative age; stamp the copy with the recording start | The interval says exactly which copies can be older than the recording, with no guessed tolerance, however long a stream takes to open. |
+| Escape only the message's own tags, as `&lt;` | Escape every `<`; remove the tags | Code on the clipboard must reach Command mode as written. |
+| `<CURSOR/>` only when the app reports the insertion point; removed from every answer | Assume the end of the text; trust the prompt | A guessed position misleads, and edited prompts and Command mode never explain the marker. |
+
 ## 2026-12-10: Streamed dictation cleanup, speed defaults and shadow measurement (issue #166)
 
 | Choice | Rejected | Why |

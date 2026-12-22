@@ -92,11 +92,11 @@ final class ScreenContextPreprocessor {
 
     if useAppleIntelligence, !Task.isCancelled,
        let appleTerms = await refine(ocrText: trimmed, localTerms: localTerms),
-       !appleTerms.isEmpty, !Task.isCancelled {
-      return ScreenContextPreprocessingResult(
-        terms: merge(primary: appleTerms, fallback: localTerms, limit: maxTerms),
-        method: .appleIntelligence
-      )
+       !Task.isCancelled {
+      let refined = normalizedRefinement(appleTerms)
+      if !refined.isEmpty {
+        return ScreenContextPreprocessingResult(terms: refined, method: .appleIntelligence)
+      }
     }
 
     return localResult
@@ -107,25 +107,18 @@ final class ScreenContextPreprocessor {
     return await refineWithAppleIntelligence(ocrText: ocrText, localTerms: localTerms)
   }
 
-  private func merge(primary: [String], fallback: [String], limit: Int) -> [String] {
-    var merged: [String] = []
+  /// The refiner's own terms, cleaned and without duplicates. It was shown the local terms, so
+  /// one it left out was rejected as noise and is not added back.
+  private func normalizedRefinement(_ terms: [String]) -> [String] {
     var seen = Set<String>()
-
-    func append(_ term: String) {
-      guard merged.count < limit else { return }
-      let normalized = ScreenContextTermExtractor.normalizedTerm(
-        term,
-        correctionHints: correctionHints
-      )
-      guard let normalized else { return }
-      let key = normalized.lowercased()
-      guard seen.insert(key).inserted else { return }
-      merged.append(normalized)
-    }
-
-    primary.forEach(append)
-    fallback.forEach(append)
-    return merged
+    return Array(
+      terms
+        .compactMap {
+          ScreenContextTermExtractor.normalizedTerm($0, correctionHints: correctionHints)
+        }
+        .filter { seen.insert($0.lowercased()).inserted }
+        .prefix(maxTerms)
+    )
   }
 
   private func truncatedInput(_ text: String) -> String {
@@ -158,7 +151,7 @@ enum ScreenContextTermExtractor {
   static func extract(from text: String,
                       limit: Int = 40,
                       correctionHints: [String] = []) -> [String] {
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed = maskingMachineText(in: text.trimmingCharacters(in: .whitespacesAndNewlines))
     guard !trimmed.isEmpty, limit > 0 else { return [] }
 
     var candidates: [String: Candidate] = [:]
@@ -205,13 +198,8 @@ enum ScreenContextTermExtractor {
 
     for piece in unified.split(separator: ",") {
       var raw = String(piece).trimmingCharacters(in: .whitespacesAndNewlines)
-      let leadingSet = CharacterSet(charactersIn: "-•*0123456789. \t")
-      if let firstNonNoisyIndex = raw.firstIndex(where: { char in
-        char.unicodeScalars.allSatisfy { !leadingSet.contains($0) }
-      }) {
-        raw = String(raw[firstNonNoisyIndex...])
-      } else {
-        raw = ""
+      if let marker = raw.range(of: listMarkerPattern, options: .regularExpression) {
+        raw.removeSubrange(marker)
       }
 
       let lower = raw.lowercased()
@@ -239,6 +227,7 @@ enum ScreenContextTermExtractor {
       trimmed = corrected
     }
 
+    guard firstMatch(machineTextRegex, trimmed) == nil else { return nil }
     guard !containsRejectedOCRNoise(in: trimmed) else { return nil }
     guard !isRomanNumeralNoise(trimmed) else { return nil }
 
@@ -267,72 +256,90 @@ enum ScreenContextTermExtractor {
     return tokens.contains(where: isRejectedNoisyToken)
   }
 
+  /// Whether a token mixing letters and digits looks like a misread word (`gener31`, `thi5`),
+  /// an amount with its unit (`50AM`, `13m`) or an ID, rather than a real name.
   private static func isRejectedNoisyToken(_ token: String) -> Bool {
     let hasLetter = token.contains(where: { $0.isLetter })
     let hasDigit = token.contains(where: { $0.isNumber })
     guard hasLetter && hasDigit else { return false }
 
     if token.contains("-") { return false }
-    if isVersionToken(token) { return false }
-    if isAcronymVersionToken(token) { return false }
-
-    return true
+    if matchesWhole(versionTokenRegex, token) { return false }
+    if matchesWhole(acronymVersionRegex, token) { return false }
+    return !isNameWithNumber(token)
   }
 
-  private static func isVersionToken(_ token: String) -> Bool {
-    matchesWhole(versionTokenRegex, token)
+  /// A word, then a number of at most 4 digits, then at most one letter: `Qwen3`, `OAuth2`,
+  /// `iOS18`, `p95`, `utf16`, `sha256`, `k8s`, `neo4j`. What tells one from a misread word is
+  /// the digits: OCR writes 0, 1, 3, 5 and 8 for letters. In a longer lowercase word, or in
+  /// the middle of one, only a digit that stands for no letter makes the number real.
+  private static func isNameWithNumber(_ token: String) -> Bool {
+    guard matchesWhole(nameWithNumberRegex, token),
+          !stopWords.contains(String(token.lowercased().map { misreadDigits[$0] ?? $0 })) else {
+      return false
+    }
+    if token.contains(where: { $0.isNumber && misreadDigits[$0] == nil }) { return true }
+    let stem = token.prefix { $0.isLetter }
+    guard token.last?.isNumber == true else { return stem.count == 1 }
+    return stem.count <= 3 || stem.contains(where: \.isUppercase)
   }
 
-  private static func isAcronymVersionToken(_ token: String) -> Bool {
-    matchesWhole(acronymVersionRegex, token)
-  }
+  private static let misreadDigits: [Character: Character] = [
+    "0": "o", "1": "i", "3": "e", "5": "s", "8": "b"
+  ]
 
+  /// Whether the term is a Roman numeral (`XII`, `MMXXV`) or a misread one (`IVII`).
+  /// `CD`, `CI`, `MD` and `MIX` are also well-formed numerals, so letters above X count only in
+  /// a well-formed numeral of 4 or more letters. Mixed case (`Xi`, `Vi`) is a name.
   private static func isRomanNumeralNoise(_ term: String) -> Bool {
+    guard term == term.uppercased() || term == term.lowercased() else { return false }
     let compact = term.replacingOccurrences(of: " ", with: "")
-    guard compact.count >= 2, compact.count <= 7 else { return false }
-    return matchesWhole(romanNumeralRegex, compact)
+    if matchesWhole(smallRomanNumeralRegex, compact) { return true }
+    return term.count >= 4 && matchesWhole(romanNumeralRegex, term)
   }
 
+  /// The known spelling of `term`, when it is that spelling: the same letters in another case
+  /// or spacing, or with characters OCR cannot tell apart (`OpenR0uter`, `GPT-40`). A term one
+  /// letter away from a hint is another word (`Grok`, `Mark`, `GPT-5o`) and is never rewritten.
+  /// Nor is an identifier, whose punctuation is part of it (`@marc`, `groq.swift`).
   private static func correctedByHint(_ term: String, correctionHints: [String]) -> String? {
-    guard term.count >= 4, !correctionHints.isEmpty else { return nil }
-    let termKey = fuzzyComparisonKey(term)
-    guard termKey.count >= 4 else { return nil }
-
-    var bestMatch: String?
-    var bestDistance = Int.max
-
-    for hint in correctionHints {
-      guard let normalizedHint = basicNormalizedTerm(hint),
-            normalizedHint.count >= 4 else { continue }
-      let hintKey = fuzzyComparisonKey(normalizedHint)
-      guard hintKey.count >= 4, termKey.first == hintKey.first else { continue }
-
-      let threshold = max(1, min(2, max(termKey.count, hintKey.count) / 5))
-      let distance = editDistance(termKey, hintKey, maxDistance: threshold)
-      guard distance <= threshold, distance < bestDistance else { continue }
-      bestDistance = distance
-      bestMatch = normalizedHint
-    }
-
-    return bestMatch
+    guard term.count >= 4, !correctionHints.isEmpty, !hasIdentifierMark(term) else { return nil }
+    let hints = correctionHints.compactMap(basicNormalizedTerm)
+      .filter { $0.count >= 4 && !hasIdentifierMark($0) }
+    return hints.first { $0.caseInsensitiveCompare(term) == .orderedSame }
+      ?? hints.first { isSameSpelling(term, $0) }
   }
 
-  private static func fuzzyComparisonKey(_ text: String) -> String {
-    let mapped = text.lowercased().map { character -> Character in
-      switch character {
-      case "0": return "o"
-      case "1", "i": return "l"
-      case "3": return "e"
-      case "5": return "s"
-      case "8": return "b"
-      default: return character
-      }
-    }
-    return String(mapped.filter { $0.isLetter || $0.isNumber })
+  private static func hasIdentifierMark(_ term: String) -> Bool {
+    term.contains(where: { "@#_./".contains($0) })
   }
 
-  private static func editDistance(_ lhs: String, _ rhs: String, maxDistance: Int) -> Int {
-    BoundedEditDistance.distance(Array(lhs), Array(rhs), maxDistance: maxDistance)
+  private static func isSameSpelling(_ term: String, _ hint: String) -> Bool {
+    let read = spelledCharacters(of: term)
+    let known = spelledCharacters(of: hint)
+    guard read.count >= 4, read.count == known.count else { return false }
+    return zip(read, known).allSatisfy { read, known in
+      let (lhs, rhs) = (read.character, known.character)
+      if lhs.lowercased() == rhs.lowercased() { return true }
+      // Capital I and small l are the same stroke; a small i is not.
+      if (lhs == "I" && rhs == "l") || (lhs == "l" && rhs == "I") { return true }
+      // A digit read for a letter or the reverse, next to letters: "Series 5" is not "Series S".
+      guard lhs.isNumber != rhs.isNumber,
+            read.isInMixedToken || known.isInMixedToken else { return false }
+      let (digit, letter) = lhs.isNumber ? (lhs, rhs) : (rhs, lhs)
+      return misreadDigits[digit].map(String.init) == letter.lowercased()
+        || (digit == "1" && letter == "l")
+    }
+  }
+
+  /// The letters and digits of `text`, each with whether its token mixes both.
+  private static func spelledCharacters(
+    of text: String
+  ) -> [(character: Character, isInMixedToken: Bool)] {
+    text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).flatMap { token in
+      let isMixed = token.contains(where: \.isLetter) && token.contains(where: \.isNumber)
+      return token.map { (character: $0, isInMixedToken: isMixed) }
+    }
   }
 
   private static func addNamedEntities(from text: String, add: (String, Int, Int) -> Void) {
@@ -403,17 +410,72 @@ enum ScreenContextTermExtractor {
     #"\b[A-Za-z]*\d[A-Za-z0-9-]*\b"#
   ].compactMap { try? NSRegularExpression(pattern: $0) }
 
+  /// Written identifiers: handles, channels, snake_case names and file names. An email address
+  /// and a link's `#fragment` are not. Long random parts (keys) do not fit the lengths.
+  private static let identifierRegexes: [NSRegularExpression] = [
+    #"(?<![\w.@/])@[A-Za-z][\w.-]{1,38}\b"#,
+    #"(?<![\w#&/])#[A-Za-z][\w-]{1,38}\b"#,
+    #"\b[A-Za-z][A-Za-z0-9]{0,23}(?:_[A-Za-z0-9]{1,24}){1,5}\b"#,
+    #"(?<![\w@.-])[A-Za-z_][\w-]{1,39}(?:\.[A-Za-z][\w-]{0,23}){0,2}\.(?:"#
+      + "swift|js|jsx|mjs|ts|tsx|json|jsonl|md|mdx|py|ipynb|rb|go|rs|java|kt|kts|c|h|cc|cpp|hpp|cs|mm"
+      + "|sh|zsh|yml|yaml|toml|xml|html|css|scss|sql|txt|csv|tsv|pdf|png|jpg|jpeg|gif|svg|plist|lock"
+      + #"|env|log|ini|cfg|conf|db|vue|docx|xlsx|pptx|zip|dmg|mp3|mp4|wav|mov)\b(?![/@])"#
+  ].compactMap { try? NSRegularExpression(pattern: $0) }
+
+  /// Text no one dictates: UUIDs, hex hashes and addresses, colours, dates and timestamps.
+  private static let machineTextRegex = try? NSRegularExpression(
+    pattern: [
+      #"\b[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}\b"#,
+      #"\b0x[0-9A-Fa-f]+\b"#,
+      #"(?<![\w#&/])#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})\b"#,
+      #"\b(?=[A-Fa-f]*\d)(?=\d*[A-Fa-f])[0-9A-Fa-f]{7,}\b"#,
+      #"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:?\d{2}(?::?\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b"#
+    ].joined(separator: "|")
+  )
+
   private static let versionTokenRegex =
     try? NSRegularExpression(pattern: #"^[vV]\d+(?:\.\d+)*$"#)
   private static let acronymVersionRegex =
     try? NSRegularExpression(pattern: #"^[A-Z][A-Z0-9]{1,9}$"#)
-  private static let romanNumeralRegex =
-    try? NSRegularExpression(pattern: #"^[IVXLCDMivxlcdm]+$"#)
+  private static let nameWithNumberRegex =
+    try? NSRegularExpression(pattern: #"^[A-Za-z]+\d{1,4}[A-Za-z]?$"#)
+  private static let smallRomanNumeralRegex =
+    try? NSRegularExpression(pattern: #"^[IVXivx]{2,7}$"#)
+  private static let romanNumeralRegex = try? NSRegularExpression(
+    pattern: #"^M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$"#,
+    options: .caseInsensitive
+  )
+  /// Bullets, then a list number: "1. Name", "2) Name", never the start of "1.2" or "3D".
+  private static let listMarkerPattern = #"^(?:[-•*]\s*)*(?:\d+[.)](?!\d)\s*)?"#
+
+  /// `text` with machine text blanked out by as many spaces, so every other term keeps its
+  /// place.
+  private static func maskingMachineText(in text: String) -> String {
+    guard let machineTextRegex else { return text }
+    let masked = NSMutableString(string: text)
+    let matches = machineTextRegex.matches(
+      in: text, range: NSRange(location: 0, length: masked.length)
+    )
+    guard !matches.isEmpty else { return text }
+    for match in matches {
+      masked.replaceCharacters(
+        in: match.range, with: String(repeating: " ", count: match.range.length)
+      )
+    }
+    // Native storage keeps the offset walks below linear.
+    var result = masked as String
+    result.makeContiguousUTF8()
+    return result
+  }
+
+  private static func firstMatch(
+    _ regex: NSRegularExpression?, _ text: String
+  ) -> NSTextCheckingResult? {
+    regex?.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text))
+  }
 
   private static func matchesWhole(_ regex: NSRegularExpression?, _ text: String) -> Bool {
-    guard let regex else { return false }
-    let range = NSRange(text.startIndex..<text.endIndex, in: text)
-    return regex.firstMatch(in: text, range: range) != nil
+    firstMatch(regex, text) != nil
   }
 
   /// The UTF-16 offset of `index`, the unit `NSRegularExpression` match locations use, so
@@ -425,11 +487,14 @@ enum ScreenContextTermExtractor {
 
   private static func addRegexTerms(from text: String, add: (String, Int, Int) -> Void) {
     let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
-    for regex in termRegexes {
-      regex.enumerateMatches(in: text, range: nsRange) { match, _, _ in
-        guard let match,
-              let range = Range(match.range, in: text) else { return }
-        add(String(text[range]), 40, match.range.location)
+    // Identifiers rank below names and phrases: a file list must not push the people out.
+    for (regexes, score) in [(termRegexes, 40), (identifierRegexes, 25)] {
+      for regex in regexes {
+        regex.enumerateMatches(in: text, range: nsRange) { match, _, _ in
+          guard let match,
+                let range = Range(match.range, in: text) else { return }
+          add(String(text[range]), score, match.range.location)
+        }
       }
     }
   }

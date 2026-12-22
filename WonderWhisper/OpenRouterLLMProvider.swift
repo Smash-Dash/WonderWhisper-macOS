@@ -35,6 +35,7 @@ final class OpenRouterLLMProvider {
             struct Message: Decodable { let role: String; let content: String }
             let index: Int
             let message: Message
+            let finish_reason: String?
         }
         let choices: [Choice]
     }
@@ -326,10 +327,12 @@ final class OpenRouterLLMProvider {
 
     /// `dictationInput`: the cleanup message sent, set only for dictation cleanup. Leaked
     /// leading `<think>` blocks are dropped then, unless that message itself has a think tag.
+    /// A `finish_reason` of `error` throws whatever text came with it, as a stream's does.
     static func decodeContent(from data: Data, dictationInput: String? = nil) throws -> String {
         if let decoded = try? JSONDecoder().decode(ChatResponse.self, from: data),
-           let content = decoded.choices.first?.message.content {
-            return extractFormattedText(from: content, dictationInput: dictationInput)
+           let choice = decoded.choices.first {
+            try OpenRouterStreamParser.throwIfFailed(finishReason: choice.finish_reason)
+            return extractFormattedText(from: choice.message.content, dictationInput: dictationInput)
         }
         if let decoded = try? JSONDecoder().decode(ErrorResponse.self, from: data) {
             throw ProviderError.http(
@@ -339,10 +342,13 @@ final class OpenRouterLLMProvider {
         }
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let choices = json["choices"] as? [[String: Any]],
-           let first = choices.first,
-           let message = first["message"] as? [String: Any],
-           let content = message["content"] as? String {
-            return extractFormattedText(from: content, dictationInput: dictationInput)
+           let first = choices.first {
+            // Read before the message: a failed answer often has no content at all.
+            try OpenRouterStreamParser.throwIfFailed(finishReason: first["finish_reason"] as? String)
+            if let message = first["message"] as? [String: Any],
+               let content = message["content"] as? String {
+                return extractFormattedText(from: content, dictationInput: dictationInput)
+            }
         }
         throw ProviderError.decodingFailed
     }
@@ -380,18 +386,45 @@ final class OpenRouterLLMProvider {
     static func extractFormattedText(from rawResponse: String, dictationInput: String?) -> String {
         let response = dictationInput.map { strippingLeadingThinkBlocks(from: rawResponse, input: $0) }
             ?? rawResponse
-        // Try OUTPUT tag first
-        if let o = response.range(of: "<OUTPUT>", options: .caseInsensitive),
-           let c = response.range(of: "</OUTPUT>", options: .caseInsensitive) {
-            let inner = response[o.upperBound..<c.lowerBound]
-            return String(inner).trimmingCharacters(in: .whitespacesAndNewlines)
+        // OUTPUT first, then the legacy FORMATTED_TEXT tag for backward compatibility.
+        let tags = ["OUTPUT", "FORMATTED_TEXT"]
+        for tag in tags {
+            if let inner = wrappedText(in: response, tag: tag) { return inner }
         }
-        // Fallback to legacy FORMATTED_TEXT tag for backward compatibility
-        if let o = response.range(of: "<FORMATTED_TEXT>", options: .caseInsensitive),
-           let c = response.range(of: "</FORMATTED_TEXT>", options: .caseInsensitive) {
-            let inner = response[o.upperBound..<c.lowerBound]
-            return String(inner).trimmingCharacters(in: .whitespacesAndNewlines)
+        for tag in tags {
+            if let bare = strippingStrayWrapper(from: response, tag: tag) { return bare }
         }
         return response
+    }
+
+    /// The text of the first complete `<tag>…</tag>` pair. The closing tag is looked for only
+    /// after the opening one, so a stray `</tag>` earlier in the answer is never paired with it.
+    private static func wrappedText(in response: String, tag: String) -> String? {
+        guard let open = response.range(of: "<\(tag)>", options: .caseInsensitive),
+              let close = response.range(
+                of: "</\(tag)>", options: .caseInsensitive,
+                range: open.upperBound..<response.endIndex
+              ) else { return nil }
+        return response[open.upperBound..<close.lowerBound]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// An answer without a complete pair, minus a stray half of the wrapper at its very start
+    /// or end (`<OUTPUT>text`, `</OUTPUT>text<OUTPUT>`). A tag inside the text is part of it.
+    /// Nil when there is no such tag.
+    private static func strippingStrayWrapper(from response: String, tag: String) -> String? {
+        var text = response.trimmingCharacters(in: .whitespacesAndNewlines)
+        var stripped = false
+        for stray in ["<\(tag)>", "</\(tag)>"] {
+            if let start = text.range(of: stray, options: [.caseInsensitive, .anchored]) {
+                text.removeSubrange(start)
+                stripped = true
+            }
+            if let end = text.range(of: stray, options: [.caseInsensitive, .anchored, .backwards]) {
+                text.removeSubrange(end)
+                stripped = true
+            }
+        }
+        return stripped ? text.trimmingCharacters(in: .whitespacesAndNewlines) : nil
     }
 }

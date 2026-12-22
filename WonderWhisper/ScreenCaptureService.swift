@@ -5,7 +5,6 @@ import OSLog
 import CoreImage
 import CoreMedia
 import Vision
-import NaturalLanguage
 
 struct ScreenCaptureSnapshot: Sendable {
   enum Method: String, Codable, Sendable {
@@ -265,17 +264,9 @@ struct StructuredScreenTextBuilder {
     let paragraphs = buildParagraphs(from: lines)
     guard !paragraphs.isEmpty else { return nil }
 
-    var sections = paragraphs.map { $0.displayText.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty }
-
-    let aggregateRaw = paragraphs.map { $0.rawText }.joined(separator: " ")
-    let keyTerms = extractKeyTerms(from: aggregateRaw)
-    if !keyTerms.isEmpty {
-      sections.append("Key Terms: " + keyTerms.joined(separator: ", "))
-    }
-
-    let output = sections.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
-    return output.isEmpty ? nil : output
+    // Only what is on the screen: a summary line added here would be read back as screen text
+    // by the term extractor.
+    return paragraphs.joined(separator: "\n\n")
   }
 
   private func normalize(blocks: [ScreenTextBlock]) -> [ScreenTextLine] {
@@ -286,7 +277,7 @@ struct StructuredScreenTextBuilder {
     }.sorted { $0.boundingBox.midY > $1.boundingBox.midY }
   }
 
-  private func buildParagraphs(from lines: [ScreenTextLine]) -> [StructuredParagraph] {
+  private func buildParagraphs(from lines: [ScreenTextLine]) -> [String] {
     guard !lines.isEmpty else { return [] }
     let heights = lines.map { max($0.height, 0.005) }
     let medianHeight = heights.medianValue ?? 0.02
@@ -320,7 +311,7 @@ struct StructuredScreenTextBuilder {
     return groups.compactMap { renderParagraph(from: $0) }
   }
 
-  private func renderParagraph(from lines: [ScreenTextLine]) -> StructuredParagraph? {
+  private func renderParagraph(from lines: [ScreenTextLine]) -> String? {
     let meaningful = lines.filter { !$0.trimmed.isEmpty }
     guard !meaningful.isEmpty else { return nil }
 
@@ -332,7 +323,6 @@ struct StructuredScreenTextBuilder {
     }
 
     var sections: [String] = []
-    var rawPieces: [String] = []
     var plainAccumulator = ""
     var bulletAccumulator: [String] = []
 
@@ -340,7 +330,6 @@ struct StructuredScreenTextBuilder {
       let collapsed = plainAccumulator.collapsingWhitespace()
       if !collapsed.isEmpty {
         sections.append(collapsed)
-        rawPieces.append(collapsed)
       }
       plainAccumulator = ""
     }
@@ -349,7 +338,6 @@ struct StructuredScreenTextBuilder {
       guard !bulletAccumulator.isEmpty else { return }
       let bulletSection = bulletAccumulator.joined(separator: "\n")
       sections.append(bulletSection)
-      rawPieces.append(bulletAccumulator.joined(separator: " "))
       bulletAccumulator.removeAll()
     }
 
@@ -378,66 +366,9 @@ struct StructuredScreenTextBuilder {
     flushPlain()
     flushBullets()
 
-    var displayComponents: [String] = []
-    var rawComponents: [String] = []
-    if let heading {
-      displayComponents.append(heading)
-      rawComponents.append(heading)
-    }
-    displayComponents.append(contentsOf: sections)
-    rawComponents.append(contentsOf: rawPieces)
-
-    let display = displayComponents.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
-    let raw = rawComponents.joined(separator: " ").collapsingWhitespace()
-    guard !display.isEmpty else { return nil }
-    return StructuredParagraph(displayText: display, rawText: raw)
-  }
-
-  private func extractKeyTerms(from text: String) -> [String] {
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return [] }
-
-    let tagger = NLTagger(tagSchemes: [.nameType])
-    tagger.string = trimmed
-    var counts: [String: Int] = [:]
-    let options: NLTagger.Options = [.omitWhitespace, .omitPunctuation, .omitOther, .joinNames]
-    tagger.enumerateTags(in: trimmed.startIndex..<trimmed.endIndex, unit: .word, scheme: .nameType, options: options) { tag, range in
-      guard let tag, tag != .other else { return true }
-      let token = String(trimmed[range]).trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !token.isEmpty else { return true }
-      counts[token, default: 0] += 1
-      return true
-    }
-
-    var ordered = counts.sorted { lhs, rhs in
-      if lhs.value == rhs.value { return lhs.key.lowercased() < rhs.key.lowercased() }
-      return lhs.value > rhs.value
-    }.map(\.key)
-
-    if ordered.count < 6 {
-      let fallback = fallbackKeyTerms(from: trimmed)
-      for term in fallback where !ordered.contains(term) {
-        ordered.append(term)
-        if ordered.count >= 6 { break }
-      }
-    }
-
-    return Array(ordered.prefix(6))
-  }
-
-  private func fallbackKeyTerms(from text: String) -> [String] {
-    var seen = Set<String>()
-    var terms: [String] = []
-    let separators = CharacterSet.whitespacesAndNewlines
-    for raw in text.components(separatedBy: separators) {
-      let token = raw.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-      guard token.count >= 3, let first = token.first, first.isUppercase else { continue }
-      let canonical = token.lowercased()
-      if seen.insert(canonical).inserted {
-        terms.append(token)
-      }
-    }
-    return terms
+    if let heading { sections.insert(heading, at: 0) }
+    let display = sections.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    return display.isEmpty ? nil : display
   }
 }
 
@@ -484,6 +415,8 @@ private struct ScreenTextLine {
     if !prefix.isEmpty, idx < value.endIndex, [".", ")", "]"].contains(value[idx]) {
       let marker = prefix + String(value[idx])
       idx = value.index(after: idx)
+      // "1. Item" and "1.Item" are list items; "1.2 GB", "2.0.1" and "1.x" are numbers.
+      if idx < value.endIndex, value[idx].isNumber || value[idx].isLowercase { return nil }
       let remainder = value[idx...].trimmingCharacters(in: .whitespaces)
       guard !remainder.isEmpty else { return nil }
       return (marker, remainder)
@@ -496,6 +429,8 @@ private struct ScreenTextLine {
       if next < value.endIndex, [".", ")"].contains(value[next]) {
         let marker = "\(letter)\(value[next])"
         let remainderIndex = value.index(after: next)
+        // "a. Item" is a list item; "e.g.", "U.S." and "p.m." are abbreviations.
+        guard remainderIndex < value.endIndex, value[remainderIndex].isWhitespace else { return nil }
         let remainder = value[remainderIndex...].trimmingCharacters(in: .whitespaces)
         guard !remainder.isEmpty else { return nil }
         return (marker, remainder)
@@ -504,11 +439,6 @@ private struct ScreenTextLine {
 
     return nil
   }
-}
-
-private struct StructuredParagraph {
-  let displayText: String
-  let rawText: String
 }
 
 private extension Array where Element == CGFloat {

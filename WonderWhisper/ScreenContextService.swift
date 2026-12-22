@@ -12,6 +12,10 @@ final class ScreenContextService {
         return (app?.localizedName, app?.bundleIdentifier)
     }
 
+    /// The focused field's own text and insertion point. Highlighted text changes neither:
+    /// whether a selection is read instead is the caller's choice
+    /// (`DictationController.readTextContext`), and with the Selected Text setting off the
+    /// field is all the model gets.
     func activeTextField() -> ActiveTextFieldContext? {
         let sys = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(sys, 0.25)
@@ -28,31 +32,14 @@ final class ScreenContextService {
         // Avoid reading from secure inputs
         if isSecureTextElement(axElement) { return nil }
 
-        // If there is already a selection, prefer that and avoid altering selection state
-        if let existingSelection = selectedTextFast(), !existingSelection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            AppLog.dictation.log("Active text field: skipping because selected text exists (\(existingSelection.count) chars)")
-            return nil
-        }
-
         // The cursor belongs to the focused element, so it is only reported with that
         // element's own text.
-        if let direct = copyValueAttribute(from: axElement) {
-            return ActiveTextFieldContext(text: direct, cursorLocation: cursorLocation(in: axElement))
+        if let own = copyValueAttribute(from: axElement) ?? copyEntireRangeValue(from: axElement) {
+            return ActiveTextFieldContext(text: own, cursorLocation: cursorLocation(in: axElement))
         }
-
-        if let entireRange = copyEntireRangeValue(from: axElement) {
-            return ActiveTextFieldContext(text: entireRange, cursorLocation: cursorLocation(in: axElement))
+        return copyValueFromChildren(from: axElement).map {
+            ActiveTextFieldContext(text: $0, cursorLocation: nil)
         }
-
-        if let childValue = copyValueFromChildren(from: axElement) {
-            return ActiveTextFieldContext(text: childValue, cursorLocation: nil)
-        }
-
-        if let selection = copySelectedValue(from: axElement), !selection.isEmpty {
-            return ActiveTextFieldContext(text: selection, cursorLocation: nil)
-        }
-
-        return nil
     }
 
     /// The insertion point's UTF-16 offset in the element's text, when the element reports one.
@@ -123,13 +110,6 @@ final class ScreenContextService {
         return extractString(from: value)
     }
 
-    private func copySelectedValue(from element: AXUIElement) -> String? {
-        var selected: AnyObject?
-        let err = AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &selected)
-        guard err == .success else { return nil }
-        return extractString(from: selected)
-    }
-
     private func numberOfCharacters(in element: AXUIElement) -> Int? {
         var lengthValue: AnyObject?
         let lenErr = AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &lengthValue)
@@ -175,12 +155,6 @@ final class ScreenContextService {
             guard !isCancelled() else { return nil }
             return clipboardQueue.sync { copySelectedTextNonDestructively(isCancelled: isCancelled) }
         }
-    }
-
-    func selectedTextFast() -> String? {
-        // Fast path: AX only, no 600ms pasteboard fallback
-        // Used during recording start for minimal latency
-        readAXSelection().text
     }
 
     /// Whether an AX error means the app does not expose the asked-for value through

@@ -11,12 +11,17 @@ struct PromptBuilder {
     static let activeTextFieldTrailingCharacters = 2_000
     static let activeTextFieldEarlierOmitted = "[Earlier text omitted.]"
     static let activeTextFieldLaterOmitted = "[Later text omitted.]"
+    /// Where the insertion point is in `<ACTIVE_TEXT_FIELD>`, sent only when the app reports it.
+    static let cursorMarker = "<CURSOR/>"
 
     // Builds a structured user message with clear INPUT/CONTEXT hierarchy.
     // INPUT contains the primary content to transform.
     // CONTEXT contains reference-only material (only non-empty fields are included).
     // `activeTextFieldCursor` is the cursor's UTF-16 offset in `activeTextField`; nil means
-    // unknown, which is treated as the end of the text (where a dictation usually continues).
+    // unknown: a long field is then cut as if the cursor were at its end (where a dictation
+    // usually continues), and no `cursorMarker` is sent.
+    // Text from outside the transcript has the message's own tags escaped (`escapingTags`), so
+    // nothing on screen or on the clipboard can close its block or open another one.
     static func buildUserMessage(transcription: String,
                                  selectedText: String?,
                                  activeTextField: String?,
@@ -41,30 +46,30 @@ struct PromptBuilder {
         // App name (always include if available)
         let effectiveAppName = appName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? appName : nil
         if let app = effectiveAppName {
-            contextParts.append("<ACTIVE_APPLICATION>\(app)</ACTIVE_APPLICATION>")
+            contextParts.append("<ACTIVE_APPLICATION>\(escapingTags(in: app))</ACTIVE_APPLICATION>")
         }
 
         // Active text field
-        if let field = activeTextField.map({ cappedActiveTextField($0, cursor: activeTextFieldCursor) }),
+        if let field = activeTextField.map({ markedActiveTextField($0, cursor: activeTextFieldCursor) }),
            !field.isEmpty {
             contextParts.append("<ACTIVE_TEXT_FIELD>\n\(field)\n</ACTIVE_TEXT_FIELD>")
         }
 
         // Selected text
         if let selected = selectedText.map(cappedSelectedText), !selected.isEmpty {
-            contextParts.append("<SELECTED_TEXT>\n\(selected)\n</SELECTED_TEXT>")
+            contextParts.append("<SELECTED_TEXT>\n\(escapingTags(in: selected))\n</SELECTED_TEXT>")
         }
 
         // Screen context, preferring a distilled spelling term list over raw OCR.
         if let terms = screenContextTerms?.trimmingCharacters(in: .whitespacesAndNewlines), !terms.isEmpty {
-            contextParts.append("<SCREEN_CONTEXT_TERMS>\n\(terms)\n</SCREEN_CONTEXT_TERMS>")
+            contextParts.append("<SCREEN_CONTEXT_TERMS>\n\(escapingTags(in: terms))\n</SCREEN_CONTEXT_TERMS>")
         } else if let screen = screenContents?.trimmingCharacters(in: .whitespacesAndNewlines), !screen.isEmpty {
-            contextParts.append("<SCREEN_CONTENTS>\n\(screen)\n</SCREEN_CONTENTS>")
+            contextParts.append("<SCREEN_CONTENTS>\n\(escapingTags(in: screen))\n</SCREEN_CONTENTS>")
         }
 
         // Clipboard
-        if let clipboard = clipboardText?.trimmingCharacters(in: .whitespacesAndNewlines), !clipboard.isEmpty {
-            contextParts.append("<CLIPBOARD>\n\(clipboard)\n</CLIPBOARD>")
+        if let clipboard = HermesClipboardContextPolicy.normalizedClipboardText(clipboardText) {
+            contextParts.append("<CLIPBOARD>\n\(escapingTags(in: clipboard))\n</CLIPBOARD>")
         }
 
         // Vocabulary
@@ -75,7 +80,7 @@ struct PromptBuilder {
                 .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
             if !items.isEmpty {
-                contextParts.append("<VOCABULARY>\(items.joined(separator: ", "))</VOCABULARY>")
+                contextParts.append("<VOCABULARY>\(escapingTags(in: items.joined(separator: ", ")))</VOCABULARY>")
             }
         }
 
@@ -101,30 +106,86 @@ struct PromptBuilder {
     /// `activeTextFieldCharacterLimit` characters, most of them before the cursor, with a note
     /// on each side that was cut. A side that is short gives its unused share to the other.
     static func cappedActiveTextField(_ text: String, cursor: Int?) -> String {
-        let limit = activeTextFieldCharacterLimit
-        guard text.count > limit else {
-            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let excerpt = activeTextFieldExcerpt(text, caret: cursorIndex(in: text, utf16Offset: cursor))
+        let body = (excerpt.before + excerpt.after).trimmingCharacters(in: .whitespacesAndNewlines)
+        return excerpt.earlierNote + body + excerpt.laterNote
+    }
+
+    /// `cappedActiveTextField` as it is sent: tags escaped, and `cursorMarker` where the cursor
+    /// is when that is known. Empty for a field with no text. Spaces next to the cursor stay:
+    /// they say whether the dictation continues a word, a line or a paragraph.
+    private static func markedActiveTextField(_ text: String, cursor: Int?) -> String {
+        guard let caret = cursorIndex(in: text, utf16Offset: cursor) else {
+            return escapingTags(in: cappedActiveTextField(text, cursor: nil))
         }
-        let caret = cursorIndex(in: text, utf16Offset: cursor)
-        let before = text[..<caret]
-        let after = text[caret...]
+        guard text.contains(where: { !$0.isWhitespace }) else { return "" }
+        let excerpt = activeTextFieldExcerpt(text, caret: caret)
+        let before = excerpt.before.drop(while: \.isWhitespace)
+        var after = Substring(excerpt.after)
+        while after.last?.isWhitespace == true { after.removeLast() }
+        return excerpt.earlierNote + escapingTags(in: String(before)) + cursorMarker
+            + escapingTags(in: String(after)) + excerpt.laterNote
+    }
+
+    /// The field's text on each side of `caret` (the end when nil), cut to the limit, and the
+    /// note for each side that was cut.
+    private static func activeTextFieldExcerpt(
+        _ text: String, caret: String.Index?
+    ) -> (earlierNote: String, before: String, after: String, laterNote: String) {
+        let before = text[..<(caret ?? text.endIndex)]
+        let after = text[(caret ?? text.endIndex)...]
+        let limit = activeTextFieldCharacterLimit
         let beforeCount = before.count
         let afterCount = after.count
         let trailing = min(afterCount, max(activeTextFieldTrailingCharacters, limit - beforeCount))
         let leading = min(beforeCount, limit - trailing)
-
-        var excerpt = String(before.suffix(leading)) + String(after.prefix(trailing))
-        excerpt = excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if leading < beforeCount { excerpt = activeTextFieldEarlierOmitted + "\n" + excerpt }
-        if trailing < afterCount { excerpt += "\n" + activeTextFieldLaterOmitted }
-        return excerpt
+        return (
+            leading < beforeCount ? activeTextFieldEarlierOmitted + "\n" : "",
+            String(before.suffix(leading)),
+            String(after.prefix(trailing)),
+            trailing < afterCount ? "\n" + activeTextFieldLaterOmitted : ""
+        )
     }
 
-    /// The cursor as an index on a character boundary; out of range or unknown is the end.
-    private static func cursorIndex(in text: String, utf16Offset: Int?) -> String.Index {
-        guard let utf16Offset, utf16Offset >= 0, utf16Offset < text.utf16.count else {
-            return text.endIndex
-        }
+    /// The model's answer without a `cursorMarker` it copied from the focused field. The field's
+    /// own text can never contain one (`escapingTags`), so only ours is removed.
+    static func removingCursorMarker(from output: String) -> String {
+        output.replacingOccurrences(of: cursorMarker, with: "")
+    }
+
+    /// Every tag that frames the message or the answer.
+    private static let envelopeTags = [
+        "INPUT", "TRANSCRIPT", "CONTEXT", "ACTIVE_APPLICATION", "ACTIVE_TEXT_FIELD", "CURSOR",
+        "SELECTED_TEXT", "SCREEN_CONTEXT_TERMS", "SCREEN_CONTENTS", "CLIPBOARD", "VOCABULARY",
+        "OUTPUT", "FORMATTED_TEXT"
+    ]
+
+    /// The `<` of an envelope tag. Written in capitals as the message writes it, a tag always
+    /// matches. In any other case it matches only as a bare tag, and an opening one only when it
+    /// does not follow a word, so ordinary code (`<input type="text">`, `Promise<Output>`) is
+    /// left as it is.
+    private static let envelopeTagStart: NSRegularExpression? = {
+        let names = envelopeTags.joined(separator: "|")
+        let pattern = [
+            #"<(?=\s*/?\s*(?:\#(names))\b)"#,
+            #"<(?=\s*/\s*(?i:\#(names))\s*>)"#,
+            #"(?<!\w)<(?=\s*(?i:\#(names))\s*/?\s*>)"#
+        ].joined(separator: "|")
+        return try? NSRegularExpression(pattern: pattern)
+    }()
+
+    /// `text` with the `<` of every envelope tag written `&lt;`, so it reads as text.
+    static func escapingTags(in text: String) -> String {
+        guard text.contains("<"), let envelopeTagStart else { return text }
+        return envelopeTagStart.stringByReplacingMatches(
+            in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "&lt;"
+        )
+    }
+
+    /// The cursor as an index on a character boundary; nil when unknown or out of range.
+    private static func cursorIndex(in text: String, utf16Offset: Int?) -> String.Index? {
+        guard let utf16Offset, utf16Offset >= 0, utf16Offset <= text.utf16.count else { return nil }
+        guard utf16Offset < text.utf16.count else { return text.endIndex }
         let index = String.Index(utf16Offset: utf16Offset, in: text)
         return text.rangeOfComposedCharacterSequence(at: index).lowerBound
     }

@@ -1,70 +1,72 @@
 import Foundation
 import AppKit
 
+/// Notices copied text and when it was copied. macOS has no change notification, so the
+/// pasteboard's change count is polled: a copy is only known to have happened between the last
+/// look that saw the old count and the look that saw the new one.
 actor ClipboardContextMonitor {
+    struct Contents: Sendable {
+        var changeCount: Int
+        var text: String?
+    }
+
+    /// The pasteboard's contents, or nil when its change count is still the given one (the text
+    /// is not read then) or it could not be read.
+    typealias Reader = @Sendable (_ knownChangeCount: Int?) async -> Contents?
+
+    private struct Capture {
+        var text: String
+        /// When the copy was noticed.
+        var noticedAt: Date
+        /// The last look that did not see it yet: the copy is no older than this.
+        var notBefore: Date
+    }
+
     private static let activePollingIntervalNanoseconds: UInt64 = 1_000_000_000
 
-    private var lastChangeCount: Int = -1
-    private var lastCapturedText: String?
-    private var lastCaptureDate: Date?
+    /// The newest change count seen and when it was last seen. Nil until the first look, which
+    /// only sets it: text already on the pasteboard then could be of any age.
+    private var baseline: (changeCount: Int, seenAt: Date)?
+    private var capture: Capture?
     private var monitorTask: Task<Void, Never>?
     private let maximumRetentionWindow: TimeInterval?
     private var isMonitoringEnabled: Bool
+    private let read: Reader
 
-    init(maximumRetentionWindow: TimeInterval? = nil, startsEnabled: Bool = true) {
+    init(
+        maximumRetentionWindow: TimeInterval? = nil,
+        startsEnabled: Bool = true,
+        read: @escaping Reader = ClipboardContextMonitor.readGeneralPasteboard
+    ) {
         self.maximumRetentionWindow = maximumRetentionWindow
         self.isMonitoringEnabled = startsEnabled
+        self.read = read
     }
 
     deinit {
         monitorTask?.cancel()
     }
 
-    /// Polls the pasteboard (macOS has no change notification) only while enabled.
+    /// Polls the pasteboard only while enabled.
     func setMonitoringEnabled(_ enabled: Bool) async {
         defer { startMonitorIfNeeded() }
         guard isMonitoringEnabled != enabled else { return }
         isMonitoringEnabled = enabled
-        if enabled {
-            lastChangeCount = await readChangeCount()
-        } else {
-            lastCapturedText = nil
-            lastCaptureDate = nil
-        }
+        baseline = nil
+        capture = nil
+        if enabled { await look(at: Date()) }
     }
 
     func refreshSnapshot(capturedAt: Date = Date(), matchingChangeCount: Int? = nil) async {
         startMonitorIfNeeded()
-        let changeCount = await readChangeCount()
-        if let matchingChangeCount, changeCount != matchingChangeCount {
-            return
-        }
-        guard changeCount != lastChangeCount else {
-            expireStaleCapture(referenceDate: capturedAt)
-            return
-        }
-        lastChangeCount = changeCount
-        guard let raw = await readClipboardText() else {
-            lastCapturedText = nil
-            lastCaptureDate = nil
-            return
-        }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            lastCapturedText = nil
-            lastCaptureDate = nil
-            return
-        }
-        lastCapturedText = trimmed
-        lastCaptureDate = capturedAt
+        await look(at: capturedAt, matchingChangeCount: matchingChangeCount)
     }
 
     func consumeClipboardIfRecent(referenceDate: Date, window: TimeInterval) async -> String? {
         guard let snapshot = clipboardSnapshotIfRecent(referenceDate: referenceDate, window: window) else {
             return nil
         }
-        lastCapturedText = nil
-        lastCaptureDate = nil
+        capture = nil
         return snapshot.text
     }
 
@@ -73,25 +75,23 @@ actor ClipboardContextMonitor {
         clipboardSnapshotIfRecent(referenceDate: referenceDate, window: window)
     }
 
+    /// The copied text when it was copied before `referenceDate` (the recording start) and at
+    /// most `window` earlier. A copy made just before the start is often noticed just after it,
+    /// so only one that cannot have happened before the start is left out; it stays for the
+    /// next recording.
     private func clipboardSnapshotIfRecent(referenceDate: Date,
                                            window: TimeInterval) -> (text: String, copiedAt: Date)? {
-        guard let captureDate = lastCaptureDate,
-              let text = lastCapturedText else {
+        guard let capture else { return nil }
+        guard referenceDate.timeIntervalSince(capture.noticedAt) <= window else {
+            self.capture = nil
             return nil
         }
-        let ageAtRecordingStart = referenceDate.timeIntervalSince(captureDate)
-        guard ageAtRecordingStart >= 0, ageAtRecordingStart <= window else {
-            lastCapturedText = nil
-            lastCaptureDate = nil
-            return nil
-        }
-        let recentText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (recentText, captureDate)
+        guard capture.notBefore.isOnOrBefore(referenceDate) else { return nil }
+        return (capture.text, min(capture.noticedAt, referenceDate))
     }
 
     func clear() {
-        lastCapturedText = nil
-        lastCaptureDate = nil
+        capture = nil
     }
 
     private func startMonitorIfNeeded() {
@@ -102,66 +102,64 @@ actor ClipboardContextMonitor {
     }
 
     private func runMonitor() async {
-        lastChangeCount = await readChangeCount()
         // Disabling ends the loop; enabling starts a new one.
         defer { monitorTask = nil }
+        await look(at: Date())
         while !Task.isCancelled, isMonitoringEnabled {
             try? await Task.sleep(nanoseconds: Self.activePollingIntervalNanoseconds)
-            expireStaleCapture()
+            expireStaleCapture(referenceDate: Date())
             guard isMonitoringEnabled else { break }
-            let changeCount = await readChangeCount()
-            guard changeCount != lastChangeCount else { continue }
-            lastChangeCount = changeCount
-            guard let raw = await readClipboardText() else {
-                lastCapturedText = nil
-                lastCaptureDate = nil
-                continue
-            }
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else {
-                lastCapturedText = nil
-                lastCaptureDate = nil
-                continue
-            }
-            lastCapturedText = trimmed
-            lastCaptureDate = Date()
+            await look(at: Date())
         }
     }
 
-    private func readChangeCount() async -> Int {
+    /// Reads the pasteboard once. `date` is when the look began, so a copy made while it runs
+    /// is never taken for an older one. With `matchingChangeCount`, a pasteboard that has moved
+    /// on from that count is left for the next look.
+    private func look(at date: Date, matchingChangeCount: Int? = nil) async {
+        let contents = await read(baseline?.changeCount)
+        guard let previous = baseline else {
+            if let contents { baseline = (contents.changeCount, date) }
+            return
+        }
+        // Another look may have finished while this one was reading.
+        guard let contents, contents.changeCount != previous.changeCount else {
+            baseline = (previous.changeCount, max(previous.seenAt, date))
+            expireStaleCapture(referenceDate: date)
+            return
+        }
+        if let matchingChangeCount, contents.changeCount != matchingChangeCount { return }
+        baseline = (contents.changeCount, date)
+        let text = contents.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        capture = text.isEmpty
+            ? nil : Capture(text: text, noticedAt: date, notBefore: previous.seenAt)
+    }
+
+    /// The count and the text are read together, so the text always belongs to the count.
+    static let readGeneralPasteboard: Reader = { knownChangeCount in
         await MainActor.run {
             do {
-                let result = try ObjCExceptionHandler.catchException {
+                let count = try ObjCExceptionHandler.catchException {
                     NSPasteboard.general.changeCount as NSNumber
                 }
-                return (result as? NSNumber)?.intValue ?? -1
-            } catch {
-                return -1
-            }
-        }
-    }
-
-    private func readClipboardText() async -> String? {
-        await MainActor.run {
-            do {
-                let result = try ObjCExceptionHandler.catchException {
+                guard let changeCount = (count as? NSNumber)?.intValue,
+                      changeCount != knownChangeCount else { return nil }
+                let text = try? ObjCExceptionHandler.catchException {
                     NSPasteboard.general.string(forType: .string) as NSString?
                 }
-                return result as? String
+                return Contents(changeCount: changeCount, text: text as? String)
             } catch {
                 return nil
             }
         }
     }
 
-    private func expireStaleCapture(referenceDate: Date = Date()) {
-        guard let maximumRetentionWindow,
-              let captureDate = lastCaptureDate,
-              referenceDate.timeIntervalSince(captureDate) > maximumRetentionWindow else {
+    private func expireStaleCapture(referenceDate: Date) {
+        guard let maximumRetentionWindow, let capture,
+              referenceDate.timeIntervalSince(capture.noticedAt) > maximumRetentionWindow else {
             return
         }
-        lastCapturedText = nil
-        lastCaptureDate = nil
+        self.capture = nil
     }
 }
 

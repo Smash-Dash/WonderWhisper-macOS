@@ -66,15 +66,64 @@ struct CleanupGuardrailTests {
 
   private static var currentFooter: String { SimpleModeDefaults.systemFooter(for: .dictation) }
 
-  /// The default footer before this change: the current one without the two new lines.
-  private static var previousFooter: String {
-    currentFooter.components(separatedBy: "\n")
-      .filter { !$0.hasPrefix(answerLine) && !$0.hasPrefix(questionExample) }
+  private static let fieldLine = "- `<ACTIVE_TEXT_FIELD>`: "
+  private static let cursorLine = "- `<CURSOR/>`: "
+
+  private static func footer(_ footer: String, without prefixes: [String]) -> String {
+    footer.components(separatedBy: "\n")
+      .filter { line in !prefixes.contains { line.hasPrefix($0) } }
       .joined(separator: "\n")
   }
 
+  /// The default footer before the active text field and cursor lines (issue #203).
+  private static var footerBeforeCursor: String {
+    footer(currentFooter, without: [fieldLine, cursorLine])
+  }
+
+  /// The default footer before the do-not-answer lines.
+  private static var previousFooter: String {
+    footer(footerBeforeCursor, without: [answerLine, questionExample])
+  }
+
+  @Test func theDefaultPromptExplainsTheFieldAndTheCursorAsReferenceOnly() throws {
+    let lines = Self.currentFooter.components(separatedBy: "\n")
+    let field = try #require(lines.first { $0.hasPrefix(Self.fieldLine) })
+    #expect(field.contains("Reference only"))
+    #expect(field.contains("never answer it"))
+    #expect(field.contains("copy it into the output"))
+    let cursor = try #require(lines.first { $0.hasPrefix(Self.cursorLine) })
+    #expect(cursor.contains("never output it"))
+    #expect(lines.count == Self.footerBeforeCursor.components(separatedBy: "\n").count + 2)
+    // The tag it explains is the one that is sent.
+    #expect(Self.cursorLine.contains(PromptBuilder.cursorMarker))
+  }
+
+  /// Both earlier defaults move to the current one; an edited copy of either is kept.
+  @MainActor @Test func everyEarlierDefaultFooterIsUpgradedAndEditedOnesAreKept() throws {
+    for earlier in [Self.previousFooter, Self.footerBeforeCursor] {
+      #expect(earlier != Self.currentFooter)
+      for (stored, expected) in [
+        (earlier, Self.currentFooter),
+        (earlier + "\n- Mine", earlier + "\n- Mine"),
+        (earlier.replacingOccurrences(of: "Secondary", with: "Main"),
+         earlier.replacingOccurrences(of: "Secondary", with: "Main"))
+      ] {
+        let (defaults, name) = Self.suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+        var saved = SimpleModeDefaults.settings(for: .dictation)
+        saved.footer = stored
+        saved.header = "My own header"
+        defaults.set(try JSONEncoder().encode(saved), forKey: SimpleDefaultsKey.dictationSettings)
+
+        let loaded = DictationViewModel.loadSimpleSettings(for: .dictation, defaults: defaults)
+        #expect(loaded.footer == expected)
+        #expect(loaded.header == "My own header")
+      }
+    }
+  }
+
   @Test func defaultFooterGainsOnlyTheDoNotAnswerLines() {
-    let added = Self.currentFooter.components(separatedBy: "\n")
+    let added = Self.footerBeforeCursor.components(separatedBy: "\n")
       .filter { !Self.previousFooter.components(separatedBy: "\n").contains($0) }
     #expect(added.count == 2)
     #expect(added.contains { $0.hasPrefix(Self.answerLine) })

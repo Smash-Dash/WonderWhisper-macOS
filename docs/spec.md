@@ -52,15 +52,25 @@ engine menu). Issue #23.
 - The selection and the focused text field are read once, when recording starts, whether or
   not Screen Context is on. What that read finds (including nothing) is what the dictation
   uses; nothing is read again after the transcript arrives. With a selection, the focused field
-  is not read.
+  is not read. With Selected Text off, the field is read whether or not text is highlighted.
+- The app named in the request and saved in History is the one in front when recording started.
 - The selection is copied through the clipboard (and the clipboard restored) only when
   Accessibility cannot read the app's selection. "Nothing is selected" never triggers a copy.
 - The cleanup request carries at most 12,000 characters of selected text and 6,000 characters
   of the focused field. A longer field is cut to a window around the cursor (about two thirds
   before it), with a note on each side that was cut. History keeps the whole field.
+- `<CURSOR/>` marks the insertion point in the focused field when the app reports it. The default
+  dictation prompt explains both as reference only, and a marker the model copies is removed
+  from its answer.
+- Recently copied text (Clipboard Context, 10 seconds) is cut at 12,000 characters. A copy counts
+  when it can have happened before the recording started; text already on the clipboard when
+  monitoring began never counts.
+- The request's own tags are escaped inside context text. The transcript is sent as spoken.
 - Screen terms come in two tiers: terms extracted locally as soon as the screen has been read,
   replaced by Apple Intelligence terms if those are ready before the transcript. Terms that are
   ready are used without waiting; with none yet, cleanup waits at most 500 ms for the first.
+  Terms are spelled as on the screen; a term is changed to a known spelling only when it is that
+  spelling with characters OCR confuses. Terms Apple Intelligence leaves out are not added back.
   The capture's size and recognition level are never reduced for speed. Terms for the same
   window are reused for 15 seconds.
 - The clipboard is restored after a paste from a complete snapshot (every item and type). The
