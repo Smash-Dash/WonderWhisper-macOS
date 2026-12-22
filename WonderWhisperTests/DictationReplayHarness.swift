@@ -136,6 +136,8 @@ struct DictationReplayHarness {
   /// What the frontmost app and the screen answer.
   struct Screen: Sendable {
     var enabled = false
+    /// The Selected Text setting; `selectedText` can be highlighted with it off.
+    var selectedTextEnabled = true
     var selectedText: String?
     /// When set, the read of the selection does not return until the gate opens.
     var selectedTextGate: BlockingGate?
@@ -188,8 +190,32 @@ struct DictationReplayHarness {
     /// Keeps a real `HistoryStore` in the scratch folder, so saved entries can be checked. Its
     /// saves run on `DictationReplayHarness.historySaveQueue`, which a test can suspend.
     var keepsHistory = false
+    /// What the pasteboard holds; nil turns clipboard context off.
+    var pasteboard: Pasteboard?
     /// When set, each History call of a reprocess waits for this gate first.
     var reprocessHistoryGate: Gate?
+  }
+
+  /// A pasteboard a test copies to, read by the real `ClipboardContextMonitor`.
+  final class Pasteboard: @unchecked Sendable {
+    private let lock = NSLock()
+    private var contents: ClipboardContextMonitor.Contents
+    private var reads = 0
+
+    init(_ text: String? = nil) { contents = .init(changeCount: 1, text: text) }
+
+    var readCount: Int { lock.withLock { reads } }
+
+    func copy(_ text: String) {
+      lock.withLock { contents = .init(changeCount: contents.changeCount + 1, text: text) }
+    }
+
+    func read(_ knownChangeCount: Int?) -> ClipboardContextMonitor.Contents? {
+      lock.withLock {
+        reads += 1
+        return contents.changeCount == knownChangeCount ? nil : contents
+      }
+    }
   }
 
   struct Run {
@@ -352,6 +378,8 @@ struct DictationReplayHarness {
     private var fieldReads = 0
     private var captures = 0
     private var cancelledCaptures = 0
+    private var frontmost: (name: String?, bundleId: String?) =
+      ("Replay Notes", "test.wonderwhisper.replay-notes")
 
     init(screen: Screen, pace: Pace, delays: StageDelays) {
       self.screen = screen
@@ -386,7 +414,12 @@ struct DictationReplayHarness {
     }
 
     func frontmostAppNameAndBundle() -> (name: String?, bundleId: String?) {
-      ("Replay Notes", "test.wonderwhisper.replay-notes")
+      lock.withLock { frontmost }
+    }
+
+    /// Brings another app to the front.
+    func switchApp(name: String, bundleId: String) {
+      lock.withLock { frontmost = (name, bundleId) }
     }
 
     func selectedText() -> String? {
@@ -653,6 +686,9 @@ struct DictationReplayHarness {
       ),
       inserter: inserter,
       screenContext: screen,
+      clipboardMonitor: ClipboardContextMonitor(
+        startsEnabled: false, read: { script.pasteboard?.read($0) }
+      ),
       history: history,
       releaseTail: script.releaseTail,
       clock: pace.clock,
@@ -660,8 +696,8 @@ struct DictationReplayHarness {
     )
     await controller.updateLLMEnabled(script.llmAnswer != nil)
     await controller.updateScreenContextEnabled(script.screen.enabled)
-    await controller.updateClipboardContextEnabled(false)
-    await controller.updateSelectedTextEnabled(true)
+    await controller.updateClipboardContextEnabled(script.pasteboard != nil)
+    await controller.updateSelectedTextEnabled(script.screen.selectedTextEnabled)
     await controller.updateActiveTextFieldEnabled(true)
     await controller.setOnStageTimings { reports.add($0) }
     return DictationReplayHarness(

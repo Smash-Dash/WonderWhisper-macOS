@@ -552,6 +552,12 @@ enum OpenRouterStreamParser {
     private static let errorFinishReason = "error"
     private static let errorFinishMessage = "The provider stopped the answer with an error."
 
+    /// Throws for the `finish_reason` of an answer the provider gave up on.
+    static func throwIfFailed(finishReason: String?) throws {
+        guard finishReason == errorFinishReason else { return }
+        throw ProviderError.http(status: 502, body: errorFinishMessage)
+    }
+
     /// Whether `line` carries stream data. Comments (": OPENROUTER PROCESSING") and blank
     /// lines do not: a gateway sends them to keep the connection open while nothing arrives.
     static func isDataLine(_ line: String) -> Bool {
@@ -612,9 +618,7 @@ enum OpenRouterStreamParser {
             )
         }
         let choice = answer.choices?.first
-        if choice?.finish_reason == errorFinishReason {
-            throw ProviderError.http(status: 502, body: errorFinishMessage)
-        }
+        try throwIfFailed(finishReason: choice?.finish_reason)
         guard let choice, let text = choice.message?.content else { return nil }
         return (text, choice.finish_reason)
     }

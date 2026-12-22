@@ -126,7 +126,7 @@ struct PromptBuilderContextCapTests {
     )
     #expect(message.contains("<ACTIVE_TEXT_FIELD>\n" + Self.earlier + "\n"))
     #expect(message.contains(Self.later + "\n</ACTIVE_TEXT_FIELD>"))
-    #expect(message.contains("|1999|2000|2001|"))
+    #expect(message.contains("|1999|2000|<CURSOR/>2001|"))
     #expect(message.contains("[Selected text truncated to 12000 characters.]\n</SELECTED_TEXT>"))
     // 20,000 + 15,000 characters of context went in; well under that comes out.
     #expect(message.count < 19_000)

@@ -155,7 +155,7 @@ struct PromptBuilderTests {
 
 struct StructuredScreenTextBuilderTests {
 
-    @Test func structuredBuilderProducesParagraphsAndKeyTerms() {
+    @Test func structuredBuilderProducesParagraphsAndNothingThatIsNotOnScreen() {
         let blocks: [ScreenTextBlock] = [
             .init(text: "PROJECT PLAN", boundingBox: CGRect(x: 0.1, y: 0.82, width: 0.7, height: 0.05)),
             .init(text: "Timeline March 2025", boundingBox: CGRect(x: 0.1, y: 0.75, width: 0.7, height: 0.04)),
@@ -171,7 +171,8 @@ struct StructuredScreenTextBuilderTests {
         #expect(formatted.contains("Timeline March 2025"))
         #expect(formatted.contains("• Finalize spec for WonderWhisper"))
         #expect(formatted.contains("• Book venue in San Francisco"))
-        #expect(formatted.contains("Key Terms:"), "Formatted output: \(formatted)")
+        #expect(!formatted.contains("Key Terms"), "Formatted output: \(formatted)")
+        #expect(formatted.components(separatedBy: "San Francisco").count == 2)
     }
 }
 

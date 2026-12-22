@@ -2,7 +2,7 @@
 
 Scope: Entire repository  
 Owner: WonderWhisper Development Team
-Last updated: October 8, 2026
+Last updated: December 22, 2026
 
 Note to agents and contributors: Keep this document up to date with any changes.
 
@@ -573,6 +573,19 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-22 (#203) Screen context repairs. An answer with reversed or unclosed `<OUTPUT>` tags no
+  longer crashes or pastes a tag, and a one-piece answer with `finish_reason: error` throws.
+  `ScreenContextTermExtractor` keeps acronyms (`LLM`, `CI`, `XML`), names with numbers (`p95`,
+  `Qwen3`) and identifiers (files, `@handles`, `#channels`, snake_case), drops UUIDs, hashes and
+  timestamps, and repairs a term to a correction hint only when it is the same spelling misread
+  (`GPT-40`, never `Grok` to `Groq`). Refined terms are used alone, without the local terms the
+  refiner rejected, and the builder no longer appends a "Key Terms" line.
+  `ClipboardContextMonitor` tracks when a copy was last not there, so one made just before the
+  hotkey is used and text of unknown age never is. The prompt caps `<CLIPBOARD>` at 12,000
+  characters, names the app in front at key-down, sends the focused field even with text
+  highlighted when Selected Text is off, marks the insertion point with `<CURSOR/>` and escapes
+  its own tags inside context text (`PromptBuilder.escapingTags`). The default dictation footer
+  explains the field and the marker; only unedited defaults are upgraded, by SHA-256.
 - 2026-12-22 (#202) Speech engine logs no longer hold content. Removed the Parakeet and Qwen
   transcript previews, Soniox's start message, payloads, JSON keys, server error and close
   text, and raw error descriptions, `userInfo` and model paths. `DictationController` logs

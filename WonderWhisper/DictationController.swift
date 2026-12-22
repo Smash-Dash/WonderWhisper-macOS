@@ -132,6 +132,9 @@ actor DictationController {
     private var activeTextFieldEnabled: Bool = true
     private var currentRecordingURL: URL?
     private var insertionTargetProcessIdentifier: pid_t?
+    /// The app in front when recording started: the one being dictated into, whatever is in
+    /// front by the time the transcript arrives.
+    private var sessionApp: (name: String?, bundleId: String?)
     private var preCapturedScreenText: String?
     private var preCapturedScreenMethod: String?
     /// The read of the selection and the focused field that starts with every recording.
@@ -156,7 +159,7 @@ actor DictationController {
     /// transcription).
     private var screenContextWaiter: CheckedContinuation<Void, Never>?
     private var clipboardSnapshotForSession: String?
-    private let clipboardMonitor = ClipboardContextMonitor(startsEnabled: false)
+    private let clipboardMonitor: ClipboardContextMonitor
     private let clipboardWindowSeconds: TimeInterval = 10
     private var screenContextCaptureGeneration: Int = 0
     private var screenContextCaptureTask: Task<Void, Never>?
@@ -220,6 +223,7 @@ actor DictationController {
          llmSettings: LLMSettings,
          inserter: DictationTextInserting,
          screenContext: any DictationScreenContextProviding = ScreenContextService(),
+         clipboardMonitor: ClipboardContextMonitor = ClipboardContextMonitor(startsEnabled: false),
          history: HistoryStore? = nil,
          fileFallbackTranscriber: TranscriptionProvider? = nil,
          releaseTail: TimeInterval = DictationController.defaultReleaseTail,
@@ -239,6 +243,7 @@ actor DictationController {
         self.llmSettings = llmSettings
         self.inserter = inserter
         self.screenContext = screenContext
+        self.clipboardMonitor = clipboardMonitor
         self.history = history
         self.fileFallbackTranscriber = fileFallbackTranscriber
         self.conversationHistoryStore = ConversationHistoryStore()
@@ -299,6 +304,7 @@ actor DictationController {
             do {
                 AppLog.dictation.log("Recording start")
                 insertionTargetProcessIdentifier = Self.currentExternalFrontmostProcessIdentifier()
+                sessionApp = screenContext.frontmostAppNameAndBundle()
 
                 // Mutes the output on its own queue; recording does not wait for it.
                 if autoMuteEnabled {
@@ -752,6 +758,8 @@ actor DictationController {
             os_signpost(.end, log: spLog, name: "HW.pipeline.total", signpostID: pipeId)
         }
 
+        // Kept locally: once this session ends, the next one may start while its entry is saved.
+        let app = sessionApp
         let captureModeForSession: ScreenContextCaptureMode = {
             if preCapturedScreenText != nil { return .text }
             return screenContextCaptureMode
@@ -803,15 +811,10 @@ actor DictationController {
                 if !silent { stageTimings?.outcome = "empty" }
                 await endSession(.idle)
                 // Record history entry with empty transcript
-                var appNameHist: String? = nil
-                var bundleIDHist: String? = nil
-                let pair = screenContext.frontmostAppNameAndBundle()
-                appNameHist = pair.0
-                bundleIDHist = screenContextEnabled ? pair.1 : nil
                 await history?.append(
                     fileURL: recordingFileURL ?? currentRecordingURL,
-                    appName: appNameHist,
-                    bundleID: bundleIDHist,
+                    appName: app.name,
+                    bundleID: screenContextEnabled ? app.bundleId : nil,
                     transcript: transcript,
                     output: "",
                     screenContext: nil,
@@ -852,9 +855,6 @@ actor DictationController {
             if llmEnabled {
                 state = .processing
                 let promptStart = now()
-                var appNameForPrompt: String? = nil
-                let (name, _) = screenContext.frontmostAppNameAndBundle()
-                appNameForPrompt = name
                 if screenContextEnabled {
                     if let text = preCapturedScreenText?.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines), !text.isEmpty {
                         screenContentsForPrompt = text
@@ -866,7 +866,7 @@ actor DictationController {
                     selectedText: selected,
                     activeTextField: activeTextField?.text,
                     activeTextFieldCursor: activeTextField?.cursorLocation,
-                    appName: appNameForPrompt,
+                    appName: app.name,
                     screenContents: nil,
                     screenContextTerms: screenContentsForPrompt,
                     customVocabulary: AppConfig.defaults.string(forKey: "vocab.custom"),
@@ -905,7 +905,7 @@ actor DictationController {
                             text: fullPrompt, userPrompt: userPrompt, settings: llmSettings
                         )
                         noteCleanup(answer)
-                        output = try answer.result.get()
+                        output = try PromptBuilder.removingCursorMarker(from: answer.result.get())
 
                         // Store both user and assistant messages
                         await conversationHistoryStore.addMessages(to: prompt.id, messages: [
@@ -925,7 +925,7 @@ actor DictationController {
                                 ? DictationCleanupRequest(transcript: transcript) : nil
                         )
                         noteCleanup(answer)
-                        output = try answer.result.get()
+                        output = try PromptBuilder.removingCursorMarker(from: answer.result.get())
                         if Self.isDictationCleanup(currentPrompt), Self.isBlank(output),
                            DeterministicDictationFormatter.format(transcript) != "" {
                             stageTimings?.llmOutcome = .error
@@ -995,17 +995,12 @@ actor DictationController {
             await endSession(.idle)
 
             // Record history entry
-            var appNameHist: String? = nil
-            var bundleIDHist: String? = nil
-            let pair = screenContext.frontmostAppNameAndBundle()
-            appNameHist = pair.0
-            bundleIDHist = screenContextEnabled ? pair.1 : nil
             let totalDT = Date().timeIntervalSince(overallStart)
             let imageForHistory: ScreenCaptureSnapshot? = nil
             await history?.append(
                 fileURL: recordingFileURL ?? currentRecordingURL,
-                appName: appNameHist,
-                bundleID: bundleIDHist,
+                appName: app.name,
+                bundleID: screenContextEnabled ? app.bundleId : nil,
                 transcript: transcript,
                 output: output,
                 screenContext: screenContentsForPrompt,
@@ -1029,19 +1024,14 @@ actor DictationController {
             AppLog.dictation.error("Pipeline error: \(SpeechEngineLog.describe(error), privacy: .public)")
             stageTimings?.outcome = "error"
             // Persist audio so the user can reprocess later even on failure
-            var appNameHist: String? = nil
-            var bundleIDHist: String? = nil
-            let pair = screenContext.frontmostAppNameAndBundle()
-            appNameHist = pair.0
-            bundleIDHist = screenContextEnabled ? pair.1 : nil
             let imageForHistory: ScreenCaptureSnapshot? = nil
             let textForHistory = (captureModeForSession == .text) ? preCapturedScreenText : nil
             // Whatever the read at recording start found; a failure never starts another read.
             let textContextForHistory = resolvedTextContext()
             await history?.append(
                 fileURL: recordingFileURL,
-                appName: appNameHist,
-                bundleID: bundleIDHist,
+                appName: app.name,
+                bundleID: screenContextEnabled ? app.bundleId : nil,
                 transcript: "",
                 output: "",
                 screenContext: textForHistory,
@@ -1095,6 +1085,7 @@ actor DictationController {
         activeStreamingProvider = nil
         currentRecordingURL = nil
         insertionTargetProcessIdentifier = nil
+        sessionApp = (nil, nil)
         preCapturedScreenText = nil
         preCapturedScreenMethod = nil
         clipboardSnapshotForSession = nil
@@ -1454,6 +1445,7 @@ actor DictationController {
             os_signpost(.end, log: spLog, name: "HW.pipeline.transcriptionOnly", signpostID: pipeId)
         }
 
+        let app = sessionApp
         let overallStart = Date()
         let activeTextFieldForHistory: String?
         do {
@@ -1485,12 +1477,11 @@ actor DictationController {
             activeTextFieldForHistory = textContext.activeTextField?.text
             stageTimings?.contextGather = now() - contextStart
 
-            let pair = screenContext.frontmostAppNameAndBundle()
             await endSession(.idle)
             return TranscriptionOnlyResult(
                 fileURL: recordingFileURL ?? currentRecordingURL,
-                appName: pair.0,
-                bundleID: screenContextEnabled ? pair.1 : nil,
+                appName: app.name,
+                bundleID: screenContextEnabled ? app.bundleId : nil,
                 transcript: transcript,
                 screenContext: preCapturedScreenText,
                 screenContextMethod: preCapturedScreenMethod,
