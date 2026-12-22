@@ -388,7 +388,8 @@ private struct SoundHash {
   var isFaint: Bool { length == 3 }
 
   mutating func add(_ code: UInt8) {
-    guard code != last else { return }
+    // "11" is not "1", but a doubled consonant sounds like one.
+    guard code != last || code.isDigit else { return }
     if code == SpeechLetters.vowel { hashBeforeVowel = hash }
     hash.add(code)
     last = code

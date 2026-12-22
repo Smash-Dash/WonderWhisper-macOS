@@ -54,7 +54,8 @@ struct ScreenContextTermSelectorTests {
   @Test func anotherNumberIsAnotherThing() {
     for (term, transcript) in [
       ("GPT-4o", "use gpt five o"), ("Phase 12", "start phase thirteen"),
-      ("ORB-1187", "close orb eleven eighty eight")
+      ("ORB-1187", "close orb eleven eighty eight"), ("Phase 11", "start phase one"),
+      ("Release 1", "ship release eleven")
     ] {
       #expect(!select(Self.others, candidates: [term], for: transcript).contains(term), "\(term)")
     }
