@@ -86,7 +86,7 @@ actor ClipboardContextMonitor {
             self.capture = nil
             return nil
         }
-        guard capture.notBefore <= referenceDate else { return nil }
+        guard capture.notBefore.isOnOrBefore(referenceDate) else { return nil }
         return (capture.text, min(capture.noticedAt, referenceDate))
     }
 
