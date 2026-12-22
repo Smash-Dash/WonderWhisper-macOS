@@ -59,9 +59,20 @@ enum DictationReleaseTail {
     }
   }
 
+  /// Whole nanoseconds, rounded down: the tail can never end before exactly 200 ms.
+  private static func elapsedNanoseconds(since release: TimeInterval, now: TimeInterval) -> Int64 {
+    Int64(((now - release) * 1e9).rounded(.down))
+  }
+
+  /// Sleeps with no tolerance, so the system does not add its usual timer slack, and throws when
+  /// cancelled. It counts on the clock `DictationClock` reads (both pause while the Mac sleeps).
+  /// It can still wake late, and every caller checks the clock again in case it wakes early.
+  static func strictSleep(nanoseconds: UInt64) async throws {
+    try await Task.sleep(for: .nanoseconds(nanoseconds), tolerance: .zero, clock: .suspending)
+  }
+
   static func decide(frames: [Frame], releasedAt release: TimeInterval, now: TimeInterval) -> Decision {
-    // Whole nanoseconds, rounded down: the tail can never end before exactly 200 ms.
-    let elapsed = Int64(((now - release) * 1e9).rounded(.down))
+    let elapsed = elapsedNanoseconds(since: release, now: now)
     if elapsed >= maximumTailNanoseconds { return .finish }
     guard elapsed >= standardTailNanoseconds else { return .keepRecording }
     guard let classifier = Classifier(frames),
@@ -113,9 +124,27 @@ enum DictationReleaseTail {
   /// The whole nanoseconds left until the decision can next change without a new frame: the
   /// 200 ms floor first, then the 600 ms cap. At least 1, so a wait always makes progress.
   static func nanosecondsUntilNextDeadline(releasedAt release: TimeInterval, now: TimeInterval) -> UInt64 {
-    let elapsed = Int64(((now - release) * 1e9).rounded(.down))
+    let elapsed = elapsedNanoseconds(since: release, now: now)
     let deadline = elapsed < standardTailNanoseconds ? standardTailNanoseconds : maximumTailNanoseconds
     return UInt64(max(1, deadline - elapsed))
+  }
+
+  /// Waits out a fixed tail of `seconds`, for a recorder without frame levels or a custom tail.
+  /// It never ends before all of it has passed on `clock`; zero or less returns at once.
+  /// Throws `CancellationError` when the task is cancelled.
+  static func waitForFixedTail(
+    _ seconds: TimeInterval,
+    releasedAt release: TimeInterval,
+    clock: @Sendable () -> TimeInterval = { DictationClock.now() },
+    sleep: @Sendable (UInt64) async throws -> Void = { try await strictSleep(nanoseconds: $0) }
+  ) async throws {
+    let tail = Int64((max(0, seconds) * 1e9).rounded(.up))
+    while true {
+      try Task.checkCancellation()
+      let remaining = tail - elapsedNanoseconds(since: release, now: clock())
+      guard remaining > 0 else { return }
+      try await sleep(UInt64(remaining))
+    }
   }
 
   /// Waits out the tail and returns when `decide` says finish. Between decisions it sleeps until
@@ -126,7 +155,8 @@ enum DictationReleaseTail {
   static func waitUntilFinished(
     frames: DictationReleaseTailFrames,
     releasedAt release: TimeInterval,
-    clock: @Sendable () -> TimeInterval = { DictationClock.now() }
+    clock: @Sendable () -> TimeInterval = { DictationClock.now() },
+    sleep: @Sendable (UInt64) async throws -> Void = { try await strictSleep(nanoseconds: $0) }
   ) async throws {
     while true {
       try Task.checkCancellation()
@@ -135,10 +165,9 @@ enum DictationReleaseTail {
       let now = clock()
       if decide(frames: snapshot, releasedAt: release, now: now) == .finish { return }
       let timeout = nanosecondsUntilNextDeadline(releasedAt: release, now: now)
-      let elapsed = Int64(((now - release) * 1e9).rounded(.down))
-      if elapsed < standardTailNanoseconds {
+      if elapsedNanoseconds(since: release, now: now) < standardTailNanoseconds {
         // Before the floor no frame can end the tail, so only the clock is waited for.
-        try await Task.sleep(nanoseconds: timeout)
+        try await sleep(timeout)
       } else {
         await frames.waitForAppend(after: seen, timeoutNanoseconds: timeout)
       }
@@ -201,7 +230,7 @@ final class DictationReleaseTailFrames: @unchecked Sendable {
     lock.withLock { waits[id] = .starting }
     defer { lock.withLock { waits[id] = nil } }
     let timeout = Task { [weak self] in
-      do { try await Task.sleep(nanoseconds: timeoutNanoseconds) } catch { return }
+      do { try await DictationReleaseTail.strictSleep(nanoseconds: timeoutNanoseconds) } catch { return }
       self?.endWait(id)
     }
     defer { timeout.cancel() }

@@ -1253,13 +1253,14 @@ actor DictationController {
         // this resumes, a newer session may own the timings, so a stale tail writes nothing.
         defer { if epoch == sessionEpoch { noteReleaseTailEnded() } }
         if releaseTail > 0 {
-            let nanoseconds = UInt64(releaseTail * 1_000_000_000)
             let frames = releaseTail == Self.defaultReleaseTail ? recorder.releaseTailFrames : nil
             // Measured from now, like the fixed tail, so it is never shorter than before even
             // when a chord guard delayed the stop past the physical key-up.
             let releasedAt = DictationClock.now()
-            let tail = Task {
-                guard let frames else { return try await Task.sleep(nanoseconds: nanoseconds) }
+            let tail = Task { [releaseTail] in
+                guard let frames else {
+                    return try await DictationReleaseTail.waitForFixedTail(releaseTail, releasedAt: releasedAt)
+                }
                 // Woken by the 200 ms floor, the 600 ms cap or a new frame; never polled.
                 try await DictationReleaseTail.waitUntilFinished(frames: frames, releasedAt: releasedAt)
             }

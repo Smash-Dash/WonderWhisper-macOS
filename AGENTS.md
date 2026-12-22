@@ -19,6 +19,12 @@ callback, recorder started, key-up, capture stopped, audio prep, ASR, vocabulary
 whether Parakeet was resident. It never carries transcript text. Hotkey times come from the key
 event (`DictationClock`), so a chord-guarded modifier shows its 160 ms guard.
 
+`PromptHotkeyManager` keeps one pending record per chord-guarded selection (main queue only),
+with a generation number and a strict one-shot timer (`StrictPromptHotkeyGuardTimer`). When the
+guard ends the record is removed first, then suppression, bindings and modifiers are checked again
+before the press fires. An early wake rearms for the time left. A chord, suppression, a binding
+change or teardown cancels the press, and a press whose guard ends during suppression is dropped.
+
 The stop-to-paste part of the line is a full breakdown (issue #162), every time on the one
 monotonic clock (`DictationClock`, injected into `DictationController` as `clock`):
 `keyUpToStopEnterMs` (stop key event to the controller's stop entry: the toggle chord guard plus
@@ -104,7 +110,10 @@ and applied with the recorder start in one controller step; the selected-text ch
 recording; a release during startup stops the session once recording; repeated stops finalise
 once. Recording continues 200 ms after release or a toggle stop (`releaseTail`); with device-bound
 capture the tail can only extend (`DictationReleaseTail`, 20 ms frame levels from the tap): up
-to 600 ms while the user is still talking, ending on 160 ms of contiguous quiet. Escape or cancel during that tail stops at once and inserts nothing. In `finalizeTranscript`, after the recording is
+to 600 ms while the user is still talking, ending on 160 ms of contiguous quiet. A recorder
+without frame levels, or a custom tail, waits a fixed tail (`waitForFixedTail`). Every wait uses
+`DictationReleaseTail.strictSleep` (zero tolerance) and checks the monotonic clock again on
+waking, so a tail is never shorter than asked for; it can still end late on a busy Mac. Escape or cancel during that tail stops at once and inserts nothing. In `finalizeTranscript`, after the recording is
 complete, `DictationSilenceGate` (30 ms DC-removed RMS windows every 15 ms, loudest below -50 dBFS
 = silent unless 12+ windows run at `max(-66, noise floor + 12)` dBFS; exact zeros for 0.4 s or more
 also tell the user the mic sent no sound) skips ASR, LLM and insertion for file engines and closes Soniox/xAI streams without a
@@ -571,6 +580,9 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
 - 2026-12-22 (#202) `[Timing]` gains `tapFrames`, `tapRatesHz`, `tapGenerationChanges` and
   `tapEndGapMs`, collected on the audio queue. Existing fields, totals and the final
   `specHit*` flags are unchanged, and so is capture.
+- 2026-12-22 (#202) The release tail and the 160 ms hotkey chord guard use zero-tolerance timers.
+  Tail and guard lengths are unchanged and neither can end early. A guarded press now has one
+  pending record, so a stale timer cannot fire a newer press.
 - 2026-12-16 (#200) The Timeline and sidebar observe `timelineMeetingSummaries`. Final
   batches append in place, and the companion caches transcript revisions and formatted
   blocks. The coordinator keeps up to four idle persisted transcripts (50,000 tokens total)

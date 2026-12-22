@@ -119,6 +119,18 @@ struct DictationReleaseTailTests {
     #expect(Tail.decide(frames: [], releasedAt: 1_000, now: 1_000.199_999_5) == .keepRecording)
   }
 
+  /// One nanosecond short of the floor keeps recording, whatever the frames say; the floor
+  /// itself ends a quiet tail.
+  @Test func theFloorIsExactToTheNanosecond() {
+    let quiet = frames(repeated(room, 60), secondsBeforeRelease: 1.0)
+    for delivered in [[], quiet] {
+      #expect(Tail.decide(frames: delivered, releasedAt: 0, now: 0.199_999_999) == .keepRecording)
+      #expect(Tail.decide(frames: delivered, releasedAt: 0, now: 0.2) == .finish)
+    }
+    #expect(Tail.nanosecondsUntilNextDeadline(releasedAt: 0, now: 0.199_999_999) == 1)
+    #expect(Tail.nanosecondsUntilNextDeadline(releasedAt: 0, now: 0.2) == 400_000_000)
+  }
+
   @Test func noFramesMeansTheFixedTailAndAStalledStreamCannotHang() {
     #expect(Tail.decide(frames: [], releasedAt: release, now: release + 0.19) == .keepRecording)
     #expect(Tail.decide(frames: [], releasedAt: release, now: release + 0.2) == .finish)
