@@ -144,7 +144,9 @@ private func eventually(_ condition: () -> Bool) async -> Bool {
   return condition()
 }
 
+/// One at a time, so these tests add little load to the timing tests that run beside them.
 @MainActor
+@Suite(.serialized)
 struct MeetingLiveTranscriptTests {
   /// Longer than any test waits, so a computation can only come from a prompt start.
   private static let never = Duration.seconds(600)
@@ -256,16 +258,25 @@ struct MeetingLiveTranscriptTests {
     fixture.replace { $0.speakerNames["microphone"] = "Dana" }
     try? await Task.sleep(for: .milliseconds(60))
     #expect(worker.startedCounts.isEmpty)
+  }
 
-    // A timer armed before the tab was hidden does not fire after it.
-    let slow = LiveTranscriptFixture(interval: .seconds(1), worker: worker, tokens: 1)
+  @Test func aTimerArmedBeforeTheTabWasHiddenDoesNotFire() async {
+    let fixture = LiveTranscriptFixture(
+      interval: .milliseconds(500), worker: ScriptedTranscriptWorker(), tokens: 1
+    )
     let tab = UUID()
-    slow.model.subscribe(tab)
-    #expect(await eventually { slow.isExact })
-    slow.append()
-    slow.model.unsubscribe(tab)
-    try? await Task.sleep(for: .milliseconds(1_200))
-    #expect(worker.startedCounts == [1])
+    fixture.model.subscribe(tab)
+    // On a stalled machine the interval may already be over, so the append computes at once
+    // instead of arming the timer. Try again until one arms it.
+    var computations: Int
+    repeat {
+      #expect(await eventually { fixture.isExact })
+      computations = fixture.model.computations
+      fixture.append()
+    } while fixture.model.computations != computations
+    fixture.model.unsubscribe(tab)
+    try? await Task.sleep(for: .milliseconds(700))
+    #expect(fixture.model.computations == computations)
   }
 
   @Test func leavingAndRejoiningDropsTheOldResultAndStartsAtOnce() async {
@@ -462,6 +473,7 @@ struct MeetingLiveTranscriptTests {
 #if DEBUG
 /// The coordinator reports its changes to the shared display, and the two real views read it.
 @MainActor
+@Suite(.serialized)
 struct MeetingLiveTranscriptWiringTests {
   private struct Recording {
     let coordinator: MeetingCoordinator
