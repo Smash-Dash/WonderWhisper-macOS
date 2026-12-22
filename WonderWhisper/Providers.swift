@@ -23,24 +23,17 @@ public enum ProviderError: Error, LocalizedError {
         }
     }
 
-    public var diagnosticDescription: String {
+    /// The kind of failure for logs, without the server body or message it carries.
+    var logCategory: String {
         switch self {
-        case .missingAPIKey:
-            return "missingAPIKey"
-        case .invalidURL:
-            return "invalidURL"
-        case .http(let status, let body):
-            return "http status=\(status) body=\(body.prefix(1000))"
-        case .decodingFailed:
-            return "decodingFailed"
-        case .notImplemented:
-            return "notImplemented"
-        case .networkError(let message):
-            return "networkError message=\(message)"
-        case .connectionFailed:
-            return "connectionFailed"
-        case .invalidAPIKey(let message):
-            return "invalidAPIKey message=\(message)"
+        case .missingAPIKey: return "missingAPIKey"
+        case .invalidURL: return "invalidURL"
+        case .http(let status, let body): return "http status=\(status) bodyBytes=\(body.utf8.count)"
+        case .decodingFailed: return "decodingFailed"
+        case .notImplemented: return "notImplemented"
+        case .networkError: return "networkError"
+        case .connectionFailed: return "connectionFailed"
+        case .invalidAPIKey: return "invalidAPIKey"
         }
     }
 }

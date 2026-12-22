@@ -9,6 +9,8 @@ import Accelerate
 struct DictationCaptureStop: Equatable {
     var url: URL?
     var finishedSuccessfully: Bool
+    /// What the tap delivered; nil on the legacy recorder, which has no tap.
+    var tapDiagnostics: DictationTapDiagnostics?
 }
 
 /// The capture surface `DictationController` drives. `AudioRecorder` is the only production
@@ -87,6 +89,8 @@ final class AudioRecorder: NSObject, DictationAudioCapturing {
     private var captureRestarts = 0
     /// Bumped for every installed tap; buffers from an older tap are dropped.
     private var captureTapGeneration = 0
+    /// Tap diagnostics for the `[Timing]` line (audio queue only).
+    private(set) var tapMonitor = DictationTapMonitor()
     private var monoInput = DictationMonoInput()
     private let levelLock = NSLock()
     private var pendingLevels: [Float] = []
@@ -723,8 +727,16 @@ extension AudioRecorder {
     /// Audio queue only.
     private func beginCaptureSession(on engine: AVAudioEngine, writer: DictationCaptureWriter, waitsForSignal: Bool) -> AudioDeviceID? {
         captureEngine = engine
+        beginCaptureState(writer: writer, waitsForSignal: waitsForSignal)
+        return Self.boundDevice(of: engine.inputNode)
+    }
+
+    /// The part of `beginCaptureSession` that needs no engine. Starts the tap diagnostics afresh,
+    /// so a warm reuse carries nothing over.
+    func beginCaptureState(writer: DictationCaptureWriter, waitsForSignal: Bool) {
         captureWriter = writer
         captureRestarts = 0
+        tapMonitor = DictationTapMonitor()
         monoInput = DictationMonoInput()
         captureSession += 1
         captureStartUptime = DictationClock.now()
@@ -737,15 +749,13 @@ extension AudioRecorder {
         }
         lastLevel = 0
         levelLock.lock(); pendingLevels.removeAll(); levelLock.unlock()
-        return Self.boundDevice(of: engine.inputNode)
     }
 
     /// ~20 ms taps: stopping drops the tap's undelivered partial buffer, so a short tap keeps the
     /// release tail whole (the writer batches streaming back to ~100 ms). The format is left nil
     /// so the tap follows whatever the device delivers; the writer adapts per buffer.
     private func installCaptureTap(on input: AVAudioInputNode, sampleRate: Double) {
-        captureTapGeneration += 1
-        let generation = captureTapGeneration
+        let generation = nextTapGeneration()
         input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(sampleRate / 50), format: nil) { [weak self] buffer, when in
             // Host time says when the audio was captured, which the release tail compares with
             // the key-up time; arrival time would be a tap late.
@@ -754,9 +764,28 @@ extension AudioRecorder {
         }
     }
 
-    private func consumeCaptureBuffer(_ input: AVAudioPCMBuffer, capturedAt: TimeInterval?, generation: Int) {
+    /// The generation of a tap about to be installed; buffers from any older one are dropped.
+    func nextTapGeneration() -> Int {
+        captureTapGeneration += 1
+        tapMonitor.tapReplaced()
+        return captureTapGeneration
+    }
+
+    /// Removes the capture tap and records when. Not recorded if the removal raises. Audio queue
+    /// only, inside `guardingObjCExceptions`.
+    private func removeCaptureTap(from input: AVAudioInputNode) {
+        let removedAt = DictationClock.now()
+        input.removeTap(onBus: 0)
+        tapMonitor.tapRemoved(at: removedAt)
+    }
+
+    /// One delivered tap buffer. Audio queue only.
+    func consumeCaptureBuffer(_ input: AVAudioPCMBuffer, capturedAt: TimeInterval?, generation: Int) {
         guard let writer = captureWriter, generation == captureTapGeneration,
               let buffer = monoInput.mono(input) else { return }
+        tapMonitor.accept(
+            frames: Int(input.frameLength), sampleRate: input.format.sampleRate, capturedAt: capturedAt
+        )
         // One meter level per ~1/30 s of audio, however large a buffer the engine delivered.
         let seconds = Double(buffer.frameLength) / buffer.format.sampleRate
         let levels = Self.meterLevels(of: buffer, slices: max(1, Int((seconds * 30).rounded())))
@@ -807,6 +836,7 @@ extension AudioRecorder {
     private func restartCaptureAfterRouteChange(_ engine: AVAudioEngine?) {
         if let engine, microphoneLinger?.release(ifHolding: engine) == true { return }
         guard let engine, engine === captureEngine else { return }
+        tapMonitor.captureInterrupted()
         do {
             guard captureRestarts < 3 else {
                 throw NSError(domain: "AudioRecorder", code: -8, userInfo: [
@@ -850,11 +880,14 @@ extension AudioRecorder {
         // reach the file and the stream, then finish the writer, which detaches the stream last.
         audioQueue.sync {
             if let engine = captureEngine, let warmKey {
-                if !holdWarm(engine, key: warmKey) { Self.stopWarmEngine(engine, observer: nil) }
+                if !holdWarm(engine, key: warmKey) {
+                    try? Self.guardingObjCExceptions { self.removeCaptureTap(from: engine.inputNode) }
+                    Self.stopWarmEngine(engine, observer: nil)
+                }
             } else if let engine = captureEngine {
                 _ = warmLinger(create: false)
                 try? Self.guardingObjCExceptions {
-                    engine.inputNode.removeTap(onBus: 0)
+                    self.removeCaptureTap(from: engine.inputNode)
                     engine.stop()
                 }
             }
@@ -864,18 +897,19 @@ extension AudioRecorder {
                 captureConfigObserver = nil
             }
         }
-        let finished: Bool = audioQueue.sync {
+        // Every buffer queued before the removal has landed by now, so the diagnostics are final.
+        let (finished, tapDiagnostics) = audioQueue.sync { () -> (Bool, DictationTapDiagnostics) in
             firstAudioGate = nil
             setDeliveredFirstAudio(false)
             defer { captureWriter = nil }
-            return captureWriter?.finish() ?? false
+            return (captureWriter?.finish() ?? false, tapMonitor.diagnostics())
         }
         isRecording = false
         isStreaming = false
         stopLevelUpdates()
         let url = captureURL
         captureURL = nil
-        return DictationCaptureStop(url: url, finishedSuccessfully: finished)
+        return DictationCaptureStop(url: url, finishedSuccessfully: finished, tapDiagnostics: tapDiagnostics)
     }
 
     /// The linger while the setting is on, built at the first hold; Off drops it, releasing any
@@ -904,7 +938,7 @@ extension AudioRecorder {
             let input = engine.inputNode
             guard engine.isRunning, Self.inputUID(of: input) == key.uid else { return false }
             return (try? Self.guardingObjCExceptions {
-                input.removeTap(onBus: 0)
+                self.removeCaptureTap(from: input)
                 input.installTap(onBus: 0, bufferSize: 4_096, format: nil) { _, _ in }
             }) != nil
         }

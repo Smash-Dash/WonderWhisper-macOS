@@ -25,9 +25,20 @@ final class PromptHotkeyManager {
 
     private var selectionBindings: [HotkeyManager.Selection: Set<UUID>] = [:]
     private var selectionActiveStates: [HotkeyManager.Selection: Bool] = [:]
-    private var pendingSelectionWorkItems: [HotkeyManager.Selection: DispatchWorkItem] = [:]
-    // When each pending (chord-guarded) selection's key physically went down.
-    private var pendingSelectionPressTimes: [HotkeyManager.Selection: TimeInterval] = [:]
+    /// A chord-guarded press waiting out `modifierActivationDelay`.
+    private struct PendingActivation {
+        /// Unique to this press, so a timer event already queued for an older press of the same
+        /// key can never act on this one.
+        let generation: UInt64
+        /// When the key physically went down.
+        let pressedAt: TimeInterval
+        /// Uptime before which the press must not fire, counted from when it was handled.
+        let deadline: TimeInterval
+        let timer: any PromptHotkeyGuardTimer
+    }
+    /// At most one per selection. Main queue only, like the timers' events.
+    private var pendingActivations: [HotkeyManager.Selection: PendingActivation] = [:]
+    private var pendingGeneration: UInt64 = 0
     // Timestamp of the event being handled, so callbacks report the physical key time.
     private var currentEventTime: TimeInterval?
     private let modifierActivationDelay: TimeInterval = 0.16
@@ -47,6 +58,27 @@ final class PromptHotkeyManager {
     private var fnDown = false
 
     private var handlerRef: EventHandlerRef?
+
+    private let clock: () -> TimeInterval
+    private let makeTimer: (_ onFire: @escaping () -> Void) -> any PromptHotkeyGuardTimer
+    private let isSuppressed: () -> Bool
+    private let installsEventTap: Bool
+
+    /// The parameters are test seams: a hand-moved clock and timer, the suppression check, and
+    /// `installsEventTap: false` for events passed straight to `handle`.
+    init(
+        clock: @escaping () -> TimeInterval = DictationClock.now,
+        makeTimer: @escaping (_ onFire: @escaping () -> Void) -> any PromptHotkeyGuardTimer = {
+            StrictPromptHotkeyGuardTimer(onFire: $0)
+        },
+        isSuppressed: @escaping () -> Bool = { HotkeyManager.isActivationSuppressed },
+        installsEventTap: Bool = true
+    ) {
+        self.clock = clock
+        self.makeTimer = makeTimer
+        self.isSuppressed = isSuppressed
+        self.installsEventTap = installsEventTap
+    }
 
     // MARK: - Public API
     func register(shortcut: HotkeyManager.Shortcut, for promptID: UUID) {
@@ -83,8 +115,8 @@ final class PromptHotkeyManager {
     }
 
     private func registerKeyEventSelection(_ selection: HotkeyManager.Selection, for promptID: UUID) {
-        ensureSelectionTap()
-        guard selectionTap != nil else {
+        if installsEventTap { ensureSelectionTap() }
+        guard selectionTap != nil || !installsEventTap else {
             AppLog.hotkeys.error(
                 "Skipped prompt selection id=\(promptID.uuidString, privacy: .public) selection=\(selection.rawValue, privacy: .public) because event tap is unavailable"
             )
@@ -93,6 +125,8 @@ final class PromptHotkeyManager {
         var set = selectionBindings[selection] ?? []
         set.insert(promptID)
         selectionBindings[selection] = set
+        // A press already waiting belongs to the bindings it started under.
+        cancelPendingSelectionActivation(selection)
         AppLog.hotkeys.log(
             "Registered prompt selection id=\(promptID.uuidString, privacy: .public) selection=\(selection.rawValue, privacy: .public)"
         )
@@ -104,7 +138,9 @@ final class PromptHotkeyManager {
             shortcutEntries.removeValue(forKey: shortcutPair.key)
         }
         for key in selectionBindings.keys {
-            selectionBindings[key]?.remove(promptID)
+            if selectionBindings[key]?.remove(promptID) != nil {
+                cancelPendingSelectionActivation(key)
+            }
             if selectionBindings[key]?.isEmpty == true {
                 selectionBindings.removeValue(forKey: key)
                 selectionActiveStates[key] = false
@@ -145,7 +181,7 @@ final class PromptHotkeyManager {
             var hotKeyID = EventHotKeyID()
             var size = MemoryLayout<EventHotKeyID>.size
             let status = GetEventParameter(evt, UInt32(kEventParamDirectObject), UInt32(typeEventHotKeyID), nil, size, &size, &hotKeyID)
-            guard !HotkeyManager.isActivationSuppressed else { return noErr }
+            guard !manager.isSuppressed() else { return noErr }
             guard status == noErr, let entry = manager.shortcutEntries[hotKeyID.id] else { return noErr }
             let phase: TriggerPhase = (GetEventKind(evt) == UInt32(kEventHotKeyPressed)) ? .down : .up
             // Carbon event times are uptime seconds, the same base as DictationClock.
@@ -178,19 +214,7 @@ final class PromptHotkeyManager {
             }) {
                 return Unmanaged.passUnretained(event)
             }
-            var shouldSuppress = false
-            manager.currentEventTime = DictationClock.uptime(fromEventTimestamp: event.timestamp)
-            defer { manager.currentEventTime = nil }
-            if type == .flagsChanged {
-                manager.handleFlagsChanged(event: event)
-            } else if type == .keyDown {
-                shouldSuppress = manager.handleKeyDown(event: event)
-            } else if type == .keyUp {
-                shouldSuppress = manager.handleKeyUp(event: event)
-            } else if type.rawValue == NX_SYSDEFINED {
-                shouldSuppress = manager.handleSystemDefined(event: event)
-            }
-            if shouldSuppress { return nil }
+            if manager.handle(type, event: event) { return nil }
             return Unmanaged.passUnretained(event)
         }, userInfo: UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())) else {
             AppLog.hotkeys.error(
@@ -212,6 +236,22 @@ final class PromptHotkeyManager {
         AppLog.hotkeys.log(
             "Installed prompt selection event tap axTrusted=\(trusted, privacy: .public)"
         )
+    }
+
+    /// Handles one keyboard event from the tap. True when the event must not reach other apps.
+    func handle(_ type: CGEventType, event: CGEvent) -> Bool {
+        currentEventTime = DictationClock.uptime(fromEventTimestamp: event.timestamp, now: clock())
+        defer { currentEventTime = nil }
+        if type == .flagsChanged {
+            handleFlagsChanged(event: event)
+        } else if type == .keyDown {
+            return handleKeyDown(event: event)
+        } else if type == .keyUp {
+            return handleKeyUp(event: event)
+        } else if type.rawValue == NX_SYSDEFINED {
+            return handleSystemDefined(event: event)
+        }
+        return false
     }
 
     fileprivate func reenableSelectionTap(disabledBy type: CGEventType) {
@@ -257,7 +297,7 @@ final class PromptHotkeyManager {
     }
 
     private func handleFlagsChanged(event: CGEvent) {
-        if HotkeyManager.isActivationSuppressed {
+        if isSuppressed() {
             AppLog.hotkeys.log("Modifier event ignored during synthetic-paste suppression")
             leftCmdDown = false
             rightCmdDown = false
@@ -281,7 +321,7 @@ final class PromptHotkeyManager {
         for (selection, promptIDs) in selectionBindings {
             let isActive = isSelectionCurrentlyActive(selection)
             let wasActive = selectionActiveStates[selection] ?? false
-            let isPending = pendingSelectionWorkItems[selection] != nil
+            let isPending = pendingActivations[selection] != nil
             let hasDisallowedModifier = selection.needsChordGuard &&
                 hasDisallowedModifierDown(for: selection)
             if isActive, !wasActive, hasDisallowedModifier {
@@ -294,7 +334,7 @@ final class PromptHotkeyManager {
             }
             if isActive && !wasActive && !isPending {
                 if selection.needsChordGuard {
-                    scheduleSelectionActivation(selection, promptIDs: promptIDs)
+                    scheduleSelectionActivation(selection)
                 } else {
                     fireSelectionActivation(selection, promptIDs: promptIDs)
                 }
@@ -403,7 +443,7 @@ final class PromptHotkeyManager {
             return handleF5Down(flags: event.flags)
         }
         guard !HotkeyManager.isModifierKey(keyCode) else { return false }
-        guard !pendingSelectionWorkItems.isEmpty else { return false }
+        guard !pendingActivations.isEmpty else { return false }
         cancelAllPendingSelectionActivations()
         return false
     }
@@ -433,7 +473,7 @@ final class PromptHotkeyManager {
             return false
         }
         guard !hasDisallowedKeyModifiers(event.flags) else { return false }
-        guard !HotkeyManager.isActivationSuppressed else { return true }
+        guard !isSuppressed() else { return true }
         guard selectionActiveStates[.backslash] != true else { return true }
         fireSelectionActivation(.backslash, promptIDs: promptIDs)
         return true
@@ -444,7 +484,7 @@ final class PromptHotkeyManager {
             return false
         }
         guard !hasDisallowedF5Modifiers(flags) else { return false }
-        guard !HotkeyManager.isActivationSuppressed else { return true }
+        guard !isSuppressed() else { return true }
         guard selectionActiveStates[.f5] != true else { return true }
         AppLog.hotkeys.log("Observed F5 keyDown via prompt event tap")
         fireSelectionActivation(.f5, promptIDs: promptIDs)
@@ -510,7 +550,7 @@ final class PromptHotkeyManager {
 
     /// Time of the event being handled, or now outside an event callback.
     private func eventTime() -> TimeInterval {
-        currentEventTime ?? DictationClock.now()
+        currentEventTime ?? clock()
     }
 
     private func fireSelectionActivation(
@@ -525,45 +565,58 @@ final class PromptHotkeyManager {
         }
     }
 
-    private func scheduleSelectionActivation(_ selection: HotkeyManager.Selection, promptIDs: Set<UUID>) {
-        let pressTime = eventTime()
-        let item = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            guard !HotkeyManager.isActivationSuppressed else { return }
-            guard self.isSelectionCurrentlyActive(selection) else { return }
-            self.pendingSelectionWorkItems[selection] = nil
-            self.pendingSelectionPressTimes[selection] = nil
-            self.fireSelectionActivation(selection, promptIDs: promptIDs, pressedAt: pressTime)
+    private func scheduleSelectionActivation(_ selection: HotkeyManager.Selection) {
+        cancelPendingSelectionActivation(selection)
+        pendingGeneration += 1
+        let generation = pendingGeneration
+        let timer = makeTimer { [weak self] in
+            self?.pendingActivationTimerFired(selection, generation: generation)
         }
-        pendingSelectionWorkItems[selection] = item
-        pendingSelectionPressTimes[selection] = pressTime
-        DispatchQueue.main.asyncAfter(deadline: .now() + modifierActivationDelay, execute: item)
+        pendingActivations[selection] = PendingActivation(
+            generation: generation,
+            pressedAt: eventTime(),
+            deadline: clock() + modifierActivationDelay,
+            timer: timer
+        )
+        timer.schedule(after: modifierActivationDelay)
+    }
+
+    /// The guard of one press ran out. The press is taken off the pending list before anything
+    /// else can run, whether or not it still counts.
+    private func pendingActivationTimerFired(_ selection: HotkeyManager.Selection, generation: UInt64) {
+        guard let pending = pendingActivations[selection], pending.generation == generation else { return }
+        let remaining = pending.deadline - clock()
+        if remaining > 0 {
+            pending.timer.schedule(after: remaining)
+            return
+        }
+        cancelPendingSelectionActivation(selection)
+        guard !isSuppressed(), let promptIDs = selectionBindings[selection],
+              isSelectionCurrentlyActive(selection), !hasDisallowedModifierDown(for: selection) else { return }
+        fireSelectionActivation(selection, promptIDs: promptIDs, pressedAt: pending.pressedAt)
     }
 
     private func cancelPendingSelectionActivation(_ selection: HotkeyManager.Selection) {
-        pendingSelectionWorkItems[selection]?.cancel()
-        pendingSelectionWorkItems[selection] = nil
-        pendingSelectionPressTimes[selection] = nil
+        pendingActivations.removeValue(forKey: selection)?.timer.cancel()
     }
 
     private func cancelAllPendingSelectionActivations() {
-        for item in pendingSelectionWorkItems.values {
-            item.cancel()
-        }
-        pendingSelectionWorkItems.removeAll()
-        pendingSelectionPressTimes.removeAll()
+        let pending = pendingActivations.values
+        pendingActivations.removeAll()
+        pending.forEach { $0.timer.cancel() }
     }
 
     private func firePendingSelectionTapOnRelease(
         _ selection: HotkeyManager.Selection,
         promptIDs: Set<UUID>
     ) {
-        let pressTime = pendingSelectionPressTimes[selection] ?? eventTime()
+        let releasedAt = eventTime()
+        let pressedAt = pendingActivations[selection]?.pressedAt ?? releasedAt
         cancelPendingSelectionActivation(selection)
-        guard !HotkeyManager.isActivationSuppressed else { return }
+        guard !isSuppressed() else { return }
         for id in promptIDs {
-            onPromptEvent?(id, .down, pressTime)
-            onPromptEvent?(id, .up, eventTime())
+            onPromptEvent?(id, .down, pressedAt)
+            onPromptEvent?(id, .up, releasedAt)
         }
     }
 

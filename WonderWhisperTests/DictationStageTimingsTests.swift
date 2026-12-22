@@ -170,6 +170,26 @@ struct DictationStageTimingsTests {
     }
   }
 
+  /// The tap fields are added to the line and change nothing else on it: no total, no stage, and
+  /// the shadow flags are still the end of it.
+  @Test func tapDiagnosticsChangeNoTotalAndNoOtherField() {
+    let plain = completeTimeline()
+    var tapped = plain
+    tapped.tap = DictationTapDiagnostics(
+      firstBuffers: [.init(frames: 960, sampleRate: 48_000), .init(frames: 961, sampleRate: 44_100)],
+      generationChanges: 2, endGap: 0.0416
+    )
+    #expect(tapped.stopToPasteStages == plain.stopToPasteStages)
+    #expect(tapped.unaccounted == plain.unaccounted)
+
+    let fields = " tapFrames=960,961 tapRatesHz=48000,44100 tapGenerationChanges=2 tapEndGapMs=42"
+    let missing = " tapFrames=- tapRatesHz=- tapGenerationChanges=- tapEndGapMs=-"
+    let line = tapped.logLine()
+    #expect(line.replacingOccurrences(of: fields, with: missing) == plain.logLine())
+    #expect(line.hasSuffix(" unaccountedMs=0" + fields
+      + " specHitKeyUp=- specHit150ms=- specHitCaptureStop=-"))
+  }
+
   @Test func timingLineHasOneValuePerFieldAndNoFreeText() {
     let line = completeTimeline().logLine()
     let fields = line.dropFirst("[Timing] ".count).split(separator: " ")

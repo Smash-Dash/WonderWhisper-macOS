@@ -333,6 +333,20 @@ enum QwenASRError: Error, LocalizedError, Equatable {
     }
   }
 
+  /// The kind of failure for logs. A load failure's reason can quote a library error (with a
+  /// file path in it), so reasons stay out.
+  var logCategory: String {
+    switch self {
+    case .requiresAppleSilicon: return "requiresAppleSilicon"
+    case .frameworkMissing: return "frameworkMissing"
+    case .emptyAudio: return "emptyAudio"
+    case .decodeFailed: return "decodeFailed"
+    case .modelNotDownloaded: return "modelNotDownloaded"
+    case .unhealthy: return "unhealthy"
+    case .degenerateTranscript: return "degenerateTranscript"
+    }
+  }
+
   var errorDescription: String? {
     switch self {
     case .requiresAppleSilicon:

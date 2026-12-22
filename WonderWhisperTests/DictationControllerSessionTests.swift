@@ -138,6 +138,31 @@ struct DictationControllerSessionTests {
     #expect(recorder.stopCount == 1)
   }
 
+  /// Escape during the tail, then a new dictation at once: the old stop changes nothing in the
+  /// new session, whose own fixed tail still lasts the full 200 ms.
+  @Test func aRestartRightAfterEscapeKeepsItsOwnFullTail() async throws {
+    let recorder = FakeRecorder(samples: speech())
+    let transcriber = FakeTranscriber()
+    let inserter = FakeInserter()
+    let controller = await makeController(recorder: recorder, transcriber: transcriber, inserter: inserter)
+    await controller.toggle(userPrompt: "")
+    let interrupted = Task { await controller.finish(userPrompt: "") }
+    try await Task.sleep(nanoseconds: 50_000_000)
+    await controller.cancel()
+    await controller.toggle(userPrompt: "")
+    await interrupted.value
+    #expect(await controller.currentState() == .recording)
+    #expect(await transcriber.calls == 0)
+
+    let releasedAt = DictationClock.now()
+    await controller.finish(userPrompt: "")
+    let stoppedAt = try #require(recorder.stopRequestedAt)
+    #expect(stoppedAt - releasedAt >= DictationController.defaultReleaseTail)
+    #expect(await transcriber.calls == 1)
+    #expect(inserter.inserted == ["hello world "])
+    if let url = recorder.recordingURL { try? FileManager.default.removeItem(at: url) }
+  }
+
   @Test func repeatedStopsFinaliseOnce() async {
     let recorder = FakeRecorder(samples: speech())
     let transcriber = FakeTranscriber(delayNanoseconds: 50_000_000)

@@ -98,7 +98,7 @@ enum QwenASRLoadVerifier {
     var lastFailure = "unknown"
     let started = Date()
     for attempt in 1...maxAttempts {
-      log("load#\(generation) attempt \(attempt)/\(maxAttempts) dir=\(directory.path)")
+      log("load#\(generation) attempt \(attempt)/\(maxAttempts)")
       log("load#\(generation) files \(QwenWeightIntegrity.fileSizeSummary(in: directory))")
       var engine: QwenASREngine?
       do {
@@ -113,12 +113,12 @@ enum QwenASRLoadVerifier {
         return loaded
       } catch {
         lastFailure = describe(error)
-        log("load#\(generation) attempt \(attempt) FAILED: \(lastFailure)")
+        log("load#\(generation) attempt \(attempt) FAILED: \(logDescription(error))")
         engine?.unload()
         loader.clearCache()
       }
     }
-    log("load#\(generation) unhealthy after \(maxAttempts) attempts: \(lastFailure)")
+    log("load#\(generation) unhealthy after \(maxAttempts) attempts")
     throw QwenASRError.unhealthy(lastFailure)
   }
 
@@ -143,7 +143,7 @@ enum QwenASRLoadVerifier {
     let similarity = String(format: "%.2f", result.similarity)
     log(
       "load#\(generation) canary \(result.passed ? "passed" : "FAILED") "
-        + "similarity=\(similarity) in \(seconds(since: t0)) text=\"\(text.prefix(80))\""
+        + "similarity=\(similarity) in \(seconds(since: t0)) length=\(text.count)"
     )
     guard result.passed else { throw StageFailure.canary(result.reason ?? "mismatch") }
   }
@@ -152,6 +152,16 @@ enum QwenASRLoadVerifier {
     if let failure = error as? QwenWeightIntegrity.Failure { return "integrity: \(failure)" }
     if let failure = error as? StageFailure { return failure.description }
     return "\(error.localizedDescription) [\(String(describing: error))]"
+  }
+
+  /// `describe` for a log line: a library error's text can quote a local path, so only its
+  /// kind and code are logged. Settings still shows the full reason.
+  static func logDescription(_ error: Error) -> String {
+    if let failure = error as? QwenWeightIntegrity.Failure {
+      return "integrity: \(failure.logCategory)"
+    }
+    if let failure = error as? StageFailure { return failure.description }
+    return SpeechEngineLog.describe(error)
   }
 
   static func seconds(since start: Date) -> String {

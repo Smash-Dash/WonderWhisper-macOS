@@ -166,7 +166,7 @@ actor ParakeetCtcModelStore {
       cache.keep(loaded, loadedAt: token)
       return loaded
     } catch {
-      let message = error.localizedDescription
+      let message = SpeechEngineLog.describe(error)
       log.error("[ParakeetVocab] CTC load failed: \(message, privacy: .public)")
       AppLog.dictation.error("[ParakeetVocab] CTC load failed: \(message)")
       return nil
@@ -194,7 +194,7 @@ actor ParakeetCtcModelStore {
       do {
         try await task.value
       } catch {
-        let message = error.localizedDescription
+        let message = SpeechEngineLog.describe(error)
         log.error("[ParakeetVocab] CTC background download failed: \(message, privacy: .public)")
         AppLog.dictation.error("[ParakeetVocab] CTC background download failed: \(message)")
       }

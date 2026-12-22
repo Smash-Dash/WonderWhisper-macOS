@@ -166,6 +166,75 @@ struct DictationReleaseTailWaitTests {
     #expect(!ended.isSet)
   }
 
+  /// Records what the tail asks to sleep and moves the clock by a scripted amount instead, in
+  /// nanoseconds: less than asked is an early wake, more is a late one.
+  private final class ScriptedSleep: @unchecked Sendable {
+    private let lock = NSLock()
+    private var elapsed: UInt64 = 0
+    private var wakes: [UInt64]
+    private var asked: [UInt64] = []
+
+    /// After the scripted wakes, every sleep lasts exactly as long as asked.
+    init(wakes: [UInt64] = []) { self.wakes = wakes }
+
+    var requests: [UInt64] { lock.withLock { asked } }
+    var now: TimeInterval { lock.withLock { TimeInterval(elapsed) / 1_000_000_000 } }
+    func sleep(_ nanoseconds: UInt64) {
+      lock.withLock {
+        asked.append(nanoseconds)
+        elapsed += wakes.isEmpty ? nanoseconds : wakes.removeFirst()
+      }
+    }
+  }
+
+  /// A sleep that wakes 1 ns early goes back to sleep for that 1 ns, on both tails.
+  @Test func anEarlyWakeSleepsForWhatIsLeft() async throws {
+    let adaptive = ScriptedSleep(wakes: [199_999_999])
+    try await Tail.waitUntilFinished(
+      frames: DictationReleaseTailFrames(), releasedAt: 0,
+      clock: { adaptive.now }, sleep: { adaptive.sleep($0) }
+    )
+    #expect(adaptive.requests == [200_000_000, 1])
+    #expect(adaptive.now == 0.2)
+
+    let fixed = ScriptedSleep(wakes: [50_000_000, 149_999_999])
+    try await Tail.waitForFixedTail(
+      Tail.standardTail, releasedAt: 0, clock: { fixed.now }, sleep: { fixed.sleep($0) }
+    )
+    #expect(fixed.requests == [200_000_000, 150_000_000, 1])
+    #expect(fixed.now == 0.2)
+  }
+
+  /// The fixed tail keeps the length it was given: a custom one in full, a late start only for
+  /// what is left, and none at all for zero.
+  @Test func theFixedTailKeepsItsOwnLength() async throws {
+    let custom = ScriptedSleep()
+    try await Tail.waitForFixedTail(0.35, releasedAt: 0, clock: { custom.now }, sleep: { custom.sleep($0) })
+    #expect(custom.requests == [350_000_000])
+
+    let late = ScriptedSleep()
+    late.sleep(120_000_000)
+    try await Tail.waitForFixedTail(0.2, releasedAt: 0, clock: { late.now }, sleep: { late.sleep($0) })
+    #expect(late.requests == [120_000_000, 80_000_000])
+
+    let none = ScriptedSleep()
+    try await Tail.waitForFixedTail(0, releasedAt: 0, clock: { none.now }, sleep: { none.sleep($0) })
+    #expect(none.requests.isEmpty)
+  }
+
+  /// On the real clock the fixed tail never ends early, and a cancel ends it by throwing.
+  @Test func theRealFixedTailHoldsItsFloorAndCanBeCancelled() async throws {
+    let release = DictationClock.now()
+    try await Tail.waitForFixedTail(Tail.standardTail, releasedAt: release)
+    #expect(DictationClock.now() - release >= Tail.standardTail)
+
+    let long = Task { try await Tail.waitForFixedTail(3_600, releasedAt: DictationClock.now()) }
+    try await Task.sleep(nanoseconds: 20_000_000)
+    long.cancel()
+    let result = await long.result
+    #expect(throws: CancellationError.self) { try result.get() }
+  }
+
   /// The frame store's wait: an append, a timeout and a cancel each end it, and an append that
   /// landed before the wait began is never missed. The waits that must be woken have an hour's
   /// timeout, so returning at all is the proof that the event woke them.

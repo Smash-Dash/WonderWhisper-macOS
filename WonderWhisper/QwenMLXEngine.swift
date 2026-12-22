@@ -69,7 +69,7 @@ struct MLXQwenASREngineLoader: QwenASREngineLoader {
         eval(arrays)
       }
     } catch {
-      log("eval ERROR after \(QwenASRLoadVerifier.seconds(since: t1)): \(error)")
+      log("eval ERROR after \(QwenASRLoadVerifier.seconds(since: t1)): \(SpeechEngineLog.describe(error))")
       model.unload()
       throw error
     }

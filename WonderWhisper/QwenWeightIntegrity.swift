@@ -24,6 +24,14 @@ enum QwenWeightIntegrity {
     case badHeader(String, String)
     case truncated(file: String, fileSize: Int64, needed: Int64)
 
+    /// The failed shard and kind, without the system error text that can quote its path.
+    var logCategory: String {
+      switch self {
+      case .noShards, .missingShard, .badHeader, .truncated: return description
+      case .unreadable(let file, _): return "cannot read \(file)"
+      }
+    }
+
     var description: String {
       switch self {
       case .noShards:

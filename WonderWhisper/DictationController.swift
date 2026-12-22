@@ -551,7 +551,7 @@ actor DictationController {
                 transcript = try await endStream(streamer, after: previewSnapshot)
             }
         } catch {
-            AppLog.dictation.error("Streaming finalize failed: \(error.localizedDescription, privacy: .public); attempting file fallback")
+            AppLog.dictation.error("Streaming finalize failed: \(SpeechEngineLog.describe(error), privacy: .public); attempting file fallback")
             await abortStreamer(streamer)
             transcript = ""
         }
@@ -575,7 +575,7 @@ actor DictationController {
             } catch {
                 // Previously `try?` swallowed this. A 404/auth failure here means the utterance is
                 // lost, so it must at least reach the log and the user-facing error surface.
-                AppLog.dictation.error("File fallback failed: \(error.localizedDescription, privacy: .public)")
+                AppLog.dictation.error("File fallback failed: \(SpeechEngineLog.describe(error), privacy: .public)")
                 await reportRecoveryFailure("Transcription recovery failed: \(error.localizedDescription)")
                 recovered = nil
             }
@@ -599,7 +599,7 @@ actor DictationController {
         settings: TranscriptionSettings
     ) async throws -> String {
         let choice = QwenASRFallback.choice(language: settings.language)
-        AppLog.dictation.error("Qwen unusable (\(qwenError.localizedDescription, privacy: .public)); falling back to \(choice.label, privacy: .public)")
+        AppLog.dictation.error("Qwen unusable (\(SpeechEngineLog.describe(qwenError), privacy: .public)); falling back to \(choice.label, privacy: .public)")
         let recovered: String
         do {
             recovered = try await QwenASRFallback.transcribe(
@@ -609,7 +609,7 @@ actor DictationController {
                 groq: fileFallbackTranscriber
             )
         } catch {
-            AppLog.dictation.error("Qwen fallback (\(choice.label, privacy: .public)) failed: \(error.localizedDescription, privacy: .public)")
+            AppLog.dictation.error("Qwen fallback (\(choice.label, privacy: .public)) failed: \(SpeechEngineLog.describe(error), privacy: .public)")
             await reportRecoveryFailure(error.localizedDescription)
             throw error
         }
@@ -731,6 +731,7 @@ actor DictationController {
         let capture = await recorder.stopRecordingAndWaitForFinish() // Always have file as backup
         let recordingFileURL = capture.url
         recordingFinishedCleanly = capture.finishedSuccessfully
+        stageTimings?.tap = capture.tapDiagnostics
         noteCaptureStopped(since: captureStopStart, then: onCaptureStopped)
         shadow?.captureStopped()
         if let recordingFileURL {
@@ -1025,9 +1026,7 @@ actor DictationController {
             )
             if history == nil { clearUnpublishedOutput(unpublishedID) }
         } catch {
-            let ns = error as NSError
-            let diagnostic = (error as? ProviderError)?.diagnosticDescription ?? "\(ns.domain) code=\(ns.code) \(ns.localizedDescription)"
-            AppLog.dictation.error("Pipeline error: \(diagnostic, privacy: .public) userInfo=\(String(describing: ns.userInfo), privacy: .public)")
+            AppLog.dictation.error("Pipeline error: \(SpeechEngineLog.describe(error), privacy: .public)")
             stageTimings?.outcome = "error"
             // Persist audio so the user can reprocess later even on failure
             var appNameHist: String? = nil
@@ -1254,13 +1253,14 @@ actor DictationController {
         // this resumes, a newer session may own the timings, so a stale tail writes nothing.
         defer { if epoch == sessionEpoch { noteReleaseTailEnded() } }
         if releaseTail > 0 {
-            let nanoseconds = UInt64(releaseTail * 1_000_000_000)
             let frames = releaseTail == Self.defaultReleaseTail ? recorder.releaseTailFrames : nil
             // Measured from now, like the fixed tail, so it is never shorter than before even
             // when a chord guard delayed the stop past the physical key-up.
             let releasedAt = DictationClock.now()
-            let tail = Task {
-                guard let frames else { return try await Task.sleep(nanoseconds: nanoseconds) }
+            let tail = Task { [releaseTail] in
+                guard let frames else {
+                    return try await DictationReleaseTail.waitForFixedTail(releaseTail, releasedAt: releasedAt)
+                }
                 // Woken by the 200 ms floor, the 600 ms cap or a new frame; never polled.
                 try await DictationReleaseTail.waitUntilFinished(frames: frames, releasedAt: releasedAt)
             }
@@ -1440,6 +1440,7 @@ actor DictationController {
         let capture = await recorder.stopRecordingAndWaitForFinish()
         let recordingFileURL = capture.url
         recordingFinishedCleanly = capture.finishedSuccessfully
+        stageTimings?.tap = capture.tapDiagnostics
         noteCaptureStopped(since: captureStopStart, then: onCaptureStopped)
         if autoMuteEnabled {
             SystemAudioController.shared.endRecordingHold()
@@ -1500,8 +1501,7 @@ actor DictationController {
                 totalSeconds: Date().timeIntervalSince(overallStart)
             )
         } catch {
-            let ns = error as NSError
-            AppLog.dictation.error("Transcription-only pipeline error: \(ns.localizedDescription, privacy: .public)")
+            AppLog.dictation.error("Transcription-only pipeline error: \(SpeechEngineLog.describe(error), privacy: .public)")
             stageTimings?.outcome = "error"
             await endSession(.error(error.localizedDescription))
             throw error

@@ -19,6 +19,12 @@ callback, recorder started, key-up, capture stopped, audio prep, ASR, vocabulary
 whether Parakeet was resident. It never carries transcript text. Hotkey times come from the key
 event (`DictationClock`), so a chord-guarded modifier shows its 160 ms guard.
 
+`PromptHotkeyManager` keeps one pending record per chord-guarded selection (main queue only),
+with a generation number and a strict one-shot timer (`StrictPromptHotkeyGuardTimer`). When the
+guard ends the record is removed first, then suppression, bindings and modifiers are checked again
+before the press fires. An early wake rearms for the time left. A chord, suppression, a binding
+change or teardown cancels the press, and a press whose guard ends during suppression is dropped.
+
 The stop-to-paste part of the line is a full breakdown (issue #162), every time on the one
 monotonic clock (`DictationClock`, injected into `DictationController` as `clock`):
 `keyUpToStopEnterMs` (stop key event to the controller's stop entry: the toggle chord guard plus
@@ -35,6 +41,14 @@ key-up to paste issued minus every stage above, so a stall no stage measures is 
 stage on that path must be added to `DictationStageTimings.stopToPasteStages`.
 `onCaptureStoppedMs` (the caller's main-actor callback, from the capture stopping to its return)
 is logged too, but the callback runs alongside transcription, so it is not one of those stages.
+
+Four fields say what the microphone tap delivered (`DictationTapDiagnostics`, issue #202). They
+are not stages and change no total: `tapFrames` and `tapRatesHz` (frame length and sample rate of
+the first five accepted buffers, comma separated), `tapGenerationChanges` (taps replaced by a
+route change) and `tapEndGapMs` (tap removal minus the end of the last delivered audio, signed
+and never clamped). The gap estimates coverage, not dropped samples. It reads `-` when the last
+buffer had no valid host time or no buffer followed a route change; all four read `-` on the
+legacy recorder. `DictationTapMonitor` collects them on the audio queue, never in the tap callback.
 
 What a dictation prepares while the user is still talking (issue #164), so the stop path does
 not: the selection and the focused field are read once at recording start, off the actor and
@@ -96,7 +110,10 @@ and applied with the recorder start in one controller step; the selected-text ch
 recording; a release during startup stops the session once recording; repeated stops finalise
 once. Recording continues 200 ms after release or a toggle stop (`releaseTail`); with device-bound
 capture the tail can only extend (`DictationReleaseTail`, 20 ms frame levels from the tap): up
-to 600 ms while the user is still talking, ending on 160 ms of contiguous quiet. Escape or cancel during that tail stops at once and inserts nothing. In `finalizeTranscript`, after the recording is
+to 600 ms while the user is still talking, ending on 160 ms of contiguous quiet. A recorder
+without frame levels, or a custom tail, waits a fixed tail (`waitForFixedTail`). Every wait uses
+`DictationReleaseTail.strictSleep` (zero tolerance) and checks the monotonic clock again on
+waking, so a tail is never shorter than asked for; it can still end late on a busy Mac. Escape or cancel during that tail stops at once and inserts nothing. In `finalizeTranscript`, after the recording is
 complete, `DictationSilenceGate` (30 ms DC-removed RMS windows every 15 ms, loudest below -50 dBFS
 = silent unless 12+ windows run at `max(-66, noise floor + 12)` dBFS; exact zeros for 0.4 s or more
 also tell the user the mic sent no sound) skips ASR, LLM and insertion for file engines and closes Soniox/xAI streams without a
@@ -531,6 +548,12 @@ a prompt and model over the set (`expectGoldenPassRate`). The set's fingerprint 
 Write imperative, focused commits such as `fix: handle microphone permission denial`. In PRs, describe the approach, link related issues, and flag risks. Include screenshots or GIFs for UI updates and confirm build, tests, and lint all succeed locally. Note any gaps explicitly.
 
 ## Security & Configuration Tips
+Speech engine logs are content-free: Parakeet, Soniox and Qwen write through `SpeechEngineLog`,
+whose lines are public in the unified log, so a line holds counts, fixed categories, model names and
+numeric codes only. Never log transcript text, vocabulary, a payload or its keys, server or close
+text, an error description, `userInfo` or a file path; use `SpeechEngineLog.describe(error)`. The user
+still sees the full error. `SpeechEngineLogPrivacyTests` plants canaries and reads the exact lines.
+
 Never commit secrets; use local `.xcconfig` files or Keychain values instead. Review entitlements and Hardened Runtime settings when adding capabilities. Avoid private macOS APIs and audit third-party dependencies periodically.
 
 ## Documentation Index
@@ -550,6 +573,16 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-22 (#202) Speech engine logs no longer hold content. Removed the Parakeet and Qwen
+  transcript previews, Soniox's start message, payloads, JSON keys, server error and close
+  text, and raw error descriptions, `userInfo` and model paths. `DictationController` logs
+  engine failures by kind and code. Counts, callbacks, requests and user-facing errors are unchanged.
+- 2026-12-22 (#202) `[Timing]` gains `tapFrames`, `tapRatesHz`, `tapGenerationChanges` and
+  `tapEndGapMs`, collected on the audio queue. Existing fields, totals and the final
+  `specHit*` flags are unchanged, and so is capture.
+- 2026-12-22 (#202) The release tail and the 160 ms hotkey chord guard use zero-tolerance timers.
+  Tail and guard lengths are unchanged and neither can end early. A guarded press now has one
+  pending record, so a stale timer cannot fire a newer press.
 - 2026-12-16 (#200) The Timeline and sidebar observe `timelineMeetingSummaries`. Final
   batches append in place, and the companion caches transcript revisions and formatted
   blocks. The coordinator keeps up to four idle persisted transcripts (50,000 tokens total)
