@@ -349,7 +349,15 @@ builds that lack them; use `isOnOrAfter` / `isOnOrBefore` (`DateOrdering.swift`)
   session's mode (kept from the first recording, never changed by a resume) and ranges; tail
   recovery first warms the gate on the two saved minutes before the tail. Saved CAF audio is
   never gated, and saved microphone audio is padded with silence across capture pauses
-  (`MeetingAudioGapPadding`) so it stays on the live timeline. Audio
+  (`MeetingAudioGapPadding`) so it stays on the live timeline. Tap audio and both
+  ScreenCaptureKit outputs share one path: `MeetingNativeAudioInput` makes ScreenCaptureKit
+  buffers mono at the native rate (the tap is mono already), then each source's
+  `MeetingStreamResampler` converts to 16 kHz with one converter per epoch (a stretch with no gap
+  and one format; none is made at 16 kHz). A step of more than 30 ms past the expected time, a rate
+  or format change, a tap rebuild, a stream restart or stop ends the epoch: partial native batch,
+  converter tail, partial live chunk, then a new anchor. Smaller steps are jitter; an earlier or
+  invalid time never moves the timeline. Output times are the epoch start plus emitted frames, never
+  the time of the buffer that pushed the audio out. Audio
   is retained as bounded one-minute CAF segments under `Meetings/<uuid>/`. Manual sessions capture
   all Mac system audio; automatically detected sessions restrict capture to the detected
   application scope. Trigger apps are editable: Slack and supported browsers retain strict
@@ -602,6 +610,12 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   highlighted when Selected Text is off, marks the insertion point with `<CURSOR/>` and escapes
   its own tags inside context text (`PromptBuilder.escapingTags`). The default dictation footer
   explains the field and the marker; only unedited defaults are upgraded, by SHA-256.
+- 2026-12-22 (#205) Meeting audio is resampled continuously instead of in separate 100 ms pieces.
+  Each source keeps one converter per epoch, so there are no seams every 100 ms. Gaps over 30 ms
+  in the system audio tap are now detected and padded like the microphone's, an invalid buffer
+  time no longer restarts the meeting clock, and devices with more than two channels are
+  averaged whatever their layout. New: `MeetingStreamResampler`, `MeetingNativeAudioInput`,
+  `MeetingSampleQueue`.
 - 2026-12-22 (#202) Speech engine logs no longer hold content. Removed the Parakeet and Qwen
   transcript previews, Soniox's start message, payloads, JSON keys, server error and close
   text, and raw error descriptions, `userInfo` and model paths. `DictationController` logs

@@ -58,20 +58,25 @@ struct MeetingFeatureTests {
     #expect(chunks.allSatisfy { abs($0.duration - 0.1) < 0.000_001 })
   }
 
-  @Test func meetingAudioFramerBatchesNativeMicrophoneCallbacksBeforeResampling() {
-    let framer = MeetingAudioChunkFramer(source: .microphone, sampleRate: 48_000)
-    var chunks: [MeetingAudioChunk] = []
+  @Test func nativeMicrophoneCallbacksAreBatchedBeforeResampling() throws {
+    let resampler = MeetingStreamResampler()
+    var conversions: [MeetingResampledAudio] = []
 
     for index in 0..<75 {
-      chunks.append(contentsOf: framer.append(
-        samples: Array(repeating: 0.1, count: 512),
+      if let audio = try resampler.append(
+        Array(repeating: 0.1, count: 512),
+        sampleRate: 48_000,
         startTime: Double(index * 512) / 48_000
-      ))
+      ) {
+        conversions.append(audio)
+      }
     }
+    let final = try #require(try resampler.finish())
 
-    #expect(chunks.count == 8)
-    #expect(chunks.allSatisfy { $0.samples.count == 4_800 })
-    #expect(chunks.allSatisfy { abs($0.duration - 0.1) < 0.000_001 })
+    // 0.8 s: one batch of 125 ms, six of 100 ms, and the rest at the end.
+    #expect(conversions.count == 7)
+    #expect(conversions.dropFirst().allSatisfy { abs($0.samples.count - 1_600) <= 1 })
+    #expect(conversions.reduce(final.samples.count) { $0 + $1.samples.count } == 12_800)
   }
 
   @Test func meetingAudioFramerFlushesTheFinalPartialFrame() {

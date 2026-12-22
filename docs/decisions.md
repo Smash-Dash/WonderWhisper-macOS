@@ -32,6 +32,15 @@ full field" from issue #164 below.
 | Escape only the message's own tags, as `&lt;` | Escape every `<`; remove the tags | Code on the clipboard must reach Command mode as written. |
 | `<CURSOR/>` only when the app reports the insertion point; removed from every answer | Assume the end of the text; trust the prompt | A guessed position misleads, and edited prompts and Command mode never explain the marker. |
 
+## 2026-12-22: Continuous meeting resampling (issue #205)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| One converter per source and epoch | A new converter for every 100 ms | A converter that starts and ends in silence every 100 ms leaves a seam ten times a second. |
+| Compare each buffer's time with the anchor plus all frames since | Compare with the previous buffer only | A device clock that runs slow is corrected in 30 ms steps instead of drifting for the whole meeting. The microphone already worked this way. |
+| Keep audio with an earlier or invalid time and let it follow on | Drop it, or move the timeline back | No audio is lost, and saved and live audio never overlap. |
+| The first batch of an epoch is 25 ms longer | Keep every batch at 100 ms | The converter holds back 10 to 21 ms, so equal batches would deliver every live chunk 100 ms late. |
+
 ## 2026-12-10: Streamed dictation cleanup, speed defaults and shadow measurement (issue #166)
 
 | Choice | Rejected | Why |

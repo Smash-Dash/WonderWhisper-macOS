@@ -3,7 +3,6 @@ import AppKit
 import AVFoundation
 import CoreMedia
 import ScreenCaptureKit
-import FluidAudio
 
 struct MeetingAudioChunk: Sendable {
   let source: MeetingAudioSource
@@ -12,22 +11,19 @@ struct MeetingAudioChunk: Sendable {
   let duration: TimeInterval
 }
 
+/// Cuts 16 kHz audio into the 100 ms chunks live transcription receives.
 final class MeetingAudioChunkFramer {
   static let sampleRate = 16_000
+  private static let frameSampleCount = 1_600
 
   private let source: MeetingAudioSource
-  private let inputSampleRate: Double
-  private let inputFrameSampleCount: Int
-  private var pendingSamples: [Float] = []
-  private var nextFrameStartTime: TimeInterval?
+  private var pending = MeetingSampleQueue()
+  /// Capture time of the first sample since the last reset or gap, and the samples framed since.
+  private var anchorTime: TimeInterval?
+  private var framedSampleCount = 0
 
-  init(
-    source: MeetingAudioSource,
-    sampleRate: Double = Double(MeetingAudioChunkFramer.sampleRate)
-  ) {
+  init(source: MeetingAudioSource) {
     self.source = source
-    self.inputSampleRate = sampleRate
-    self.inputFrameSampleCount = max(1, Int((sampleRate * 0.1).rounded()))
   }
 
   func append(
@@ -35,17 +31,17 @@ final class MeetingAudioChunkFramer {
     startTime: TimeInterval
   ) -> [MeetingAudioChunk] {
     guard !samples.isEmpty else { return [] }
-    if nextFrameStartTime == nil {
-      nextFrameStartTime = max(0, startTime)
-    } else if pendingSamples.isEmpty,
-              startTime.isFinite,
-              startTime > (nextFrameStartTime ?? startTime) + 0.03 {
+    if let nextTime = nextFrameStartTime {
       // A microphone/output route change may pause a ScreenCaptureKit source while
       // its presentation clock continues. Preserve that gap instead of assigning
       // resumed audio to a timeline the mixer has already emitted.
-      nextFrameStartTime = startTime
+      if pending.count == 0, startTime.isFinite, startTime > nextTime + 0.03 {
+        anchor(at: startTime)
+      }
+    } else {
+      anchor(at: max(0, startTime))
     }
-    pendingSamples.append(contentsOf: samples)
+    pending.append(samples)
     return drain(includePartialFrame: false)
   }
 
@@ -56,37 +52,35 @@ final class MeetingAudioChunkFramer {
   }
 
   func reset() {
-    pendingSamples.removeAll(keepingCapacity: true)
-    nextFrameStartTime = nil
+    pending.removeAll()
+    anchorTime = nil
+    framedSampleCount = 0
+  }
+
+  /// Counted from the anchor, so a long meeting never adds up rounding errors.
+  private var nextFrameStartTime: TimeInterval? {
+    anchorTime.map { $0 + Double(framedSampleCount) / Double(Self.sampleRate) }
+  }
+
+  private func anchor(at time: TimeInterval) {
+    anchorTime = time
+    framedSampleCount = 0
   }
 
   private func drain(includePartialFrame: Bool) -> [MeetingAudioChunk] {
     var result: [MeetingAudioChunk] = []
-    var consumedSampleCount = 0
-    while pendingSamples.count - consumedSampleCount >= inputFrameSampleCount
-      || (includePartialFrame && pendingSamples.count > consumedSampleCount) {
-      let available = pendingSamples.count - consumedSampleCount
-      let sampleCount = min(inputFrameSampleCount, available)
-      guard sampleCount > 0, let startTime = nextFrameStartTime else { break }
-      let endIndex = consumedSampleCount + sampleCount
-      let frame = Array(pendingSamples[consumedSampleCount..<endIndex])
-      let duration = Double(sampleCount) / inputSampleRate
+    while pending.count >= Self.frameSampleCount || (includePartialFrame && pending.count > 0) {
+      guard let startTime = nextFrameStartTime else { break }
+      let samples = pending.read(Self.frameSampleCount) { Array($0) }
       result.append(
         MeetingAudioChunk(
           source: source,
-          samples: frame,
+          samples: samples,
           startTime: startTime,
-          duration: duration
+          duration: Double(samples.count) / Double(Self.sampleRate)
         )
       )
-      consumedSampleCount = endIndex
-      nextFrameStartTime = startTime + duration
-    }
-
-    if consumedSampleCount == pendingSamples.count {
-      pendingSamples.removeAll(keepingCapacity: true)
-    } else if consumedSampleCount > 0 {
-      pendingSamples = Array(pendingSamples.dropFirst(consumedSampleCount))
+      framedSampleCount += samples.count
     }
     return result
   }
@@ -244,8 +238,10 @@ final class MeetingCaptureService: NSObject {
     label: "com.wonderwhisper.meeting.microphone",
     qos: .userInitiated
   )
-  private let systemConverter = AudioConverter()
-  private let microphoneConverter = AudioConverter()
+  private let systemInput = MeetingNativeAudioInput()
+  private let microphoneInput = MeetingNativeAudioInput()
+  private let systemResampler = MeetingStreamResampler()
+  private let microphoneResampler = MeetingStreamResampler()
   private let systemFramer = MeetingAudioChunkFramer(source: .systemAudio)
   private let microphoneFramer = MeetingAudioChunkFramer(source: .microphone)
   private let systemTap: MeetingSystemAudioTapping
@@ -266,9 +262,6 @@ final class MeetingCaptureService: NSObject {
   /// saved file stays on the live timeline.
   private var microphoneWrittenEnd: TimeInterval = 0
   private var originPTS: TimeInterval?
-  private var systemTapPendingSamples: [Float] = []
-  private var systemTapSampleRate: Double?
-  private var systemTapNextStartTime: TimeInterval?
   /// Capture time of the first saved system sample, and how many frames are saved since. Gaps
   /// after a tap rebuild or stream pause are padded so the saved length follows the live clock.
   private var systemTimelineStart: TimeInterval?
@@ -282,12 +275,6 @@ final class MeetingCaptureService: NSObject {
   private var pendingSystemTapRebuild: DispatchWorkItem?
   private var outputDeviceListener: AudioObjectPropertyListenerBlock?
   private var wakeObserver: NSObjectProtocol?
-  private var systemNativeConverter: AudioConverter?
-  private var systemNativeFramer: MeetingAudioChunkFramer?
-  private var systemNativeSampleRate: Double?
-  private var microphoneNativeConverter: AudioConverter?
-  private var microphoneNativeFramer: MeetingAudioChunkFramer?
-  private var microphoneNativeSampleRate: Double?
   private var isSystemTapCapturing = false
   private var isSystemStreamOutputInstalled = false
   private var hasReportedFatalError = false
@@ -473,7 +460,11 @@ final class MeetingCaptureService: NSObject {
       for stream in endStreamRun() {
         if let stream = stream as? SCStream { removeOutputs(from: stream) }
       }
-      systemQueue.sync { stopSystemTap() }
+      systemQueue.sync {
+        stopSystemTap()
+        resetSystemCapture()
+      }
+      microphoneQueue.sync { resetMicrophoneCapture() }
       systemTap.samplesHandler = nil
       isSystemTapCapturing = false
       isSystemStreamOutputInstalled = false
@@ -495,21 +486,9 @@ final class MeetingCaptureService: NSObject {
     self.onChunk = onChunk
     self.onError = onError
     self.onSystemAudioLost = onSystemAudioLost
-    self.originPTS = nil
-    systemTapPendingSamples.removeAll(keepingCapacity: true)
-    systemTapSampleRate = nil
-    systemTapNextStartTime = nil
-    systemTimelineStart = nil
-    systemWrittenFrames = 0
-    systemNativeConverter = nil
-    systemNativeFramer = nil
-    systemNativeSampleRate = nil
-    microphoneNativeConverter = nil
-    microphoneNativeFramer = nil
-    microphoneNativeSampleRate = nil
-    systemFramer.reset()
-    microphoneFramer.reset()
-    microphoneWrittenEnd = 0
+    originLock.withLock { originPTS = nil }
+    systemQueue.sync { resetSystemCapture() }
+    microphoneQueue.sync { resetMicrophoneCapture() }
     resetFatalErrorState()
     self.systemWriter = MeetingAudioSegmentWriter(
       directory: directory,
@@ -523,6 +502,23 @@ final class MeetingCaptureService: NSObject {
       initialSegmentIndex: initialSegmentIndexes[.microphone] ?? 0,
       timelineOffset: timelineOffset
     )
+  }
+
+  /// On systemQueue. Drops unfinished audio and the timeline of the previous capture.
+  private func resetSystemCapture() {
+    systemInput.reset()
+    systemResampler.reset()
+    systemFramer.reset()
+    systemTimelineStart = nil
+    systemWrittenFrames = 0
+  }
+
+  /// On microphoneQueue. Drops unfinished audio and the timeline of the previous capture.
+  private func resetMicrophoneCapture() {
+    microphoneInput.reset()
+    microphoneResampler.reset()
+    microphoneFramer.reset()
+    microphoneWrittenEnd = 0
   }
 
   /// Starts the Core Audio tap; throws when it is unavailable so ScreenCaptureKit takes over.
@@ -602,8 +598,7 @@ final class MeetingCaptureService: NSObject {
     guard systemTapRecoveryActive else { return }
     pendingSystemTapRebuild = nil
     systemTap.stop()
-    flushSystemTapSamples()
-    systemFramer.finish().forEach { onChunk?($0) }
+    endEpoch(of: .systemAudio)
     if let scope = systemTapScope {
       let current = MeetingDetector.audioProcessIDs(matching: scope)
       if !current.isEmpty { systemTapProcessIDs = current }
@@ -664,14 +659,11 @@ final class MeetingCaptureService: NSObject {
 
     systemQueue.sync {
       stopSystemTap()
-      flushSystemTapSamples()
-      flushSystemNativeSamples()
-      systemFramer.finish().forEach { onChunk?($0) }
+      endEpoch(of: .systemAudio)
       systemWriter?.finish()
     }
     microphoneQueue.sync {
-      flushMicrophoneNativeSamples()
-      microphoneFramer.finish().forEach { onChunk?($0) }
+      endEpoch(of: .microphone)
       microphoneWriter?.finish()
     }
     systemTap.samplesHandler = nil
@@ -687,18 +679,15 @@ final class MeetingCaptureService: NSObject {
     return files.sorted()
   }
 
-  private func relativeTime(for sampleBuffer: CMSampleBuffer) -> TimeInterval {
-    let pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
-    return relativeTime(forAbsoluteTime: pts)
-  }
-
-  private func relativeTime(forAbsoluteTime absoluteTime: TimeInterval) -> TimeInterval {
-    originLock.lock()
-    defer { originLock.unlock() }
-    if originPTS == nil || !originPTS!.isFinite || !absoluteTime.isFinite {
-      originPTS = absoluteTime
+  /// Seconds since the first audio of either source. An invalid time is nil and never moves that
+  /// shared origin.
+  private func relativeTime(forAbsoluteTime absoluteTime: TimeInterval) -> TimeInterval? {
+    guard absoluteTime.isFinite else { return nil }
+    return originLock.withLock {
+      let origin = originPTS ?? absoluteTime
+      originPTS = origin
+      return max(0, absoluteTime - origin)
     }
-    return max(0, absoluteTime - (originPTS ?? absoluteTime))
   }
 
   private func handleSystemTapData(
@@ -710,156 +699,90 @@ final class MeetingCaptureService: NSObject {
     let samples = data.withUnsafeBytes { bytes -> [Float] in
       Array(bytes.bindMemory(to: Float.self))
     }
-    guard !samples.isEmpty else { return }
-
-    if let currentRate = systemTapSampleRate,
-       abs(currentRate - sampleRate) > 0.5 {
-      flushSystemTapSamples()
-    }
-    if systemTapSampleRate == nil {
-      systemTapSampleRate = sampleRate
-    }
-    if systemTapNextStartTime == nil {
-      systemTapNextStartTime = relativeTime(forAbsoluteTime: hostTime)
-    }
-    systemTapPendingSamples.append(contentsOf: samples)
-    drainSystemTapSamples(includePartialFrame: false)
+    capture(samples, sampleRate: sampleRate, hostTime: hostTime, source: .systemAudio)
   }
 
-  private func flushSystemTapSamples() {
-    drainSystemTapSamples(includePartialFrame: true)
-    systemTapPendingSamples.removeAll(keepingCapacity: true)
-    systemTapSampleRate = nil
-    systemTapNextStartTime = nil
-  }
-
-  private func drainSystemTapSamples(includePartialFrame: Bool) {
-    guard let sampleRate = systemTapSampleRate,
-          let frameStartTime = systemTapNextStartTime else { return }
-    let nativeFrameCount = max(1, Int((sampleRate * 0.1).rounded()))
-    var consumedSampleCount = 0
-    var nextStartTime = frameStartTime
-
-    while systemTapPendingSamples.count - consumedSampleCount >= nativeFrameCount
-      || (includePartialFrame && systemTapPendingSamples.count > consumedSampleCount) {
-      let available = systemTapPendingSamples.count - consumedSampleCount
-      let sampleCount = min(nativeFrameCount, available)
-      let endIndex = consumedSampleCount + sampleCount
-      let nativeSamples = Array(systemTapPendingSamples[consumedSampleCount..<endIndex])
-      do {
-        let samples = try systemConverter.resample(nativeSamples, from: sampleRate)
-        try appendSystemSamples(samples, startTime: nextStartTime)
-      } catch {
-        AppLog.dictation.error(
-          "MeetingCapture: system tap sample failed: \(error.localizedDescription)"
-        )
-        reportFatalError(error)
-        return
-      }
-      consumedSampleCount = endIndex
-      nextStartTime += Double(sampleCount) / sampleRate
-    }
-
-    if consumedSampleCount == systemTapPendingSamples.count {
-      systemTapPendingSamples.removeAll(keepingCapacity: true)
-    } else if consumedSampleCount > 0 {
-      systemTapPendingSamples = Array(systemTapPendingSamples.dropFirst(consumedSampleCount))
-    }
-    systemTapNextStartTime = nextStartTime
-  }
-
-  private func handle(_ sampleBuffer: CMSampleBuffer, source: MeetingAudioSource) {
+  /// Handles one ScreenCaptureKit buffer, on the source's queue.
+  func handle(_ sampleBuffer: CMSampleBuffer, source: MeetingAudioSource) {
     guard CMSampleBufferIsValid(sampleBuffer),
           CMSampleBufferDataIsReady(sampleBuffer) else { return }
+    let input = source == .systemAudio ? systemInput : microphoneInput
     do {
-      if source == .systemAudio {
-        try handleSystemStreamSample(sampleBuffer)
-        return
-      }
-      guard source == .microphone else { return }
-      let nativeBuffer = try microphoneConverter.extractAVAudioPCMBuffer(from: sampleBuffer)
-      let sampleRate = nativeBuffer.format.sampleRate
-      if microphoneNativeSampleRate == nil
-        || abs((microphoneNativeSampleRate ?? sampleRate) - sampleRate) > 0.5 {
-        flushMicrophoneNativeSamples()
-        microphoneNativeSampleRate = sampleRate
-        microphoneNativeConverter = AudioConverter(sampleRate: sampleRate)
-        microphoneNativeFramer = MeetingAudioChunkFramer(
-          source: .microphone,
-          sampleRate: sampleRate
-        )
-      }
-      guard let nativeConverter = microphoneNativeConverter,
-            let nativeFramer = microphoneNativeFramer else { return }
-      let nativeSamples = try nativeConverter.resampleBuffer(nativeBuffer)
-      let startTime = relativeTime(for: sampleBuffer)
-      for chunk in nativeFramer.append(samples: nativeSamples, startTime: startTime) {
-        try appendMicrophoneNativeChunk(chunk, sampleRate: sampleRate)
-      }
+      let audio = try input.read(sampleBuffer)
+      if audio.isNewFormat { endEpoch(of: source) }
+      capture(
+        audio.samples,
+        sampleRate: audio.sampleRate,
+        hostTime: CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer)),
+        source: source
+      )
     } catch {
-      AppLog.dictation.error(
-        "MeetingCapture: \(source.rawValue) sample failed: \(error.localizedDescription)"
-      )
-      reportFatalError(error)
+      reportCaptureFailure(error, source: source)
     }
   }
 
-  private func handleSystemStreamSample(_ sampleBuffer: CMSampleBuffer) throws {
-    let nativeBuffer = try systemConverter.extractAVAudioPCMBuffer(from: sampleBuffer)
-    let sampleRate = nativeBuffer.format.sampleRate
-    if systemNativeSampleRate == nil
-      || abs((systemNativeSampleRate ?? sampleRate) - sampleRate) > 0.5 {
-      flushSystemNativeSamples()
-      systemNativeSampleRate = sampleRate
-      systemNativeConverter = AudioConverter(sampleRate: sampleRate)
-      systemNativeFramer = MeetingAudioChunkFramer(
-        source: .systemAudio,
-        sampleRate: sampleRate
-      )
+  /// The one path for native mono audio from the tap and both ScreenCaptureKit outputs. A gap or
+  /// rate change ends the epoch before the new audio is added to anything.
+  private func capture(
+    _ samples: [Float],
+    sampleRate: Double,
+    hostTime: TimeInterval,
+    source: MeetingAudioSource
+  ) {
+    guard !samples.isEmpty else { return }
+    let resampler = resampler(for: source)
+    let startTime = relativeTime(forAbsoluteTime: hostTime)
+    if resampler.isBoundary(before: startTime, sampleRate: sampleRate) {
+      endEpoch(of: source)
     }
-    guard let nativeConverter = systemNativeConverter,
-          let nativeFramer = systemNativeFramer else { return }
-    let nativeSamples = try nativeConverter.resampleBuffer(nativeBuffer)
-    let startTime = relativeTime(for: sampleBuffer)
-    for chunk in nativeFramer.append(samples: nativeSamples, startTime: startTime) {
-      try appendSystemNativeChunk(chunk, sampleRate: sampleRate)
-    }
-  }
-
-  private func flushSystemNativeSamples() {
-    guard let sampleRate = systemNativeSampleRate,
-          let nativeFramer = systemNativeFramer else { return }
     do {
-      for chunk in nativeFramer.finish() {
-        try appendSystemNativeChunk(chunk, sampleRate: sampleRate)
-      }
+      let audio = try resampler.append(samples, sampleRate: sampleRate, startTime: startTime)
+      if let audio { try store(audio, source: source) }
     } catch {
-      AppLog.dictation.error(
-        "MeetingCapture: system audio sample flush failed: \(error.localizedDescription)"
-      )
-      reportFatalError(error)
+      reportCaptureFailure(error, source: source)
     }
   }
 
-  private func appendSystemNativeChunk(
-    _ chunk: MeetingAudioChunk,
-    sampleRate: Double
-  ) throws {
-    let samples = try systemConverter.resample(chunk.samples, from: sampleRate)
-    try appendSystemSamples(samples, startTime: chunk.startTime)
+  /// Ends a contiguous stretch of a source, on its queue (the tap must be stopped, or be the
+  /// caller). In order: the partial native batch, the converter's tail, then the partial live
+  /// chunk. The next audio starts on its own timestamp.
+  private func endEpoch(of source: MeetingAudioSource) {
+    do {
+      if let audio = try resampler(for: source).finish() { try store(audio, source: source) }
+    } catch {
+      reportCaptureFailure(error, source: source)
+    }
+    let framer = source == .systemAudio ? systemFramer : microphoneFramer
+    framer.finish().forEach { onChunk?($0) }
+  }
+
+  private func resampler(for source: MeetingAudioSource) -> MeetingStreamResampler {
+    source == .systemAudio ? systemResampler : microphoneResampler
+  }
+
+  private func store(_ audio: MeetingResampledAudio, source: MeetingAudioSource) throws {
+    if source == .systemAudio {
+      try appendSystemSamples(audio.samples, startTime: audio.startTime)
+    } else {
+      try appendMicrophoneSamples(audio.samples, startTime: audio.startTime)
+    }
+  }
+
+  private func reportCaptureFailure(_ error: Error, source: MeetingAudioSource) {
+    AppLog.dictation.error(
+      "MeetingCapture: \(source.rawValue) sample failed: \(error.localizedDescription)"
+    )
+    reportFatalError(error)
   }
 
   private func appendSystemSamples(_ samples: [Float], startTime: TimeInterval) throws {
-    guard !samples.isEmpty else { return }
     let rate = Double(MeetingAudioChunkFramer.sampleRate)
     let origin = systemTimelineStart ?? startTime
     systemTimelineStart = origin
-    if startTime.isFinite {
-      // Pads the whole gap, however long; gaps too short to count are carried until they add up.
-      let gap = Int(((startTime - origin) * rate).rounded()) - systemWrittenFrames
-      if Double(gap) / rate > MeetingAudioGapPadding.minimumGap {
-        try appendSystemSilence(frames: gap)
-      }
+    // Pads the whole gap, however long; gaps too short to count are carried until they add up.
+    let gap = Int(((startTime - origin) * rate).rounded()) - systemWrittenFrames
+    if Double(gap) / rate > MeetingAudioGapPadding.minimumGap {
+      try appendSystemSilence(frames: gap)
     }
     try systemWriter?.append(samples: samples)
     systemWrittenFrames += samples.count
@@ -878,41 +801,19 @@ final class MeetingCaptureService: NSObject {
     }
   }
 
-  private func flushMicrophoneNativeSamples() {
-    guard let sampleRate = microphoneNativeSampleRate,
-          let nativeFramer = microphoneNativeFramer else { return }
-    do {
-      for chunk in nativeFramer.finish() {
-        try appendMicrophoneNativeChunk(chunk, sampleRate: sampleRate)
-      }
-    } catch {
-      AppLog.dictation.error(
-        "MeetingCapture: microphone sample flush failed: \(error.localizedDescription)"
-      )
-      reportFatalError(error)
-    }
-  }
-
-  private func appendMicrophoneNativeChunk(
-    _ chunk: MeetingAudioChunk,
-    sampleRate: Double
-  ) throws {
-    let samples = try microphoneConverter.resample(chunk.samples, from: sampleRate)
-    guard !samples.isEmpty else { return }
+  private func appendMicrophoneSamples(_ samples: [Float], startTime: TimeInterval) throws {
     let padding = MeetingAudioGapPadding.silenceSamples(
       writtenEnd: microphoneWrittenEnd,
-      chunkStart: chunk.startTime,
+      chunkStart: startTime,
       sampleRate: MeetingAudioChunkFramer.sampleRate
     )
     if padding > 0 {
       try microphoneWriter?.append(samples: [Float](repeating: 0, count: padding))
     }
     try microphoneWriter?.append(samples: samples)
-    microphoneWrittenEnd = max(microphoneWrittenEnd, chunk.startTime)
+    microphoneWrittenEnd = max(microphoneWrittenEnd, startTime)
       + Double(samples.count) / Double(MeetingAudioChunkFramer.sampleRate)
-    microphoneFramer.append(samples: samples, startTime: chunk.startTime).forEach {
-      onChunk?($0)
-    }
+    microphoneFramer.append(samples: samples, startTime: startTime).forEach { onChunk?($0) }
   }
 
   private func reportFatalError(_ error: Error) {
@@ -1002,6 +903,8 @@ extension MeetingCaptureService {
         try? await stream.stopCapture()
         if let stream = stream as? SCStream { removeOutputs(from: stream) }
       }
+      // The replacement may use another microphone at the same rate.
+      markStreamGap()
       fallBack()
       try await startRun(using: makeStream)
       return true
@@ -1049,16 +952,8 @@ extension MeetingCaptureService {
 
   /// Ends the partial frames before the outage so resumed audio starts on its own timestamps.
   private func markStreamGap() {
-    microphoneQueue.sync {
-      flushMicrophoneNativeSamples()
-      microphoneNativeSampleRate = nil
-      microphoneFramer.finish().forEach { onChunk?($0) }
-    }
+    microphoneQueue.sync { endEpoch(of: .microphone) }
     guard isSystemStreamOutputInstalled else { return }
-    systemQueue.sync {
-      flushSystemNativeSamples()
-      systemNativeSampleRate = nil
-      systemFramer.finish().forEach { onChunk?($0) }
-    }
+    systemQueue.sync { endEpoch(of: .systemAudio) }
   }
 }
