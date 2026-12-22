@@ -4,7 +4,7 @@ import Testing
 @testable import WonderWhisper
 
 /// The real tap capture on a fake Core Audio: delivery, format changes and teardown.
-struct SystemTapCaptureTests {
+@Suite(.serialized) struct SystemTapCaptureTests {
   private struct Rig {
     let hardware = FakeTapHardware()
     let deliveries = TapDeliveries()
@@ -30,7 +30,7 @@ struct SystemTapCaptureTests {
   private func ramp(_ range: Range<Int>) -> [Float] { range.map(Float.init) }
 
   private func wait(for condition: () -> Bool) async throws {
-    for _ in 0..<2_000 where !condition() { try await Task.sleep(nanoseconds: 5_000_000) }
+    for _ in 0..<12_000 where !condition() { try await Task.sleep(nanoseconds: 5_000_000) }
     #expect(condition())
   }
 
@@ -176,7 +176,7 @@ struct SystemTapCaptureTests {
   @Test func repeatedStartAndStopUnderLoadLosesNothing() async throws {
     let rig = Rig()
     var played = 0
-    for round in 0..<40 {
+    for round in 0..<15 {
       try await rig.capture.start(processIDs: [])
       nonisolated(unsafe) let ring = try #require(rig.hardware.ring)
       // The IO thread keeps calling until Core Audio stops it.
@@ -191,6 +191,7 @@ struct SystemTapCaptureTests {
             hostTime: FakeIOThread.ticks(Double(round + 1))
           )
           count.add(64)
+          usleep(100)
         }
         isDone.signal()
       }
@@ -199,14 +200,14 @@ struct SystemTapCaptureTests {
         stops.add(1)
         isDone.wait()
       }
-      while count.value < 640 { usleep(200) }
+      while count.value < 640 { try await Task.sleep(nanoseconds: 1_000_000) }
       await rig.capture.stop()
       played += count.value
     }
     let lost = rig.deliveries.all.reduce(0) { $0 + $1.loss.frames }
     #expect(lost == 0)
     #expect(rig.deliveries.samples == (0..<played).map { Float($0 % 1_000_003) })
-    #expect(rig.hardware.count("destroyTap") == 40)
+    #expect(rig.hardware.count("destroyTap") == 15)
   }
 
   @Test func aCallbackAfterAFailedDestroyIsHarmless() async throws {

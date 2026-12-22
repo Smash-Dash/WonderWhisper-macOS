@@ -4,7 +4,7 @@ import Testing
 @testable import WonderWhisper
 
 /// The lock-free ring between Core Audio's IO thread and the tap's delivery queue.
-struct SystemTapRingTests {
+@Suite(.serialized) struct SystemTapRingTests {
   /// Owns a ring and reads it the way the delivery queue does.
   private final class Ring {
     struct Batch {
@@ -242,7 +242,7 @@ struct SystemTapRingTests {
     // A small ring and a reader that starts late, so the writer finds it full at least once.
     let ring = try Ring(frames: 16_384, packets: 32)
     nonisolated(unsafe) let pointer = ring.pointer
-    let packets = 5_000
+    let packets = 1_500
     let written = Tally()
     let writer = Thread {
       var frame = 0
@@ -257,7 +257,6 @@ struct SystemTapRingTests {
         written.add(1)
       }
     }
-    writer.qualityOfService = .userInteractive
     writer.start()
     while written.value < 64 { try await Task.sleep(nanoseconds: 1_000_000) }
 

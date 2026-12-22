@@ -188,10 +188,13 @@ NSError *CancelledError() {
   BOOL isReady = [_hardware deviceHasInputStream:_deviceID];
   while (!isReady && !attempt.isCancelled) {
     NSTimeInterval remaining = deadline - NSProcessInfo.processInfo.systemUptime;
-    if (remaining <= 0) { break; }
-    [attempt waitForWakeAfter:wakes timeout:MIN(remaining, _recheckInterval)];
+    if (remaining > 0) {
+      [attempt waitForWakeAfter:wakes timeout:MIN(remaining, _recheckInterval)];
+    }
     wakes = attempt.wakeCount;
     isReady = [_hardware deviceHasInputStream:_deviceID];
+    // Out of time: that was the last look.
+    if (remaining <= 0) { break; }
   }
   if (status == kAudioHardwareNoError) {
     [_hardware removeListener:listener

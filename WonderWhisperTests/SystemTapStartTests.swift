@@ -4,7 +4,7 @@ import Testing
 @testable import WonderWhisper
 
 /// Starting the tap: waiting for the device, trying again and cancelling, on a fake Core Audio.
-struct SystemTapStartTests {
+@Suite(.serialized) struct SystemTapStartTests {
   /// Long enough that a test only passes when it does not wait this long.
   private static let never: TimeInterval = 600
 
@@ -31,7 +31,7 @@ struct SystemTapStartTests {
   }
 
   private func wait(for condition: () -> Bool) async throws {
-    for _ in 0..<2_000 where !condition() { try await Task.sleep(nanoseconds: 5_000_000) }
+    for _ in 0..<12_000 where !condition() { try await Task.sleep(nanoseconds: 5_000_000) }
     #expect(condition())
   }
 

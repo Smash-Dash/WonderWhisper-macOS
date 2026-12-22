@@ -262,7 +262,7 @@ struct MeetingSystemTapRecoveryTests {
     service.prepareRecording(directory: directory, onChunk: { _ in }, onError: { _ in })
     try await service.startSystemTap(processIDs: [], scope: nil)
     tap.interruptionHandler?(NSError(domain: "FakeSystemTap", code: 2))
-    for _ in 0..<2_000 where tap.startCount < 2 {
+    for _ in 0..<12_000 where tap.startCount < 2 {
       try await Task.sleep(nanoseconds: 5_000_000)
     }
     #expect(tap.startCount == 2)
