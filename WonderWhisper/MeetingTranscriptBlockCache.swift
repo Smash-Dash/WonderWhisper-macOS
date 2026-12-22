@@ -1,23 +1,13 @@
 import Foundation
 
-/// Remembers one meeting's speaker directory and transcript blocks between renders, so a view
-/// that re-renders for something else (a live preview, a webhook status, a focus change) does not
-/// regroup every token of an hour-long meeting.
+/// Remembers a finished meeting's speaker directory and transcript blocks between renders, so a
+/// page that re-renders for something else (a webhook status, a focus change) does not regroup
+/// every token of an hour-long meeting. A live meeting is shown through `MeetingLiveTranscript`,
+/// whose last display is adopted here so that finishing regroups nothing.
 ///
-/// The revision changes even for same-length corrections. Keeping it instead of the
-/// token array lets the recorder append in place while the companion is visible.
+/// The revision changes even for same-length corrections.
 @MainActor
 final class MeetingTranscriptBlockCache {
-  private struct DirectoryKey: Equatable {
-    let sessionID: UUID
-    let tokenRevision: UUID
-    let tokenCount: Int
-    let names: [String: String]
-    let merges: [String: String]
-    let attendees: [String]
-    let userName: String?
-  }
-
   private struct BlocksKey: Equatable {
     let sessionID: UUID
     let tokenRevision: UUID
@@ -25,7 +15,7 @@ final class MeetingTranscriptBlockCache {
     let speakers: MeetingSpeakerDirectory
   }
 
-  private var directoryKey: DirectoryKey?
+  private var directoryKey: MeetingTranscriptKey?
   private var directory: MeetingSpeakerDirectory?
 
   private var blocksKey: BlocksKey?
@@ -38,15 +28,7 @@ final class MeetingTranscriptBlockCache {
     for session: MeetingSession,
     userName: String? = MeetingSpeakerDirectory.currentUserName()
   ) -> MeetingSpeakerDirectory {
-    let key = DirectoryKey(
-      sessionID: session.id,
-      tokenRevision: session.tokenRevision,
-      tokenCount: session.transcriptTokens.count,
-      names: session.speakerNames,
-      merges: session.speakerMerges,
-      attendees: session.attendees,
-      userName: userName
-    )
+    let key = MeetingTranscriptKey(session: session, userName: userName)
     if let directory, key == directoryKey {
       return directory
     }
@@ -74,5 +56,25 @@ final class MeetingTranscriptBlockCache {
     cachedBlocks = fresh
     blockComputations += 1
     return fresh
+  }
+
+  /// Takes over a display computed elsewhere. It is reused only while it matches the session.
+  func adopt(_ display: MeetingTranscriptDisplay) {
+    directoryKey = display.key
+    directory = display.speakers
+    blocksKey = BlocksKey(
+      sessionID: display.key.sessionID, tokenRevision: display.key.tokenRevision,
+      tokenCount: display.key.tokenCount, speakers: display.speakers
+    )
+    cachedBlocks = display.blocks
+  }
+
+  /// What was last shown of the meeting, however old, to bridge the wait for a first live display.
+  func latest(
+    for sessionID: UUID
+  ) -> (speakers: MeetingSpeakerDirectory, blocks: [MeetingTranscriptBlock])? {
+    guard let directory, directoryKey?.sessionID == sessionID,
+          blocksKey?.sessionID == sessionID else { return nil }
+    return (directory, cachedBlocks)
   }
 }

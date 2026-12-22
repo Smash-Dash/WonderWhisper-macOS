@@ -604,6 +604,15 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   `screenContextWaitMs` and `screenContextState` gains `notReady` in place of `readyAfterWait`,
   `noTermsAfterWait` and `timeout`. Local screen terms are cached as soon as they exist, even when
   the refinement is cancelled.
+- 2026-12-22 (#209) The companion and the meeting page share one live transcript,
+  `MeetingCoordinator.liveTranscript` (`MeetingLiveTranscript`). It groups the tokens once, off the
+  main actor, at most once a second and only while a view subscribes (`readsLiveTranscript`). It
+  publishes the speaker directory and blocks together (`MeetingTranscriptDisplay`). An append never
+  drops a running computation; a correction, late insert, rename, merge, attendee or name change
+  does. Any new code that changes the live meeting must go through `replace` or `appendTokens`,
+  which report the change. Stop refreshes at once. `MeetingTranscriptBlockCache` now serves
+  finished meetings only and adopts the last live display. Edits, exports, notes and saves still
+  read `sessions`.
 - 2026-12-22 (#212) Timing tests hold up when the whole suite starts at once on CI. Order comes from
   events (`ChatStreamStubServer.Step.waitUntil`, `FakeTailscale.holdStatus`), tight ceilings take the
   fastest of several runs, and wall-clock limits sit far from the failure they detect.

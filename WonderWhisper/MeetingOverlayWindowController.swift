@@ -590,7 +590,11 @@ private struct MeetingOverlayView: View {
           .opacity(0.6)
 
         if selectedTab == .transcript {
-          MeetingOverlayTranscriptView(coordinator: coordinator, telemetry: coordinator.liveTelemetry)
+          MeetingOverlayTranscriptView(
+            sessionID: session.id,
+            transcript: coordinator.liveTranscript,
+            telemetry: coordinator.liveTelemetry
+          )
         } else if selectedTab == .context {
           context
         } else if selectedTab == .ask {
@@ -667,29 +671,25 @@ private struct MeetingOverlayView: View {
   }
 }
 
-/// The companion's live transcript. It alone observes the live previews, so a preview update
-/// re-renders this list and nothing else; the finished blocks are regrouped only when the
-/// transcript changes.
+/// The companion's live transcript: the shared display plus the live previews. It never reads
+/// the coordinator, so neither a preview nor a token batch re-renders anything else.
 private struct MeetingOverlayTranscriptView: View {
-  let coordinator: MeetingCoordinator
+  let sessionID: UUID
+  let transcript: MeetingLiveTranscript
   @ObservedObject var telemetry: MeetingLiveTelemetry
-  @State private var transcriptCache = MeetingTranscriptBlockCache()
 
   var body: some View {
-    if let session = coordinator.activeSession { transcript(session) }
-  }
-
-  private func transcript(_ session: MeetingSession) -> some View {
     let previews = telemetry.transcriptPreviews
-    let speakers = transcriptCache.speakerDirectory(for: session)
-    let blocks = transcriptCache.blocks(for: session, speakers: speakers)
-    return FollowingTranscriptScrollView(
+    let display = transcript.display(for: sessionID)
+    let speakers = display?.speakers ?? MeetingSpeakerDirectory(tokens: [])
+    let blocks = display?.blocks ?? []
+    FollowingTranscriptScrollView(
       isLive: true,
       trigger: MeetingTranscriptFollowTrigger(
-        tokenCount: session.transcriptTokens.count,
+        tokenCount: display?.key.tokenCount ?? 0,
         previews: previews
       ),
-      sessionID: session.id
+      sessionID: sessionID
     ) {
       LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.small) {
         let previewSources = MeetingAudioSource.allCases.filter {
@@ -721,6 +721,7 @@ private struct MeetingOverlayTranscriptView: View {
       .padding(.horizontal, DesignTokens.Spacing.small)
       .padding(.vertical, DesignTokens.Spacing.small)
     }
+    .readsLiveTranscript(transcript)
   }
 }
 
