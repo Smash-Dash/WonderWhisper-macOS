@@ -515,7 +515,7 @@ Use `open "WonderWhisper.xcodeproj"` to launch Xcode. For a CLI build, run `xcod
 
 ## Releases & Auto-Update
 `Scripts/release.sh [TAG]` archives, signs, notarizes, publishes the GitHub release, and updates
-the Sparkle appcast. TAG must be `YYYY-MM-DD` with an optional `.N` same-day revision.
+the Sparkle appcast and the Homebrew cask. TAG must be `YYYY-MM-DD` with an optional `.N` same-day revision.
 Release archives are Apple Silicon only (`ARCHS=arm64 EXCLUDED_ARCHS=x86_64`). speech-swift/MLX
 cannot compile for x86_64, so never let the generic “Any Mac” destination build both slices.
 The committed `WonderWhisper.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`
@@ -542,6 +542,12 @@ is uploaded, so the feed never advertises a download that does not exist yet. Sp
 any update whose code signature does not match the running app, which is what preserves the user's
 Accessibility and Microphone grants across updates — so releases must keep using the same
 Developer ID identity.
+
+Every release also updates the Homebrew cask (`Casks/wonderwhisper.rb` in `dkapo88/homebrew-tap`).
+`release.sh` checks tap access before the build and runs `Scripts/publish_homebrew_cask.sh TAG` last,
+copying the checksum GitHub reports for the uploaded DMG. A release is not finished until that step
+passes; if it fails, run that command again on its own. Verify the script with
+`python3 Scripts/test_publish_homebrew_cask.py`.
 
 ## Coding Style & Naming Conventions
 Adopt 2-space indentation and keep lines near 100 characters. Name types with PascalCase, functions and variables with camelCase, and prefer `static let` for constants. Match filenames to the primary type (`AudioTranscriber.swift`). Imports should be organized: Foundation first, then Apple frameworks (SwiftUI, AVFoundation, etc.), then `@testable import` in tests. Favor small SwiftUI views, avoid force unwraps (use `guard` or optional chaining), use explicit error handling with `do-catch` or `throws`, and add SwiftUI previews when practical. One primary type per file. Run `swiftformat .` and `swiftlint` before posting changes when tooling is available.
@@ -595,6 +601,8 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-23 (#220) `Scripts/release.sh` now updates the Homebrew cask as its last step, through
+  `Scripts/publish_homebrew_cask.sh`. The tap had stayed on 2026-07-27.1.
 - 2026-12-22 (#218) The app target's Release configuration sets `DEAD_CODE_STRIPPING = YES`, so the
   linker drops code and data nothing refers to. The effective value was `NO`. Release archive,
   ad-hoc signed, arm64: executable 37.11 → 27.46 MiB, DMG 20.66 → 13.21 MiB. Most of it is data in

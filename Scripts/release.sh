@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build, sign, notarize, and publish a WonderWhisper release.
+# Build, sign, notarize, and publish a WonderWhisper release: GitHub, Sparkle and Homebrew.
 #
 # Usage:  Scripts/release.sh [TAG]
 #   TAG defaults to today's date (e.g. 2026-06-26).
@@ -7,7 +7,7 @@
 # Prereqs (one-time):
 #   - "Developer ID Application: Dane Kapoor (44WC3UNX99)" in the keychain
 #   - notarytool profile "HermesWhisper" (retained for signing-credential compatibility)
-#   - gh authed for Smash-Dash/WonderWhisper-macOS
+#   - gh authed for Smash-Dash/WonderWhisper-macOS and dkapo88/homebrew-tap
 #   - Release notes written to  dist/WonderWhisper-$TAG.release-notes.md
 #
 # Why archive/export and not `xcodebuild build`: a plain build injects the
@@ -58,6 +58,8 @@ BUILD_VERSION="$(printf '%s%02d' "$TAG_DIGITS" "$TAG_REV")"
   echo "ERROR: release from a clean worktree so the signed artifact matches its Git tag."
   exit 1
 }
+# Check before the long build, not after the release is already public.
+Scripts/publish_homebrew_cask.sh --check-access
 
 echo "==> Archiving Release (Apple Silicon)"
 rm -rf build/WonderWhisper.xcarchive
@@ -192,5 +194,13 @@ if [ -n "$(git status --porcelain "$APPCAST")" ]; then
 else
   echo "Appcast unchanged; nothing to publish."
 fi
+
+# Last, because the cask points at the release asset and copies its published checksum.
+echo "==> Publishing Homebrew cask"
+Scripts/publish_homebrew_cask.sh "$TAG" || {
+  echo "ERROR: $TAG is released, but Homebrew still installs the previous version."
+  echo "Fix the problem above, then run: Scripts/publish_homebrew_cask.sh $TAG"
+  exit 1
+}
 
 echo "==> Done: https://github.com/$REPO/releases/tag/$TAG"
