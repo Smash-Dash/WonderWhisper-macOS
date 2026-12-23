@@ -5,7 +5,7 @@
 #
 # Steps, in order (a failed build skips the Xcode tests):
 #   1. secrets  grep-based scan of tracked files for private keys and common API key shapes
-#   2. python   the appcast and webhook-receiver script tests
+#   2. python   the appcast, Homebrew cask and webhook-receiver script tests
 #   3. build    xcodebuild Debug build with the repo's standard flags
 #   4. test     the full Swift Testing suite
 #   5. deadcode Periphery dead-code scan of the tests' index store against .periphery-baseline.json
@@ -86,10 +86,11 @@ echo "==> python"
 start=$(date +%s)
 py_failed=0
 python3 Scripts/test_update_appcast.py >"$LOGS/python.log" 2>&1 || py_failed=1
+python3 Scripts/test_publish_homebrew_cask.py >>"$LOGS/python.log" 2>&1 || py_failed=1
 python3 Scripts/test_periphery_baseline.py >>"$LOGS/python.log" 2>&1 || py_failed=1
 python3 -m unittest discover -s Scripts/webhook-receiver >>"$LOGS/python.log" 2>&1 || py_failed=1
 if [ "$py_failed" -eq 0 ]; then
-  record python PASS "appcast + periphery baseline + webhook-receiver ($(elapsed "$start"))"
+  record python PASS "appcast + homebrew cask + periphery baseline + webhook-receiver ($(elapsed "$start"))"
 else
   tail -20 "$LOGS/python.log"
   record python FAIL "see $LOGS/python.log"
