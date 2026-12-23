@@ -45,7 +45,8 @@ else:
 """
 
 
-def run(*args: str, cask: str = OLD_CASK, digest: str = f"sha256:{DIGEST}", push: str = "true"):
+def run(*args: str, cask: str = OLD_CASK, digest: str = f"sha256:{DIGEST}", push: str = "true",
+        base64_stub: str = ""):
     """Returns (exit code, stderr, fields written to GitHub or None)."""
     with tempfile.TemporaryDirectory() as tmp:
         fake = Path(tmp)
@@ -54,6 +55,9 @@ def run(*args: str, cask: str = OLD_CASK, digest: str = f"sha256:{DIGEST}", push
         gh = fake / "gh"
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)
+        if base64_stub:
+            (fake / "base64").write_text(f"#!/bin/bash\n{base64_stub}\n")
+            (fake / "base64").chmod(0o755)
         env = {**os.environ, "FAKE": tmp, "PATH": f"{tmp}:{os.environ['PATH']}"}
         result = subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, env=env)
         put = fake / "put"
@@ -73,6 +77,12 @@ def main() -> int:
     code, _, put = run(TAG, cask=new_cask)
     assert code == 0 and put is None, "an up-to-date cask was published again"
 
+    # The same tag can be re-released with a new DMG, and .10 is newer than .9.
+    code, _, put = run(TAG, cask=new_cask, digest=f"sha256:{'cd' * 32}")
+    assert code == 0 and "cd" * 32 in base64.b64decode(put["content"]).decode()
+    at = lambda version: OLD_CASK.replace('"2026-07-27.1"', f'"{version}"', 1)
+    assert run("2026-12-22.10", cask=at("2026-12-22.9"))[2], ".10 was treated as older than .9"
+
     # Anything unexpected must stop loudly and leave the cask alone.
     for label, args, kwargs in (
         ("missing DMG", (TAG,), {"digest": ""}),
@@ -80,10 +90,14 @@ def main() -> int:
         ("bad tag", ("latest",), {}),
         ("no tag", (), {}),
         ("reshaped cask", (TAG,), {"cask": OLD_CASK.replace("  sha256", "  sha256 arm:")}),
+        ("older than the cask", (TAG,), {"cask": at("2026-12-23")}),
+        ("older revision", ("2026-12-22.9",), {"cask": at("2026-12-22.10")}),
+        ("encoding fails", (TAG,), {"base64_stub": "exit 1"}),
+        ("encoding fails part-way", (TAG,), {"base64_stub": "printf abcd; exit 1"}),
         ("no tap access", ("--check-access",), {"push": "false"}),
     ):
         code, err, put = run(*args, **kwargs)
-        assert code != 0 and "ERROR" in err and put is None, f"{label}: not refused ({code}, {err})"
+        assert code != 0 and put is None and ("ERROR" in err or "encoding" in label), f"{label}: not refused ({code}, {err})"
     assert run("--check-access")[0] == 0, "tap access check rejected a working login"
 
     # The step only helps if every release runs it, after the DMG is up.
