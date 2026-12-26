@@ -18,7 +18,6 @@ final class CommandKeyHold: @unchecked Sendable {
   private let keys = CommandHeldKeys()
   private let started = DictationClock.now()
   private let lock = NSLock()
-  private var tap: CFMachPort?
   private var releasedAt: TimeInterval?
   private var waiting: [CheckedContinuation<Void, Never>] = []
   private var isDone = false
@@ -73,7 +72,6 @@ final class CommandKeyHold: @unchecked Sendable {
       CFMachPortInvalidate(tap)
       return false
     }
-    self.tap = tap
     // The thread keeps this alive for as long as the tap points at it.
     let thread = Thread { self.follow(tap, source) }
     thread.name = "Command key hold"

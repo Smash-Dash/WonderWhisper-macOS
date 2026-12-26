@@ -779,31 +779,27 @@ struct CommandModeControllerTests {
   }
 
   /// The field is known, but whether text is selected in it is not.
-  @Test func selectionThatAFieldDoesNotTellOfIsNotReplacedUnseen() async {
+  @Test(arguments: [
+    (SelectionCopyFallback.Answer.something, CommandPlaceMismatch.selectionChanged),
+    (.unknown, .unknownPlace), (.nothing, nil)
+  ])
+  func selectionThatAFieldDoesNotTellOfIsNotReplacedUnseen(
+    probed: SelectionCopyFallback.Answer, mismatch: CommandPlaceMismatch?
+  ) async {
     let fixture = CommandModeFixture()
     fixture.world.field.attributes[kAXSelectedTextRangeAttribute] = nil
     fixture.world.answer("Hi team.")
     await fixture.say("hi team")
     await fixture.reach(.ready)
-    fixture.world.probed = .something
+    fixture.world.probed = probed
     fixture.controller.paste()
-    await fixture.wait("refusal") {
-      fixture.controller.session?.placeMismatch == .selectionChanged
+    if let mismatch {
+      await fixture.wait("refusal") { fixture.controller.session?.placeMismatch == mismatch }
+      #expect(fixture.world.inserted.isEmpty)
+      fixture.controller.paste()
     }
-    #expect(fixture.world.inserted.isEmpty)
-    fixture.controller.close()
-    fixture.controller.reopen()
-    fixture.world.probed = .unknown
-    fixture.controller.paste()
-    await fixture.wait("refusal") {
-      fixture.controller.session?.placeMismatch == .unknownPlace
-    }
-    #expect(fixture.world.inserted.isEmpty)
-    fixture.world.probed = .nothing
-    fixture.controller.close()
-    fixture.controller.reopen()
-    fixture.controller.paste()
     await fixture.reach(.pasted(confirmed: true))
+    #expect(fixture.world.inserted == ["Hi team."])
   }
 
   // MARK: - Keys typed after Return
