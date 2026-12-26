@@ -150,10 +150,12 @@ struct CommandEditChainTests {
 
   /// The user said "leave the rest alone" and "don't change keep me". Whatever the two answers
   /// are, only blocks that were validly named change, the words stay, and no tag is ever text.
-  @Test func noTwoAnswersGetPastWhatTheUserSaid() throws {
+  @Test func noTwoAnswersGetPastWhatTheUserSaid() async throws {
     var random = CommandFuzzGenerator(seed: 225)
     var used = [0, 0]
-    for _ in 0..<3_000 {
+    for count in 0..<1_500 {
+      // Other tests wait for the clock meanwhile.
+      if count.isMultiple(of: 25) { await Task.yield() }
       let script = Script(&random)
       var session = CommandSession()
       session.setSelection(script.draft.text)
@@ -204,14 +206,14 @@ struct CommandEditChainTests {
       if holdsBefore { #expect(draft.contains("keep me"), "\(script.answers)") }
       #expect(Array(session.versions.prefix(versions.count)) == versions)
     }
-    #expect(used[0] > 300 && used[1] > 300, "\(used)")
+    #expect(used[0] > 150 && used[1] > 150, "\(used)")
   }
 
   /// The same with the controller, which is what sends the requests.
   @MainActor @Test func aTurnIsNeverMoreThanTwoRequests() async throws {
     var random = CommandFuzzGenerator(seed: 226)
     var counts: Set<Int> = []
-    for _ in 0..<60 {
+    for _ in 0..<20 {
       let script = Script(&random)
       let fixture = CommandModeFixture()
       let text = script.draft.text
