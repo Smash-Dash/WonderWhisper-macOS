@@ -187,6 +187,16 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
 - `CommandWriter` sends one streamed request per turn. `CommandPrompt` keeps the start of the
   messages the same for the whole session (prompt caching): append, never rewrite earlier ones. The
   one exception is the cut to half the size when a session passes the character limit.
+- The writer proposes, the app decides (issue #225). `CommandAnswerParser` reads an answer,
+  `CommandAnswerResolver` checks it against the draft the request was made from and gives back the
+  next draft or refuses all of it. `CommandDraftBlocks` numbers the lines and applies edits: it
+  copies every block no edit names. Never let text of an answer reach the session another way.
+- An answer states what it may change in `<SCOPE>` before its text. `CommandSpokenCue` reads the
+  user's own words, in English, as a second check: a lock, a release and "leave the rest alone"
+  count only when they were said. Never decide any of the three from the answer or context alone.
+- Locks belong to the session (`CommandSession.lockedPhrases`), are compared byte for byte and
+  checked in every finished answer. A broken one is the only thing that sends a second request
+  by itself. Spelling rules never touch locked words.
 - `CommandPasteGuard` compares the place frozen at key-down with the place now. The last reading of
   the place is the last thing before the insertion: read nothing after it. When it cannot tell,
   it refuses. Titles are compared without unread counts (`CommandPlace.withoutUnread`). `insertCommandDraft` is called once per Return and never retried.
@@ -203,7 +213,11 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   the real panel far off screen; `CommandPanelRenderTests` draws every state with
   `TEST_RUNNER_WW_RENDER_DIR`.
 - One `[CommandTiming]` log line per turn has key-up to panel, transcript, first text and ready, in
-  milliseconds. Never log what was said or written.
+  milliseconds, whether it was answered with edits, and how many requests it took. Never log what
+  was said or written.
+- `Scripts/eval-command-mode.sh` runs the scripted sessions (`CommandSessionEvalCases`) against
+  real models with `OPENROUTER_API_KEY` from the environment. It costs money and never runs in
+  `Scripts/check.sh`. Run it after changing the rules in `CommandPrompt`.
 
 ### MCP Server
 A read-only MCP server for meetings (`MCP*.swift`, guide in `docs/mcp.md`), off by default,
@@ -641,6 +655,10 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-26 (#225) Command Mode edits only the lines a request is about: the writer names them and
+  the app copies the rest byte for byte or refuses the answer. "Don't change …" keeps words until
+  the user lets them go, by voice or in the panel. New `CommandDraftBlocks`, `CommandEdit`,
+  `CommandLock`, `CommandSpokenCue`, `CommandAnswerResolver` and `Scripts/eval-command-mode.sh`.
 - 2026-12-26 (#224) Command Mode is a session: a panel with the draft, changed by voice or by hand,
   pasted only on Return and only where it started. New `WonderWhisper/CommandMode/`. The old
   four-message memory (`ConversationHistoryStore`) is gone; its files stay unread. "Reopen Last

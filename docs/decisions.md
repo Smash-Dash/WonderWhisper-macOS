@@ -3,6 +3,21 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-26: Command Mode's enforced edits and kept words (issue #225)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| The model states the lines a request covers, before its text, and the app holds it to them | A classifier or a first request; rules in the app that guess the lines | One streamed request per turn. Which paragraph is "the one about parking" only a model can tell, but once named the limit is the app's. |
+| The user's own words ("leave the rest alone") refuse an answer that claims the whole text | Trust the stated lines alone | The model could otherwise lift the limit by stating "all". The words are matched in the app, at no cost. |
+| A block is one line | Paragraphs and list items by Markdown rules | A line has one meaning in every text and rejoins exactly. A list item is one line; a paragraph with hard breaks is several, which a range covers. |
+| Line ends and empty lines are the app's, never the model's | Send them along | Models normalise them, and CRLF would be lost. |
+| One bad edit refuses the whole answer | Use the good ones | Half a change can say something the user never asked for. |
+| A lock needs the request to say so, the model to name the words, and the words to be in the draft | The model's word; a list of locks kept by the model | Text on the screen can tell a model to lock or let go. The panel must not claim what the app cannot check. |
+| Compare kept words byte for byte, and count them | Ignore case or accents | "Exactly as they are" is what the user asked for. Two occurrences stay two. |
+| One automatic second request, for a broken lock only | Also after edits that cannot be used | Each request takes as long as the first. A refused edit leaves the draft as it was, and Try again asks for the whole text. |
+| Undoing a turn that only locked words takes the lock away; undoing another turn does not | Tie locks to versions | "Don't change that" is a rule for the session, as the user expects after going back one draft. |
+| The user may change kept words by hand | Make them read-only | It is their text; the lock is for the model. |
+
 ## 2026-12-26: Command Mode sessions (issue #224)
 
 | Choice | Rejected | Why |

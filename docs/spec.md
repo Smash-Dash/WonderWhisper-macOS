@@ -154,7 +154,8 @@ engine menu). Issue #23.
 
 ## Command Mode
 
-Paper page "Command Mode" (Listening, Writing, Ready, Place changed, Model failed). Issue #224.
+Paper page "Command Mode" (Listening, Writing, Ready, Locked words, Place changed, Model failed).
+Issues #224 and #225.
 
 ### Why
 
@@ -175,6 +176,30 @@ started, only when the user says so.
   that grows too long old drafts are left out until half of it remains, oldest first, never the current draft, the
   instructions or protected phrases. Rules the user edited under Command are sent as writing
   instructions; the built-in ones are not.
+- **Changing a part:** the draft goes to the model with its lines numbered. For a request about a
+  part of it the model names the lines it may change and sends only those. The app copies every
+  other line, its line end and the empty lines around it byte for byte. An answer that touches a
+  line it did not name, a line that does not exist or an older draft is refused as a whole.
+  Requests about all of the text ("shorter", "in German") get the whole text back.
+- When the user says to leave the rest alone ("don't touch the rest", "only change …") an answer
+  that still claims the whole text is refused, whatever the model says. This is recognised in
+  English; in other languages the lines the model named still hold.
+- **Kept words:** "Don't change …" and "Keep the word …" lock those exact words, or a whole line,
+  for the rest of the session. They must be in the draft letter for letter; otherwise nothing is
+  locked and nothing is shown. The panel underlines them with dots and lists them under the draft,
+  each with a × that lets them go. "You can change it now" does the same for one of
+  them, naming the words for those, and "you can change them all" for several. Locking and letting go
+  by voice are recognised in English only.
+- Only what the user says can lock or let go of words, never the screen, the clipboard, the field,
+  a selection or the draft, and never words that are used as text.
+- Every finished answer is checked. One that alters kept words is asked for once more, with the
+  words named. If they are altered again the draft stays as it was and the panel says why.
+- The user may change kept words by hand. Undo, "Use as text" and Reopen keep the locks, except
+  that undoing a turn that only locked words, and using it as text, takes its locks away.
+- An answer that cannot be used never costs text: a whole text in the same answer is used with
+  kept words and protected lines put back; otherwise the draft and the words stay, and Try again
+  asks for the whole text.
+- While edits arrive the panel shows the whole draft and follows the line being written.
 - Changed paragraphs have a bar beside them. Every change and hand edit is a draft of its own that
   Undo and Redo move between.
 - Keys: the shortcut talks again, Return pastes, Shift-Return makes a new line, Esc cancels,
