@@ -32,6 +32,9 @@ final class CommandModeFixture {
     private var _silentReads = 0
     private var _exposureRequests = 0
     private var _canExpose = true
+    private var _exposesWhileAsked = false
+    private var _isAsked = false
+    private var _copiesSomething = false
 
     let field = ScriptedAXElement()
     let app: ScriptedAXElement
@@ -73,11 +76,26 @@ final class CommandModeFixture {
       get { lock.withLock { _canExpose } }
       set { lock.withLock { _canExpose = newValue } }
     }
-    func askToExpose() -> Bool {
+    /// Whether the app is only asked for as long as a session is open, like a browser.
+    var exposesWhileAsked: Bool {
+      get { lock.withLock { _exposesWhileAsked } }
+      set { lock.withLock { _exposesWhileAsked = newValue } }
+    }
+    /// Whether it was asked and that was not taken back.
+    var isAsked: Bool { lock.withLock { _isAsked } }
+    func askToExpose() -> CommandExposure.Answer {
       lock.withLock {
         _exposureRequests += 1
-        return _canExpose
+        guard _canExpose else { return .unsupported }
+        guard _exposesWhileAsked else { return .asked(undo: nil) }
+        _isAsked = true
+        return .asked { self.lock.withLock { self._isAsked = false } }
       }
+    }
+    /// Whether the Copy menu item of an app that tells nothing copies something.
+    var copiesSomething: Bool {
+      get { lock.withLock { _copiesSomething } }
+      set { lock.withLock { _copiesSomething = newValue } }
     }
     var inserted: [String] { lock.withLock { _inserted } }
     var requests: [[CommandPrompt.Message]] { lock.withLock { _requests } }
@@ -105,10 +123,16 @@ final class CommandModeFixture {
       }
     }
 
+    /// One at a time: unlike a real app, a scripted element cannot be read from two threads.
+    private let reading = NSLock()
     func place(of pid: pid_t) -> CommandPlace {
+      reading.withLock { readPlace(of: pid) }
+    }
+
+    private func readPlace(of pid: pid_t) -> CommandPlace {
       let (title, isSilent) = lock.withLock { () -> (String, Bool) in
         _placeReads += 1
-        return (_title, _placeReads <= _silentReads)
+        return (_title, _placeReads <= _silentReads || (_exposesWhileAsked && !_isAsked))
       }
       let app = isSilent ? ScriptedAXElement() : app
       app.focusedTitle = title
@@ -149,6 +173,7 @@ final class CommandModeFixture {
         target: { target },
         place: { world.place(of: $0) },
         askToExpose: { _ in world.askToExpose() },
+        copiesSomething: { _ in world.copiesSomething },
         selectedText: { _ in world.copied },
         fieldText: { _ in
           guard world.landsInField, let text = world.inserted.last else {
@@ -494,6 +519,59 @@ struct CommandModeControllerTests {
     // Not waited for.
     #expect(unable.world.exposureRequests == 1)
     #expect(unable.world.placeReads == 1)
+  }
+
+  @Test func browserIsAskedOnlyWhileASessionIsOpen() async {
+    let fixture = CommandModeFixture()
+    fixture.world.exposesWhileAsked = true
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    #expect(fixture.world.isAsked)
+    // Still while the panel asks for a place.
+    fixture.world.title = "random"
+    fixture.controller.paste()
+    await fixture.wait("refusal") {
+      fixture.controller.session?.placeMismatch == .otherTitle
+    }
+    #expect(fixture.world.isAsked)
+    fixture.controller.close()
+    await fixture.wait("the end after closing") { !fixture.world.isAsked }
+
+    fixture.controller.reopen()
+    await fixture.wait("the request after opening again") { fixture.world.isAsked }
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+    await fixture.wait("the end after the paste") { !fixture.world.isAsked }
+    #expect(fixture.world.exposureRequests == 2)
+  }
+
+  @Test func cancelledFirstTurnTakesTheRequestBack() async {
+    let fixture = CommandModeFixture()
+    fixture.world.exposesWhileAsked = true
+    #expect(fixture.controller.beginTurn() == .first)
+    await fixture.wait("the request") { fixture.world.isAsked }
+    fixture.controller.cancelTurn()
+    await fixture.wait("the end") { !fixture.world.isAsked }
+  }
+
+  @Test func selectionInAnAppThatTellsNothingIsNotReplacedUnseen() async {
+    let fixture = CommandModeFixture()
+    fixture.world.silentReads = .max
+    fixture.world.canExpose = false
+    fixture.world.copiesSomething = true
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    fixture.controller.paste()
+    await fixture.wait("refusal") {
+      fixture.controller.session?.placeMismatch == .unknownPlace
+    }
+    #expect(fixture.world.inserted.isEmpty)
+    // The user knows now, and says so.
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+    #expect(fixture.world.inserted == ["Hi team."])
   }
 
   @Test func reopenedSessionIsNotClosedByTheNoticeOfThePasteBefore() async throws {

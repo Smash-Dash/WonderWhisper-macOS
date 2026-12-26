@@ -14,7 +14,10 @@ extension DictationViewModel {
     let commandMode = CommandModeController(services: CommandModeServices(
       target: { screen.keyDownTarget(sessionEpoch: 0) },
       place: { CommandPlaceReader.live.place(of: $0) },
-      askToExpose: { LiveContextAXElement(processIdentifier: $0).turnOnAccessibility() },
+      askToExpose: {
+        AppAccessibilitySwitch.live($0.processIdentifier).turnOn(bundleID: $0.bundleID)
+      },
+      copiesSomething: { screen.copiesSomething(in: $0) },
       selectedText: { screen.selectedText(in: $0) },
       fieldText: { screen.activeTextField(in: $0) },
       write: { try await writer.write($0, settings: $1, onText: $2) },

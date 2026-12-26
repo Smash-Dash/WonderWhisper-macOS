@@ -370,6 +370,28 @@ struct SelectionCopyFallbackTests {
     }
   }
 
+  /// In an app that tells nothing, keys could mean anything: only its Copy menu item is pressed.
+  @Test(arguments: [nil, false, true] as [Bool?])
+  func whereKeysMustNotBeSentOnlyTheMenuCopies(menuWorks: Bool?) {
+    Self.withPrivatePasteboard { pb in
+      Self.writeUserClipboard(to: pb)
+      let before = Self.contents(of: pb)
+      let countBefore = pb.changeCount
+      let desk = Desk()
+      var fallback = Self.fallback(
+        on: pb, desk: desk, menuSearch: { menuWorks != nil },
+        menuCopy: {
+          if menuWorks == true { Self.copy("selected words", to: pb) }
+          return menuWorks == true
+        }
+      )
+      fallback.sendCommandC = nil
+      #expect(fallback.run() == (menuWorks == true ? "selected words" : nil))
+      #expect(Self.contents(of: pb) == before)
+      if menuWorks == nil { #expect(pb.changeCount == countBefore) }
+    }
+  }
+
   /// Nothing is copied either time: one retry, no text, and the clipboard is put back.
   @Test func whenNothingIsCopiedTheClipboardIsPutBack() {
     Self.withPrivatePasteboard { pb in

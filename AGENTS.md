@@ -189,6 +189,10 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   one exception is the cut to half the size when a session passes the character limit.
 - `CommandPasteGuard` compares the place frozen at key-down with the place now. When it cannot tell,
   it refuses. Titles are compared without unread counts (`CommandPlace.withoutUnread`). `insertCommandDraft` is called once per Return and never retried.
+- An app that tells nothing through Accessibility is asked to (`AppAccessibilitySwitch`), for as long
+  as `CommandExposure` lasts: one per opening of a session, ended when it is pasted, closed or
+  cancelled and at quit. New browsers go in `AppAccessibilitySwitch.browsers`. Never set
+  `AXEnhancedUserInterface` anywhere else, and never turn it off when it was on before.
 - Every recording has one owner: the History entry of a session with one turn, or nobody, and then
   `CommandModeController` deletes it.
 - `CommandPanelContent` decides what the panel shows, `CommandPanelCopy` holds every line of text,

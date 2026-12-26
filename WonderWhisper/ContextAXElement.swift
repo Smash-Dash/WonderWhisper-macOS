@@ -75,12 +75,17 @@ struct LiveContextAXElement: ContextAXElement {
     AXUIElementSetMessagingTimeout(element, Self.messagingTimeout)
   }
 
-  /// Asks an Electron app, for which this must stand for the application, to describe what is in
-  /// its windows. It leaves that out until assistive software asks, and keeps it on until it
-  /// quits. False when the app does not know the attribute; Chrome is one of those.
-  func turnOnAccessibility() -> Bool {
-    let attribute = "AXManualAccessibility" as CFString
-    return AXUIElementSetAttributeValue(element, attribute, kCFBooleanTrue) == .success
+  func set(_ attribute: String, to flag: Bool) -> AXError {
+    AXUIElementSetAttributeValue(
+      element, attribute as CFString, flag ? kCFBooleanTrue : kCFBooleanFalse
+    )
+  }
+
+  /// Nil when the app does not answer. An attribute that was never set is off.
+  func flag(_ attribute: String) -> Bool? {
+    let answer = answer(for: attribute)
+    if answer.error == .noValue { return false }
+    return answer.error == .success ? (answer.value as? NSNumber)?.boolValue : nil
   }
 
   func focusedElement() -> (error: AXError, element: (any ContextAXElement)?) {

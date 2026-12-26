@@ -28,7 +28,11 @@ final class CommandModeController {
   @ObservationIgnored private var run = Run()
   private final class Run {
     var target: ContextTarget?
+    /// Keeps the target describing its windows while the session is open.
+    var exposure = CommandExposure()
     var place: Task<CommandPlace, Never>?
+    /// The same for a session that was opened again, whose place is not read again.
+    var exposing: Task<Void, Never>?
     var reading: Task<Reading, Never>?
     var selection: String?
     var context = CommandContext()
@@ -60,7 +64,7 @@ final class CommandModeController {
   /// How long the pasted text is looked for before the paste counts as not confirmed.
   @ObservationIgnored private let readBackLimit: TimeInterval
   /// How long an app that exposes nothing gets to do so once it was asked to. An Electron app
-  /// takes 2 seconds, the first time after it was started.
+  /// takes 2 seconds, the first time after it was started; Chrome takes that every time.
   @ObservationIgnored private let exposureLimit: TimeInterval
   /// How long the panel says that a paste could not be confirmed.
   @ObservationIgnored private let noticeTime: TimeInterval
@@ -97,19 +101,34 @@ final class CommandModeController {
     }
     guard let target = services.target() else { return nil }
     run.pastedNotice?.cancel()
+    run.exposure.end()
     let run = Run()
     run.target = target
     run.record.target = target
+    run.place = exposedPlace(of: target, during: run.exposure)
+    self.run = run
+    session = CommandSession()
+    sessionNumber += 1
+    windowTitle = target.window?.title
+    liveText = ""
+    present()
+    return .first
+  }
+
+  /// The place in `target` now. An app that tells nothing of it is asked to, and gets a moment.
+  private func exposedPlace(
+    of target: ContextTarget, during exposure: CommandExposure
+  ) -> Task<CommandPlace, Never> {
     let readPlace = services.place
     let askToExpose = services.askToExpose
     let limit = exposureLimit
-    run.place = Task.detached(priority: .userInitiated) {
+    return Task.detached(priority: .userInitiated) {
       let place = readPlace(target.processIdentifier)
-      guard case .notExposed = place.field, askToExpose(target.processIdentifier) else {
+      guard case .notExposed = place.field, exposure.ask({ askToExpose(target) }) else {
         return place
       }
       let deadline = DictationClock.now() + limit
-      while DictationClock.now() < deadline {
+      while DictationClock.now() < deadline, !exposure.hasEnded {
         try? await Task.sleep(nanoseconds: UInt64(limit / 25 * 1_000_000_000))
         let later = readPlace(target.processIdentifier)
         guard later.isSameWindow(as: place) else { break }
@@ -118,13 +137,6 @@ final class CommandModeController {
       }
       return place
     }
-    self.run = run
-    session = CommandSession()
-    sessionNumber += 1
-    windowTitle = target.window?.title
-    liveText = ""
-    present()
-    return .first
   }
 
   /// The recorder runs: what the session knows about its place can be read. Not earlier, because
@@ -173,6 +185,7 @@ final class CommandModeController {
     open.cancelRecording()
     session = open
     guard open.state == .closed else { return }
+    run.exposure.end()
     run.reading?.cancel()
     dismiss()
   }
@@ -342,6 +355,7 @@ final class CommandModeController {
       save(open.writtenDraft.map { Self.text($0, replacing: run.selection) } ?? "")
     }
     session?.close()
+    run.exposure.end()
     dismiss()
   }
 
@@ -349,6 +363,11 @@ final class CommandModeController {
   func reopen() {
     guard session?.reopen() == true else { return }
     run.pastedNotice?.cancel()
+    if let target = run.target {
+      run.exposure = CommandExposure()
+      let place = exposedPlace(of: target, during: run.exposure)
+      run.exposing = Task { _ = await place.value }
+    }
     present()
     panel?.takeKeyboard()
   }
@@ -367,6 +386,10 @@ final class CommandModeController {
     dismiss()
     Task {
       let outcome = await deliver(paste, run: run)
+      switch outcome {
+      case .confirmed, .unconfirmed: run.exposure.end()
+      case .refused, .notSent: break
+      }
       guard run === self.run else { return }
       session?.finishPaste(outcome)
       switch outcome {
@@ -391,20 +414,32 @@ final class CommandModeController {
           let target = paste.here ? services.target() : run.target else {
       return .refused(.unknownPlace)
     }
+    await run.exposing?.value
     try? await Task.sleep(nanoseconds: UInt64(focusSettle * 1_000_000_000))
     let readPlace = services.place
     let selectedText = services.selectedText
     let fieldText = services.fieldText
+    let copiesSomething = services.copiesSomething
     let replaced = paste.here ? nil : run.selection
     let now = await Task.detached(priority: .userInitiated) {
       let now = readPlace(target.processIdentifier)
       let copied = replaced != nil && now.selection == .unreadable ? selectedText(target) : nil
       return (place: now, copied: copied, text: fieldText(target))
     }.value
-    if let mismatch = CommandPasteGuard.mismatch(
+    var mismatch = CommandPasteGuard.mismatch(
       from: paste.here ? now.place : start, to: now.place, replacing: replaced,
       copiedSelection: now.copied
-    ) {
+    )
+    if mismatch == nil, !paste.here, case .notExposed = now.place.field {
+      // The panel cannot have said that text is selected there, and the paste would replace it.
+      // Looking for it takes a moment, in which the place can change.
+      let (isSelected, later) = await Task.detached(priority: .userInitiated) {
+        (copiesSomething(target), readPlace(target.processIdentifier))
+      }.value
+      mismatch = isSelected
+        ? .unknownPlace : CommandPasteGuard.mismatch(from: start, to: later, replacing: nil)
+    }
+    if let mismatch {
       AppLog.insertion.log("Command paste refused: \(mismatch.rawValue, privacy: .public)")
       return .refused(mismatch)
     }

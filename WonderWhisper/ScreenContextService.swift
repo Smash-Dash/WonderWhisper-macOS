@@ -44,6 +44,39 @@ final class ScreenContextService {
         }
     }
 
+    /// Whether an app that tells nothing of its fields has something selected: whether its own
+    /// Copy menu item copies anything. The text is only looked at, never kept. No keys are sent,
+    /// because nobody knows what has the focus there: a remote desktop can pass Command-C on as
+    /// Control-C. False also when there is no such menu item.
+    func copiesSomething(in target: ContextTarget) -> Bool {
+        guard !target.isOwnApp else { return false }
+        let isInFront = {
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier
+        }
+        return clipboardQueue.sync {
+            SelectionCopyFallback(
+                findCopyItem: {
+                    FrontmostAppMenu.findPress(in: target.processIdentifier, where: Self.isCopyItem)
+                },
+                sendCommandC: nil,
+                isCancelled: { !isInFront() },
+                isAllowed: { [privacyGate] in !privacyGate.isSecureInputOn() }
+            ).run() != nil
+        }
+    }
+
+    /// The menu item for Command-C, in any language.
+    private static func isCopyItem(_ item: AXUIElement) -> Bool {
+        var key: CFTypeRef?, modifiers: CFTypeRef?
+        AXUIElementCopyAttributeValue(item, kAXMenuItemCmdCharAttribute as CFString, &key)
+        guard (key as? String)?.uppercased() == "C" else { return false }
+        AXUIElementCopyAttributeValue(
+            item, kAXMenuItemCmdModifiersAttribute as CFString, &modifiers
+        )
+        // 0 is Command alone.
+        return (modifiers as? NSNumber)?.intValue == 0
+    }
+
     private func reader(for target: ContextTarget) -> ContextTextReader {
         ContextTextReader(
             application: LiveContextAXElement(processIdentifier: target.processIdentifier),

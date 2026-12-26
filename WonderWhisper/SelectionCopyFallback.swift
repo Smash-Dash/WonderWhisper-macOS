@@ -19,7 +19,9 @@ struct SelectionCopyFallback {
   /// Finds the app's Copy menu item and returns what presses it (false when that failed); nil
   /// when there is none. Finding it changes nothing.
   var findCopyItem: () -> (() -> Bool)?
-  var sendCommandC: () -> Void
+  /// Nil where keys must not be sent: only the menu item copies then, and without one nothing is
+  /// touched.
+  var sendCommandC: (() -> Void)?
   /// Cheap: also asked every few milliseconds while waiting.
   var isCancelled: () -> Bool
   /// Whether the target window may still be copied from. Asks the app, so only before a copy.
@@ -38,21 +40,22 @@ struct SelectionCopyFallback {
     // Everything slow comes before the clear, so that nothing but the clear itself is between
     // the last check and the copy.
     let pressCopy = findCopyItem()
+    guard pressCopy != nil || sendCommandC != nil else { return nil }
     let before = pasteboard.changeCount
     let snapshot = PasteboardSnapshot(from: pasteboard)
     guard mayCopy(), pasteboard.changeCount == before else { return nil }
 
     // The change count after the last change this read made or caused.
     var ours = clear()
-    if let pressCopy {
-      if !pressCopy(), mayCopy() { sendCommandC() }
-    } else {
-      sendCommandC()
+    let isPressed = pressCopy?() == true
+    if !isPressed, pressCopy == nil || mayCopy() { sendCommandC?() }
+    var text: String?
+    if isPressed || sendCommandC != nil {
+      text = copiedText(ours: &ours, timeout: Self.firstCopyTimeout)
     }
-    var text = copiedText(ours: &ours, timeout: Self.firstCopyTimeout)
 
     // Some apps ignore the menu path now and then: once more with the keys.
-    if text == nil, mayCopy(), pasteboard.changeCount == ours {
+    if text == nil, let sendCommandC, mayCopy(), pasteboard.changeCount == ours {
       ours = clear()
       sendCommandC()
       text = copiedText(ours: &ours, timeout: Self.retryTimeout)
