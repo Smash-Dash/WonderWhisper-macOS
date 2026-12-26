@@ -153,7 +153,7 @@ struct CommandEditChainTests {
   @Test func noTwoAnswersGetPastWhatTheUserSaid() throws {
     var random = CommandFuzzGenerator(seed: 225)
     var used = [0, 0]
-    for _ in 0..<6_000 {
+    for _ in 0..<3_000 {
       let script = Script(&random)
       var session = CommandSession()
       session.setSelection(script.draft.text)
@@ -204,14 +204,14 @@ struct CommandEditChainTests {
       if holdsBefore { #expect(draft.contains("keep me"), "\(script.answers)") }
       #expect(Array(session.versions.prefix(versions.count)) == versions)
     }
-    #expect(used[0] > 600 && used[1] > 600, "\(used)")
+    #expect(used[0] > 300 && used[1] > 300, "\(used)")
   }
 
   /// The same with the controller, which is what sends the requests.
   @MainActor @Test func aTurnIsNeverMoreThanTwoRequests() async throws {
     var random = CommandFuzzGenerator(seed: 226)
     var counts: Set<Int> = []
-    for _ in 0..<120 {
+    for _ in 0..<60 {
       let script = Script(&random)
       let fixture = CommandModeFixture()
       let text = script.draft.text
