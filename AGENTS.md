@@ -179,8 +179,11 @@ bundle named by `qa.insertion.targetBundle`; all of this is compiled out of Rele
 
 ### Command Mode Sessions
 Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/spec.md`).
-- `CommandSession` is a pure value with the turns, drafts, undo and states. Change what is allowed
+- `CommandSession` is a pure value with the turns, drafts and states. Change what is allowed
   there, with a test in `CommandSessionTests`; `CommandModeController` only carries it out.
+- No draft is ever removed. `versions` only grows, each version knows its `base`, and `cursor` says
+  which one is on screen. Ask `line(of:)` whether one draft was made from another; a higher number
+  does not mean that. Moving the cursor must change nothing else (`CommandDraftStepTests`).
 - A Command turn is recorded and transcribed like a dictation, then `finishTranscriptionOnly` hands
   its transcript to the session (`DictationViewModel+CommandMode.swift`). It never reaches the
   cleanup or paste of a dictation.

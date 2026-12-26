@@ -198,14 +198,24 @@ started, only when the user says so.
   keeps writing. After edits that cannot be used that is a full redraft, with kept words put back
   and only the lines the first answer named changed. If the second answer is refused too the draft
   and the words stay, the panel says why, and Try again sends one more request.
-- The user may change kept words by hand. Undo, "Use as text" and Reopen keep the locks, except
-  that undoing a turn that only locked words, and using it as text, takes its locks away.
+- The user may change kept words by hand. A lock holds in every draft that has the words, and
+  Reopen keeps it, with two exceptions: a turn that only locked words, or only let them go, holds
+  from its own draft on, and words that are used as text lock nothing. × lets go in all drafts.
 - While edits arrive the panel shows the whole draft and follows the line being written.
-- Changed paragraphs have a bar beside them. Every change and hand edit is a draft of its own that
-  Undo and Redo move between.
+- Changed paragraphs have a bar beside them, compared with the draft they were made from.
+- **Drafts:** every change and every stretch of typing is a draft of its own with a fixed number.
+  From the second on the header shows "‹ Draft 2 of 3 ›"; the chevrons, ⌘[ and ⌘], and ⌘Z and ⇧⌘Z
+  all do the same: show the draft before or after. The draft on screen is the draft: Paste, Paste
+  here, Copy, typing, kept words, "Use as text" and the next spoken change all work on it. Looking
+  at another draft changes nothing. A change or typing in an older draft adds a new one at the end;
+  no draft is ever removed, and a reopened session has them all. Text that was selected at the
+  start is "Original", the step before Draft 1; it can be copied and changed but not pasted. While
+  a turn is heard, written or pasted the chevrons wait. The model is told when the user went back,
+  and which draft it starts from.
 - Keys: the shortcut talks again, Return pastes, Shift-Return makes a new line, Esc cancels,
-  stops or closes, Tab uses the words the other way, ⌘Z / ⇧⌘Z undo and redo, ⌘C copies, ⌘R tries
-  again. Every one but the shortcut, Shift-Return and Redo is also a control. The app behind the
+  stops or closes, Tab uses the words the other way, ⌘[ / ⌘] and ⌘Z / ⇧⌘Z show the previous and
+  the next draft, ⌘C copies, ⌘R tries again. Every one but the shortcut and Shift-Return is also a
+  control. The app behind the
   panel stays active.
 - **Paste** checks the place again as the last thing before the insertion: app, window number,
   title, focused field, password fields and, when it replaces one, the selection. If anything
