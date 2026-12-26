@@ -259,6 +259,50 @@ struct CommandSurroundingsTests {
     #expect(Self.sent(selected).contains("1| Hello"))
   }
 
+  /// The app is excluded after its field, window and screen were read and sent once.
+  @Test(arguments: [false, true])
+  func excludingTheAppMidSessionTakesOutWhatWasRead(reopened: Bool) async {
+    let fixture = CommandModeFixture()
+    fixture.world.windowText = "CANARY-window"
+    await Self.whole(fixture)
+    let field = "Hello<CURSOR/> there"
+    for canary in ["CANARY-window", field, "CANARY-terms", "CANARY-clipboard"] {
+      #expect(Self.sent(fixture).contains(canary))
+    }
+    if reopened { fixture.controller.close() }
+    fixture.preferences.excludedApps = ["test.slack"]
+    if reopened { fixture.controller.reopen() }
+    fixture.world.answer("Yes!", reading: "instruction")
+    await fixture.say("friendlier")
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 2)
+    let next = fixture.world.requests.last?.map(\.text).joined() ?? ""
+    #expect(next.contains("friendlier") && next.contains("Yes."))
+    #expect(!next.contains("CANARY") && !next.contains("Hello") && !next.contains("<CONTEXT"))
+    #expect(fixture.controller.session?.references == [])
+    #expect(!fixture.controller.mayReadContext)
+    #expect(fixture.world.windowReads == 1)
+    fixture.controller.close()
+    let entry = fixture.saved.last
+    #expect(entry?.messages.contains { $0.text.contains("CANARY") } == false)
+    #expect(entry?.fieldText == nil && entry?.screenTerms == nil)
+  }
+
+  /// Also when that happens between two attempts at the same turn.
+  @Test func tryingAgainAfterExcludingTheAppSendsNothingOfIt() async {
+    let fixture = CommandModeFixture()
+    fixture.world.windowText = "CANARY-window"
+    fixture.world.failNextAnswer()
+    await fixture.say("yes", slowly: true)
+    await fixture.reach(.failed(.writing))
+    #expect(Self.sent(fixture).contains("CANARY-window"))
+    fixture.preferences.excludedApps = ["test.slack"]
+    fixture.world.answer("Yes.")
+    fixture.controller.retry()
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.last?.contains { $0.text.contains("CANARY") } == false)
+  }
+
   @Test func protectedAndUnknownFocusGiveNoContext() async {
     for field in ["secure", "unknown"] {
       let fixture = CommandModeFixture()

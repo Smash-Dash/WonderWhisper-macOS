@@ -111,7 +111,9 @@ final class CommandModeController {
   /// The Command key went down. Nil when a turn cannot start now. The place is frozen here,
   /// before anything can move.
   func beginTurn() -> TurnStart? {
-    if var open = session, open.state != .closed, !open.isPasted {
+    if let old = session, old.state != .closed, !old.isPasted {
+      dropContextOfExcludedApp()
+      guard var open = session else { return nil }
       guard open.beginTurn() else { return nil }
       run.writing?.cancel()
       session = open
@@ -310,7 +312,22 @@ final class CommandModeController {
 
   // MARK: - Writing
 
+  /// The user can exclude the app while its session goes on. What was read of it before is not
+  /// sent again, and nothing more is read.
+  private func dropContextOfExcludedApp() {
+    guard !run.isExcluded, services.preferences().excludes(run.target?.bundleID) else { return }
+    run.isExcluded = true
+    run.surroundings?.cancel()
+    run.surroundings = nil
+    run.context = CommandContext(vocabulary: run.context.vocabulary)
+    run.record.fieldText = nil
+    run.record.screenTerms = nil
+    session?.removeReference(.windowText)
+    session?.removeReference(.messages)
+  }
+
   private func write(_ ticket: CommandTicket) {
+    dropContextOfExcludedApp()
     guard let open = session, let exchange = open.exchanges.last else { return }
     let run = run
     let preferences = services.preferences()
@@ -552,6 +569,7 @@ final class CommandModeController {
   /// Brings the last session back.
   func reopen() {
     guard session?.reopen() == true else { return }
+    dropContextOfExcludedApp()
     run.pastedNotice?.cancel()
     if let target = run.target {
       run.exposure = CommandExposure()
