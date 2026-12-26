@@ -308,7 +308,7 @@ private final class Stage {
       }
       guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return }
       NSApp.postEvent(up, atStart: false)
-      window.sendEvent(down)
+      SyntheticClickGate.send(down, to: window)
       await settle()
     }
   }

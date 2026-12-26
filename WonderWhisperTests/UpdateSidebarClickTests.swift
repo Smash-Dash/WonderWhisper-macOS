@@ -200,10 +200,10 @@ final class OffscreenClickStage {
       }
       guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return }
       if tracksMouse { NSApp.postEvent(up, atStart: true) }
-      window.sendEvent(down)
+      SyntheticClickGate.send(down, to: window)
       if !tracksMouse {
         await settle(seconds: 0.15)
-        window.sendEvent(up)
+        SyntheticClickGate.send(up, to: window)
         await settle(seconds: 0.15)
       }
       await settle()

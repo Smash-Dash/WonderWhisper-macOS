@@ -90,7 +90,7 @@ struct TimelineActionsTests {
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
           ) else { continue }
-          window.sendEvent(event)
+          SyntheticClickGate.send(event, to: window)
           try? await Task.sleep(for: .milliseconds(150))
         }
       }

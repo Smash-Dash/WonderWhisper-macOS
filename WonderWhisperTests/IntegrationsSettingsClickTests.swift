@@ -204,7 +204,7 @@ private final class IntegrationsStage {
           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
           context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
         ) else { continue }
-        window.sendEvent(event)
+        SyntheticClickGate.send(event, to: window)
         await settle(seconds: 0.15)
       }
       await settle()
