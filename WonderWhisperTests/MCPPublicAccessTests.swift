@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import Network
 import Testing
 @testable import WonderWhisper
@@ -545,11 +546,10 @@ struct MCPPublicAccessControllerTests {
   ) throws -> (MCPServerController, () -> Void) {
     let suite = "WonderWhisperTests.MCPPublic.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
-    defaults.set(MCPRawHTTP.freePort(), forKey: MCPServerController.DefaultsKey.port)
     let store = try MCPTestMeetingStore()
     let controller = MCPServerController(defaults: defaults, tokenStore: tokens,
                                          meetingsDirectory: { store.meetingsDirectory },
-                                         funnel: fake.funnel)
+                                         funnel: fake.funnel, useEphemeralPort: true)
     return (controller, {
       controller.shutdown()
       _ = store
@@ -560,7 +560,9 @@ struct MCPPublicAccessControllerTests {
   /// Turns the server on and waits until it runs and its first Funnel check is done.
   private func start(_ controller: MCPServerController) async {
     controller.setEnabled(true)
-    await waitUntil { controller.status == .running(port: controller.port) }
+    await waitUntil { controller.status != .starting }
+    #expect(controller.port > 0)
+    #expect(controller.status == .running(port: controller.port))
     await controller.waitForPublicAccessWork()
   }
 
@@ -787,7 +789,9 @@ struct MCPPublicAccessControllerTests {
     defer { cleanUp() }
     // As at a relaunch after a crash: the server comes up with a good token and finds the
     // route at its first check. It is removed, not trusted.
-    fake.funnelPort = controller.port
+    // Install the route synchronously as soon as the port is known, before the first check.
+    let route = controller.$port.dropFirst().first().sink { fake.funnelPort = $0 }
+    defer { route.cancel() }
     await start(controller)
     #expect(controller.publicAccess == .off)
     #expect(fake.funnelPort == nil)
@@ -1096,7 +1100,10 @@ struct MCPPublicAccessControllerTests {
     // A status check that outlasts the quit's limit, however late the quit's timers fire.
     fake.holdStatus()
     defer { fake.releaseStatus() }
+    let previousCalls = fake.calls.count
     controller.refreshPublicAccess()
+    await waitUntil { fake.calls.count > previousCalls }
+    try #require(fake.calls.count > previousCalls, "route discovery never reached Tailscale")
     let quitting = try #require(controller.beginQuitShutdown(limit: 0.2))
     #expect(await quitting.value == false)
 
@@ -1105,6 +1112,37 @@ struct MCPPublicAccessControllerTests {
     fake.releaseStatus()
     await controller.waitForPublicAccessWork()
     #expect(controller.publicAccess == .off)
+  }
+
+  @Test func aQuitCancelledBeforeRouteConfirmationStillRequiresAWarning() async throws {
+    let fake = FakeTailscale()
+    let (controller, cleanUp) = try makeController(fake: fake)
+    defer { cleanUp() }
+    await start(controller)
+    controller.turnOnPublicAccess()
+    await controller.waitForPublicAccessWork()
+    try #require(controller.hasRunningFunnel)
+
+    // Turn Off owns an outstanding route check. Its stop stays held even after the quit's
+    // separate stop of the same process is cancelled. This puts the quit at confirmNoRoute
+    // already cancelled, just as when the main actor first runs it after the deadline.
+    fake.holdStops()
+    let safety = Task {
+      try await Task.sleep(for: .seconds(20))
+      fake.releaseStops()
+    }
+    defer { safety.cancel(); fake.releaseStops() }
+    controller.turnOffPublicAccess()
+    await waitUntil { fake.stopRequests > 0 }
+    try #require(fake.stopRequests == 1)
+    let quitting = try #require(controller.beginQuitShutdown(limit: 0))
+    #expect(await quitting.value == false)
+    #expect(fake.stopsHeld)
+    fake.releaseStops()
+    controller.quitWasCancelled()
+    await controller.waitForPublicAccessWork()
+    #expect(controller.publicAccess == .off)
+    #expect(!controller.hasRunningFunnel)
   }
 
   @Test func aQuitNeverWaitsPastItsLimit() async throws {

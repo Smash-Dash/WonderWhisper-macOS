@@ -30,6 +30,14 @@ private final class ScriptedTranscriptWorker: @unchecked Sendable {
 
   func hold() { lock.withLock { isHeld = true } }
 
+  var isWaiting: Bool { lock.withLock { !held.isEmpty } }
+
+  /// Let just this sample return. The next one must wait for another append.
+  func releaseOne() {
+    let next = lock.withLock { held.removeFirst() }
+    next.resume()
+  }
+
   func release() {
     let waiting = lock.withLock {
       isHeld = false
@@ -153,25 +161,27 @@ struct MeetingLiveTranscriptTests {
 
   // MARK: - Progress under load
 
-  @Test func tokensFasterThanTheWorkerStillShowProgressAndStopIsExact() async {
-    let worker = ScriptedTranscriptWorker(delay: .milliseconds(40))
+  @Test func tokensFasterThanTheWorkerStillShowProgressAndStopIsExact() async throws {
+    let worker = ScriptedTranscriptWorker(isHeld: true)
+    defer { worker.release() }
     let fixture = LiveTranscriptFixture(interval: .milliseconds(10), worker: worker, tokens: 1)
     fixture.model.subscribe(UUID())
-    // Every computation is overtaken by new tokens before it returns.
-    let start = ContinuousClock.now
-    var publishedWhileFeeding = 0
-    while start.duration(to: .now) < .seconds(20), publishedWhileFeeding < 8 {
+    // Overtake every sample, even if the main actor and worker run at very different speeds.
+    for count in 1...8 {
+      try #require(await eventually { worker.isWaiting })
+      #expect(worker.startedCounts.last == count)
       fixture.append()
-      try? await Task.sleep(for: .milliseconds(2))
-      publishedWhileFeeding = fixture.published.count
+      worker.releaseOne()
+      try #require(await eventually { fixture.published.last?.key.tokenCount == count })
     }
-    #expect(publishedWhileFeeding >= 8)
+    #expect(fixture.published.count == 8)
     let counts = fixture.published.map(\.key.tokenCount)
     #expect(zip(counts, counts.dropFirst()).allSatisfy { $0 < $1 })
     #expect(worker.mostAtOnce == 1)
     #expect(!worker.ranOnMainThread)
 
     fixture.model.refreshNow()
+    worker.release()
     #expect(await eventually { fixture.isExact })
   }
 
