@@ -152,6 +152,20 @@ struct CommandMemoryUseTests {
     #expect(fixture.use.notice == nil)
   }
 
+  @Test func aSaveThatEndsInTheNextSessionSaysNothingThere() async throws {
+    let fixture = try await CommandUseFixture()
+    defer { fixture.remove() }
+    let request = try #require(CommandMemoryRequest(
+      turns: ["always sign off with Sam"], reading: .instruction, marked: [], appName: nil
+    ))
+    fixture.use.beginSession()
+    fixture.use.remember(request, turn: 0, target: nil)
+    fixture.use.beginSession()
+    await fixture.wait("the save") { await fixture.onDisk().count == 1 }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(fixture.use.notice == nil && !fixture.use.canUndo)
+  }
+
   @Test func theSameWordsAsTextSaveNothing() async throws {
     let fixture = try await CommandUseFixture()
     defer { fixture.remove() }

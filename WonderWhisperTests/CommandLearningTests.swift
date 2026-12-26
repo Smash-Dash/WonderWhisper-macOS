@@ -57,6 +57,16 @@ struct CommandLearningTests {
       .map(\.words) == ["warmer"])
   }
 
+  /// Nobody knows any more what an earlier session had read, so what was removed may be from there.
+  @Test func anEarlierSessionTellsNoRemovedWords() throws {
+    var session = try CommandSessionTests.written("Dear Sam, see you.", said: "tell sam see you")
+    session.edit("Hi Sam, see you.")
+    #expect(CommandLearning.changes(in: .init(session: session)).map(\.words)
+      == ["Changed “Dear” to “Hi”"])
+    #expect(CommandLearning.changes(in: .init(session: session, knowsWhatWasRead: false))
+      .map(\.words) == ["Changed a word to “Hi”"])
+  }
+
   @Test func eachEditIsToldWithoutTheTextAroundIt() {
     #expect(Self.edits("Dear Sam, the CANARY is late. Regards", "Hi Sam, the CANARY is late. Thanks")
       == ["Changed “Dear” to “Hi”", "Changed “Regards” to “Thanks”"])

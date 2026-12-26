@@ -122,10 +122,12 @@ struct CommandRecentSessionsTests {
     let fixture = try await CommandUseFixture()
     defer { fixture.remove() }
     try await Self.two(fixture)
-    let before = await fixture.archive.list().first { $0.draftCount == 2 }
+    let before = try #require(await fixture.archive.list().first { $0.draftCount == 2 })
     try await Self.open(fixture)
     let entries = fixture.command.saved.count
     fixture.controller.close()
+    // Time for a write that must not come.
+    try await Task.sleep(for: .milliseconds(150))
     #expect(fixture.command.saved.count == entries)
     #expect(await fixture.archive.list().first { $0.draftCount == 2 } == before)
   }
@@ -135,16 +137,17 @@ struct CommandRecentSessionsTests {
     let fixture = try await CommandUseFixture()
     defer { fixture.remove() }
     await fixture.turn("hi ann", "Hi Ann.", reading: "content")
-    await fixture.turn("say thanks", "Hi Ann, thanks.")
+    await fixture.turn("make it warmer", "Hi Ann, cheers.")
     await fixture.paste()
     await fixture.wait("the first request") { fixture.model.requests.count == 1 }
     await fixture.turn("hi ben", "Hi Ben.", reading: "content")
     try await Self.open(fixture)
-    fixture.controller.edit("Hello Ann, thanks.")
+    // The writer's own word, which a session of today would tell.
+    fixture.controller.edit("Hi Ann, bye.")
     await fixture.paste()
     await fixture.wait("the second request") { fixture.model.requests.count == 2 }
     #expect(fixture.model.requests.last?.last?.text
-      == "<CHANGE number=\"1\" type=\"typed\">Changed a word to “Hello”</CHANGE>")
+      == "<CHANGE number=\"1\" type=\"typed\">Changed a word to “bye.”</CHANGE>")
   }
 
   @Test func oneThatIsGoneMeanwhileSaysSoAndTheListStays() async throws {
