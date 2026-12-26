@@ -1,0 +1,129 @@
+import Foundation
+import Testing
+@testable import WonderWhisper
+
+/// The scripted Command Mode sessions. The first tests check the script itself with canned
+/// answers. The live one asks real models, costs money and only runs through
+/// `Scripts/eval-command-mode.sh`, with a key from the environment.
+struct CommandSessionEvalTests {
+  private typealias Eval = CommandSessionEval
+
+  private static func value(_ name: String) -> String? {
+    let value = ProcessInfo.processInfo.environment[name]?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    return value?.isEmpty == false ? value : nil
+  }
+
+  private static let isLive = value("WW_COMMAND_EVAL") == "1"
+
+  private static func script(_ name: String) throws -> Eval.Case {
+    try #require(Eval.cases.first { $0.name == name })
+  }
+
+  private static func canned(_ answer: String) -> Eval.Write {
+    { _, onText in
+      onText(answer)
+      return answer
+    }
+  }
+
+  @Test func scoresAnEditThatOnlyChangesItsLine() async throws {
+    let turns = await Eval.run(
+      try Self.script("Windows line ends and emoji"), arm: .edits,
+      write: Self.canned("""
+        <READING>instruction</READING>
+        <SCOPE draft="1">2</SCOPE>
+        <EDIT block="2">We meet on Sunday 🇳🇱 at noon.</EDIT>
+        """)
+    )
+    #expect(turns.map(\.failedChecks) == [[]])
+    #expect(turns.first?.problem == nil)
+    #expect(turns.first?.form == "edits")
+    #expect(turns.first?.firstText != nil && turns.first?.ready != nil)
+  }
+
+  @Test func scoresAWholeTextThatChangedMoreAsFailed() async throws {
+    let raw = "<DRAFT>\nPicnic\nWe meet on Sunday at noon.\nBring a blanket\n</DRAFT>"
+    let script = try Self.script("Windows line ends and emoji")
+    let whole = await Eval.run(script, arm: .whole, write: Self.canned(raw))
+    #expect(whole.first?.failedChecks == ["only lines [2] change", "keeps the line ends"])
+    // The app refuses the same answer, so the picnic stays as it was.
+    let edits = await Eval.run(script, arm: .edits, write: Self.canned(raw))
+    #expect(edits.first?.problem == "outsideScope")
+    #expect(edits.first?.draft == script.selection)
+    #expect(Eval.report(whole + edits).contains("| Short draft | whole | 0/1 |"))
+  }
+
+  @Test func countsTheSecondTryAfterABrokenLock() async throws {
+    let answers = [
+      "<SCOPE>none</SCOPE>\n<LOCK>before the film</LOCK>",
+      "<SCOPE draft=\"2\">3</SCOPE>\n<EDIT block=\"3\">We could eat first.</EDIT>",
+      "<SCOPE draft=\"2\">3</SCOPE>\n<EDIT block=\"3\">We could eat before the film.</EDIT>",
+      "<SCOPE>none</SCOPE>",
+      "<SCOPE draft=\"4\">3</SCOPE>\n<EDIT block=\"3\">We eat after the film.</EDIT>\n"
+        + "<UNLOCK>before the film</UNLOCK>"
+    ]
+    let calls = CallCounter()
+    let turns = await Eval.run(try Self.script("locked words"), arm: .edits) { _, _ in
+      answers[min(calls.next(), answers.count - 1)]
+    }
+    #expect(turns.map(\.tries) == [1, 2, 1, 1])
+    #expect(turns.map(\.failedChecks) == [[], [], ["is shorter"], []])
+    #expect(turns.allSatisfy { $0.problem == nil })
+  }
+
+  @Test(.enabled(if: isLive), .timeLimit(.minutes(60)))
+  func runsTheScriptedSessionsAgainstRealModels() async throws {
+    let key = try #require(
+      Self.value("OPENROUTER_API_KEY"), "OPENROUTER_API_KEY is not set in the environment"
+    )
+    let folder = URL(fileURLWithPath: try #require(Self.value("WW_COMMAND_EVAL_OUT")))
+    let runs = max(1, Self.value("WW_COMMAND_EVAL_RUNS").flatMap(Int.init) ?? 3)
+    let models = (Self.value("WW_COMMAND_EVAL_MODELS") ?? CommandLLMSettings.defaultModel)
+      .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+    let client = OpenRouterHTTPClient(
+      apiKeyProvider: { key }, session: URLSession(configuration: .ephemeral)
+    )
+    let writer = CommandWriter { _ in client }
+    var turns: [Eval.Turn] = []
+    for model in models {
+      let settings = CommandLLMSettings.resolve(
+        CommandLLMPreferences(model: model), dictationModel: "", dictationTimeout: 10
+      )
+      try #require(settings.gateway == .openRouter, "Only OpenRouter models can be compared")
+      let write: Eval.Write = { messages, onText in
+        try await writer.write(messages, settings: settings, onText: onText)
+      }
+      for run in 0..<runs {
+        // Taking turns to go first, so that a warm connection or cache favours neither.
+        let arms = run.isMultiple(of: 2) ? Eval.Arm.allCases : Eval.Arm.allCases.reversed()
+        for script in Eval.cases {
+          for arm in arms {
+            turns += await Eval.run(script, arm: arm, model: model, run: run, write: write)
+          }
+        }
+      }
+    }
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    try encoder.encode(turns).write(to: folder.appendingPathComponent("turns.json"))
+    try Eval.report(turns).write(
+      to: folder.appendingPathComponent("report.md"), atomically: true, encoding: .utf8
+    )
+    let failed = turns.filter { $0.arm == .edits && !$0.passes }
+    #expect(failed.isEmpty, "\(failed.count) turns with block edits failed; see report.md")
+  }
+}
+
+private final class CallCounter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var count = 0
+
+  func next() -> Int {
+    lock.withLock {
+      defer { count += 1 }
+      return count
+    }
+  }
+}
