@@ -31,6 +31,7 @@ final class CommandModeFixture {
     private var _landsInField = true
     private var _silentReads = 0
     private var _exposureRequests = 0
+    private var _canExpose = true
 
     let field = ScriptedAXElement()
     let app: ScriptedAXElement
@@ -67,7 +68,17 @@ final class CommandModeFixture {
     }
     /// How often the app was asked to turn its Accessibility on.
     var exposureRequests: Int { lock.withLock { _exposureRequests } }
-    func askToExpose() { lock.withLock { _exposureRequests += 1 } }
+    /// Whether it knows how to.
+    var canExpose: Bool {
+      get { lock.withLock { _canExpose } }
+      set { lock.withLock { _canExpose = newValue } }
+    }
+    func askToExpose() -> Bool {
+      lock.withLock {
+        _exposureRequests += 1
+        return _canExpose
+      }
+    }
     var inserted: [String] { lock.withLock { _inserted } }
     var requests: [[CommandPrompt.Message]] { lock.withLock { _requests } }
     var placeReads: Int { lock.withLock { _placeReads } }
@@ -473,6 +484,16 @@ struct CommandModeControllerTests {
     // Its window and title are all there is to go by, as #224 allows.
     silent.controller.paste()
     await silent.reach(.pasted(confirmed: true))
+
+    let unable = CommandModeFixture()
+    unable.world.silentReads = .max
+    unable.world.canExpose = false
+    unable.world.answer("Hi team.")
+    await unable.say("hi team")
+    await unable.reach(.ready)
+    // Not waited for.
+    #expect(unable.world.exposureRequests == 1)
+    #expect(unable.world.placeReads == 1)
   }
 
   @Test func reopenedSessionIsNotClosedByTheNoticeOfThePasteBefore() async throws {

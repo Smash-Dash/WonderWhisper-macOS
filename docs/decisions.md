@@ -11,7 +11,9 @@ in [spec.md](spec.md).
 | A borderless non-activating panel that becomes key | Activate WonderWhisper; a global event tap for the keys | The app behind keeps its active state, field and selection. A tap would see every key the user types. |
 | The panel takes the keyboard only when the recording has ended and the selection is read | At key-down | Reading some selections needs a copy, which goes to whatever has the keyboard. |
 | The place is checked once, after the panel has left the screen and just before the insertion | Check at Return, then hide | Only then does the app itself say where its focus is. |
-| Any difference refuses, titles included | Ignore titles that look like counters | In Slack or a mail app the title is the only sign of another message. A title that changes by itself costs one more Return ("Paste here"), a wrong guess posts to the wrong person. |
+| Any difference refuses, titles included, except a leading "(3) ", dot or asterisk and Slack's " - 2 new items" | Compare titles exactly; ignore every number | In Slack or a mail app the title is the only sign of another message, but its unread count changes by itself and would refuse most pastes there. "Report (1)" and "Report (2)" still differ. |
+| Ask an app that exposes nothing to turn its Accessibility on (`AXManualAccessibility`) | Accept it on window and title alone | On a cloud Mac a paste after Tab went into another field of the same Electron window, which only its Accessibility can tell. It costs that app some work until it quits. |
+| Leave Chrome's Accessibility as it is | Set `AXEnhancedUserInterface`, which does turn it on | That tells the app a screen reader is running, and window managers misplace its windows while it is set. |
 | An unanswered or unreadable field refuses; an app that says it has none is accepted on process, window and title | Treat both the same | Silence for a moment is not the same as an app without Accessibility. |
 | Never send a paste again | Retry when it cannot be read back | It may have landed. |
 | Using the words the other way adds a draft after the current one | Replace the current one | Undo returns to the first reading. |
@@ -19,7 +21,10 @@ in [spec.md](spec.md).
 | The answer is tagged text (`READING`, `DRAFT`) | JSON; tool calls | The draft can be shown while it streams, on every gateway. |
 | A missing public fact is a gap in the draft | Reply only with a lookup request, as in the evaluated prompt | Without web lookup (issue #226) the user would get nothing for the rest of what they said. |
 | Command turns use the recording and transcription path of a dictation and stop there | A second recorder; the cleanup path with other prompts | Every engine, recovery and microphone fix applies to both, and dictation's requests and paste stay as they were. |
-| Closing with unanswered words saves them to History | Only pasted sessions are saved | Someone who spoke for minutes must find the words again. |
+| Closing saves the words and the draft to History | Only pasted sessions are saved | Reopening ends when the app quits, and someone who spoke for minutes must find the text again. |
+| Only a session of one turn keeps its recording | Keep the first turn's; join them | History can transcribe an entry again, and would replace every later turn with the first. The words are in the entry. |
+| Spelling follows the Mac's region | British for everyone | The app is public. Digits and no dashes stay: the Command rules the app ships say so too. |
+| A long session is cut to half the limit, and what was left out stays out | Leave out just enough each time | The start of the request then stays the same between two cuts, so prompt caches keep working. |
 | `ConversationHistory/` files stay, unread | Delete or migrate them | They are the user's, and four messages without their drafts are no use to a session. |
 
 ## 2026-12-22: Real-time-safe system audio tap (issue #214)

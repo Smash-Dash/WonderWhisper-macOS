@@ -59,15 +59,15 @@ final class CommandModeController {
   @ObservationIgnored private let focusSettle: TimeInterval
   /// How long the pasted text is looked for before the paste counts as not confirmed.
   @ObservationIgnored private let readBackLimit: TimeInterval
-  /// How long an app that exposes nothing gets to do so once it was asked to; Electron apps
-  /// keep their Accessibility off until then.
+  /// How long an app that exposes nothing gets to do so once it was asked to. An Electron app
+  /// takes 2 seconds, the first time after it was started.
   @ObservationIgnored private let exposureLimit: TimeInterval
   /// How long the panel says that a paste could not be confirmed.
   @ObservationIgnored private let noticeTime: TimeInterval
 
   init(
     services: CommandModeServices, focusSettle: TimeInterval = 0.05,
-    readBackLimit: TimeInterval = 0.8, exposureLimit: TimeInterval = 1.2,
+    readBackLimit: TimeInterval = 0.8, exposureLimit: TimeInterval = 2.5,
     noticeTime: TimeInterval = 4
   ) {
     self.services = services
@@ -105,11 +105,12 @@ final class CommandModeController {
     let limit = exposureLimit
     run.place = Task.detached(priority: .userInitiated) {
       let place = readPlace(target.processIdentifier)
-      guard case .notExposed = place.field else { return place }
-      askToExpose(target.processIdentifier)
+      guard case .notExposed = place.field, askToExpose(target.processIdentifier) else {
+        return place
+      }
       let deadline = DictationClock.now() + limit
       while DictationClock.now() < deadline {
-        try? await Task.sleep(nanoseconds: UInt64(limit / 8 * 1_000_000_000))
+        try? await Task.sleep(nanoseconds: UInt64(limit / 25 * 1_000_000_000))
         let later = readPlace(target.processIdentifier)
         guard later.isSameWindow(as: place) else { break }
         if case .notExposed = later.field { continue }

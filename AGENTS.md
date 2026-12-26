@@ -185,9 +185,12 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   its transcript to the session (`DictationViewModel+CommandMode.swift`). It never reaches the
   cleanup or paste of a dictation.
 - `CommandWriter` sends one streamed request per turn. `CommandPrompt` keeps the start of the
-  messages the same for the whole session (prompt caching): append, never rewrite earlier ones.
+  messages the same for the whole session (prompt caching): append, never rewrite earlier ones. The
+  one exception is the cut to half the size when a session passes the character limit.
 - `CommandPasteGuard` compares the place frozen at key-down with the place now. When it cannot tell,
-  it refuses. `insertCommandDraft` is called once per Return and never retried.
+  it refuses. Titles are compared without unread counts (`CommandPlace.withoutUnread`). `insertCommandDraft` is called once per Return and never retried.
+- Every recording has one owner: the History entry of a session with one turn, or nobody, and then
+  `CommandModeController` deletes it.
 - `CommandPanelContent` decides what the panel shows, `CommandPanelCopy` holds every line of text,
   and `CommandPanelWindow` handles the keys. The panel must never activate the app or become main,
   and must be off the screen before a paste is checked.
@@ -624,7 +627,8 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
 - 2026-12-26 (#224) Command Mode is a session: a panel with the draft, changed by voice or by hand,
   pasted only on Return and only where it started. New `WonderWhisper/CommandMode/`. The old
   four-message memory (`ConversationHistoryStore`) is gone; its files stay unread. "Reopen Last
-  Command" is in the menu bar menu. The Command page has no "Selected text" switch any more: a
+  Command" is in the menu bar menu. Pasting through the menu bar, dictations included, no longer
+  takes "Undo Paste" for Paste (`InsertionService.isPasteItem`). The Command page has no "Selected text" switch any more: a
   session always reads the selection.
 - 2026-12-23 (#220) `Scripts/release.sh` now updates the Homebrew cask as its last step, through
   `Scripts/publish_homebrew_cask.sh`. The tap had stayed on 2026-07-27.1.

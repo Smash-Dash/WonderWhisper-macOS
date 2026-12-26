@@ -77,9 +77,10 @@ struct LiveContextAXElement: ContextAXElement {
 
   /// Asks an Electron app, for which this must stand for the application, to describe what is in
   /// its windows. It leaves that out until assistive software asks, and keeps it on until it
-  /// quits. Other apps do not know the attribute and ignore it.
-  func turnOnAccessibility() {
-    AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+  /// quits. False when the app does not know the attribute; Chrome is one of those.
+  func turnOnAccessibility() -> Bool {
+    let attribute = "AXManualAccessibility" as CFString
+    return AXUIElementSetAttributeValue(element, attribute, kCFBooleanTrue) == .success
   }
 
   func focusedElement() -> (error: AXError, element: (any ContextAXElement)?) {

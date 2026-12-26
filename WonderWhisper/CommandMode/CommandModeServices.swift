@@ -8,8 +8,9 @@ struct CommandModeServices {
   var target: () -> ContextTarget?
   /// Read off the main thread: the app may be slow to answer.
   var place: @Sendable (pid_t) -> CommandPlace
-  /// Asks an app that tells nothing through Accessibility to turn it on.
-  var askToExpose: @Sendable (pid_t) -> Void
+  /// Asks an app that tells nothing through Accessibility to turn it on. False when the app
+  /// does not know the request, so that there is nothing to wait for.
+  var askToExpose: @Sendable (pid_t) -> Bool
   /// The selected text, copied when the app does not tell it otherwise.
   var selectedText: @Sendable (ContextTarget) -> String?
   var fieldText: @Sendable (ContextTarget) -> ActiveTextFieldContext?

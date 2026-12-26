@@ -159,7 +159,7 @@ started, only when the user says so.
   an instruction, or both); the panel shows the words on one line, and Tab uses them the other way,
   starting from the draft as it was before them.
 - The model gets the whole session: the original text, earlier drafts and every instruction. When
-  that grows too long the oldest drafts are left out first, never the current draft, the
+  that grows too long old drafts are left out until half of it remains, oldest first, never the current draft, the
   instructions or protected phrases. Rules the user edited under Command are sent as writing
   instructions; the built-in ones are not.
 - Changed paragraphs have a bar beside them. Every change and hand edit is a draft of its own that
@@ -170,17 +170,26 @@ started, only when the user says so.
   panel stays active.
 - **Paste** checks the place again at the last moment: app, window number, title, focused field,
   password fields and, when it replaces one, the selection. If anything differs nothing is pasted;
-  the panel says what changed and offers "Paste here" and Copy. An app that tells nothing of its
-  fields is accepted only with the same process, window and title. A paste is sent once and never
-  repeated. When the text cannot be read back, the panel says it was sent but not confirmed.
+  the panel says what changed and offers "Paste here" and Copy. An unread count or dot in the
+  title does not count as a difference. A paste is sent once and never repeated. When the text
+  cannot be read back, the panel says it was sent but not confirmed.
+- An app that tells nothing of its fields is asked to turn its Accessibility on. Electron apps do,
+  within about 2 seconds, and keep it on until they quit. One that still tells nothing, such as
+  Chrome while no other software has turned its Accessibility on, is accepted only with the same
+  process, window and title: there another field in the same window cannot be told apart.
 - **When something fails** the words stay in the panel, with Try again and "Paste as spoken". A
   recording that cannot be transcribed goes to History, where it can be run again.
 - A fact the model was not given and would have to look up is left as `[look up: …]`, and the panel
   says so.
 - "Reopen Last Command" in the menu bar menu brings the last session back until the app quits. A
   session that was pasted already is only pasted again with "Paste here".
-- History gets one entry per pasted session. A session closed with words no draft was made of
-  saves those words, so nothing said is lost.
+- History gets one entry per session, when it is pasted or closed, with all its words and the
+  draft as it was then. Only a later change to a reopened session adds another. History does not
+  say whether a draft was pasted.
+- The recording is kept with a session of one turn. With more turns the recordings are deleted:
+  "transcribe again" in History would replace the words of the whole session with those of one.
+- English text is written in American spelling on a Mac set to the United States and in British
+  spelling on any other. Rules the user wrote under Command come after that and win.
 - Command Mode always uses its model, also with cleanup off, and never the cleanup rules of
   dictation. Its log line per turn has times only, no text.
 
