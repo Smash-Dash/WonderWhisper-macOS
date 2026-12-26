@@ -248,8 +248,9 @@ started, only when the user says so.
 - "Reopen Last Command" in the menu bar menu brings the last session back until the app quits. A
   session that was pasted already is only pasted again with "Paste here".
 - History gets one entry per session, when it is pasted or closed, with all its words and the
-  draft as it was then. Only a later change to a reopened session adds another. History does not
-  say whether a draft was pasted.
+  draft on screen. When that is the Original or an emptied draft, a close keeps the newest draft
+  with text. A reopened session only adds an entry for something that is not there yet. History
+  does not say whether a draft was pasted.
 - The recording is kept with a session of one turn. With more turns the recordings are deleted:
   "transcribe again" in History would replace the words of the whole session with those of one.
 - English text is written in American spelling on a Mac set to the United States and in British

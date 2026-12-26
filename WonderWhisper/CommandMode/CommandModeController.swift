@@ -38,7 +38,7 @@ final class CommandModeController {
     var writing: Task<Void, Never>?
     var record = CommandHistoryRecord(transcript: "", output: "")
     /// What its last entry in History holds.
-    var saved: (transcript: String, output: String)?
+    var saved: [(transcript: String, output: String)] = []
     var timings: CommandTurnTimings?
     var pastedNotice: Task<Void, Never>?
   }
@@ -625,8 +625,8 @@ final class CommandModeController {
     record.transcript = session?.turns.map(\.transcript).joined(separator: "\n") ?? ""
     record.output = output
     guard !(record.transcript.isEmpty && output.isEmpty),
-          run.saved.map({ $0 == (record.transcript, output) }) != true else { return }
-    run.saved = (record.transcript, output)
+          !run.saved.contains(where: { $0 == (record.transcript, output) }) else { return }
+    run.saved.append((record.transcript, output))
     services.save(record)
     // Its recording has moved into that entry.
     run.record.recording = nil

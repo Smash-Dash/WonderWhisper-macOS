@@ -1223,6 +1223,52 @@ struct CommandModeControllerTests {
     #expect(fixture.discarded.isEmpty)
   }
 
+  @Test func closingAtTheOriginalOrAnEmptiedDraftKeepsTheNewestDraft() async {
+    for isEmptied in [false, true] {
+      let fixture = CommandModeFixture()
+      fixture.world.field.setText("Hello there\nBye", caret: 6, selected: 6)
+      for draft in ["you", "you all"] { fixture.world.answer(draft, reading: "instruction") }
+      for words in ["say you instead", "say all"] {
+        await fixture.say(words)
+        await fixture.reach(.ready)
+      }
+      if isEmptied {
+        fixture.controller.edit("")
+      } else {
+        for _ in 1...2 { fixture.controller.undo() }
+        #expect(fixture.controller.session?.draft == "there")
+      }
+      fixture.controller.close()
+      #expect(fixture.saved.map(\.output) == ["you all\n"])
+      // The draft on screen, when it has text.
+      fixture.controller.reopen()
+      fixture.controller.undo()
+      if !isEmptied { fixture.controller.redo() }
+      if isEmptied { fixture.controller.undo() }
+      #expect(fixture.controller.session?.draft == "you")
+      fixture.controller.close()
+      #expect(fixture.saved.map(\.output) == ["you all\n", "you\n"])
+    }
+  }
+
+  /// A draft and then the old text were pasted: closing at the Original adds no third entry.
+  @Test func draftThatIsInHistoryIsNotAddedAgain() async {
+    let fixture = CommandModeFixture()
+    fixture.world.field.setText("Hello there", caret: 6, selected: 5)
+    fixture.world.answer("you", reading: "instruction")
+    await fixture.say("say you instead")
+    await fixture.reach(.ready)
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+    await fixture.reopen()
+    fixture.controller.undo()
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+    await fixture.reopen()
+    fixture.controller.close()
+    #expect(fixture.saved.map(\.output) == ["you", "there"])
+  }
+
   @Test func recordingsOfASessionWithSeveralTurnsAreDeleted() async {
     let fixture = CommandModeFixture()
     for draft in ["One.", "Two.", "Three."] { fixture.world.answer(draft) }

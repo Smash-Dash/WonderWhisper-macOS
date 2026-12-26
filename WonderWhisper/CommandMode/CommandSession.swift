@@ -183,12 +183,11 @@ struct CommandSession: Equatable, Sendable {
     }
   }
 
-  /// The current draft, unless it is empty or still the untouched selection.
+  /// What History keeps of a session that ends without a paste: the draft on screen, or the newest
+  /// one with text while that is the selected text or an emptied draft.
   var writtenDraft: String? {
-    guard let version = currentVersion, version.origin != .selection, hasTextToPaste(version) else {
-      return nil
-    }
-    return version.text
+    let written = versions.filter { $0.origin != .selection && hasTextToPaste($0) }
+    return (written.first { $0.id == cursor } ?? written.last)?.text
   }
 
   /// The selected text counts from the first draft on: then it is the way back to how it was.
