@@ -1,0 +1,62 @@
+import AppKit
+import Foundation
+
+/// Everything a Command session does to the world outside it. The live one is built by
+/// `DictationViewModel`; tests script it.
+struct CommandModeServices {
+  /// The app and window in front now.
+  var target: () -> ContextTarget?
+  /// Read off the main thread: the app may be slow to answer.
+  var place: @Sendable (pid_t) -> CommandPlace
+  /// The selected text, copied when the app does not tell it otherwise.
+  var selectedText: @Sendable (ContextTarget) -> String?
+  var fieldText: @Sendable (ContextTarget) -> ActiveTextFieldContext?
+  var write: @Sendable (
+    _ messages: [CommandPrompt.Message], _ settings: CommandWriterSettings,
+    _ onText: @escaping @Sendable (String) -> Void
+  ) async throws -> String
+  /// Nil when the paste could not start because something else is being recorded or pasted.
+  var insert: @Sendable (_ text: String, _ target: pid_t?) async -> DictationPasteMethod?
+  var save: (CommandHistoryRecord) -> Void
+  var copy: (String) -> Void
+  var writerSettings: () -> CommandWriterSettings
+  var preferences: () -> CommandPreferences
+}
+
+/// The user's settings that a session reads.
+struct CommandPreferences: Equatable {
+  var customRules: String?
+  var vocabulary = ""
+  var spellingRules = ""
+  var readsFieldText = true
+}
+
+/// What History keeps of a session.
+struct CommandHistoryRecord {
+  var recording: URL?
+  var target: ContextTarget?
+  var transcript: String
+  /// Empty when nothing was pasted.
+  var output: String
+  var selectedText: String?
+  var fieldText: String?
+  var screenTerms: String?
+  var messages: [CommandPrompt.Message] = []
+  var transcriptionModel: String?
+  var writerModel: String?
+  var transcriptionSeconds: Double?
+  var writerSeconds: Double?
+  var captureOutcome: HistoryCaptureOutcome?
+}
+
+/// The window a session is shown in.
+@MainActor
+protocol CommandPanelPresenting: AnyObject {
+  /// In front of other windows, without the keyboard.
+  func show()
+  /// Gives the panel the keyboard; the app behind it stays active.
+  func takeKeyboard()
+  /// Gives the keyboard back and stays on screen.
+  func releaseKeyboard()
+  func hide()
+}

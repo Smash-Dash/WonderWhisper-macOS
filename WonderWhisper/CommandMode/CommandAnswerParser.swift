@@ -8,6 +8,9 @@ enum CommandAnswerParser {
     var errorDescription: String? { "The AI provider answered without a draft." }
   }
 
+  /// How a gap for something that has to be looked up starts.
+  static let gapStart = "[look up:"
+
   /// The draft as far as it has arrived; nil until its first character.
   static func partialDraft(in raw: String) -> String? {
     let text = withoutThinking(raw)
@@ -40,8 +43,8 @@ enum CommandAnswerParser {
       draft = cleaned(text)
       guard !draft.isEmpty else { throw ParseError.noDraft }
     }
-    if let lookup, !draft.contains("[look up:") {
-      let gap = "[look up: \(lookup)]"
+    if let lookup, !draft.contains(gapStart) {
+      let gap = "\(gapStart) \(lookup)]"
       let start = draft.isEmpty ? current ?? "" : draft
       draft = start.isEmpty ? gap : start + (start.last?.isWhitespace == true ? "" : " ") + gap
     }
