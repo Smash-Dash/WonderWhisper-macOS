@@ -125,7 +125,7 @@ struct CommandSessionLockTests {
     Self.answer("One 2.", releases: ["two"], ticket: ticket, in: &session)
     #expect(session.lockedPhrases.isEmpty)
     session.undo()
-    // The change is undone. What was said about the lock is not.
+    // Back at the draft before the change. What was said about the lock holds there too.
     #expect(session.draft == "One two.")
     #expect(session.lockedPhrases.isEmpty)
     ticket = try Base.say("lock two again", in: &session)
@@ -133,7 +133,7 @@ struct CommandSessionLockTests {
     #expect(session.lockedPhrases == ["two"])
   }
 
-  @Test func undoKeepsTheLockUnlessItWasAllTheTurnDid() throws {
+  @Test func aLockHoldsInEveryDraftUnlessItWasAllTheTurnDid() throws {
     var changed = try Self.locked("Just two.")
     changed.undo()
     #expect(changed.draft == "One two.")
@@ -262,5 +262,7 @@ struct CommandSessionLockTests {
     #expect(session.lockedPhrases == ["two"])
     session.undo()
     #expect(session.state == .ready)
+    session.redo()
+    #expect(session.state == .failed(.writing) && session.canRetry)
   }
 }

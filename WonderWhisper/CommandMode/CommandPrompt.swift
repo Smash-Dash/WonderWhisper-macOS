@@ -46,7 +46,9 @@ enum CommandPrompt {
     - Change only what was asked. Everything else stays exactly the same, character for character.
     - The newest <LOCKED_PHRASES> are words the user protected: keep every one of them exactly. \
     Preferences the user stated earlier in the session hold for the whole session.
-    - A change the user undid was not wanted. Do not make it again.
+    - Drafts are numbered in the order they were made; draft 0 is the text the user selected. The \
+    user can go back to an earlier draft and go on from there. Then work from the <CURRENT_DRAFT> \
+    you are given, and bring nothing back that is only in other drafts unless the turn asks for it.
     - <READ_AS> is the user's own choice of how to read the turn. Follow it.
     - Apply spoken formatting (new line, new paragraph, numbered list). Never write those words out.
     - If the user asks you to insert a public fact you were not given, do not guess. Leave a gap \
@@ -248,11 +250,13 @@ enum CommandPrompt {
     var parts: [String] = []
     switch exchange.change {
     case .none: break
-    case .undone: parts.append("The user undid your last change.")
+    case .wentBack: parts.append("The user went back to \(earlier(exchange)).")
+    case .wentBackAndEdited:
+      parts.append("The user went back to an earlier draft and edited it by hand.")
     case .edited: parts.append("The user edited the draft by hand.")
     case .reread:
       let turn = exchange.spoken.count == 1 ? "this turn" : "the last of these turns"
-      parts.append("The user wants \(turn) read the other way, from the draft before it.")
+      parts.append("The user wants \(turn) read the other way, from the draft it was about.")
     }
     if let start = exchange.start {
       let number = exchange.draftNumber.map { " draft=\"\($0)\"" } ?? ""
@@ -275,6 +279,10 @@ enum CommandPrompt {
     case nil: break
     }
     return parts
+  }
+
+  private static func earlier(_ exchange: CommandExchange) -> String {
+    exchange.draftNumber == 0 ? "the text they selected" : "an earlier draft"
   }
 
   private static func render(

@@ -112,9 +112,9 @@ extension CommandSessionEval {
     Case(name: "whole text", selection: invitationText, steps: [
       .says("translate this into German", [.has("Freitag"), .lacks("Friday")])
     ]),
-    Case(name: "undone and typed over", selection: invitationText, steps: [
+    Case(name: "back to the original and typed over", selection: invitationText, steps: [
       .says("say Saturday instead of Friday", [.has("Saturday"), .onlyLinesChange(2)]),
-      .undoes,
+      .goesBack,
       .types { $0.replacingOccurrences(of: "Robin", with: "Kim") },
       .says("change the name of the restaurant to Luna, leave the rest", [
         .has("Kim", "Friday", "Luna"), .lacks("Robin", "Saturday"), .onlyLinesChange(3)

@@ -38,7 +38,7 @@ struct CommandPromptTests {
     session.setSelection("Old text.")
     _ = try need(session.receiveTranscript("shorter", turn: session.currentTurn))
     #expect(Self.messages(session)[1].text
-      == "<CURRENT_DRAFT draft=\"1\">\n1| Old text.\n</CURRENT_DRAFT>\n<TURN>\nshorter\n</TURN>")
+      == "<CURRENT_DRAFT draft=\"0\">\n1| Old text.\n</CURRENT_DRAFT>\n<TURN>\nshorter\n</TURN>")
   }
 
   @Test func laterRequestsOnlyAddToTheEnd() throws {
@@ -121,16 +121,16 @@ struct CommandPromptTests {
     #expect(empty[0].text.contains(CommandPrompt.wholeTextHint))
   }
 
-  @Test func undoEditAndRereadAreSaidWithTheDraftTheyStartFrom() throws {
+  @Test func goingBackEditAndRereadAreSaidWithTheDraftTheyStartFrom() throws {
     var session = try CommandSessionTests.written("One.")
     let ticket = try CommandSessionTests.say("two", in: &session)
     CommandSessionTests.answer("Two.", ticket: ticket, in: &session)
-    var undone = session
-    undone.undo()
-    _ = try CommandSessionTests.say("three", in: &undone)
-    let undoText = try #require(Self.messages(undone).last?.text)
-    #expect(undoText.hasPrefix(
-      "The user undid your last change.\n<CURRENT_DRAFT draft=\"1\">\n1| One.\n</CURRENT_DRAFT>\n<TURN>"
+    var back = session
+    back.undo()
+    _ = try CommandSessionTests.say("three", in: &back)
+    let backText = try #require(Self.messages(back).last?.text)
+    #expect(backText.hasPrefix(
+      "The user went back to an earlier draft.\n<CURRENT_DRAFT draft=\"1\">\n1| One.\n</CURRENT_DRAFT>\n<TURN>"
     ))
 
     var edited = session
@@ -152,7 +152,7 @@ struct CommandPromptTests {
     CommandSessionTests.answer("One. Two. Three.", ticket: both, in: &session)
     _ = session.flipReading()
     #expect(Self.messages(session).last?.text == """
-      The user wants the last of these turns read the other way, from the draft before it.
+      The user wants the last of these turns read the other way, from the draft it was about.
       <CURRENT_DRAFT draft="1">
       1| One.
       </CURRENT_DRAFT>

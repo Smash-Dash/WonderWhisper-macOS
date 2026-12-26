@@ -42,20 +42,48 @@ struct CommandAnswer: Equatable, Sendable {
   var releases: [String] = []
 }
 
-/// One state of the text. Versions are never changed once another one follows them.
+/// One state of the text. Versions are never removed, and never changed once another one follows
+/// them.
 struct CommandVersion: Equatable, Sendable, Identifiable {
   enum Origin: Equatable, Sendable {
     /// The text that was selected when the session started.
     case selection
     /// The writer's answer to a turn, written from the version `base` (nil: from nothing).
     case turn(Int, reading: CommandReading?, base: Int?)
-    /// The user's own typing in the panel.
-    case hand
+    /// The user's own typing in the panel, in the version `base`.
+    case hand(base: Int)
   }
 
+  /// Its place in the session's versions.
   let id: Int
   var text: String
   let origin: Origin
+
+  /// The version it was made from; nil when there was none.
+  var base: Int? {
+    switch origin {
+    case .selection: return nil
+    case .turn(_, _, let base): return base
+    case .hand(let base): return base
+    }
+  }
+
+  /// The turn it answers.
+  var turn: Int? {
+    if case .turn(let id, _, _) = origin { return id }
+    return nil
+  }
+
+  /// How that turn was read, when the writer said.
+  var reading: CommandReading? {
+    if case .turn(_, let reading, _) = origin { return reading }
+    return nil
+  }
+
+  var isHandEdit: Bool {
+    if case .hand = origin { return true }
+    return false
+  }
 }
 
 /// One request to the writer and its answer, as later requests repeat it.
@@ -64,8 +92,10 @@ struct CommandExchange: Equatable, Sendable {
   /// that it never brings back what the user removed.
   enum DraftChange: Equatable, Sendable {
     case none
-    /// The user went back to an earlier version: the last answer was rejected.
-    case undone
+    /// The user went back to an earlier version and goes on from there.
+    case wentBack
+    /// The same, and typed in it first.
+    case wentBackAndEdited
     case edited
     /// The same words again, because the user said they were read the wrong way.
     case reread
@@ -86,7 +116,8 @@ struct CommandExchange: Equatable, Sendable {
   let change: DraftChange
   /// The draft the request starts from; nil when there is none yet.
   let start: String?
-  /// Names that draft, so that edits made for another one are noticed.
+  /// Its number in the panel, 0 for the selected text, so that edits made for another draft are
+  /// noticed.
   let draftNumber: Int?
   /// The locked words that are in that draft.
   let locks: [String]

@@ -81,7 +81,7 @@ struct CommandSessionTests {
     #expect(session.versions.isEmpty)
   }
 
-  @Test func undoAndRedoWalkTheVersionsAndANewOneEndsRedo() throws {
+  @Test func undoAndRedoWalkTheVersionsAndANewOneGoesToTheEnd() throws {
     var session = try Self.written("One")
     Self.answer("Two", ticket: try Self.say("change", in: &session), in: &session)
     #expect(session.canUndo && !session.canRedo)
@@ -92,18 +92,18 @@ struct CommandSessionTests {
     #expect(session.draft == "Two")
     session.undo()
     Self.answer("Three", ticket: try Self.say("other", in: &session), in: &session)
-    #expect(session.versions.map(\.text) == ["One", "Three"])
+    #expect(session.versions.map(\.text) == ["One", "Two", "Three"])
     #expect(!session.canRedo)
   }
 
-  @Test func undoneAnswerIsReportedToTheWriter() throws {
+  @Test func goingBackIsReportedToTheWriter() throws {
     var session = try Self.written("One")
     Self.answer("Two", ticket: try Self.say("change", in: &session), in: &session)
     session.undo()
     _ = try Self.say("something else", in: &session)
-    #expect(session.exchanges.last?.change == .undone)
+    #expect(session.exchanges.last?.change == .wentBack)
     #expect(session.exchanges.last?.start == "One")
-    // What was rejected is still in the session's memory.
+    // The other draft is still in the session's memory.
     #expect(session.exchanges.compactMap(\.answer?.draft) == ["One", "Two"])
   }
 

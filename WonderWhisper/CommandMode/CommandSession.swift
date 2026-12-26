@@ -3,6 +3,9 @@ import Foundation
 /// One Command Mode session: what was said, every version of the draft, and what may happen next.
 /// Pure state. Recording, the writer and the paste report back with the ticket or turn they were
 /// started for, and anything that is no longer current changes nothing.
+///
+/// No version is ever removed: a new one goes to the end, wherever it was made from, and `cursor`
+/// only says which one is on screen. Everything the user does is done with that one.
 struct CommandSession: Equatable, Sendable {
   enum Failure: Equatable, Sendable {
     /// The recording could not be transcribed. `isInHistory`: it can be tried again from there.
@@ -64,25 +67,35 @@ struct CommandSession: Equatable, Sendable {
   var isWaitingForPlace = false
   /// Words the user asked to keep, also those let go again.
   private var locks: [CommandLock] = []
-  /// Turns whose locks do not count: read as text after all, or undone when they did nothing else.
-  private var undoneTurns: Set<Int> = []
 
+  /// The version on screen.
   private var cursor: Int?
   private var turnID = 1
   private var attempt = 0
-  private var nextVersionID = 0
   private var canExtendHandEdit = false
   /// The version the running request starts from.
   private var writingBase: Int?
-  /// The reading asked for by a re-read that failed. Its words were answered before, so nothing
-  /// else says that there is something to try again.
-  private var failedReread: CommandReading?
-  /// What the next request tells the writer about its last answer.
-  private var hint: CommandExchange.Hint?
+  private var failedReread: FailedReread?
+  private var hint: Hint?
   /// Whether the turn has had its one automatic second request. "Try again" does not bring it back.
   private var hasWrittenAgain = false
   /// The state a paste started in, which a paste that was not sent returns to.
   private var stateBeforePaste = State.ready
+
+  /// A re-read that failed. Its words were answered before, so nothing else says that there is
+  /// something to try again. That holds while its version is on screen.
+  private struct FailedReread: Equatable {
+    let version: Int
+    let reading: CommandReading
+    /// The state to show there.
+    var state: State
+  }
+
+  /// What the next request from version `base` tells the writer about its last answer.
+  private struct Hint: Equatable {
+    let kind: CommandExchange.Hint
+    let base: Int?
+  }
 
   // MARK: - Reading the session
 
@@ -92,11 +105,16 @@ struct CommandSession: Equatable, Sendable {
   /// The turn being recorded or worked on.
   var currentTurn: Int { turnID }
 
-  /// The number the panel shows; nil without a draft and for the untouched selection.
+  /// The number the panel shows; nil without a draft and for the selected text. A draft keeps
+  /// its number for as long as the session lives.
   var draftNumber: Int? {
     guard let cursor, versions[cursor].origin != .selection else { return nil }
-    return hasSelection ? cursor : cursor + 1
+    return number(of: cursor)
   }
+  /// How many drafts there are. The selected text is not one.
+  var draftCount: Int { versions.count - (hasSelection ? 1 : 0) }
+  /// 0 for the selected text.
+  private func number(of version: Int) -> Int { hasSelection ? version : version + 1 }
 
   /// What the user said that no answer has taken into account yet.
   var unansweredText: String? {
@@ -112,15 +130,19 @@ struct CommandSession: Equatable, Sendable {
   }
 
   /// The text the current version is a change of; nil when there was none before it.
-  var previousText: String? {
-    guard let cursor else { return nil }
-    if case .turn(_, _, let base) = versions[cursor].origin {
-      return base.flatMap { id in versions.first { $0.id == id }?.text }
-    }
-    return cursor > 0 ? versions[cursor - 1].text : nil
+  var previousText: String? { currentVersion?.base.map { versions[$0].text } }
+
+  /// Version `id` and the ones it was made from, newest first.
+  func line(of id: Int?) -> [CommandVersion] {
+    Array(sequence(state: id) { next in
+      defer { next = next.flatMap { versions[$0].base } }
+      return next.map { versions[$0] }
+    })
   }
 
+  /// Whether there is a version before the one on screen that can be shown now.
   var canUndo: Bool { isAtRest && (cursor ?? 0) > 0 }
+  /// The same for the version after it.
   var canRedo: Bool { isAtRest && cursor.map { $0 < versions.count - 1 } == true }
   var canFlipReading: Bool { state == .ready && currentReading != nil }
   var canRetry: Bool {
@@ -131,7 +153,7 @@ struct CommandSession: Equatable, Sendable {
     }
   }
   /// The locked words the current draft has. Those the user took out by hand are not claimed.
-  var lockedPhrases: [String] { draft.map { phrases(lockedIn: $0) } ?? [] }
+  var lockedPhrases: [String] { phrases(lockedIn: cursor) }
   var canUnlock: Bool { isAtRest }
   var canEdit: Bool { isAtRest && cursor != nil }
   var canPaste: Bool { hasPaste && !isWaitingForPlace }
@@ -143,7 +165,8 @@ struct CommandSession: Equatable, Sendable {
   var pastesAsSpoken: Bool { pasteText != nil && writtenDraft == nil }
   var canReopen: Bool {
     switch state {
-    case .closed, .pasted: return pasteText != nil
+    // Whatever is on screen: the other drafts come back with it.
+    case .closed, .pasted: return unansweredText != nil || versions.contains(where: isWritten)
     default: return false
     }
   }
@@ -162,16 +185,20 @@ struct CommandSession: Equatable, Sendable {
 
   /// The current draft, unless it is empty or still the untouched selection.
   var writtenDraft: String? {
-    guard let version = currentVersion, version.origin != .selection,
-          !version.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+    guard let version = currentVersion, isWritten(version) else { return nil }
     return version.text
+  }
+
+  private func isWritten(_ version: CommandVersion) -> Bool {
+    version.origin != .selection
+      && !version.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private var pasteText: String? {
     if let writtenDraft { return writtenDraft }
-    // An emptied draft is the user's choice; the words behind it are not brought back.
-    guard cursor == nil || currentVersion?.origin == .selection else { return nil }
-    return unansweredText
+    // An emptied draft is the user's choice; the words behind it are not brought back. And next
+    // to drafts, what was said last is a change to one of them.
+    return draftCount == 0 ? unansweredText : nil
   }
 
   // MARK: - Speaking
@@ -260,18 +287,10 @@ struct CommandSession: Equatable, Sendable {
     exchanges[index].answer = answer
     for turn in turns.indices { turns[turn].isAnswered = true }
     let base = writingBase
-    let isReread = exchanges[index].change == .reread
+    let held = locks.indices.filter { isInForce(locks[$0], at: base) }
     append(answer.draft, origin: .turn(ticket.turn, reading: answer.reading, base: base))
-    if isReread {
-      // The same words, read as text, ask for nothing.
-      if answer.reading == .content {
-        undoneTurns.insert(ticket.turn)
-      } else {
-        undoneTurns.remove(ticket.turn)
-      }
-    }
-    for lock in locks.indices where answer.releases.contains(locks[lock].phrase) {
-      locks[lock].releasedIn = ticket.turn
+    for lock in held where answer.releases.contains(where: locks[lock].isFor) {
+      locks[lock].releasedIn.insert(ticket.turn)
     }
     lock(answer.locks, turn: ticket.turn)
     partial = nil
@@ -288,12 +307,12 @@ struct CommandSession: Equatable, Sendable {
     guard isCurrent(ticket) else { return }
     writingFailed(ticket: ticket)
     switch refusal {
-    case .unusable: hint = .wholeText
+    case .unusable: hint = Hint(kind: .wholeText, base: writingBase)
     case .outsideScope:
-      hint = .onlyEdits
+      hint = Hint(kind: .onlyEdits, base: writingBase)
       state = .failed(.outsideScope)
     case .brokenLock(let phrases, let asked):
-      hint = .keepWords
+      hint = Hint(kind: .keepWords, base: writingBase)
       state = .failed(.lock(phrases))
       lock(asked, turn: ticket.turn)
     }
@@ -301,7 +320,10 @@ struct CommandSession: Equatable, Sendable {
 
   mutating func writingFailed(ticket: CommandTicket) {
     guard isCurrent(ticket) else { return }
-    if let failed = exchanges.last, failed.change == .reread { failedReread = failed.readAs }
+    if let failed = exchanges.last, failed.change == .reread, let reading = failed.readAs,
+       let cursor {
+      failedReread = FailedReread(version: cursor, reading: reading, state: .failed(.writing))
+    }
     abandonExchange()
     state = .failed(.writing)
   }
@@ -318,12 +340,13 @@ struct CommandSession: Equatable, Sendable {
   mutating func retry() -> CommandTicket? {
     guard canRetry else { return nil }
     if let failedReread {
-      return beginWriting(readAs: failedReread, change: .reread, rereading: currentTurns)
+      return beginWriting(readAs: failedReread.reading, change: .reread, rereading: currentTurns)
     }
     return beginWriting(readAs: nil, change: draftChange)
   }
 
-  /// Answers the current version's turn again, read the other way, from the version before it.
+  /// Answers the current version's turn again, read the other way, from the version it was made
+  /// from.
   mutating func flipReading() -> CommandTicket? {
     guard canFlipReading, let current = currentReading else { return nil }
     hasWrittenAgain = false
@@ -344,17 +367,13 @@ struct CommandSession: Equatable, Sendable {
   ) -> CommandTicket? {
     let spoken = rereading ?? turns.filter { !$0.isAnswered }
     guard let last = spoken.last else { return nil }
-    if rereading != nil, case .turn(_, _, let base) = currentVersion?.origin {
-      writingBase = base
-    } else {
-      writingBase = currentVersion?.id
-    }
-    let start = writingBase.flatMap { id in versions.first { $0.id == id }?.text }
+    writingBase = rereading == nil ? cursor : currentVersion?.base
     let ignored: Set<Int> = change == .reread && readAs == .content ? [last.id] : []
     exchanges.append(CommandExchange(
-      spoken: spoken, readAs: readAs, change: change, start: start,
-      draftNumber: writingBase.map { $0 + 1 },
-      locks: start.map { phrases(lockedIn: $0, ignoring: ignored) } ?? [], hint: hint
+      spoken: spoken, readAs: readAs, change: change,
+      start: writingBase.map { versions[$0].text }, draftNumber: writingBase.map(number(of:)),
+      locks: phrases(lockedIn: writingBase, ignoring: ignored),
+      hint: hint?.base == writingBase ? hint?.kind : nil
     ))
     hint = nil
     attempt += 1
@@ -367,11 +386,17 @@ struct CommandSession: Equatable, Sendable {
     return CommandTicket(turn: last.id, attempt: attempt)
   }
 
-  /// How the draft differs from what the writer last answered.
+  /// How the draft on screen differs from what the writer last answered.
   private var draftChange: CommandExchange.DraftChange {
-    guard let answer = exchanges.last(where: { $0.answer != nil })?.answer,
-          let version = currentVersion, version.text != answer.draft else { return .none }
-    return version.origin == .hand ? .edited : .undone
+    guard let answer = versions.last(where: { $0.turn != nil }), let cursor,
+          versions[cursor].text != answer.text else { return .none }
+    let edits = line(of: cursor).prefix { $0.isHandEdit }.count
+    let isLastAnswer = line(of: cursor).dropFirst(edits).first?.id == answer.id
+    switch (isLastAnswer, edits > 0) {
+    case (true, _): return .edited
+    case (false, false): return .wentBack
+    case (false, true): return .wentBackAndEdited
+    }
   }
 
   private func isCurrent(_ ticket: CommandTicket) -> Bool {
@@ -383,86 +408,101 @@ struct CommandSession: Equatable, Sendable {
     partialLine = nil
     attempt += 1
     // What it was told still holds for the request that takes its place.
-    if exchanges.last?.answer == nil { hint = exchanges.popLast()?.hint }
+    if exchanges.last?.answer == nil {
+      hint = exchanges.popLast()?.hint.map { Hint(kind: $0, base: writingBase) }
+    }
   }
 
   // MARK: - Locked words
 
-  /// The user takes a lock off in the panel.
+  /// The user takes a lock off in the panel, for every draft.
   mutating func unlock(_ phrase: String) {
     guard canUnlock else { return }
-    locks.removeAll { $0.phrase == phrase }
+    locks.removeAll { $0.isFor(phrase) }
   }
 
   private mutating func lock(_ phrases: [String], turn: Int) {
     for phrase in phrases where !phrase.isEmpty {
-      guard !locksInForce().contains(where: { $0.phrase == phrase }) else { continue }
-      locks.removeAll { $0.phrase == phrase }
-      locks.append(CommandLock(phrase: phrase, turn: turn))
+      let isLocked = locks.contains { $0.isFor(phrase) && isInForce($0, at: cursor) }
+      if !isLocked { locks.append(CommandLock(phrase: phrase, turn: turn)) }
     }
   }
 
-  private func locksInForce(ignoring turns: Set<Int> = []) -> [CommandLock] {
-    let undone = undoneTurns.union(turns)
-    return locks.filter { lock in
-      !undone.contains(lock.turn) && lock.releasedIn.map(undone.contains) != false
+  private func isInForce(
+    _ lock: CommandLock, at version: Int?, ignoring turns: Set<Int> = []
+  ) -> Bool {
+    func holds(_ turn: Int) -> Bool { !turns.contains(turn) && self.holds(turn, at: version) }
+    return holds(lock.turn) && !lock.releasedIn.contains(where: holds)
+  }
+
+  /// Whether what `turn` said about locks holds for this version. A turn speaks for the whole
+  /// session, with two exceptions: words that were used as text ask for nothing, and a turn that
+  /// did nothing else is one step like any other, so it holds only from its own version on.
+  /// Nothing here depends on which versions were looked at.
+  private func holds(_ turn: Int, at version: Int?) -> Bool {
+    if let own = line(of: version).first(where: { $0.turn == turn }) {
+      return own.reading != .content
     }
+    guard let last = versions.last(where: { $0.turn == turn }) else { return true }
+    return last.reading != .content && !changesNoText(last)
   }
 
-  private func phrases(lockedIn draft: String, ignoring turns: Set<Int> = []) -> [String] {
-    locksInForce(ignoring: turns).map(\.phrase)
-      .filter { CommandLockedPhrase.contains($0, in: draft) }
+  private func changesNoText(_ version: CommandVersion) -> Bool {
+    version.base.map { versions[$0].text.utf8.elementsEqual(version.text.utf8) } == true
   }
 
-  /// The turn behind version `index` when all it did was to lock or let go of words.
-  private func lockOnlyTurn(at index: Int) -> Int? {
-    guard index > 0, case .turn(let id, let reading, _) = versions[index].origin,
-          reading != .content,
-          versions[index].text.utf8.elementsEqual(versions[index - 1].text.utf8) else { return nil }
-    return id
+  /// The locked words that are in this version, each once.
+  private func phrases(lockedIn version: Int?, ignoring turns: Set<Int> = []) -> [String] {
+    guard let version else { return [] }
+    let text = versions[version].text
+    var found: [CommandLock] = []
+    for lock in locks where isInForce(lock, at: version, ignoring: turns) {
+      guard !found.contains(where: { $0.isFor(lock.phrase) }),
+            CommandLockedPhrase.contains(lock.phrase, in: text) else { continue }
+      found.append(lock)
+    }
+    return found.map(\.phrase)
   }
 
   // MARK: - Versions
 
+  /// Shows the version before the one on screen. Only looks: nothing else changes, and stepping
+  /// back again brings everything back as it was.
   mutating func undo() {
     guard canUndo, let cursor else { return }
-    if let turn = lockOnlyTurn(at: cursor) { undoneTurns.insert(turn) }
     move(to: cursor - 1)
   }
 
+  /// Shows the version after the one on screen.
   mutating func redo() {
     guard canRedo, let cursor else { return }
     move(to: cursor + 1)
-    if let turn = lockOnlyTurn(at: cursor + 1) { undoneTurns.remove(turn) }
   }
 
   /// The user's own typing. One stretch of typing is one version.
   mutating func edit(_ text: String) {
     guard canEdit, let cursor, versions[cursor].text != text else { return }
-    if canExtendHandEdit, versions[cursor].origin == .hand {
+    if canExtendHandEdit, versions[cursor].isHandEdit {
       versions[cursor].text = text
     } else {
-      append(text, origin: .hand)
+      append(text, origin: .hand(base: cursor))
       canExtendHandEdit = true
     }
   }
 
   private mutating func move(to index: Int) {
-    cursor = index
-    hint = nil
-    // The re-read was of a version that is no longer the current one.
-    if failedReread != nil {
-      failedReread = nil
+    if failedReread != nil, failedReread?.version == cursor {
+      failedReread?.state = state
       state = .ready
     }
+    cursor = index
+    if let failedReread, failedReread.version == index { state = failedReread.state }
     canExtendHandEdit = false
   }
 
-  /// Adds a version after the current one. Versions that were undone are gone.
+  /// Adds a version at the end and shows it.
   private mutating func append(_ text: String, origin: CommandVersion.Origin) {
-    if let cursor { versions.removeSubrange((cursor + 1)...) }
-    versions.append(CommandVersion(id: nextVersionID, text: text, origin: origin))
-    nextVersionID += 1
+    versions.append(CommandVersion(id: versions.count, text: text, origin: origin))
     move(to: versions.count - 1)
   }
 

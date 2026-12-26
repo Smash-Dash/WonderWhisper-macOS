@@ -32,7 +32,7 @@ struct CommandSessionEvalTests {
       try Self.script("Windows line ends and emoji"), arm: .edits,
       write: Self.canned("""
         <READING>instruction</READING>
-        <SCOPE draft="1">2</SCOPE>
+        <SCOPE draft="0">2</SCOPE>
         <EDIT block="2">We meet on Sunday 🇳🇱 at noon.</EDIT>
         """)
     )
@@ -57,10 +57,10 @@ struct CommandSessionEvalTests {
   @Test func countsTheSecondTryAfterABrokenLock() async throws {
     let answers = [
       "<SCOPE>none</SCOPE>\n<LOCK>before the film</LOCK>",
-      "<SCOPE draft=\"2\">3</SCOPE>\n<EDIT block=\"3\">We could eat first.</EDIT>",
-      "<SCOPE draft=\"2\">3</SCOPE>\n<EDIT block=\"3\">We could eat before the film.</EDIT>",
+      "<SCOPE draft=\"1\">3</SCOPE>\n<EDIT block=\"3\">We could eat first.</EDIT>",
+      "<SCOPE draft=\"1\">3</SCOPE>\n<EDIT block=\"3\">We could eat before the film.</EDIT>",
       "<SCOPE>none</SCOPE>",
-      "<SCOPE draft=\"4\">3</SCOPE>\n<EDIT block=\"3\">We eat after the film.</EDIT>\n"
+      "<SCOPE draft=\"3\">3</SCOPE>\n<EDIT block=\"3\">We eat after the film.</EDIT>\n"
         + "<UNLOCK>before the film</UNLOCK>"
     ]
     let calls = CallCounter()

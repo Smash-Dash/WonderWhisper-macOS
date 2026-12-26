@@ -18,7 +18,7 @@ enum CommandSessionEval {
 
   enum Step: Sendable {
     case says(String, [Check])
-    case undoes
+    case goesBack
     case types(@Sendable (String) -> String)
   }
 
@@ -62,7 +62,7 @@ enum CommandSessionEval {
     var results: [Turn] = []
     for step in script.steps {
       switch step {
-      case .undoes: session.undo()
+      case .goesBack: session.undo()
       case .types(let change): session.edit(change(session.draft ?? ""))
       case .says(let words, let checks):
         if session.state != .listening { _ = session.beginTurn() }
