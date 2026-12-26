@@ -58,6 +58,40 @@ struct CommandAnswerResolverTests {
     }
   }
 
+  @Test func literalNumberInAnEditStays() throws {
+    let answer = try Self.resolver().answer(in: Self.edits("2", "<EDIT block=\"2\">3| pending</EDIT>"))
+    #expect(answer.draft
+      == Self.mail.replacingOccurrences(of: "The plan is good.", with: "3| pending"))
+    #expect(try Self.resolver(base: nil).answer(in: Self.whole("1| a\n2| b")).draft == "1| a\n2| b")
+    #expect(Self.resolver(base: nil).partial(of: Self.whole("1| a\n2| b"))?.text == "1| a\n2| b")
+  }
+
+  @Test func wholeTextIsUsedWhenAnEditNextToItCannotBeRead() throws {
+    let new = Self.mail.replacingOccurrences(of: "good", with: "great")
+    let answer = try Self.resolver().answer(in: Self.edits(
+      "2", "<EDIT block=\"2\">The plan is great.</EDIT>", "<EDIT>x</EDIT>",
+      "<DRAFT>\n\(new.replacingOccurrences(of: "long", with: "short"))\n</DRAFT>"
+    ))
+    // The line outside the scope is still put back.
+    #expect(answer.draft == new)
+  }
+
+  @Test func secondAnswerIsHeldToWhatTheFirstWasAskedToKeep() throws {
+    let resolver = Self.resolver(said: "shorten it but don't change the greeting")
+    let lock = "<LOCK>Hi Priya,</LOCK>"
+    // Refused for the lock itself, or for something else.
+    for first in [Self.whole("The plan is good.") + lock, Self.edits("2", "<EDIT>x</EDIT>") + lock] {
+      var refusal: Refusal?
+      do { _ = try resolver.answer(in: first) } catch let error as Refusal { refusal = error }
+      let second = try #require(resolver.forSecondTry(after: try #require(refusal), to: first))
+      #expect(throws: Refusal.brokenLock(["Hi Priya,"], asked: ["Hi Priya,"])) {
+        try second.answer(in: Self.whole("The plan is good."))
+      }
+      let kept = try second.answer(in: Self.whole("Hi Priya,\n\nThe plan is good."))
+      #expect(kept.locks == ["Hi Priya,"])
+    }
+  }
+
   @Test func nestedListKeepsItsIndentation() throws {
     let answer = try Self.resolver(base: "1. one\n   - a\n   - b\n2. two").answer(in: Self.edits(
       "3", "<EDIT block=\"3\">\n   - B\n</EDIT>"

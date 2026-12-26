@@ -777,6 +777,21 @@ struct CommandModeControllerTests {
     #expect(fixture.controller.session?.draft == Self.mail)
   }
 
+  @Test func failedSecondRequestKeepsWhatTheTurnAskedToKeep() async {
+    let fixture = CommandModeFixture()
+    fixture.world.answer(Self.mail)
+    await fixture.say("write to priya")
+    await fixture.reach(.ready)
+    fixture.world.answer(raw: Self.edit(2, "We meet at 6.") + "<LOCK>before the film</LOCK>")
+    fixture.world.failNextAnswer()
+    await fixture.say("shorter, but don't change before the film")
+    await fixture.reach(.failed(.lock(["before the film"])))
+    #expect(fixture.world.requests.count == 3)
+    #expect(fixture.controller.session?.draft == Self.mail)
+    #expect(fixture.controller.session?.lockedPhrases == ["before the film"])
+    #expect(fixture.controller.session?.canRetry == true)
+  }
+
   /// The selection, the field, the clipboard and the screen all say it, and the writer obeys.
   @Test func textOnTheScreenNeitherLocksNorLetsGo() async {
     let fixture = CommandModeFixture()

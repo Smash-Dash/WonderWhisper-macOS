@@ -200,7 +200,8 @@ started, only when the user says so.
   and the words stay, the panel says why, and Try again sends one more request.
 - The user may change kept words by hand. A lock holds in every draft that has the words, and
   Reopen keeps it, with two exceptions: a turn that only locked words, or only let them go, holds
-  from its own draft on, and words that are used as text lock nothing. × lets go in all drafts.
+  from its own draft on, and words that are used as text lock nothing. × lets go in all
+  drafts, and Try again does not lock the words again; only saying it anew does.
 - While edits arrive the panel shows the whole draft and follows the line being written.
 - Changed paragraphs have a bar beside them, compared with the draft they were made from.
 - **Drafts:** every change and every stretch of typing is a draft of its own with a fixed number.

@@ -339,10 +339,19 @@ final class CommandModeController {
             session?.writeAgain(ticket: ticket) == true else { throw refusal }
       AppLog.dictation.log("Command answer asked for again: \(refusal.name, privacy: .public)")
       run.timings?.isSecondTry = true
-      let second = try await stream(
-        CommandPrompt.correcting(first, refused: refusal, in: messages), settings: settings,
-        resolver: resolver, ticket: ticket, run: run
-      )
+      let second: String
+      do {
+        second = try await stream(
+          CommandPrompt.correcting(first, refused: refusal, in: messages), settings: settings,
+          resolver: resolver, ticket: ticket, run: run
+        )
+      } catch where !(error is CancellationError || Task.isCancelled) {
+        // Why the first answer was refused still holds, and so does what the turn asked to keep.
+        AppLog.dictation.error(
+          "Command writer failed: \(SpeechEngineLog.describe(error), privacy: .public)"
+        )
+        throw refusal
+      }
       do {
         return try resolver.answer(in: second)
       } catch let last as CommandAnswerResolver.Refusal {

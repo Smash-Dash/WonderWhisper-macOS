@@ -67,6 +67,8 @@ struct CommandSession: Equatable, Sendable {
   var isWaitingForPlace = false
   /// Words the user asked to keep, also those let go again.
   private var locks: [CommandLock] = []
+  /// Locks taken off in the panel, with the last turn there was by then.
+  private var letGo: [LetGo] = []
 
   /// The version on screen.
   private var cursor: Int?
@@ -89,6 +91,11 @@ struct CommandSession: Equatable, Sendable {
     let reading: CommandReading
     /// The state to show there.
     var state: State
+  }
+
+  private struct LetGo: Equatable {
+    let phrase: String
+    let turn: Int
   }
 
   /// What the next request from version `base` tells the writer about its last answer.
@@ -375,7 +382,7 @@ struct CommandSession: Equatable, Sendable {
       spoken: spoken, readAs: readAs, change: change,
       start: writingBase.map { versions[$0].text }, draftNumber: writingBase.map(number(of:)),
       locks: phrases(lockedIn: writingBase, ignoring: ignored),
-      hint: hint?.base == writingBase ? hint?.kind : nil
+      hint: hint?.base == writingBase ? hint?.kind : nil, letGo: phrasesLetGo(after: spoken)
     ))
     hint = nil
     attempt += 1
@@ -421,6 +428,16 @@ struct CommandSession: Equatable, Sendable {
   mutating func unlock(_ phrase: String) {
     guard canUnlock else { return }
     locks.removeAll { $0.isFor(phrase) }
+    letGo.append(LetGo(phrase: phrase, turn: turnID))
+  }
+
+  /// The words let go in the panel after `spoken` asked for them. Answering those turns again does
+  /// not lock them again; only saying it anew does.
+  private func phrasesLetGo(after spoken: [CommandTurn]) -> [String] {
+    letGo.filter { released in
+      let later = spoken.filter { $0.id > released.turn }.map(\.transcript)
+      return !CommandSpokenCue(later.joined(separator: "\n")).asksToKeep(released.phrase)
+    }.map(\.phrase)
   }
 
   private mutating func lock(_ phrases: [String], turn: Int) {
