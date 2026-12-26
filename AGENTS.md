@@ -187,7 +187,8 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
 - `CommandWriter` sends one streamed request per turn. `CommandPrompt` keeps the start of the
   messages the same for the whole session (prompt caching): append, never rewrite earlier ones. The
   one exception is the cut to half the size when a session passes the character limit.
-- `CommandPasteGuard` compares the place frozen at key-down with the place now. When it cannot tell,
+- `CommandPasteGuard` compares the place frozen at key-down with the place now. The last reading of
+  the place is the last thing before the insertion: read nothing after it. When it cannot tell,
   it refuses. Titles are compared without unread counts (`CommandPlace.withoutUnread`). `insertCommandDraft` is called once per Return and never retried.
 - An app that tells nothing through Accessibility is asked to (`AppAccessibilitySwitch`), for as long
   as `CommandExposure` lasts: one per opening of a session, ended when it is pasted, closed or

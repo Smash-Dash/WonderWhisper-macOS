@@ -181,9 +181,9 @@ started, only when the user says so.
   stops or closes, Tab uses the words the other way, ⌘Z / ⇧⌘Z undo and redo, ⌘C copies, ⌘R tries
   again. Every one but the shortcut, Shift-Return and Redo is also a control. The app behind the
   panel stays active.
-- **Paste** checks the place again at the last moment: app, window number, title, focused field,
-  password fields and, when it replaces one, the selection. If anything differs nothing is pasted;
-  the panel says what changed and offers "Paste here" and Copy. An unread count or dot in the
+- **Paste** checks the place again as the last thing before the insertion: app, window number,
+  title, focused field, password fields and, when it replaces one, the selection. If anything
+  differs nothing is pasted; the panel says what changed and offers "Paste here" and Copy. An unread count or dot in the
   title does not count as a difference. A paste is sent once and never repeated. When the text
   cannot be read back, the panel says it was sent but not confirmed.
 - An app that tells nothing of its fields is asked to turn its Accessibility on, which takes it

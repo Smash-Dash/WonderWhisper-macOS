@@ -35,6 +35,8 @@ final class CommandModeFixture {
     private var _exposesWhileAsked = false
     private var _isAsked = false
     private var _copiesSomething = false
+    private var _duringFieldRead: (@Sendable () -> Void)?
+    private var _duringCopy: (@Sendable () -> Void)?
 
     let field = ScriptedAXElement()
     let app: ScriptedAXElement
@@ -96,6 +98,27 @@ final class CommandModeFixture {
     var copiesSomething: Bool {
       get { lock.withLock { _copiesSomething } }
       set { lock.withLock { _copiesSomething = newValue } }
+    }
+    /// What the user does, once, while the field's text is read.
+    var duringFieldRead: (@Sendable () -> Void)? {
+      get { lock.withLock { _duringFieldRead } }
+      set { lock.withLock { _duringFieldRead = newValue } }
+    }
+    /// What the user does, once, while the selection is read with a copy.
+    var duringCopy: (@Sendable () -> Void)? {
+      get { lock.withLock { _duringCopy } }
+      set { lock.withLock { _duringCopy = newValue } }
+    }
+    func readsField() {
+      let act = duringFieldRead
+      duringFieldRead = nil
+      act?()
+    }
+    func readsCopy() -> String? {
+      let act = duringCopy
+      duringCopy = nil
+      act?()
+      return copied
     }
     var inserted: [String] { lock.withLock { _inserted } }
     var requests: [[CommandPrompt.Message]] { lock.withLock { _requests } }
@@ -174,8 +197,9 @@ final class CommandModeFixture {
         place: { world.place(of: $0) },
         askToExpose: { _ in world.askToExpose() },
         copiesSomething: { _ in world.copiesSomething },
-        selectedText: { _ in world.copied },
+        selectedText: { _ in world.readsCopy() },
         fieldText: { _ in
+          world.readsField()
           guard world.landsInField, let text = world.inserted.last else {
             return ActiveTextFieldContext(text: "Hello there", cursorLocation: 5)
           }
@@ -280,6 +304,41 @@ struct CommandModeControllerTests {
     fixture.controller.paste()
     await fixture.reach(.pasted(confirmed: true))
     #expect(fixture.world.inserted == ["Hi team."])
+  }
+
+  /// Reading the text of a field takes a moment, in which the user can go elsewhere in the app.
+  @Test func moveWhileTheFieldIsReadPastesNothing() async {
+    let fixture = CommandModeFixture()
+    let world = fixture.world
+    world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    world.duringFieldRead = { world.app.focus = (.success, ScriptedAXElement()) }
+    fixture.controller.paste()
+    await fixture.wait("refusal") { fixture.controller.session?.placeMismatch == .otherField }
+    #expect(world.inserted.isEmpty)
+    // Paste here asks for the place it starts in, too.
+    world.duringFieldRead = { world.title = "random" }
+    fixture.controller.paste()
+    await fixture.wait("refusal") { fixture.controller.session?.placeMismatch == .otherTitle }
+    #expect(world.inserted.isEmpty)
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+    #expect(world.inserted == ["Hi team."])
+  }
+
+  @Test func moveWhileTheSelectionIsCopiedPastesNothing() async {
+    let fixture = CommandModeFixture()
+    let world = fixture.world
+    world.field.attributes[kAXSelectedTextRangeAttribute] = nil
+    world.copied = "there"
+    world.answer("you")
+    await fixture.say("say you instead")
+    await fixture.reach(.ready)
+    world.duringCopy = { world.title = "random" }
+    fixture.controller.paste()
+    await fixture.wait("refusal") { fixture.controller.session?.placeMismatch == .otherTitle }
+    #expect(world.inserted.isEmpty)
   }
 
   @Test func pasteHereStillRefusesAPasswordField() async {

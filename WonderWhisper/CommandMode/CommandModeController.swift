@@ -426,18 +426,26 @@ final class CommandModeController {
       let copied = replaced != nil && now.selection == .unreadable ? selectedText(target) : nil
       return (place: now, copied: copied, text: fieldText(target))
     }.value
+    let expected = paste.here ? now.place : start
     var mismatch = CommandPasteGuard.mismatch(
-      from: paste.here ? now.place : start, to: now.place, replacing: replaced,
-      copiedSelection: now.copied
+      from: expected, to: now.place, replacing: replaced, copiedSelection: now.copied
     )
     if mismatch == nil, !paste.here, case .notExposed = now.place.field {
       // The panel cannot have said that text is selected there, and the paste would replace it.
-      // Looking for it takes a moment, in which the place can change.
-      let (isSelected, later) = await Task.detached(priority: .userInitiated) {
-        (copiesSomething(target), readPlace(target.processIdentifier))
+      let isSelected = await Task.detached(priority: .userInitiated) {
+        copiesSomething(target)
       }.value
-      mismatch = isSelected
-        ? .unknownPlace : CommandPasteGuard.mismatch(from: start, to: later, replacing: nil)
+      if isSelected { mismatch = .unknownPlace }
+    }
+    if mismatch == nil {
+      // All of that takes a moment, in which the user can go elsewhere in the same app. Nothing
+      // is read between this and the insertion.
+      let last = await Task.detached(priority: .userInitiated) {
+        readPlace(target.processIdentifier)
+      }.value
+      mismatch = CommandPasteGuard.mismatch(
+        from: expected, to: last, replacing: replaced, copiedSelection: now.copied
+      )
     }
     if let mismatch {
       AppLog.insertion.log("Command paste refused: \(mismatch.rawValue, privacy: .public)")
