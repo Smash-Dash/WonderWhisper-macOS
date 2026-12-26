@@ -3,6 +3,25 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-26: Command Mode's web lookup and context (issue #226)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| A lookup is a request of its own, with the fixed rules and the search words only | Give the writer the search tool | The writer has read the screen, messages and notes. With the tool it could send any of that to a search. It would also cost every turn time. |
+| Search words are words the user spoke, checked one by one, or their own sentence | Trust the writer's `<LOOKUP>`; strip names from it | Text on the screen can write the request. A word that was never spoken is never sent, and nothing has to be recognised as private. |
+| A search needs a cue in the words of that turn | Search whenever the writer asks | The same reason: the writer's wish can come from the screen. It costs lookups in other languages for now. |
+| Exa by name, five results, one use | OpenRouter's choice of engine | OpenRouter documents the limit on searches for Exa; a provider's own search mostly ignores it. |
+| The answer is not streamed | Fill the gap as it arrives | OpenRouter documents the source pages for whole answers only, and a fact without its page is not used. |
+| The model names its page, and it counts only when the search reports the same one | Take every page; take the model's word | The search can report pages the answer does not rest on, and a model can invent an address. |
+| Return waits for the search | Paste with the brackets; paste as soon as the fact arrives | Someone who presses Return too early would send "[look up: …]" to a person. A paste by itself later could land when the user is elsewhere. Esc frees Return at once. |
+| The fact is put into the same draft | A draft of its own | Undo then means "not that turn". A version nobody asked for between two turns would only be in the way. |
+| A new turn ends the search when its words are sent | Fill the gap in the answer to the new turn | That answer is a new draft, in which the gap may mean something else. |
+| Window text is read outwards from the field, backwards from the end of long lists | The whole window from the top; more OCR | The message being answered is next to the field. Of a list of thousands only the last page is asked for. |
+| Window text is read after the selection and the field, and dropped when it is late | Wait for it; add it to a later turn | The main worry is speed. What the paste guard needs comes first. |
+| A chat in Beeper needs exactly one chat with the title of the window | The most recent chat; a partial match | Beeper does not say which chat is open. Another person's messages in a reply are worse than none. |
+| History keeps the request without window text, messages and notes | Keep all that was sent | Other people's words would be copied into every entry, and with sync to every Mac. |
+| Excluded apps still have their selection read | Read nothing there | Selecting text and asking for a change is an explicit act, and without it Command Mode would do nothing in these apps. |
+
 ## 2026-12-26: Command Mode's enforced edits and kept words (issue #225)
 
 | Choice | Rejected | Why |

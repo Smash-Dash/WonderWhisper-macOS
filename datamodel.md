@@ -375,6 +375,8 @@ erDiagram
 - `exchanges`: what was asked and answered, sent back to the model as the session's memory
 - `locks`: `CommandLock` (the exact words, the turn that locked them, the turn that let them go). `lockedPhrases` are those in force that the current draft has
 - `CommandAnswer.form`: the whole text, or `CommandEdit`s with the `CommandScope` they were allowed. Edits name numbered lines of `CommandDraftBlocks`
+- `lookup`: `CommandLookup`, the web search of the newest answer: which gap of which version it is for, and whether it is searching, found, not found, failed or stopped. `CommandFact` holds the text and its `CommandSource` pages
+- `references`: `CommandReference` (window text, messages or notes read for the writer), at most one of each kind. Not saved in History
 - `state`: listening, transcribing, writing, ready, pasting, pasted, failed or closed
 - `CommandPlace`: the process, window, title, focused field and selection a draft may be pasted into
 
@@ -650,6 +652,8 @@ Qwen3-ASR 0.6B weights are not stored under Application Support. speech-swift ca
 | `command.llm.reasoning` | String | Command Mode's reasoning level (an `OpenRouterReasoningMode`; absent: `low`). Kimi K3.2 Flash takes `low` and `medium`; anything else is sent to it as `low` |
 | `command.llm.routing` | String | Command Mode's OpenRouter routing priority (auto/latency/throughput; absent: `auto`, which sends `latency`) |
 | `command.llm.timeout` | Double | Command Mode's LLM timeout in seconds, 5 to 120. Absent: 10, or dictation's while Command follows dictation's model |
+| `command.lookup.enabled` | Bool | Command Mode may look up facts on the web (absent: on). Synced |
+| `command.context.excludedApps` | [String] | Bundle IDs of apps in which Command Mode reads selected text only (absent: none). Synced |
 | `llm.reasoningOff.rejectedModels` | [String] | Per Mac, not synced. `host\|model` of up to 32 models that refused `reasoning.effort = "none"`; their requests leave the field out (`ChatReasoningSupport`) |
 | `screenContext.enabled` | Bool | Screen context capture enabled |
 | `screenContext.captureMode` | String | Capture mode (image/text) |
@@ -950,6 +954,8 @@ struct AppConfig {
 
 ### Changelog
 
+- **v1.40 (December 26, 2026)**: Added `command.lookup.enabled` and `command.context.excludedApps`
+  (synced, absent until changed), and the in-memory `lookup` and `references` of a `CommandSession`.
 - **v1.39 (December 26, 2026)**: Added Command Mode's own LLM keys, `command.llm.model` (per Mac,
   not synced), `command.llm.reasoning`, `command.llm.routing` and `command.llm.timeout` (synced).
   All are absent until the user chooses; nothing is migrated and dictation's keys are unchanged.

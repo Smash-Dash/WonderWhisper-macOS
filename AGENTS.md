@@ -204,6 +204,15 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   as `CommandExposure` lasts: one per opening of a session, ended when it is pasted, closed or
   cancelled and at quit. New browsers go in `AppAccessibilitySwitch.browsers`. Never set
   `AXEnhancedUserInterface` anywhere else, and never turn it off when it was on before.
+- A web lookup (issue #226) is a second request, only for a turn whose own words ask for a fact.
+  `CommandLookupQuery` is the only source of its words and takes nothing but what the user said:
+  never pass it a draft, context or anything else. `CommandFact` is the only way of a result into a
+  draft, through `CommandGap.filling` and the block edits. `CommandSession` says which search is
+  current; the controller cancels every other one.
+- Context besides the field is a `CommandReference`: `CommandSurroundings` reads it during the first
+  turn (`CommandWindowTextReader`, or `CommandBeeperReader`) and is never waited for;
+  `CommandNotesReader` runs when a turn asks for notes. New sources belong there: escaped, listed in
+  the panel, removable, off for excluded apps, gated by `ContextPrivacyGate`, and not in History.
 - Every recording has one owner: the History entry of a session with one turn, or nobody, and then
   `CommandModeController` deletes it.
 - `CommandPanelContent` decides what the panel shows, `CommandPanelCopy` holds every line of text,
@@ -213,8 +222,9 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   the real panel far off screen; `CommandPanelRenderTests` draws every state with
   `TEST_RUNNER_WW_RENDER_DIR`.
 - One `[CommandTiming]` log line per turn has key-up to panel, transcript, first text and ready, in
-  milliseconds, whether it was answered with edits, and how many requests it took. Never log what
-  was said or written.
+  milliseconds, whether it was answered with edits, and how many requests it took. A lookup adds
+  `[CommandLookup]` and a read of the window `[CommandWindowText]`, numbers only as well. Never log
+  what was said, written, read or searched for.
 - `Scripts/eval-command-mode.sh` runs the scripted sessions (`CommandSessionEvalCases`) against
   real models with `OPENROUTER_API_KEY` from the environment. It costs money and never runs in
   `Scripts/check.sh`. Run it after changing the rules in `CommandPrompt`.
@@ -655,6 +665,10 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-26 (#226) Command Mode looks up a public fact on the web when a turn asks for one, with the
+  user's spoken words only, and shows its source; it also knows the text around the field, the open
+  Beeper chat and, when asked, Obsidian notes. New settings: "Look up information on the web" and
+  "Excluded apps".
 - 2026-12-26 (#225) Command Mode edits only the lines a request is about: the writer names them and
   the app copies the rest byte for byte or refuses the answer. "Don't change …" keeps words until
   the user lets them go, by voice or in the panel. New `CommandDraftBlocks`, `CommandEdit`,

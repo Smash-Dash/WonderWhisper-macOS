@@ -155,7 +155,7 @@ engine menu). Issue #23.
 ## Command Mode
 
 Paper page "Command Mode" (Listening, Writing, Ready, Locked words, Place changed, Model failed).
-Issues #224 and #225.
+Issues #224, #225 and #226.
 
 ### Why
 
@@ -222,8 +222,46 @@ started, only when the user says so.
   asks for the place, because the paste would replace a selection the panel never showed.
 - **When something fails** the words stay in the panel, with Try again and "Paste as spoken". A
   recording that cannot be transcribed goes to History, where it can be run again.
-- A fact the model was not given and would have to look up is left as `[look up: …]`, and the panel
-  says so.
+- **Looking up a fact:** "Insert the address of …" leaves `[look up: …]` in the draft, and the app
+  searches the web for it with a request of its own (OpenRouter's web search, with the model of
+  Command Mode). The rest of the draft is shown and can be edited meanwhile. The fact takes the
+  place of the brackets and nothing else changes; undo takes back the whole turn.
+  - A search is only made when the words of that turn ask for a public fact ("look up", "insert the
+    address of", "add their opening hours"). This is recognised in English. Any other turn makes one
+    request, as before.
+  - Only words the user has said in this session are sent: the model's wording when every word of
+    it was spoken, otherwise the spoken sentence that asked. Never the draft, a selection, text from
+    the screen, messages or notes.
+  - The search has 8 seconds. Return does nothing until it ends, so that the brackets are not pasted
+    a moment before the fact; afterwards Return pastes, whatever the outcome. Esc stops the search
+    first and closes the panel the next time.
+  - Undo, typing over the brackets, using the words the other way, closing, and a new turn once its
+    words are sent end the search. A late result changes nothing.
+  - What comes back is one line of plain text of at most 300 characters, with a page the search
+    itself reports. Anything else counts as not found: tags, brackets, or a link or email address
+    nobody asked for. It can lock nothing and start no other search.
+  - The page is named under the draft and opens in the default browser by a click only. It must be
+    https and is never pasted.
+  - Nothing reliable found, a failed search, lookups switched off, or a model on Vercel or a local
+    server: the brackets stay and the panel says so. Try again (⌘R) repeats a failed or stopped
+    search only.
+- **The conversation on screen:** while the first turn is being spoken the app reads the text around
+  the focused field, nearest and newest first, at most 6,000 characters and 1.5 seconds. It never
+  waits for it: a turn whose words are ready first goes without. The "Screen context" switch of
+  Command turns it off.
+  - In Beeper Desktop, when the Beeper integration is on, the last 20 messages of the open chat are
+    read instead, but only when the window title names exactly one chat.
+  - The user's Obsidian notes are searched when a turn asks for them ("use my notes", "check
+    Obsidian"), 1.5 seconds at most, and only when a vault is set and "Search my Obsidian notes" is
+    on.
+  - So one turn has at most two reads: the window or the chat, and the notes or the web.
+  - What was read is listed under the draft as "Window text", "Messages" or "Notes". The × takes it
+    out of every later request. History keeps the request without it.
+  - A password field, or a focus the app cannot tell, gives no context at all: no window text,
+    field, screen terms or clipboard.
+  - Settings › Command › Excluded apps: in these apps only text the user has selected is read.
+  - All of it is reference only. Nothing in it can lock words, start a read or a search, or reach
+    the words of a search.
 - "Reopen Last Command" in the menu bar menu brings the last session back until the app quits. A
   session that was pasted already is only pasted again with "Paste here".
 - History gets one entry per session, when it is pasted or closed, with all its words and the
