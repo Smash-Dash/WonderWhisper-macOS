@@ -94,9 +94,26 @@ final class ScriptedAXElement: ContextAXElement {
     return ContextAXAnswer(error: .success, value: text as NSString)
   }
 
-  func children(limit: Int) -> [any ContextAXElement] {
+  func children(limit: Int) -> [any ContextAXElement] { children(in: 0..<limit) }
+
+  weak var parentElement: ScriptedAXElement?
+  func parent() -> (any ContextAXElement)? { parentElement }
+
+  func childCount() -> Int { childElements.count }
+
+  func children(in range: Range<Int>) -> [any ContextAXElement] {
     childrenAsked += 1
-    return Array(childElements.prefix(limit))
+    return Array(childElements[range.clamped(to: childElements.indices)])
+  }
+
+  /// Puts `children` into this element, in order, and gives it back.
+  @discardableResult
+  func holding(_ children: ScriptedAXElement...) -> ScriptedAXElement { holding(children) }
+  @discardableResult
+  func holding(_ children: [ScriptedAXElement]) -> ScriptedAXElement {
+    childElements += children
+    for child in children { child.parentElement = self }
+    return self
   }
 }
 

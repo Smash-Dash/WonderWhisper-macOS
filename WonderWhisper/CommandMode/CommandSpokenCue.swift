@@ -38,6 +38,41 @@ struct CommandSpokenCue: Sendable {
     words.range(of: Self.theRest, options: .regularExpression) != nil
   }
 
+  /// Whether the turn asks for a public fact to be found: "look up", or "insert the address of".
+  /// Asking for the user's own notes is not that.
+  var asksForLookup: Bool {
+    !asksForNotes && words.range(of: Self.lookingUp, options: .regularExpression) != nil
+  }
+
+  /// Whether the turn asks to use the user's notes.
+  var asksForNotes: Bool { words.range(of: Self.notes, options: .regularExpression) != nil }
+
+  /// Whether a link is what was asked for. Without it a fact that holds one is not used.
+  var asksForLink: Bool { words.range(of: Self.link, options: .regularExpression) != nil }
+
+  var asksForEmailAddress: Bool {
+    words.range(of: #" (?:e ?mail|mail address) "#, options: .regularExpression) != nil
+  }
+
+  private static let lookingUp = [
+    #" look(?:ing)? (?:\w+ ){0,3}up "#, #" search (?:for|the web|the internet|online) "#,
+    #" google "#, #" find out "#, #" (?:check|find) (?:\w+ ){0,6}(?:online|on the web) "#,
+    #" (?:insert|add|include|put in|fill in|find|give) (?:\w+ ){0,8}?"# + publicFact,
+    #" insert (?:\w+ ){0,8}?(?:when|who|how (?:many|much|old|tall|high|far|long|big)) "#
+  ].joined(separator: "|")
+
+  private static let publicFact = "(?:" + [
+    "address(?:es)?", "post ?codes?", "postal codes?", "zip codes?", "(?:opening|closing) (?:hours|times?)",
+    "(?:phone|telephone) numbers?", "websites?", "web address", "links?", "url", "prices?",
+    "population", "capital", "distance"
+  ].joined(separator: "|") + ") "
+
+  private static let notes = #" (?:check|search|use|using|from|consult|find|pull|read|per|"#
+    + #"look (?:in|at|up|through)|according to|based on) (?:\w+ ){0,4}?"#
+    + #"(?:my (?:\w+ ){0,2}?notes?|my vault|obsidian) "#
+
+  private static let link = #" (?:links?|url|websites?|web ?site|web ?page|web address) "#
+
   private static let keeping = [
     " dont change ", " not change ", " never change ", " without changing ", " dont touch ",
     " not touch ", " without touching ", " dont alter ", " not alter ", " dont edit ", " not edit ",
@@ -79,7 +114,7 @@ struct CommandSpokenCue: Sendable {
     + #"grammar|punctuation|wording|words|format|formatting|layout|length|order|tense|typos) )"#
 
   /// Lower case, without apostrophes and punctuation, with a space around every word.
-  private static func plain(_ text: String) -> String {
+  static func plain(_ text: String) -> String {
     let letters = text.lowercased().filter { !"'’‘`".contains($0) }
       .map { $0.isLetter || $0.isNumber ? $0 : " " }
     return " " + String(letters).split(separator: " ").map { $0 + " " }.joined()

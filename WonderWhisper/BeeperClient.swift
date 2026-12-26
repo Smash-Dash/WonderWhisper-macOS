@@ -29,6 +29,11 @@ struct BeeperMessagePage: Equatable {
   var newestCursor: String?
 }
 
+struct BeeperChatSummary: Decodable, Equatable {
+  var id: String
+  var title: String
+}
+
 struct BeeperMessage: Equatable, Identifiable {
   var id: String
   var chatID: String
@@ -361,6 +366,26 @@ class BeeperAPIClient {
     )
   }
 
+  /// Chats whose title matches `title`, loosely. Only the caller can say whether one is meant.
+  func searchChats(
+    title: String, settings: BeeperSettings
+  ) async throws -> (chats: [BeeperChatSummary], hasMore: Bool) {
+    var request = URLRequest(url: try v1Endpoint(
+      pathComponents: ["chats", "search"], settings: settings,
+      queryItems: [
+        URLQueryItem(name: "query", value: title), URLQueryItem(name: "scope", value: "titles")
+      ]
+    ))
+    request.httpMethod = "GET"
+    request.timeoutInterval = settings.normalizedTimeout
+    try applyAuthorization(to: &request)
+
+    let (data, response) = try await session.data(for: request)
+    try validateHTTPResponse(response, data: data)
+    let decoded = try JSONDecoder().decode(SearchChatsResponse.self, from: data)
+    return (decoded.items, decoded.hasMore)
+  }
+
   private func applyAuthorization(to request: inout URLRequest) throws {
     guard let token = accessTokenProvider()?.trimmingCharacters(in: .whitespacesAndNewlines),
           !token.isEmpty else {
@@ -422,6 +447,11 @@ class BeeperAPIClient {
   private struct ListMessagesResponse: Decodable {
     var items: [MessageResponse]
     var newestCursor: String?
+  }
+
+  private struct SearchChatsResponse: Decodable {
+    var items: [BeeperChatSummary]
+    var hasMore: Bool
   }
 
   private struct MessageResponse: Decodable {

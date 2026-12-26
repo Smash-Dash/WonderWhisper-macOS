@@ -60,7 +60,13 @@ struct ContextPrivacyGate {
   ]
 
   private static func inspect(_ element: any ContextAXElement) -> (verdict: Verdict, role: String) {
-    let answers = element.answers(for: [kAXRoleAttribute as String, kAXSubroleAttribute as String])
+    inspect(element.answers(for: [kAXRoleAttribute as String, kAXSubroleAttribute as String]))
+  }
+
+  /// The same from a role and subrole that were read together with something else.
+  static func inspect(
+    _ answers: [String: ContextAXAnswer]
+  ) -> (verdict: Verdict, role: String) {
     guard let role = answers[kAXRoleAttribute as String]?.value as? String else {
       return (.unknown, "")
     }
