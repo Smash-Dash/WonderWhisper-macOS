@@ -54,6 +54,8 @@ struct CommandSession: Equatable, Sendable {
   private(set) var placeMismatch: CommandPlaceMismatch?
   /// Why the last paste was not sent, when there is something to say about it.
   private(set) var pasteProblem: String?
+  /// The session was opened again and the app does not tell its place yet.
+  var isWaitingForPlace = false
   /// Words that stay exactly as they are in every version.
   var lockedPhrases: [String] = []
 
@@ -114,9 +116,11 @@ struct CommandSession: Equatable, Sendable {
       && (unansweredText != nil || failedReread != nil)
   }
   var canEdit: Bool { isAtRest && cursor != nil }
-  var canPaste: Bool { isAtRest && pasteText != nil }
+  var canPaste: Bool { hasPaste && !isWaitingForPlace }
+  /// Whether there is something to paste, now or once the app has told where.
+  var hasPaste: Bool { isAtRest && pasteText != nil }
   /// Whether the next paste goes to a place the user still has to click.
-  var asksForPlace: Bool { canPaste && placeMismatch != nil }
+  var asksForPlace: Bool { hasPaste && placeMismatch != nil }
   /// Whether pasting now would paste the words as spoken, because no draft came of them.
   var pastesAsSpoken: Bool { pasteText != nil && writtenDraft == nil }
   var canReopen: Bool {

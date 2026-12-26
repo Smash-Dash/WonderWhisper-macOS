@@ -189,7 +189,10 @@ started, only when the user says so.
   app that does not show its fields, the panel says the paste could not be confirmed.
 - Keys typed after Return belong after the text: they are held until it is in, for a fraction of a
   second and never longer than 1.5 seconds, and then go to the app in the order they were typed. A
-  second Return straight after the first is dropped. Nothing is held at any other time.
+  second Return straight after the first is dropped. Nothing is held at any other time. If the
+  text could not go in while they are held, it is not pasted and the panel says so.
+- Return and the Paste button do nothing while a session that was opened again waits for its app
+  to tell the place. The panel stays and keeps the keyboard.
 - An app that tells nothing of its fields is asked to turn its Accessibility on, which takes it
   about 2 seconds. Electron apps keep it on until they quit. The Chromium browsers in
   `AppAccessibilitySwitch.browsers` have it on only while the panel is open, unless it was on

@@ -196,7 +196,8 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   (`CommandHeldKeys` has the rules, tested without a keyboard). Whoever holds must let go on every
   path, and before the panel takes the keyboard again; the hold also ends by itself. Events posted
   while the tap is on pass through it: switch it off before keys are sent on from anywhere else
-  than its callback, or they change their order.
+  than its callback, or they change their order. Its tap comes after those of the shortcuts, which
+  have to see every key once and when it is typed. Nothing is pasted once `mayPaste` is false.
 - What arrives late for a recording names it with `CommandModeController.Turn`, never with a turn
   number alone: every session counts its turns from 1.
 - An app that tells nothing through Accessibility is asked to (`AppAccessibilitySwitch`), for as long

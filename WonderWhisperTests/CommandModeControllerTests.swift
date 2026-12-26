@@ -48,6 +48,7 @@ final class CommandModeFixture {
     /// Nil while keys go straight to the app.
     private var _heldKeys: [@Sendable () -> Void]?
     private var _events: [String] = []
+    private var _keysAreSafe = true
 
     let field = ScriptedAXElement()
     let app: ScriptedAXElement
@@ -195,6 +196,11 @@ final class CommandModeFixture {
       return method
     }
 
+    /// False once the keys could go on before the text is in.
+    var keysAreSafe: Bool {
+      get { lock.withLock { _keysAreSafe } }
+      set { lock.withLock { _keysAreSafe = newValue } }
+    }
     /// Holding keys and handing them over, the insertion, and the panel taking the keyboard.
     var events: [String] { lock.withLock { _events } }
     func note(_ event: String) { lock.withLock { _events.append(event) } }
@@ -279,7 +285,9 @@ final class CommandModeFixture {
         text: { field, _ in world.text(of: field) },
         holdKeys: {
           world.holdKeys()
-          return { world.handOverKeys() }
+          return CommandKeysHeld(
+            mayPaste: { world.keysAreSafe }, handOver: { world.handOverKeys() }
+          )
         },
         write: { messages, _, onText in
           let answer = world.nextAnswer(for: messages)
@@ -323,6 +331,12 @@ final class CommandModeFixture {
     controller.recordingStarted()
     controller.recordingStopped(keyUp: DictationClock.now())
     await controller.receive(Self.result(words), turn: controller.currentTurn)
+  }
+
+  /// Opens the last session again and waits until its app has told the place.
+  func reopen() async {
+    controller.reopen()
+    await wait("the place") { self.controller.session?.canPaste == true }
   }
 
   func reach(
@@ -714,8 +728,8 @@ struct CommandModeControllerTests {
     fixture.controller.close()
     await fixture.wait("the end after closing") { !fixture.world.isAsked }
 
-    fixture.controller.reopen()
-    await fixture.wait("the request after opening again") { fixture.world.isAsked }
+    await fixture.reopen()
+    #expect(fixture.world.isAsked)
     fixture.controller.paste()
     await fixture.reach(.pasted(confirmed: true))
     await fixture.wait("the end after the paste") { !fixture.world.isAsked }
@@ -742,6 +756,61 @@ struct CommandModeControllerTests {
     await fixture.wait("the request after opening again") {
       fixture.world.exposureRequests == 3 && fixture.world.isAsked
     }
+    await fixture.wait("the place") { fixture.controller.session?.canPaste == true }
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+  }
+
+  /// Keys can only be held for a moment, and the app may take seconds to tell the place.
+  @Test func returnDoesNothingWhileAReopenedSessionWaitsForThePlace() async throws {
+    let fixture = CommandModeFixture()
+    fixture.world.exposesWhileAsked = true
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+    await fixture.wait("the end after the paste") { !fixture.world.isAsked }
+
+    let other = ScriptedAXElement()
+    other.setText("", caret: 0)
+    fixture.world.takingBack = 0.3
+    fixture.controller.reopen()
+    fixture.controller.close()
+    fixture.controller.reopen()
+    let events = fixture.world.events
+    fixture.controller.paste()
+    // A Tab typed right after it.
+    fixture.world.press { fixture.world.app.focus = (.success, other) }
+    #expect(fixture.world.events == events)
+    #expect(fixture.controller.isPresented && fixture.controller.session?.state == .ready)
+    let content = try #require(fixture.controller.session.map {
+      CommandPanelContent(session: $0, liveText: "", shortcut: "")
+    })
+    #expect(content.button?.title == CommandPanelCopy.pasteHere)
+    #expect(content.button?.isEnabled == false)
+
+    await fixture.wait("the place") { fixture.controller.session?.canPaste == true }
+    #expect(fixture.world.inserted.count == 1)
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+    #expect(other.document == "Hi team.")
+  }
+
+  /// The keys had to go on, so they could have moved the focus.
+  @Test func nothingIsPastedOnceTheKeysHaveGoneOn() async {
+    let fixture = CommandModeFixture()
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    fixture.world.duringFieldRead = { fixture.world.keysAreSafe = false }
+    fixture.controller.paste()
+    await fixture.wait("reason") {
+      fixture.controller.session?.pasteProblem == CommandPanelCopy.notSent
+    }
+    #expect(fixture.world.inserted.isEmpty)
+    #expect(fixture.controller.isPresented && fixture.controller.session?.state == .ready)
+    fixture.world.keysAreSafe = true
     fixture.controller.paste()
     await fixture.reach(.pasted(confirmed: true))
   }
@@ -907,7 +976,7 @@ struct CommandModeControllerTests {
     // The same text again is the same entry, closed or pasted.
     fixture.controller.reopen()
     fixture.controller.close()
-    fixture.controller.reopen()
+    await fixture.reopen()
     fixture.controller.paste()
     await fixture.reach(.pasted(confirmed: true))
     fixture.controller.close()

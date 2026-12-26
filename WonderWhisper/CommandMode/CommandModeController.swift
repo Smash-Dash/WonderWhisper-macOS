@@ -31,8 +31,6 @@ final class CommandModeController {
     /// Keeps the target describing its windows while the session is open.
     var exposure = CommandExposure()
     var place: Task<CommandPlace, Never>?
-    /// The same for a session that was opened again, whose place is not read again.
-    var exposing: Task<Void, Never>?
     var reading: Task<Reading, Never>?
     var selection: String?
     var context = CommandContext()
@@ -387,9 +385,11 @@ final class CommandModeController {
       let exposure = CommandExposure()
       run.exposure = exposure
       let place = exposedPlace(of: target, during: exposure)
-      run.exposing = Task {
+      // Until then Return does nothing: a paste would have to wait longer than keys can be held.
+      session?.isWaitingForPlace = true
+      Task {
         _ = await place.value
-        if run.exposure === exposure { run.exposing = nil }
+        if run === self.run, run.exposure === exposure { session?.isWaitingForPlace = false }
       }
     }
     present()
@@ -407,19 +407,12 @@ final class CommandModeController {
     guard let paste = session?.beginPaste() else { return }
     let run = run
     // What is typed from here on is meant for after the text.
-    let hold = services.holdKeys()
+    let keys = services.holdKeys()
     // The keyboard goes back to the app before anything is checked or sent.
     dismiss()
     Task {
-      var handOverKeys = hold
-      if let exposing = run.exposing {
-        // That can take longer than keys are ever held.
-        await exposing.value
-        await handOverKeys()
-        handOverKeys = services.holdKeys()
-      }
-      let outcome = await deliver(paste, run: run, handOverKeys: handOverKeys)
-      await handOverKeys()
+      let outcome = await deliver(paste, run: run, keys: keys)
+      await keys.handOver()
       switch outcome {
       case .confirmed, .unconfirmed: run.exposure.end()
       case .refused, .notSent: break
@@ -442,7 +435,7 @@ final class CommandModeController {
   }
 
   private func deliver(
-    _ paste: CommandSession.Paste, run: Run, handOverKeys: @Sendable () async -> Void
+    _ paste: CommandSession.Paste, run: Run, keys: CommandKeysHeld
   ) async -> CommandSession.PasteOutcome {
     guard let start = await run.reading?.value.place,
           let target = paste.here ? services.target() : run.target else {
@@ -491,6 +484,11 @@ final class CommandModeController {
       AppLog.insertion.log("Command paste refused: \(mismatch.rawValue, privacy: .public)")
       return .refused(mismatch)
     }
+    guard keys.mayPaste() else {
+      await services.discardInsertion()
+      AppLog.insertion.log("Command paste refused: the place took too long to read")
+      return .notSent(CommandPanelCopy.notSent)
+    }
     let text = Self.text(paste.text, replacing: replaced)
     guard let method = await services.insert(text, target.pasteProcessIdentifier) else {
       return .notSent(CommandPanelCopy.busy)
@@ -508,7 +506,7 @@ final class CommandModeController {
       return .unconfirmed
     }
     let isConfirmed = await isPasted(
-      text, in: field, of: target, from: now.text, handOverKeys: handOverKeys
+      text, in: field, of: target, from: now.text, keys: keys
     )
     return isConfirmed ? .confirmed : .unconfirmed
   }
@@ -526,7 +524,7 @@ final class CommandModeController {
   /// until it is there, but not for as long as it is looked for.
   private func isPasted(
     _ text: String, in field: any ContextAXElement, of target: ContextTarget,
-    from earlier: ActiveTextFieldContext?, handOverKeys: @Sendable () async -> Void
+    from earlier: ActiveTextFieldContext?, keys: CommandKeysHeld
   ) async -> Bool {
     let fieldText = services.text
     let field = CheckedField(element: field)
@@ -541,7 +539,7 @@ final class CommandModeController {
       guard waited < readBackLimit else { return false }
       if isHolding, waited > Self.keyWait {
         isHolding = false
-        await handOverKeys()
+        await keys.handOver()
       }
       try? await Task.sleep(nanoseconds: isHolding ? 20_000_000 : 80_000_000)
     }

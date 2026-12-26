@@ -21,6 +21,10 @@ in [spec.md](spec.md).
 | The marker is the release of F20 | A key code that no keyboard has | macOS drops such an event without a word. |
 | Make a kept key anew when it was already addressed to WonderWhisper | Pass on every event as it came | macOS sends it back to WonderWhisper and the app never gets it. |
 | Pass on the release of a key pressed before the hold, and drop a second plain Return | Hold and pass on everything | A release that comes late leaves a key stuck. The second Return of a double press would send the message in a chat. |
+| Refuse the paste once the keys may go on before it is in, and accept no Return while a reopened session waits for its place | Hand the held keys over and hold again | A Tab in the first hold moved the focus, and the paste followed it into the next field. |
+| The hold comes after the shortcuts in the order of event taps | In front of them | In front, they got each key late or twice, and a key still waiting in one of them got past the hold. |
+| Do not hold modifiers | Hold them like keys | Each key carries its own. A held release looked to the shortcuts like a modifier kept down, which starts a recording. |
+| Empty WonderWhisper's own event queue into the hold before its tap runs | A monitor beside the tap | A release could reach the tap before its press left the queue, which left the key down. |
 | A paste is confirmed only in the field that was checked, read through its own element | Read whatever has the focus | After a move of the focus that is the wrong field, and it was called confirmed. |
 | An unanswered or unreadable field refuses; an app that says it has none is accepted on process, window and title | Treat both the same | Silence for a moment is not the same as an app without Accessibility. |
 | Never send a paste again | Retry when it cannot be read back | It may have landed. |

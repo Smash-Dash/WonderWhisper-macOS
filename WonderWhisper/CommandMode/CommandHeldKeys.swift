@@ -2,9 +2,15 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 
-/// The keys typed between Return in the Command panel and the moment the text is in the app:
-/// which are kept, and that each is handed over once, in the order it was typed. Knows nothing
-/// of where events come from; `CommandKeyHold` connects it to the keyboard.
+/// The keys typed between Return in the Command panel and the moment the text is in the app.
+/// Knows nothing of where events come from; `CommandKeyHold` connects it to the keyboard.
+///
+/// What it guarantees, and `CommandHeldKeysTests` checks:
+/// - A key pressed while this lasts comes out once, press and release, in the order typed, and
+///   not before the end.
+/// - A release whose press came before goes on at once. So do modifiers: each key carries its own.
+/// - Only another plain Return is left out, with its repeats and its release, as long as nothing
+///   else was typed. In a chat it would send the message.
 final class CommandHeldKeys: @unchecked Sendable {
   /// Marks the event that says "everything typed before this is in". Its place among the other
   /// events is what keeps the order: what comes before it is still kept, what comes after it
@@ -14,9 +20,9 @@ final class CommandHeldKeys: @unchecked Sendable {
 
   private let lock = NSLock()
   private var kept: [CGEvent] = []
-  /// Keys whose press is kept, so that their release is too.
+  /// Keys whose press is kept and whose release has not come yet.
   private var pressed: Set<Int64> = []
-  private var droppedReturn = false
+  private var leftOut: Set<Int64> = []
   private var over = false
   private var count = 0
 
@@ -46,12 +52,6 @@ final class CommandHeldKeys: @unchecked Sendable {
     return lock.withLock { !over && !isOurs && keep(type, event) }
   }
 
-  /// An event that reached WonderWhisper just before the keys were held. False when it is too
-  /// late to keep it.
-  func insert(_ type: CGEventType, _ event: CGEvent) -> Bool {
-    lock.withLock { !over && keep(type, event) }
-  }
-
   /// Sends everything on and keeps nothing more.
   func finish(_ forward: (CGEvent) -> Void) {
     let events = lock.withLock { () -> [CGEvent] in
@@ -65,28 +65,27 @@ final class CommandHeldKeys: @unchecked Sendable {
   /// Only with the lock held.
   private func keep(_ type: CGEventType, _ event: CGEvent) -> Bool {
     let key = event.getIntegerValueField(.keyboardEventKeycode)
-    let isReturn = Self.returnKeys.contains(key)
     switch type {
     case .keyDown:
-      if isReturn, pressed.isEmpty, Self.isPlain(event) {
-        // The Return that pasted, pressed twice or held. In a chat it would send the message.
-        if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { droppedReturn = true }
-        return true
+      if Self.returnKeys.contains(key), !pressed.contains(key) {
+        // Held since before this began, or one that is left out.
+        if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return true }
+        if count == 0, Self.isPlain(event) {
+          leftOut.insert(key)
+          return true
+        }
       }
+      guard let copy = Self.copy(event) else { return false }
       pressed.insert(key)
+      kept.append(copy)
     case .keyUp:
-      if isReturn, droppedReturn {
-        droppedReturn = false
-        return true
-      }
+      if leftOut.remove(key) != nil { return true }
       // Pressed before this began, so whoever got the press gets this.
-      guard pressed.contains(key) else { return false }
-    case .flagsChanged: break
+      guard pressed.contains(key), let copy = Self.copy(event) else { return false }
+      pressed.remove(key)
+      kept.append(copy)
     default: return false
     }
-    guard let copy = Self.copy(event) else { return false }
-    let place = kept.lastIndex { $0.timestamp <= copy.timestamp }.map { $0 + 1 } ?? 0
-    kept.insert(copy, at: place)
     count += 1
     return true
   }
@@ -102,7 +101,6 @@ final class CommandHeldKeys: @unchecked Sendable {
       keyboardEventSource: CGEventSource(event: event), virtualKey: CGKeyCode(key),
       keyDown: event.type == .keyDown
     ) else { return nil }
-    copy.type = event.type
     copy.flags = event.flags
     copy.timestamp = event.timestamp
     for field in [
@@ -110,17 +108,23 @@ final class CommandHeldKeys: @unchecked Sendable {
     ] {
       copy.setIntegerValueField(field, value: event.getIntegerValueField(field))
     }
-    // Text sent by another program without a key. Everywhere else the key says it, and accents
-    // are only put together from keys.
-    if key == 0, event.type != .flagsChanged, event.flags.isDisjoint(with: .maskCommand) {
-      var length = 0
-      var text = [UniChar](repeating: 0, count: 64)
-      event.keyboardGetUnicodeString(
-        maxStringLength: text.count, actualStringLength: &length, unicodeString: &text
-      )
-      if length > 0 { copy.keyboardSetUnicodeString(stringLength: length, unicodeString: text) }
+    // Text that another program sent without a key says so with key 0, which is also the letter
+    // A. Everywhere else the key says it, and accents are only put together from keys.
+    let text = Self.text(of: event)
+    if key == 0, isPlain(event), !event.flags.contains(.maskAlphaShift), !text.isEmpty,
+       text != Self.text(of: copy) {
+      copy.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text)
     }
     return copy
+  }
+
+  private static func text(of event: CGEvent) -> [UniChar] {
+    var length = 0
+    var text = [UniChar](repeating: 0, count: 64)
+    event.keyboardGetUnicodeString(
+      maxStringLength: text.count, actualStringLength: &length, unicodeString: &text
+    )
+    return Array(text.prefix(length))
   }
 
   private static func isPlain(_ event: CGEvent) -> Bool {

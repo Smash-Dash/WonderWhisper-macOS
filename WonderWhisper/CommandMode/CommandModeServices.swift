@@ -19,9 +19,8 @@ struct CommandModeServices {
   /// The text of one field, whether or not it still has the focus.
   var text: @Sendable (_ field: any ContextAXElement, _ target: ContextTarget)
     -> ActiveTextFieldContext?
-  /// Keeps typed keys from every app until what it returns is called, which hands them over in
-  /// order and returns once that is done. Ends by itself soon after.
-  var holdKeys: () -> @Sendable () async -> Void
+  /// Keeps typed keys from every app until they are handed over. Ends by itself soon after.
+  var holdKeys: () -> CommandKeysHeld
   var write: @Sendable (
     _ messages: [CommandPrompt.Message], _ settings: CommandLLMSettings,
     _ onText: @escaping @Sendable (String) -> Void
