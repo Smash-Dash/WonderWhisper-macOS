@@ -18,7 +18,7 @@ struct ModelsSettingsClickTests {
   @Test func everyCommandControlChangesCommandOnly() async throws {
     let defaults = AppConfig.defaults
     defer { CommandLLMPreferences.Key.all.forEach { defaults.removeObject(forKey: $0) } }
-    let vm = CommandLLMSettingsTests.freshViewModel()
+    let vm = CommandLLMSettingsTests.viewModel()
     let favorite = try #require(vm.favoriteOpenRouterModels.first)
     let dictation = DictationChoices(vm)
     let stage = Stage(ModelsSettingsPane(vm: vm))
@@ -59,7 +59,7 @@ struct ModelsSettingsClickTests {
   }
 
   @Test func everyDictationControlChangesDictationOnly() async throws {
-    let vm = CommandLLMSettingsTests.freshViewModel()
+    let vm = CommandLLMSettingsTests.viewModel()
     let original = DictationChoices(vm)
     let command = vm.commandLLMSettings
     let favorite = try #require(vm.favoriteOpenRouterModels.last)
@@ -87,16 +87,12 @@ struct ModelsSettingsClickTests {
 
   /// With a local dictation model, the unchosen model says what it follows.
   @Test func theUnchosenModelSaysWhenItFollowsDictation() async throws {
-    let vm = CommandLLMSettingsTests.freshViewModel()
-    let original = vm.simpleSelectedModel
-    vm.simpleSelectedModel = "local:test-model"
+    let vm = CommandLLMSettingsTests.viewModel(dictationModel: "local:test-model")
     let stage = Stage(ModelsSettingsPane(vm: vm))
     defer { stage.close() }
     await stage.settle()
     #expect(try await stage.selected(ID.commandModel) == "Same as Dictation")
     #expect(vm.commandLLMSettings.model == "local:test-model")
-    vm.simpleSelectedModel = original
-    await stage.settle()
   }
 
   private struct DictationChoices: Equatable {
@@ -122,19 +118,12 @@ extension LocalLLMServerTests {
   @MainActor func reprocessSendsTheEntrysOwnPromptAndModel(kind: SimplePromptKind) async throws {
     let reply = Data(#"{"choices":[{"index":0,"message":{"role":"assistant","content":"Done."}}]}"#.utf8)
     try await withServer([(200, reply)]) { server, _ in
-      let vm = CommandLLMSettingsTests.freshViewModel()
-      defer {
-        vm.commandLLMPreferences = CommandLLMPreferences()
-        vm.simpleSelectedModel = AppConfig.defaultLLMModel
-      }
-      vm.simpleLLMEnabled = true
-      vm.commandLLMPreferences.model = "local:command-model"
-      vm.simpleSelectedModel = "local:dictation-model"
       let other: SimplePromptKind = kind == .command ? .dictation : .command
-      // A new dictation model re-applies the prompts, and the selection with them, a moment later.
-      try await Task.sleep(nanoseconds: 300_000_000)
-      vm.selectedPromptID = other.promptID
-      try await Task.sleep(nanoseconds: 300_000_000)
+      let vm = CommandLLMSettingsTests.viewModel(
+        dictationModel: "local:dictation-model",
+        command: CommandLLMPreferences(model: "local:command-model"),
+        page: other == .command ? .command : .dictation
+      )
       let systems = try SimplePromptKind.allCases.map {
         try #require(vm.prompts.prompt(withID: $0.promptID)?.systemPrompt)
       }
@@ -158,9 +147,9 @@ extension LocalLLMServerTests {
   @Test @MainActor func compareRunsACommandWithTheCommandPromptAndModel() async throws {
     let reply = Data(#"{"choices":[{"index":0,"message":{"role":"assistant","content":"Done."}}]}"#.utf8)
     try await withServer([(200, reply)]) { server, _ in
-      defer { AppConfig.defaults.removeObject(forKey: CommandLLMPreferences.Key.model) }
-      let vm = CommandLLMSettingsTests.freshViewModel()
-      vm.commandLLMPreferences.model = "local:command-model"
+      let vm = CommandLLMSettingsTests.viewModel(
+        command: CommandLLMPreferences(model: "local:command-model")
+      )
       let entry = CommandLLMSettingsTests.entry(.command, transcript: "write to the bank")
       let stage = Stage(ModelComparisonView(vm: vm, source: .constant(ModelComparisonSource(entry: entry))))
       defer { stage.close() }

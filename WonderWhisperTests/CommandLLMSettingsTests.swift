@@ -56,16 +56,14 @@ struct CommandLLMSettingsTests {
   /// The configuration a command is sent with, as dictation's model changes. Whether an
   /// OpenRouter key is saved plays no part: the resolver is not told.
   @Test func commandsStayOffOpenRouterWhileDictationDoes() {
-    let vm = Self.freshViewModel()
-    let original = vm.simpleSelectedModel
-    defer { vm.simpleSelectedModel = original }
-    for model in ["local:test-model", "vercel:vendor/model"] {
-      vm.simpleSelectedModel = model
+    for (dictation, expected) in [
+      ("local:test-model", "local:test-model"), ("vercel:vendor/model", "vercel:vendor/model"),
+      ("vendor/model", CommandLLMSettings.defaultModel)
+    ] {
+      let vm = Self.viewModel(dictationModel: dictation)
       let command = vm.prompts.prompt(withID: SimplePromptKind.command.promptID)
-      #expect(vm.makeConfiguration(using: command).llmSettings.model == model)
+      #expect(vm.makeConfiguration(using: command).llmSettings.model == expected)
     }
-    vm.simpleSelectedModel = "vendor/model"
-    #expect(vm.commandLLMSettings.model == CommandLLMSettings.defaultModel)
   }
 
   @Test func storedOddValuesResolveToUsableOnes() {
@@ -125,7 +123,7 @@ struct CommandLLMSettingsTests {
   /// Auto asks for speed, as the request the view model builds is encoded; a choice is kept.
   @Test func autoRoutingAsksForLatency() throws {
     defer { clearCommandKeys() }
-    let vm = Self.freshViewModel()
+    let vm = Self.viewModel()
     for (stored, sent) in [
       (nil, "latency"), ("auto", "latency"), ("latency", "latency"), ("throughput", "throughput")
     ] as [(String?, String)] {
@@ -173,7 +171,7 @@ struct CommandLLMSettingsTests {
   @Test func receivedOptionsReachTheViewModelAndKeepThisMacsModel() {
     let defaults = AppConfig.defaults
     defer { clearCommandKeys() }
-    let vm = Self.freshViewModel()
+    let vm = Self.viewModel()
     vm.commandLLMPreferences.model = "vendor/this-mac"
     defaults.set("throughput", forKey: Key.routing)
     defaults.set("medium", forKey: Key.reasoning)
@@ -190,7 +188,7 @@ struct CommandLLMSettingsTests {
 
   @Test func noCommandSettingChangesADictationRequest() throws {
     defer { clearCommandKeys() }
-    let vm = Self.freshViewModel()
+    let vm = Self.viewModel()
     let before = try dictationRequests(vm)
     let command = try request(vm, .command)
     let edits: [(inout CommandLLMPreferences) -> Void] = [
@@ -210,39 +208,22 @@ struct CommandLLMSettingsTests {
     #expect(changed.body.contains(#""sort":"throughput""#))
   }
 
-  @Test func noDictationSettingChangesACommandRequest() async throws {
-    let vm = Self.freshViewModel()
-    let original = (vm.simpleSelectedModel, vm.openrouterReasoning, vm.openrouterRouting,
-                    vm.transcriptionTimeoutSeconds)
-    let before = try request(vm, .command)
-    let dictation = try request(vm, .dictation)
-    let edits: [(DictationViewModel) -> Void] = [
-      { $0.simpleSelectedModel = "vendor/dictation" }, { $0.openrouterReasoning = .medium },
-      { $0.openrouterRouting = "throughput" }, { $0.transcriptionTimeoutSeconds = 70 }
-    ]
-    for edit in edits {
-      edit(vm)
-      await settle(vm)
+  @Test func noDictationSettingChangesACommandRequest() throws {
+    let before = try request(Self.viewModel(), .command)
+    let dictation = try request(Self.viewModel(), .dictation)
+    for vm in [
+      Self.viewModel(dictationModel: "vendor/dictation"), Self.viewModel(reasoning: .medium),
+      Self.viewModel(routing: "throughput"), Self.viewModel(timeout: 70)
+    ] {
       #expect(try request(vm, .command) == before)
+      #expect(try request(vm, .dictation) != dictation)
     }
-    let changed = try request(vm, .dictation)
-    #expect(changed != dictation)
-    #expect(changed.timeout == 70)
-    #expect(changed.body.contains(#""model":"vendor/dictation""#))
-
-    vm.simpleSelectedModel = original.0
-    vm.openrouterReasoning = original.1
-    vm.openrouterRouting = original.2
-    vm.transcriptionTimeoutSeconds = original.3
-    await settle(vm)
   }
 
   /// The dictation request as it was before Command Mode had its own settings, field by field.
   /// The system prompt is swapped for a placeholder, so editing the default rules needs no change
   /// here; the whole body was compared with `main` when this was written (issue #223).
-  @Test func theDictationRequestIsPinned() async throws {
-    let vm = Self.freshViewModel()
-    let original = (vm.simpleSelectedModel, vm.openrouterReasoning, vm.openrouterRouting)
+  @Test func theDictationRequestIsPinned() throws {
     let messages = #""messages":[{"content":"SYSTEM","role":"system"},{"content":"book the court","role":"user"}]"#
     let expected: [(String, OpenRouterReasoningMode, String, String)] = [
       ("vendor/model", .omit, "auto",
@@ -254,10 +235,7 @@ struct CommandLLMSettingsTests {
       ("local:model", .omit, "auto", #"{\#(messages),"model":"model","temperature":0.2}"#)
     ]
     for (model, reasoning, routing, body) in expected {
-      vm.simpleSelectedModel = model
-      vm.openrouterReasoning = reasoning
-      vm.openrouterRouting = routing
-      await settle(vm)
+      let vm = Self.viewModel(dictationModel: model, reasoning: reasoning, routing: routing)
       let request = try request(vm, .dictation, systemPlaceholder: true)
       #expect(request.body == body)
       // The local server's address is a default that `LocalLLMServerTests` changes.
@@ -266,17 +244,13 @@ struct CommandLLMSettingsTests {
       }
       #expect(request.timeout == 10)
     }
-    vm.simpleSelectedModel = original.0
-    vm.openrouterReasoning = original.1
-    vm.openrouterRouting = original.2
-    await settle(vm)
   }
 
   // MARK: - Reprocess and Compare Models
 
   @Test func reprocessUsesTheSettingsOfTheEntrysKind() throws {
     defer { clearCommandKeys() }
-    let vm = Self.freshViewModel()
+    let vm = Self.viewModel()
     vm.commandLLMPreferences.model = "vendor/command"
     for selected in SimplePromptKind.allCases {
       vm.selectedPromptID = selected.promptID
@@ -339,17 +313,38 @@ struct CommandLLMSettingsTests {
 
   // MARK: - Helpers
 
-  /// A view model with no Command choices and an OpenRouter dictation model. Suites run in
-  /// parallel and share the test defaults, so what those hold at this moment is not relied on;
-  /// from here on the view model uses its own values.
-  static func freshViewModel() -> DictationViewModel {
-    let vm = DictationViewModel()
-    vm.commandLLMPreferences = CommandLLMPreferences()
-    vm.simpleSelectedModel = AppConfig.defaultLLMModel
-    vm.openrouterReasoning = .omit
-    vm.openrouterRouting = "auto"
-    vm.transcriptionTimeoutSeconds = 10
-    return vm
+  /// A view model that starts from exactly these settings. The test defaults are shared by suites
+  /// that run in parallel, so the values are there only while the view model loads them, within
+  /// one main-actor turn: no other view model can start from them, or this one from another's.
+  static func viewModel(
+    dictationModel: String = AppConfig.defaultLLMModel,
+    reasoning: OpenRouterReasoningMode = .omit,
+    routing: String = "auto",
+    timeout: Double = 10,
+    command: CommandLLMPreferences = CommandLLMPreferences(),
+    page: SimpleSidebarItem = .history
+  ) -> DictationViewModel {
+    let defaults = AppConfig.defaults
+    let values: [String: Any?] = [
+      SimpleDefaultsKey.selectedModel: dictationModel,
+      SimpleDefaultsKey.llmEnabled: true,
+      SimpleDefaultsKey.sidebar: page.rawValue,
+      "llm.model": dictationModel,
+      "llm.openrouter.reasoning": reasoning.rawValue,
+      "llm.openrouter.routing": routing,
+      "transcription.timeout": timeout,
+      Key.model: command.model,
+      Key.reasoning: command.reasoning?.rawValue,
+      Key.routing: command.routing,
+      Key.timeout: command.timeout
+    ]
+    func store(_ value: Any?, _ key: String) {
+      if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+    }
+    let previous = values.keys.map { ($0, defaults.object(forKey: $0)) }
+    values.forEach { store($0.value, $0.key) }
+    defer { previous.forEach { store($0.1, $0.0) } }
+    return DictationViewModel()
   }
 
   struct BuiltRequest: Equatable {
@@ -386,16 +381,6 @@ struct CommandLLMSettingsTests {
   /// A short and a long dictation: the length picks the automatic routing.
   private func dictationRequests(_ vm: DictationViewModel) throws -> [BuiltRequest] {
     [try request(vm, .dictation), try request(vm, .dictation, words: 200)]
-  }
-
-  /// The view model applies a new dictation model on a later main-actor turn.
-  private func settle(_ vm: DictationViewModel) async {
-    for _ in 0..<200 {
-      let prompt = vm.prompts.prompt(withID: SimplePromptKind.dictation.promptID)
-      if prompt?.llmModelOverride == vm.simpleSelectedModel { return }
-      try? await Task.sleep(nanoseconds: 10_000_000)
-    }
-    Issue.record("The view model did not apply its dictation model")
   }
 
   private func clearCommandKeys() {
