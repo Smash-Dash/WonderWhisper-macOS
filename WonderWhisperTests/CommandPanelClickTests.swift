@@ -53,7 +53,9 @@ struct CommandPanelClickTests {
     }
 
     /// Which drafts VoiceOver was told about.
-    var announced: [String] { announcements.said.filter { $0.contains(" of ") } }
+    var announced: [String] {
+      announcements.said.filter { $0.contains(" of ") || $0 == CommandPanelCopy.original }
+    }
     func size(of action: CommandPanelAction) -> NSSize? { anchor(action.controlID)?.frame.size }
 
     var session: CommandSession? { fixture.controller.session }
@@ -254,6 +256,32 @@ struct CommandPanelClickTests {
     #expect(stage.session?.draftCount == 4)
     try await stage.click(.redo)
     #expect(stage.session?.draft == "Three.")
+  }
+
+  /// A draft was pasted over the selected text; the Original brings the old text back.
+  @Test func theOriginalPutsTheOldTextBack() async throws {
+    let stage = Stage()
+    defer { stage.close() }
+    let field = stage.fixture.world.field
+    field.setText("Hello there", caret: 6, selected: 5)
+    await stage.ready("you")
+    try await stage.click(.paste)
+    await stage.fixture.reach(.pasted(confirmed: true))
+    await stage.fixture.reopen()
+    await stage.settle()
+    try await stage.click(.undo)
+    #expect(stage.textView?.string == "there")
+    #expect(stage.announced == ["Original"])
+    // The user selects what was pasted, and says so with Paste here.
+    field.setText("Hello you", caret: 6, selected: 3)
+    try await stage.click(.paste)
+    await stage.fixture.reach(.pasted(confirmed: true))
+    #expect(stage.fixture.world.inserted == ["you", "there"])
+    await stage.fixture.reopen()
+    #expect(stage.session?.draftNumber == nil && stage.session?.draftCount == 1)
+    stage.press(kVK_Return)
+    await stage.fixture.reach(.pasted(confirmed: true))
+    #expect(stage.fixture.world.inserted == ["you", "there", "there"])
   }
 
   /// Drawn in every state with the number, and doing nothing in those that do something else.

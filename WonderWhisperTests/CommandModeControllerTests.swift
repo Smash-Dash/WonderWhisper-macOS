@@ -464,6 +464,29 @@ struct CommandModeControllerTests {
     #expect(fixture.saved.first?.selectedText == "there\n")
   }
 
+  /// In the place it came from, with the same look at that place as for a draft.
+  @Test func theOriginalIsPastedWhereItWasSelectedAndNowhereElse() async {
+    for isElsewhere in [false, true] {
+      let fixture = CommandModeFixture()
+      fixture.world.field.setText("Hello there\nBye", caret: 6, selected: 6)
+      fixture.world.answer("you", reading: "instruction")
+      await fixture.say("say you instead")
+      await fixture.reach(.ready)
+      fixture.controller.undo()
+      if isElsewhere { fixture.world.field.setText("Hello there\nBye", caret: 0, selected: 5) }
+      fixture.controller.paste()
+      if isElsewhere {
+        await fixture.wait("refusal") {
+          fixture.controller.session?.placeMismatch == .selectionChanged
+        }
+        #expect(fixture.world.inserted.isEmpty)
+      } else {
+        await fixture.reach(.pasted(confirmed: true))
+        #expect(fixture.world.inserted == ["there\n"])
+      }
+    }
+  }
+
   @Test func selectionOnlyACopyReadsIsCheckedWithACopy() async {
     let fixture = CommandModeFixture()
     fixture.world.field.attributes[kAXSelectedTextRangeAttribute] = nil

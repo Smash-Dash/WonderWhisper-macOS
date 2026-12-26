@@ -61,7 +61,7 @@ struct CommandDraftStepTests {
     #expect(original.badge == "Original")
     #expect(original.stepper == .init(hasPrevious: false, hasNext: true))
     #expect(original.text == .draft("Old.", changed: [], isEditable: true))
-    #expect(original.button == .init(title: "Paste", isEnabled: false))
+    #expect(original.button == .init(title: "Paste", isEnabled: true))
     one.redo()
     #expect(one.draft == "One.")
 
@@ -219,7 +219,7 @@ struct CommandDraftStepTests {
     session.finishPaste(.confirmed)
     check(session.reopen())
     #expect(session.draftNumber == 2 && session.draftCount == 3)
-    // Closed at the selected text, which cannot be pasted itself, and at an emptied draft.
+    // Closed at the selected text, and at an emptied draft.
     for _ in 1...2 { session.undo() }
     session.close()
     check(session.reopen())
@@ -237,8 +237,50 @@ struct CommandDraftStepTests {
     session.writingFailed(ticket: ticket)
     session.undo()
     #expect(session.draft == "Old.")
-    #expect(session.canRetry && !session.canPaste)
-    check(session.beginPaste() == nil)
+    #expect(session.canRetry && !session.pastesAsSpoken)
+    #expect(session.beginPaste()?.text == "Old.")
+  }
+
+  /// The way back to the old text once a draft has replaced it.
+  @Test func theOriginalIsPastedAgainAfterADraftWas() throws {
+    var session = try Base.written("One.", selection: "Old.")
+    _ = session.beginPaste()
+    session.finishPaste(.confirmed)
+    check(session.reopen())
+    session.undo()
+    #expect(Self.content(session).button?.title == "Paste here")
+    #expect(session.beginPaste() == .init(text: "Old.", here: true))
+    session.finishPaste(.confirmed)
+    check(session.reopen())
+    #expect(session.draftNumber == nil && session.draftCount == 1)
+    session.redo()
+    #expect(session.beginPaste()?.text == "One.")
+  }
+
+  /// Nothing was heard, so there is no turn to come back for: the drafts are enough.
+  @Test func theOriginalOfADraftMadeOnlyByHandIsPastedAndReopened() throws {
+    var session = CommandSession()
+    session.setSelection("Old.")
+    check(session.receiveTranscript("", turn: session.currentTurn) == nil)
+    session.edit("Typed.")
+    session.undo()
+    var cancelled = session
+    check(cancelled.beginTurn())
+    cancelled.cancelRecording()
+    #expect(cancelled.state == .ready && cancelled.draftCount == 1)
+    #expect(session.beginPaste()?.text == "Old.")
+    session.finishPaste(.confirmed)
+    check(session.reopen())
+    #expect(session.draft == "Old." && session.canRedo)
+  }
+
+  @Test func theOriginalIsPastedAndReopenedWhenTheOnlyDraftWasEmptied() throws {
+    var session = try Base.written("", selection: "Old.")
+    session.undo()
+    #expect(session.beginPaste()?.text == "Old.")
+    session.finishPaste(.confirmed)
+    check(session.reopen())
+    #expect(session.draft == "Old.")
   }
 
   @Test func aRefusedAnswerIsOnlyMentionedFromTheDraftItWasFor() throws {

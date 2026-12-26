@@ -162,11 +162,11 @@ struct CommandSession: Equatable, Sendable {
   /// Whether the next paste goes to a place the user still has to click.
   var asksForPlace: Bool { hasPaste && placeMismatch != nil }
   /// Whether pasting now would paste the words as spoken, because no draft came of them.
-  var pastesAsSpoken: Bool { pasteText != nil && writtenDraft == nil }
+  var pastesAsSpoken: Bool { pasteText != nil && draftCount == 0 }
   var canReopen: Bool {
     switch state {
     // Whatever is on screen: the other drafts come back with it.
-    case .closed, .pasted: return unansweredText != nil || versions.contains(where: isWritten)
+    case .closed, .pasted: return unansweredText != nil || versions.contains(where: hasTextToPaste)
     default: return false
     }
   }
@@ -185,17 +185,20 @@ struct CommandSession: Equatable, Sendable {
 
   /// The current draft, unless it is empty or still the untouched selection.
   var writtenDraft: String? {
-    guard let version = currentVersion, isWritten(version) else { return nil }
+    guard let version = currentVersion, version.origin != .selection, hasTextToPaste(version) else {
+      return nil
+    }
     return version.text
   }
 
-  private func isWritten(_ version: CommandVersion) -> Bool {
-    version.origin != .selection
+  /// The selected text counts from the first draft on: then it is the way back to how it was.
+  private func hasTextToPaste(_ version: CommandVersion) -> Bool {
+    (version.origin != .selection || draftCount > 0)
       && !version.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   private var pasteText: String? {
-    if let writtenDraft { return writtenDraft }
+    if let version = currentVersion, hasTextToPaste(version) { return version.text }
     // An emptied draft is the user's choice; the words behind it are not brought back. And next
     // to drafts, what was said last is a change to one of them.
     return draftCount == 0 ? unansweredText : nil
@@ -558,6 +561,6 @@ struct CommandSession: Equatable, Sendable {
   /// Where the session stands with nothing in progress; nil when it holds nothing.
   private var restingState: State? {
     if unansweredText != nil { return .failed(.stopped) }
-    return writtenDraft == nil && turns.isEmpty ? nil : .ready
+    return turns.isEmpty && !versions.contains(where: hasTextToPaste) ? nil : .ready
   }
 }

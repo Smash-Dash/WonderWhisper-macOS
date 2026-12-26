@@ -58,20 +58,29 @@ struct CommandSessionTests {
     #expect(session.currentReading?.reading == .content)
   }
 
-  @Test func selectionIsVersionZeroAndIsNotPastedUntouched() throws {
+  @Test func selectionIsVersionZeroAndIsPastedOnceThereIsADraft() throws {
     var session = CommandSession()
     session.setSelection("Old text.")
     #expect(session.draft == "Old text.")
     #expect(session.draftNumber == nil)
+    var untouched = session
+    #expect(!untouched.canPaste)
+    untouched.close()
+    #expect(!untouched.canReopen)
     let ticket = try need(session.receiveTranscript("shorter", turn: session.currentTurn))
     #expect(session.exchanges.last?.start == "Old text.")
+    // Without a draft only the words can be pasted.
+    var failed = session
+    failed.writingFailed(ticket: ticket)
+    #expect(failed.pastesAsSpoken)
+    #expect(failed.beginPaste()?.text == "shorter")
     Self.answer("Old.", ticket: ticket, in: &session)
     #expect(session.draftNumber == 1)
     #expect(session.previousText == "Old text.")
     session.undo()
     #expect(session.draft == "Old text.")
-    #expect(!session.canPaste)
-    check(session.beginPaste() == nil)
+    #expect(session.canPaste && !session.pastesAsSpoken)
+    #expect(session.beginPaste() == .init(text: "Old text.", here: false))
   }
 
   @Test func selectionThatArrivesAfterWritingStartedIsIgnored() throws {

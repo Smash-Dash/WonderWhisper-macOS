@@ -209,9 +209,10 @@ started, only when the user says so.
   here, Copy, typing, kept words, "Use as text" and the next spoken change all work on it. Looking
   at another draft changes nothing. A change or typing in an older draft adds a new one at the end;
   no draft is ever removed, and a reopened session has them all. Text that was selected at the
-  start is "Original", the step before Draft 1; it can be copied and changed but not pasted. While
-  a turn is heard, written or pasted the chevrons wait. The model is told when the user went back,
-  and which draft it starts from.
+  start is "Original", the step before Draft 1; it works like any draft, so a paste of it puts the
+  old text back. Before Draft 1 the selected text has no Paste. While a turn is heard, written or
+  pasted the chevrons wait. The model is told when the user went back, and which draft it starts
+  from.
 - Keys: the shortcut talks again, Return pastes, Shift-Return makes a new line, Esc cancels,
   stops or closes, Tab uses the words the other way, ⌘[ / ⌘] and ⌘Z / ⇧⌘Z show the previous and
   the next draft, ⌘C copies, ⌘R tries again. Every one but the shortcut and Shift-Return is also a

@@ -20,6 +20,7 @@ in [spec.md](spec.md).
 | A lock holds in every draft; one from a turn that did nothing else holds from that turn's draft on | Tie every lock to its draft | "Don't change that" is a rule for the session, as the user expects after going back one draft. Going back before a turn that only locked words is the way to be without it. |
 | What holds in a draft is worked out from the drafts it was made from | Switch locks on and off while the user moves | Looking at an older draft and coming back must change nothing. |
 | A new draft always goes to the end, whatever it was made from | Drop the drafts after the one that was changed, as Undo does; a tree of drafts | The user wants to go back, copy or paste an older draft, and not lose the newer ones for it. A row with fixed numbers can be read at a glance. |
+| The selected text can be pasted once there is a draft | Copy only, as with Undo before | After a paste it is the way to put the old text back. Before the first draft there is nothing to go back from. |
 | Undo and Redo are the same as the two chevrons | A second history for undo | Two ways through the same drafts that end in different places cannot be explained. |
 | The model gets the panel's draft numbers, 0 for the selected text | Count from 1 with the selection | A user who sees "Draft 2 of 3" may say it. |
 | The user may change kept words by hand | Make them read-only | It is their text; the lock is for the model. |
