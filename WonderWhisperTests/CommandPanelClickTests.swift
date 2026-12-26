@@ -30,6 +30,8 @@ struct CommandPanelClickTests {
         orderFront: { window in
           window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
           window.alphaValue = 0
+          // A click would make the panel key, and this app active for every other suite.
+          (window as? CommandPanelWindow)?.takesKeyboard = false
           window.orderFrontRegardless()
         },
         makeKey: { _ in }
@@ -82,6 +84,8 @@ struct CommandPanelClickTests {
           await settle(milliseconds: 50)
         }
       }
+      // The other click suites check that this app was left alone.
+      #expect(!window.isKeyWindow && !NSApp.isActive, sourceLocation: sourceLocation)
       // Outside the gate, which every other suite that clicks waits for.
       await settle()
     }
@@ -272,7 +276,7 @@ struct CommandPanelClickTests {
     let stage = Stage()
     defer { stage.close() }
     await stage.ready("One.")
-    #expect(stage.window.canBecomeKey)
+    #expect(CommandPanelWindow().canBecomeKey)
     #expect(!stage.window.canBecomeMain)
     #expect(stage.window.styleMask.contains(.nonactivatingPanel))
     #expect(stage.window.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary]))

@@ -5,6 +5,8 @@ import Carbon.HIToolbox
 /// it stays the active one, and it handles the session's keys before the text in it does.
 final class CommandPanelWindow: NSPanel {
   var onAction: ((CommandPanelAction) -> Void)?
+  /// Off only in tests: a click would otherwise take the keyboard from whoever uses that Mac.
+  var takesKeyboard = true
 
   init() {
     super.init(
@@ -24,7 +26,7 @@ final class CommandPanelWindow: NSPanel {
     animationBehavior = .none
   }
 
-  override var canBecomeKey: Bool { true }
+  override var canBecomeKey: Bool { takesKeyboard }
   override var canBecomeMain: Bool { false }
 
   override func sendEvent(_ event: NSEvent) {
