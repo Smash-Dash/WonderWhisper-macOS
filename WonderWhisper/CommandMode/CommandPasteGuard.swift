@@ -75,9 +75,15 @@ enum CommandPasteGuard {
     _ text: String, from earlier: ActiveTextFieldContext?, to field: ActiveTextFieldContext?
   ) -> Bool {
     guard let field, field != earlier else { return false }
-    let whole = text.filter { !$0.isWhitespace }
+    let whole = letters(of: text)
     let pasted = String(whole.suffix(200))
     guard !pasted.isEmpty else { return false }
+    // A field that lost the focus can stop telling its cursor. The end of its text says nothing
+    // then: it may always have been there.
+    if field.cursorLocation == nil, let earlier, earlier.cursorLocation != nil {
+      return letters(of: field.text).occurrences(of: pasted)
+        > letters(of: earlier.text).occurrences(of: pasted)
+    }
     let before = beforeCursor(of: field)
     // A field that told nothing before can have held the text already, unless it holds no other.
     guard let earlier else { return before.hasSuffix(pasted) && whole.hasSuffix(before) }
@@ -90,8 +96,10 @@ enum CommandPasteGuard {
     let text = field.cursorLocation.map {
       String(decoding: Array(field.text.utf16.prefix($0)), as: UTF16.self)
     } ?? field.text
-    return text.filter { !$0.isWhitespace }
+    return letters(of: text)
   }
+
+  private static func letters(of text: String) -> String { text.filter { !$0.isWhitespace } }
 }
 
 private extension String {

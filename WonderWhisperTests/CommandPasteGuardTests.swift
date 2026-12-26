@@ -215,6 +215,21 @@ struct CommandPasteGuardTests {
     #expect(CommandPasteGuard.isPasted("new line", from: selected, to: field))
   }
 
+  /// The paste went elsewhere: the field lost the focus and stopped telling its cursor.
+  @Test func aCursorThatIsGoneIsNotAPaste() {
+    func isPasted(_ text: String, from earlier: String, cursor: Int, to field: String) -> Bool {
+      CommandPasteGuard.isPasted(
+        text, from: ActiveTextFieldContext(text: earlier, cursorLocation: cursor),
+        to: ActiveTextFieldContext(text: field, cursorLocation: nil)
+      )
+    }
+    #expect(!isPasted("world", from: "Hello world", cursor: 5, to: "Hello world"))
+    #expect(!isPasted("Done.", from: "Done.", cursor: 5, to: "Done."))
+    #expect(!isPasted("world", from: "Hello world", cursor: 5, to: "Hello, world"))
+    // It arrived, and the focus went on afterwards.
+    #expect(isPasted("new world", from: "Hello world", cursor: 5, to: "Hello new world world"))
+  }
+
   /// Chat and mail apps change their title when something arrives.
   @Test func unreadCountInTheTitleIsNotAnotherPlace() {
     let same: [(String, String)] = [
