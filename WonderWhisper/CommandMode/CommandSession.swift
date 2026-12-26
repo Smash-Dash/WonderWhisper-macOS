@@ -73,6 +73,8 @@ struct CommandSession: Equatable, Sendable {
   var isWaitingForPlace = false
   /// Words the user asked to keep, also those let go again.
   private var locks: [CommandLock] = []
+  /// Locks taken off in the panel, with the last turn there was by then.
+  private var letGo: [LetGo] = []
 
   /// The version on screen.
   private var cursor: Int?
@@ -102,6 +104,11 @@ struct CommandSession: Equatable, Sendable {
   private struct FilledFact: Equatable {
     let fact: CommandFact
     let version: Int
+  }
+
+  private struct LetGo: Equatable {
+    let phrase: String
+    let turn: Int
   }
 
   /// What the next request from version `base` tells the writer about its last answer.
@@ -387,13 +394,18 @@ struct CommandSession: Equatable, Sendable {
     guard let last = spoken.last else { return nil }
     writingBase = rereading == nil ? cursor : currentVersion?.base
     let ignored: Set<Int> = change == .reread && readAs == .content ? [last.id] : []
+    var hint = hint?.base == writingBase ? hint?.kind : nil
+    // Said about an answer before; the words that hold now may no longer say so.
+    if hint == .onlyEdits, !CommandSpokenCue(turns: spoken.map(\.transcript)).protectsTheRest {
+      hint = nil
+    }
     exchanges.append(CommandExchange(
       spoken: spoken, readAs: readAs, change: change,
       start: writingBase.map { versions[$0].text }, draftNumber: writingBase.map(number(of:)),
       locks: phrases(lockedIn: writingBase, ignoring: ignored),
-      hint: hint?.base == writingBase ? hint?.kind : nil
+      hint: hint, letGo: phrasesLetGo(after: spoken)
     ))
-    hint = nil
+    self.hint = nil
     attempt += 1
     failedReread = nil
     // One search at a time, and this answer may need one.
@@ -409,11 +421,13 @@ struct CommandSession: Equatable, Sendable {
   /// How the draft on screen differs from what the writer last answered.
   private var draftChange: CommandExchange.DraftChange {
     guard let answer = versions.last(where: { $0.turn != nil }), let cursor else { return .none }
-    guard versions[cursor].text != answer.text else { return answer.isFilled ? .filled : .none }
     let edits = line(of: cursor).prefix { $0.isHandEdit }.count
     let isLastAnswer = line(of: cursor).dropFirst(edits).first?.id == answer.id
     switch (isLastAnswer, edits > 0) {
-    case (true, _): return .edited
+    case (true, _):
+      guard versions[cursor].text == answer.text else { return .edited }
+      return answer.isFilled ? .filled : .none
+    // Also when the text is the same: a turn can have changed only what is locked.
     case (false, false): return .wentBack
     case (false, true): return .wentBackAndEdited
     }
@@ -440,6 +454,23 @@ struct CommandSession: Equatable, Sendable {
   mutating func unlock(_ phrase: String) {
     guard canUnlock else { return }
     locks.removeAll { $0.isFor(phrase) }
+    letGo.append(LetGo(phrase: phrase, turn: turnID))
+  }
+
+  /// The words let go in the panel after `spoken` asked for them. Answering those turns again does
+  /// not lock them again; only saying it anew does.
+  private func phrasesLetGo(after spoken: [CommandTurn]) -> [String] {
+    var phrases: [String] = []
+    for released in letGo {
+      func isAsked(_ turns: [CommandTurn]) -> Bool {
+        CommandSpokenCue(turns: turns.map(\.transcript)).asksToKeep(released.phrase)
+      }
+      guard isAsked(spoken.filter { $0.id <= released.turn }),
+            !isAsked(spoken.filter { $0.id > released.turn }),
+            !phrases.contains(released.phrase) else { continue }
+      phrases.append(released.phrase)
+    }
+    return phrases
   }
 
   private mutating func lock(_ phrases: [String], turn: Int) {
@@ -760,6 +791,9 @@ struct CommandSession: Equatable, Sendable {
     if case .pasted(let confirmed) = state {
       placeMismatch = confirmed ? .alreadyPasted : .pasteAttempted
     }
+    // What went wrong with a second reading before that is over.
+    if failedReread != nil { hint = nil }
+    failedReread = nil
     pasteProblem = nil
     state = restingState
     return true

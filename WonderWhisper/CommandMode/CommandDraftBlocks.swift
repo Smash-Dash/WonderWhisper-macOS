@@ -57,20 +57,28 @@ struct CommandDraftBlocks: Equatable, Sendable {
     return lines
   }
 
-  /// `text` without the block numbers a writer copied along; only when every line has one and
-  /// the draft itself has no such lines.
-  func withoutNumbers(_ text: String) -> String {
-    let pattern = #"^[0-9]+\| ?"#
-    func isNumbered(_ line: String) -> Bool {
-      line.range(of: pattern, options: .regularExpression) != nil
+  /// `text` without the block numbers a writer copied along. They count as copied only when the
+  /// draft was sent with numbers and has no such lines itself, every line of `text` has one, they
+  /// go up, and they fit: from a block in `range` for an edit; for a whole text from 1, or with a
+  /// line that is still the block of its number. Otherwise they are text like any other.
+  func withoutNumbers(_ text: String, startingIn range: ClosedRange<Int>? = nil) -> String {
+    func split(_ line: String) -> (number: Int, text: String)? {
+      guard let prefix = line.range(of: #"^[0-9]+\| ?"#, options: .regularExpression),
+            let number = CommandScope.number(String(line[prefix].prefix { $0 != "|" })) else {
+        return nil
+      }
+      return (number, String(line[prefix.upperBound...]))
     }
     var copy = CommandDraftBlocks(text)
-    guard !copy.blocks.isEmpty, copy.blocks.allSatisfy({ isNumbered($0.text) }),
-          !blocks.contains(where: { isNumbered($0.text) }) else { return text }
-    for index in copy.blocks.indices {
-      copy.blocks[index].text = copy.blocks[index].text
-        .replacingOccurrences(of: pattern, with: "", options: .regularExpression)
-    }
+    let lines = copy.blocks.compactMap { split($0.text) }
+    guard let first = lines.first?.number, lines.count == copy.blocks.count,
+          zip(lines, lines.dropFirst()).allSatisfy({ $0.number < $1.number }),
+          !blocks.isEmpty, !blocks.contains(where: { split($0.text) != nil }) else { return text }
+    let isCopied = range?.contains(first) ?? (first == 1 || lines.contains {
+      (1...blocks.count).contains($0.number) && blocks[$0.number - 1].text == $0.text
+    })
+    guard isCopied else { return text }
+    for (index, line) in lines.enumerated() { copy.blocks[index].text = line.text }
     return copy.text
   }
 

@@ -844,6 +844,45 @@ struct CommandModeControllerTests {
     #expect(fixture.controller.session?.draft == Self.mail)
   }
 
+  @Test func secondAnswerThatKeepsTheWordsLocksThem() async {
+    let fixture = CommandModeFixture()
+    fixture.world.answer(Self.mail)
+    await fixture.say("write to priya")
+    await fixture.reach(.ready)
+    fixture.world.answer(raw: Self.edit(2, "We meet at 6.") + "<LOCK>before the film</LOCK>")
+    fixture.world.answer(raw: Self.edit(2, "Meet before the film?"))
+    await fixture.say("shorter, but don't change before the film")
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 3)
+    #expect(fixture.controller.session?.draft == "Hi Priya,\n\nMeet before the film?\n\nSam")
+    #expect(fixture.controller.session?.lockedPhrases == ["before the film"])
+  }
+
+  @Test func bothAnswersBreakADifferentLock() async {
+    let fixture = await Self.locked()
+    fixture.world.answer(raw: Self.edit(3, "S.") + "<LOCK>Sam</LOCK>")
+    fixture.world.answer(raw: Self.edit(2, "We meet at 6."))
+    await fixture.say("shorter, but don't change sam")
+    await fixture.reach(.failed(.lock(["before the film"])))
+    #expect(fixture.controller.session?.draft == Self.mail)
+    #expect(fixture.controller.session?.lockedPhrases == ["before the film", "Sam"])
+  }
+
+  @Test func failedSecondRequestKeepsWhatTheTurnAskedToKeep() async {
+    let fixture = CommandModeFixture()
+    fixture.world.answer(Self.mail)
+    await fixture.say("write to priya")
+    await fixture.reach(.ready)
+    fixture.world.answer(raw: Self.edit(2, "We meet at 6.") + "<LOCK>before the film</LOCK>")
+    fixture.world.failNextAnswer()
+    await fixture.say("shorter, but don't change before the film")
+    await fixture.reach(.failed(.lock(["before the film"])))
+    #expect(fixture.world.requests.count == 3)
+    #expect(fixture.controller.session?.draft == Self.mail)
+    #expect(fixture.controller.session?.lockedPhrases == ["before the film"])
+    #expect(fixture.controller.session?.canRetry == true)
+  }
+
   /// The selection, the field, the clipboard and the screen all say it, and the writer obeys.
   @Test func textOnTheScreenNeitherLocksNorLetsGo() async {
     let fixture = CommandModeFixture()
@@ -1363,6 +1402,37 @@ struct CommandModeControllerTests {
       #expect(fixture.controller.session?.draft == "you")
       fixture.controller.close()
       #expect(fixture.saved.map(\.output) == ["you all\n", "you\n"])
+    }
+  }
+
+  /// "Paste here" leaves out the spaces that were around the selection. It is the same draft.
+  @Test func draftPastedAgainWithoutTheSpacesOfTheSelectionIsNoNewEntry() async {
+    for isPastedFirst in [true, false] {
+      let fixture = CommandModeFixture()
+      fixture.world.field.setText("Hello there\nBye", caret: 6, selected: 6)
+      fixture.world.answer("you", reading: "instruction")
+      await fixture.say("say you instead")
+      await fixture.reach(.ready)
+      if isPastedFirst {
+        fixture.controller.paste()
+        await fixture.reach(.pasted(confirmed: true))
+      } else {
+        fixture.controller.close()
+        fixture.world.field.setText("Hello there\nBye", caret: 0)
+      }
+      await fixture.reopen()
+      if !isPastedFirst {
+        fixture.controller.paste()
+        await fixture.wait("the place to be asked for") {
+          fixture.controller.session?.asksForPlace == true
+        }
+      }
+      fixture.controller.paste()
+      await fixture.reach(.pasted(confirmed: true))
+      #expect(fixture.world.inserted.last == "you")
+      await fixture.reopen()
+      fixture.controller.close()
+      #expect(fixture.saved.map(\.output) == ["you\n"])
     }
   }
 

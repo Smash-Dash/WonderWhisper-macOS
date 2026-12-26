@@ -58,6 +58,41 @@ struct CommandAnswerResolverTests {
     }
   }
 
+  @Test func literalNumberInAnEditStays() throws {
+    let answer = try Self.resolver().answer(in: Self.edits("2", "<EDIT block=\"2\">3| pending</EDIT>"))
+    #expect(answer.draft
+      == Self.mail.replacingOccurrences(of: "The plan is good.", with: "3| pending"))
+    #expect(try Self.resolver(base: nil).answer(in: Self.whole("1| a\n2| b")).draft == "1| a\n2| b")
+    #expect(Self.resolver(base: nil).partial(of: Self.whole("1| a\n2| b"))?.text == "1| a\n2| b")
+  }
+
+  @Test func wholeTextIsUsedWhenAnEditNextToItCannotBeRead() throws {
+    let new = Self.mail.replacingOccurrences(of: "good", with: "great")
+    let answer = try Self.resolver().answer(in: Self.edits(
+      "2", "<EDIT block=\"2\">The plan is great.</EDIT>", "<EDIT>x</EDIT>",
+      "<DRAFT>\n\(new.replacingOccurrences(of: "long", with: "short"))\n</DRAFT>"
+    ))
+    // The line outside the scope is still put back.
+    #expect(answer.draft == new)
+  }
+
+  @Test func secondAnswerIsHeldToWhatTheFirstWasAskedToKeep() throws {
+    let resolver = Self.resolver(said: "shorten it but don't change the greeting")
+    let lock = "<LOCK>Hi Priya,</LOCK>"
+    let greeting = Refusal.brokenLock(["Hi Priya,"], asked: ["Hi Priya,"])
+    let broken = Self.whole("The plan is good.") + lock
+    #expect(throws: greeting) { try resolver.answer(in: broken) }
+    var second = try #require(resolver.forSecondTry(after: greeting, to: broken))
+    #expect(throws: greeting) { try second.answer(in: Self.whole("The plan is good.")) }
+    #expect(try second.answer(in: Self.whole("Hi Priya,\n\nThe plan is good.")).locks == ["Hi Priya,"])
+    // Refused for something else: the redraft gets the line back.
+    let unusable = Self.edits("all", "<EDIT>x</EDIT>") + lock
+    #expect(throws: Refusal.unusable) { try resolver.answer(in: unusable) }
+    second = try #require(resolver.forSecondTry(after: .unusable, to: unusable))
+    let redraft = try second.answer(in: Self.whole("The plan is good."))
+    #expect(redraft.draft.hasPrefix("Hi Priya,") && redraft.locks == ["Hi Priya,"])
+  }
+
   @Test func nestedListKeepsItsIndentation() throws {
     let answer = try Self.resolver(base: "1. one\n   - a\n   - b\n2. two").answer(in: Self.edits(
       "3", "<EDIT block=\"3\">\n   - B\n</EDIT>"
@@ -189,6 +224,75 @@ struct CommandAnswerResolverTests {
     for raw in [Self.edits("9", "<EDIT block=\"9\">x</EDIT>"), Self.edits("2", "<EDIT block=\"3\">x</EDIT>"),
                 "<SCOPE draft=\"1\">2</SCOPE><EDIT block=\"2\">x</EDIT>"] {
       #expect(try second(after: raw).answer(in: redraft).draft.hasPrefix("Dear Priya,"), "\(raw)")
+    }
+  }
+
+  private static let three = "Oak\nRain\nRiver"
+  private static let onlyTheSecond = "Only change the second line to Wind, leave the rest alone"
+
+  /// The words of the user hold for both answers, however the second one puts its scope.
+  @Test func secondAnswerCannotWidenWhatTheUserProtected() throws {
+    let resolver = Self.resolver(base: Self.three, said: Self.onlyTheSecond)
+    let twice = Self.edits("2", "<EDIT block=\"2\">bad</EDIT>", "<EDIT block=\"2\">again</EDIT>")
+    let second = try #require(resolver.forSecondTry(after: .unusable, to: twice))
+    for scope in ["1-3", "1-2", "2", "1, 2, 3", "all", nil] {
+      let raw = Self.whole("Elm\nWind\nSea", scope: scope)
+      #expect(try second.answer(in: raw).draft == "Oak\nWind\nRiver", "\(scope ?? "-")")
+      #expect(second.partial(of: raw)?.text != "Elm\nWind\nSea")
+    }
+    #expect(throws: Refusal.outsideScope) {
+      try second.answer(in: Self.whole("Elm\nWind\nSea", scope: "1, 3"))
+    }
+    #expect(throws: Refusal.outsideScope) {
+      try second.answer(in: Self.edits("1-2", "<EDIT block=\"1\">Elm</EDIT>"))
+    }
+    // The same when the first answer only broke a rule about the rest or about a lock.
+    for reason in [Refusal.outsideScope, .brokenLock(["Rain"], asked: [])] {
+      let second = try #require(resolver.forSecondTry(
+        after: reason, to: Self.edits("2", "<EDIT block=\"2\">Wind</EDIT>")
+      ))
+      #expect(throws: Refusal.outsideScope) {
+        try second.answer(in: Self.edits("1-2", "<EDIT block=\"1\">Elm</EDIT>"))
+      }
+    }
+  }
+
+  @Test func scopeOfEveryBlockIsTheWholeText() throws {
+    let resolver = Self.resolver(base: Self.three, said: Self.onlyTheSecond)
+    for reading in ["instruction", "content"] {
+      for scope in ["1-3", "1, 2-3", "all"] {
+        let raw = Self.edits(scope, "<EDIT block=\"1\">Elm</EDIT>", reading: reading)
+        #expect(throws: Refusal.outsideScope) { try resolver.answer(in: raw) }
+        #expect(resolver.partial(of: Self.whole("Elm\nWind\nSea", scope: scope))?.text != "Elm\nWind\nSea")
+        // Nor is it a scope that the second answer could be held to.
+        let second = try #require(resolver.forSecondTry(after: .outsideScope, to: raw))
+        #expect(throws: Refusal.outsideScope) {
+          try second.answer(in: Self.whole("Elm\nWind\nSea", scope: "1-3"))
+        }
+      }
+    }
+    // Without such words it is what the writer says.
+    #expect(try Self.resolver(base: Self.three).answer(in: Self.whole("Elm\nWind\nSea", scope: "1-3")).draft
+      == "Elm\nWind\nSea")
+  }
+
+  @Test func whatTheFirstAnswerWasAskedToKeepOutlivesTheSecond() throws {
+    let base = "Oak\nRain\nRiver"
+    let resolver = Self.resolver(base: base, said: "shorter but don't change oak", locks: ["River"])
+    let first = Self.whole("Rain\nRiver") + "<LOCK>Oak</LOCK>"
+    #expect(throws: Refusal.brokenLock(["Oak"], asked: ["Oak"])) { try resolver.answer(in: first) }
+    let second = try #require(
+      resolver.forSecondTry(after: .brokenLock(["Oak"], asked: ["Oak"]), to: first)
+    )
+    // Kept, without saying so once more, whatever it calls the turn.
+    for reading in ["instruction", "content"] {
+      let raw = "<READING>\(reading)</READING><SCOPE>all</SCOPE><DRAFT>Oak\nRiver</DRAFT>"
+      let answer = try second.answer(in: raw)
+      #expect(answer.locks == ["Oak"] && answer.reading != .content)
+    }
+    // Broken by way of another lock.
+    #expect(throws: Refusal.brokenLock(["River"], asked: ["Oak"])) {
+      try second.answer(in: Self.whole("Oak\nRain"))
     }
   }
 
@@ -344,6 +448,16 @@ struct CommandAnswerResolverTests {
     #expect(whole.draft == "A gray color.\n\nIt is grey.")
   }
 
+  /// Words that stay can go from one line to the next, and an edit only sees its own.
+  @Test func spellingRulesLeaveALockOverTwoLinesAlone() throws {
+    let base = "Hi\nThe colour\nis grey"
+    let resolver = Self.resolver(base: base, locks: ["colour\nis"], spelling: "colour -> color\nHi -> Hello")
+    let answer = try resolver.answer(in: Self.edits(
+      "1-2", "<EDIT block=\"1\">Hi all</EDIT>", "<EDIT block=\"2\">A colour</EDIT>"
+    ))
+    #expect(answer.draft == "Hello all\nA colour\nis grey")
+  }
+
   @Test func lookupLeavesAVisibleGap() throws {
     let gap = "[look up: opening hours]"
     let alone = "<READING>instruction</READING><LOOKUP>opening hours</LOOKUP>"
@@ -357,9 +471,49 @@ struct CommandAnswerResolverTests {
     )
     #expect(written.lookup == "opening hours")
     #expect(written.draft.components(separatedBy: gap).count == 2)
-    // Its tag inside a text is text.
-    let text = try Self.resolver(base: nil).answer(in: "<DRAFT>Use <LOOKUP>x</LOOKUP> here</DRAFT>")
-    #expect(text.lookup == nil && text.reading == nil)
+    // Numbers of another draft are no reason for an error nobody expects.
+    #expect(throws: Refusal.unusable) {
+      try Self.resolver().answer(in: scoped.replacingOccurrences(of: "4", with: "3"))
+    }
+  }
+
+  // MARK: - Tags that are broken or in the wrong place
+
+  /// None of them is ever text, and a rule that cannot be read is not taken for "all".
+  @Test func brokenTagsNeverReachTheDraft() throws {
+    for raw in ["<READING>instruction\nAll new.", "<SCOPE>all\nAll new.", "<LOCK>x\nAll new.",
+                "<UNLOCK>x\nAll new.", "<LOOKUP>x\nAll new.", "<scope>2\nAll new.", "All new.</DRAFT>",
+                "All new. <LOCK", "<DRAFT x>All new.</DRAFT>",
+                "<DRAFT>Use <LOOKUP>x</LOOKUP> here</DRAFT>", "<DRAFT>All new.\n<lock>x</lock>",
+                "<LOOKUP>a <DRAFT>b</LOOKUP>"] {
+      #expect(throws: Refusal.unusable, "\(raw)") { try Self.resolver().answer(in: raw) }
+      #expect(throws: Refusal.unusable, "\(raw)") { try Self.resolver(base: nil).answer(in: raw) }
+    }
+    let good = "<EDIT block=\"2\">X</EDIT>"
+    for raw in ["<SCOPE>2\n<DRAFT>All new.</DRAFT>", "<SCOPE 2><DRAFT>All new.</DRAFT>",
+                Self.edits("2, 3", good, "<EDIT block=\"3\" !>Y</EDIT>"), Self.edits("2", good, "<EDIT"),
+                Self.edits("2", "<EDIT block=\"2\">X <edit block=\"3\">Y</EDIT>")] {
+      #expect(throws: Refusal.unusable, "\(raw)") { try Self.resolver().answer(in: raw) }
+    }
+    // Words to keep that cannot be read, when there was something to keep.
+    let lock = Self.edits("2", good, "<LOCK>The plan")
+    #expect(throws: Refusal.unusable) { try Self.resolver(said: "shorter, keep the plan").answer(in: lock) }
+    #expect(try Self.resolver().answer(in: lock).draft.contains("\nX\n"))
+    // Escaped, it is text.
+    let text = try Self.resolver(base: nil).answer(in: "<DRAFT>Use &lt;LOCK>x&lt;/LOCK></DRAFT>")
+    #expect(text.draft == "Use <LOCK>x</LOCK>")
+  }
+
+  /// Without a text and without a scope, only something that holds makes an answer.
+  @Test func answerWithoutATextHasToSettleALock() throws {
+    let resolver = Self.resolver(said: "don't change the budget", locks: ["It is long."])
+    #expect(throws: Refusal.unusable) { try resolver.answer(in: "<LOCK>Budget</LOCK>") }
+    #expect(throws: Refusal.unusable) { try resolver.answer(in: "<UNLOCK>It is long.</UNLOCK>") }
+    #expect(throws: Refusal.unusable) {
+      try resolver.answer(in: "<SCOPE draft=\"3\">none</SCOPE><LOCK>Hi Priya,</LOCK>")
+    }
+    #expect(try resolver.answer(in: "<LOCK>Hi Priya,</LOCK>").locks == ["Hi Priya,"])
+    #expect(try resolver.answer(in: "<LOCK>It is long.</LOCK>").draft == Self.mail)
   }
 
   // MARK: - While it arrives

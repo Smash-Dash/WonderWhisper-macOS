@@ -126,6 +126,8 @@ struct CommandExchange: Equatable, Sendable {
   /// The locked words that are in that draft.
   let locks: [String]
   let hint: Hint?
+  /// Words these turns asked to keep, whose lock the user took off by hand since.
+  var letGo: [String] = []
   var answer: CommandAnswer?
 }
 

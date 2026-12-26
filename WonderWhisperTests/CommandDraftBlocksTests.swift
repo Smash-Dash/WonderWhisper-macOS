@@ -325,4 +325,18 @@ struct CommandDraftBlocksTests {
     // The draft itself has such lines.
     #expect(CommandDraftBlocks("1| A").withoutNumbers("1| B") == "1| B")
   }
+
+  @Test func textThatOnlyLooksNumberedStays() {
+    let blocks = CommandDraftBlocks("A\n\nB")
+    // No draft had numbers yet, or none like these.
+    #expect(CommandDraftBlocks("").withoutNumbers("1| a\n2| b") == "1| a\n2| b")
+    for text in ["3| pending", "2| pending", "0| a", "2| b\n1| a", "1| a\n1| b", "99999999999999999999| a"] {
+      #expect(blocks.withoutNumbers(text) == text, "\(text)")
+    }
+    // The first block went, and the second kept its number.
+    #expect(blocks.withoutNumbers("2| B\n\n3| C") == "B\n\nC")
+    // An edit can only have copied the number of its own place.
+    #expect(blocks.withoutNumbers("1| pending", startingIn: 2...2) == "1| pending")
+    #expect(blocks.withoutNumbers("2| B!\n3| C", startingIn: 2...2) == "B!\nC")
+  }
 }
