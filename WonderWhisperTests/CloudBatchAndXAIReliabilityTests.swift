@@ -373,13 +373,12 @@ struct CloudBatchAndXAIReliabilityTests {
       language: "en"
     ))
     provider.enqueuePCM16(Data(repeating: 3, count: 3_200))
-    _ = await server.wait { $0.binaryCount >= 1 }
+    try #require(await server.wait { $0.binaryCount == 1 })
 
-    let t0 = DictationClock.now()
-    let transcript = try await provider.endRealtime()
-    let elapsedMs = (DictationClock.now() - t0) * 1_000
+    let (transcript, wakeMs) = try await provider.endMeasuringDoneWake()
     #expect(transcript == "Complete streaming sentence.")
-    #expect(elapsedMs < 350, "xAI endRealtime took \(Int(elapsedMs)) ms")
+    #expect(server.binaryCount == 1, "no trailing silence before audio.done")
+    #expect(wakeMs < 350, "xAI took \(Int(wakeMs)) ms to return after transcript.done")
   }
 
   /// A silent clip aborts its stream without waiting for the finaliser already running. That
@@ -730,6 +729,20 @@ private final class XAIFrameCounter: @unchecked Sendable {
 }
 
 private extension XAIStreamingTranscriptionProvider {
+  /// The server sends no partials, so the first nonempty preview is transcript.done itself.
+  /// Take both marks on the provider actor. Socket delivery and scheduling the test again
+  /// are outside the wake time. A quiet wait or waiting for the timeout still counts.
+  func endMeasuringDoneWake() async throws -> (String, Double) {
+    var received: TimeInterval?
+    setOnPreviewUpdate { text in
+      if !text.isEmpty, received == nil { received = DictationClock.now() }
+    }
+    let text = try await endRealtime()
+    let returned = DictationClock.now()
+    let done = try #require(received, "no transcript.done preview")
+    return (text, (returned - done) * 1_000)
+  }
+
   /// What a silent clip followed at once by a new recording does to the provider, as one turn
   /// on the actor: neither call waits, so nothing else on the provider runs between them.
   func abortThenBeginRealtime(settings: TranscriptionSettings) async throws {
