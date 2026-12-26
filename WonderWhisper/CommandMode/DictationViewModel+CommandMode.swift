@@ -1,0 +1,127 @@
+import AppKit
+import Foundation
+
+/// Joins Command Mode sessions to the recording and transcription every dictation uses. Nothing
+/// here touches the cleanup or the paste of a dictation.
+extension DictationViewModel {
+  func makeCommandMode() -> CommandModeController {
+    let screen = ScreenContextService()
+    let writer = CommandWriter { keyAlias in
+      OpenRouterHTTPClient(apiKeyProvider: { KeychainService().getSecret(forKey: keyAlias) })
+    }
+    let recording: DictationController = controller
+    let history = history
+    let settings: any CommandWriterSettingsProviding = DefaultCommandWriterSettings()
+    let commandMode = CommandModeController(services: CommandModeServices(
+      target: { screen.keyDownTarget(sessionEpoch: 0) },
+      place: { CommandPlaceReader.live.place(of: $0) },
+      selectedText: { screen.selectedText(in: $0) },
+      fieldText: { screen.activeTextField(in: $0) },
+      write: { try await writer.write($0, settings: $1, onText: $2) },
+      insert: { await recording.insertCommandDraft($0, target: $1) },
+      save: { record in Task { await history.append(record) } },
+      copy: { text in
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+      },
+      writerSettings: { settings.commandWriterSettings() },
+      preferences: { [weak self] in self?.commandPreferences ?? CommandPreferences() }
+    ))
+    commandMode.cancelRecording = { [weak self] in self?.cancel() }
+    return commandMode
+  }
+
+  func makeCommandPanel() -> CommandPanelController {
+    CommandPanelController(
+      commandMode: commandMode,
+      shortcut: { [weak self] in
+        (self?.simpleCommand.selection ?? .rightOption).keycap
+      },
+      level: audioLevelPublisher,
+      heard: sonioxPreviewTextPublisher
+    )
+  }
+
+  private var commandPreferences: CommandPreferences {
+    CommandPreferences(
+      customRules: CommandRules.custom(in: simpleCommand.rules),
+      vocabulary: vocabCustom,
+      spellingRules: vocabSpelling,
+      readsFieldText: simpleCommand.enableActiveTextField
+    )
+  }
+
+  /// Transcribes a Command turn whose recording has stopped and gives it to its session.
+  /// `transcribed` runs as soon as the recorder is free for the next recording.
+  func finishCommandTurn(
+    prompt: PromptConfiguration?, trigger: DictationTriggerTimes,
+    onCaptureStopped: @escaping @Sendable () async -> Void, transcribed: () -> Void
+  ) async {
+    commandMode.recordingStopped(keyUp: trigger.keyEvent ?? trigger.callback)
+    let turn = commandMode.currentTurn
+    do {
+      let result = try await controller.finishTranscriptionOnly(
+        activePrompt: prompt, savesFailedRecording: true, trigger: trigger,
+        onCaptureStopped: onCaptureStopped
+      )
+      transcribed()
+      // Nil when Escape ended it during the release tail, which has told the session already.
+      if let result { await commandMode.receive(result, turn: turn) }
+    } catch {
+      transcribed()
+      commandMode.transcriptionFailed(turn: turn)
+    }
+  }
+}
+
+extension DictationConfiguration {
+  /// The recording of a Command turn. The session reads the selection and the field itself, once;
+  /// later turns read nothing at all.
+  func forCommandTurn(_ start: CommandModeController.TurnStart) -> DictationConfiguration {
+    var configuration = self
+    configuration.selectedTextEnabled = false
+    configuration.activeTextFieldEnabled = false
+    configuration.llmEnabled = true
+    if start == .next {
+      configuration.screenContextEnabled = false
+      configuration.clipboardContextEnabled = false
+    }
+    return configuration
+  }
+}
+
+extension CommandPlaceReader {
+  static let live = CommandPlaceReader(
+    isRunning: { NSRunningApplication(processIdentifier: $0)?.isTerminated == false },
+    frontmost: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+    frontWindow: { ScreenContextWindowKey.front(of: $0) },
+    application: { LiveContextAXElement(processIdentifier: $0) }
+  )
+}
+
+extension HistoryStore {
+  func append(_ record: CommandHistoryRecord) async {
+    await append(
+      fileURL: record.recording,
+      appName: record.target?.appName,
+      bundleID: record.target?.bundleID,
+      transcript: record.transcript,
+      output: record.output,
+      screenContext: record.screenTerms,
+      screenContextMethod: nil,
+      screenImage: nil,
+      selectedText: record.selectedText,
+      activeTextField: record.fieldText,
+      llmSystemMessage: record.messages.first?.text,
+      llmUserMessage: record.messages.isEmpty
+        ? nil : record.messages.dropFirst().map(\.text).joined(separator: "\n\n"),
+      transcriptionModel: record.transcriptionModel,
+      llmModel: record.writerModel,
+      transcriptionSeconds: record.transcriptionSeconds,
+      llmSeconds: record.writerSeconds,
+      totalSeconds: nil,
+      promptID: SimplePromptKind.command.promptID,
+      captureOutcome: record.captureOutcome
+    )
+  }
+}

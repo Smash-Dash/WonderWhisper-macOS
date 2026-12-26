@@ -49,9 +49,10 @@ final class StreamingTranscriptOverlay {
       parakeetLive: viewModel.parakeetLiveActivePublisher,
       previewText: viewModel.sonioxPreviewTextPublisher,
       dictationError: viewModel.dictationErrorPublisher,
-      visibility: { [weak self] shouldShow in
+      visibility: { [weak self, weak viewModel] shouldShow in
         guard let self else { return }
-        if shouldShow { self.show() } else { self.hide() }
+        // The Command panel shows its own words.
+        if shouldShow, viewModel?.isCommandTurn != true { self.show() } else { self.hide() }
       },
       text: { [weak self] text in self?.updateText(text) },
       error: { [weak self] message in self?.flashError(message) }
