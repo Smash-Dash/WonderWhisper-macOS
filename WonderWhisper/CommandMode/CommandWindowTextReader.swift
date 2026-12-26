@@ -73,6 +73,8 @@ struct CommandWindowTextReader {
     /// In reading order.
     private var after: [String] = []
     private(set) var wasCancelled = false
+    /// The title of the window whose own children are being read.
+    private var titleBar: String?
 
     init(
       limits: Limits, deadline: TimeInterval, now: @escaping () -> TimeInterval,
@@ -99,8 +101,11 @@ struct CommandWindowTextReader {
       var child = field
       for _ in 0..<limits.depth {
         guard !isOver, characters < limits.enough, let parent = child.parent() else { return }
-        let role = parent.answers(for: [kAXRoleAttribute])[kAXRoleAttribute]?.value as? String
-        guard let role, role != kAXApplicationRole else { return }
+        let answers = parent.answers(for: [kAXRoleAttribute, kAXTitleAttribute])
+        guard let role = answers[kAXRoleAttribute]?.value as? String,
+              role != kAXApplicationRole else { return }
+        // A native window lists the text of its title bar with its content.
+        titleBar = role == kAXWindowRole ? answers[kAXTitleAttribute]?.text.map(Self.oneLine) : nil
         let count = parent.childCount()
         switch place(of: child, in: parent, count: count) {
         case .at(let place):
@@ -163,6 +168,7 @@ struct CommandWindowTextReader {
         for child in backwards ? children.reversed() : children {
           guard !isOver else { break }
           switch look(at: child, backwards: backwards) {
+          case .text(let text) where depth == 0 && text == titleBar: continue
           case .text(let text):
             if backwards { line.insert(text, at: 0) } else { line.append(text) }
           case .group(let description):
@@ -197,7 +203,7 @@ struct CommandWindowTextReader {
         guard let text = answers[attribute]?.text else { return nil }
         // Another editor in the window can hold a whole book.
         let near = backwards ? text.suffix(limits.characters) : text.prefix(limits.characters)
-        let line = near.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let line = Self.oneLine(near)
         return line.isEmpty ? nil : line
       }
       switch role {
@@ -210,6 +216,10 @@ struct CommandWindowTextReader {
       default:
         return .group(description: nil)
       }
+    }
+
+    private static func oneLine(_ text: some StringProtocol) -> String {
+      text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     private func add(_ line: String, backwards: Bool) {

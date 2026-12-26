@@ -101,6 +101,26 @@ struct CommandWindowTextReaderTests {
     #expect(Self.reader().read(app, in: Element.ordinaryWindow).text == "first\nlast")
   }
 
+  /// As TextEdit lists it. Alone it would only be a pill that means nothing.
+  @Test func theTitleBarOfANativeWindowIsNoWindowText() {
+    func read(_ more: [Element]) -> String? {
+      let field = Element()
+      let window = Self.group(
+        [Self.group([field], role: kAXScrollAreaRole), Element(role: kAXButtonRole)] + more
+          + [Self.text("\u{2014}"), Self.text("note.txt")], role: kAXWindowRole
+      )
+      window.set(kAXTitleAttribute, "note.txt" as NSString)
+      let app = Element.app(focusing: field)
+      app.holding(window)
+      return Self.reader().read(app, in: Element.ordinaryWindow).text
+    }
+    #expect(read([]) == nil)
+    #expect(read([Self.group([Self.text("See note.txt"), Self.text("today")])])
+      == "See note.txt today")
+    // Only the title bar itself: the same words in the content stay.
+    #expect(read([Self.group([Self.text("note.txt")])]) == "note.txt")
+  }
+
   @Test func passwordFieldsButtonsAndOtherFieldsAreLeftOut() {
     let secret = Element(role: kAXTextFieldRole, subrole: kAXSecureTextFieldSubrole)
     secret.set(kAXValueAttribute, "CANARY1" as NSString)
