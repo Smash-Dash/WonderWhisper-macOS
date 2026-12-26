@@ -73,15 +73,65 @@ struct CommandPanelView: View {
       }
       Spacer(minLength: 8)
       if let badge = content.badge {
-        Text(badge)
-          .font(DesignTokens.Typography.secondary)
-          .foregroundStyle(Colors.secondaryText)
-          .layoutPriority(1)
+        if let stepper = content.stepper {
+          self.stepper(stepper, badge: badge)
+        } else {
+          Text(badge)
+            .font(DesignTokens.Typography.secondary)
+            .foregroundStyle(Colors.secondaryText)
+            .fixedSize()
+        }
       }
     }
     .lineLimit(1)
     .padding(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 16))
     .frame(height: Self.headerHeight)
+  }
+
+  private func stepper(_ stepper: CommandPanelContent.Stepper, badge: String) -> some View {
+    HStack(spacing: 2) {
+      chevron(
+        .undo, title: CommandPanelCopy.previousDraft, badge: badge, isEnabled: stepper.hasPrevious
+      )
+      Text(badge)
+        .font(DesignTokens.Typography.secondary)
+        .foregroundStyle(DesignTokens.Palette.primary)
+        .monospacedDigit()
+        .fixedSize()
+        // The controls stay under the pointer while the number changes.
+        .frame(minWidth: 84)
+      chevron(.redo, title: CommandPanelCopy.nextDraft, badge: badge, isEnabled: stepper.hasNext)
+    }
+    .fixedSize()
+  }
+
+  private func chevron(
+    _ action: CommandPanelAction, title: String, badge: String, isEnabled: Bool
+  ) -> some View {
+    Button { onAction(action) } label: {
+      CommandChevron()
+        .stroke(
+          isEnabled ? DesignTokens.Palette.primary : Colors.disabledSymbol,
+          style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+        )
+        .frame(width: 8, height: 12)
+        .scaleEffect(x: action == .redo ? -1 : 1)
+        .frame(width: 24, height: 24)
+        .background(
+          isEnabled ? Colors.keycap : .clear,
+          in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .focusable(false)
+    .disabled(!isEnabled)
+    .help(title)
+    .accessibilityLabel(title)
+    .accessibilityValue(badge)
+    .accessibilityHint(action == .undo ? "Key: ⌘[" : "Key: ⌘]")
+    .accessibilityIdentifier(action.controlID)
+    .hitTestAnchor(action.controlID)
   }
 
   private func row(@ViewBuilder _ content: () -> some View) -> some View {
@@ -252,6 +302,17 @@ struct CommandPanelView: View {
     .accessibilityHint("Key: Return")
     .accessibilityIdentifier(CommandPanelAction.paste.controlID)
     .hitTestAnchor(CommandPanelAction.paste.controlID)
+  }
+}
+
+/// Points to the previous draft, drawn for a box of 8 by 12.
+private struct CommandChevron: Shape {
+  func path(in rect: CGRect) -> Path {
+    Path { path in
+      path.move(to: CGPoint(x: 6, y: 1.5))
+      path.addLine(to: CGPoint(x: 1.75, y: 6))
+      path.addLine(to: CGPoint(x: 6, y: 10.5))
+    }
   }
 }
 

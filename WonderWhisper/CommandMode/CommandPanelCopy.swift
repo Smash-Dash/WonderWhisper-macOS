@@ -4,13 +4,22 @@ import Foundation
 enum CommandPanelCopy {
   static let listening = "Listening"
   static let transcribing = "Transcribing"
-  static let original = "Selected text"
-  static func draft(_ number: Int) -> String { "Draft \(number)" }
+
+  // Drafts
+  /// The selected text, before anything was written.
+  static let selection = "Selected text"
+  /// The same, as the step before Draft 1.
+  static let original = "Original"
+  static func draft(_ number: Int, of count: Int) -> String {
+    count == 1 ? "Draft \(number)" : "Draft \(number) of \(count)"
+  }
+  /// Read out for the two controls beside the number, and shown when the pointer rests on them.
+  static let previousDraft = "Previous draft"
+  static let nextDraft = "Next draft"
 
   // Keys
   static let change = "Change"
   static let talk = "Talk"
-  static let undo = "Undo"
   static let copy = "Copy"
   static let tryAgain = "Try again"
   static let cancel = "Cancel"

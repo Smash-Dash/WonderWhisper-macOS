@@ -10,21 +10,29 @@ import Testing
 /// never activates. The app behind it, the writer and the paste are scripted
 /// (`CommandModeFixture`).
 ///
-/// Exercised: Paste, Paste here, Paste as spoken, Esc (cancel, stop, close), Undo, Copy, Try
-/// again and Use as text, each by click and by key; × on kept words by click; typing, Shift-Return
-/// and Redo by key. Not
+/// Exercised: Paste, Paste here, Paste as spoken, Esc (cancel, stop, close), the previous and next
+/// draft, Copy, Try again and Use as text, each by click and by key; × on kept words by click;
+/// typing and Shift-Return by key. Not
 /// exercised here: that the panel takes the keyboard from the app behind it, which needs a real
 /// one.
 @MainActor
 @Suite(.serialized)
 struct CommandPanelClickTests {
   @MainActor
+  private final class Announcements {
+    var said: [String] = []
+  }
+
+  @MainActor
   private final class Stage {
     let fixture = CommandModeFixture()
     let panel: CommandPanelController
     var cancelled = 0
+    private let announcements: Announcements
 
     init() {
+      let announcements = Announcements()
+      self.announcements = announcements
       panel = CommandPanelController(
         commandMode: fixture.controller, shortcut: { "Right ⌥" },
         level: Empty().eraseToAnyPublisher(), heard: Empty().eraseToAnyPublisher(),
@@ -35,13 +43,18 @@ struct CommandPanelClickTests {
           (window as? CommandPanelWindow)?.takesKeyboard = false
           window.orderFrontRegardless()
         },
-        makeKey: { _ in }
+        makeKey: { _ in },
+        announce: { message, _ in announcements.said.append(message) }
       )
       fixture.controller.cancelRecording = { [weak self] in
         self?.cancelled += 1
         self?.fixture.controller.cancelTurn()
       }
     }
+
+    /// Which drafts VoiceOver was told about.
+    var announced: [String] { announcements.said.filter { $0.contains(" of ") } }
+    func size(of action: CommandPanelAction) -> NSSize? { anchor(action.controlID)?.frame.size }
 
     var session: CommandSession? { fixture.controller.session }
     var textView: CommandDraftTextView? { find(CommandDraftTextView.self).first }
@@ -182,19 +195,102 @@ struct CommandPanelClickTests {
     #expect(stage.fixture.world.inserted == ["One."])
   }
 
-  @Test func undoByClickAndKeyAndRedoByKey() async throws {
+  @Test func anotherDraftByClickAndByKey() async throws {
     let stage = Stage()
     defer { stage.close() }
-    await stage.ready("One.", "Two.")
+    await stage.ready("One.")
+    #expect(!stage.has(.undo) && !stage.has(.redo))
+    await stage.ready("Two.", "Three.")
+    // At the end there is nothing after it, by click or by key.
+    try await stage.click(.redo)
+    stage.press(kVK_ANSI_RightBracket, "]", .command)
+    #expect(stage.session?.draft == "Three.")
+    #expect(stage.announced.isEmpty)
+    try await stage.click(.undo)
+    #expect(stage.session?.draft == "Two.")
+    #expect(stage.textView?.string == "Two.")
+    #expect(stage.announced == ["Draft 2 of 3"])
+    stage.press(kVK_ANSI_LeftBracket, "[", .command)
+    #expect(stage.session?.draft == "One.")
     try await stage.click(.undo)
     #expect(stage.session?.draft == "One.")
-    await stage.settle()
-    #expect(stage.textView?.string == "One.")
-    #expect(!stage.has(.undo))
-    stage.press(kVK_ANSI_Z, "z", [.command, .shift])
+    try await stage.click(.redo)
     #expect(stage.session?.draft == "Two.")
     stage.press(kVK_ANSI_Z, "z", .command)
     #expect(stage.session?.draft == "One.")
+    stage.press(kVK_ANSI_Z, "z", [.command, .shift])
+    stage.press(kVK_ANSI_RightBracket, "]", .command)
+    #expect(stage.session?.draft == "Three.")
+    #expect(stage.announced == [2, 1, 2, 1, 2, 3].map { "Draft \($0) of 3" })
+    #expect(stage.session?.versions.map(\.text) == ["One.", "Two.", "Three."])
+    for action in [CommandPanelAction.undo, .redo] {
+      let size = try #require(stage.size(of: action))
+      #expect(size.width >= 24 && size.height >= 24)
+    }
+  }
+
+  @Test func theDraftOnScreenIsCopiedTypedInAndPasted() async throws {
+    let stage = Stage()
+    defer { stage.close() }
+    await stage.ready("One.", "Two.", "Three.")
+    try await stage.click(.undo)
+    try await stage.click(.copy)
+    #expect(stage.fixture.clipboard == "Two.")
+    let text = try #require(stage.textView)
+    check(stage.window.makeFirstResponder(text))
+    stage.press(kVK_ANSI_A, "a")
+    #expect(stage.session?.versions.map(\.text) == ["One.", "Two.", "Three.", "Two.a"])
+    #expect(stage.session?.draftNumber == 4)
+    await stage.settle()
+    try await stage.click(.undo)
+    try await stage.click(.undo)
+    #expect(stage.textView?.string == "Two.")
+    try await stage.click(.paste)
+    await stage.fixture.reach(.pasted(confirmed: true))
+    #expect(stage.fixture.world.inserted == ["Two."])
+    await stage.fixture.reopen()
+    await stage.settle()
+    #expect(stage.session?.draftNumber == 2)
+    #expect(stage.session?.draftCount == 4)
+    try await stage.click(.redo)
+    #expect(stage.session?.draft == "Three.")
+  }
+
+  /// Drawn in every state with the number, and doing nothing in those that do something else.
+  @Test func chevronsHoldStillWhileATurnIsUnderWay() async throws {
+    let stage = Stage()
+    defer { stage.close() }
+    await stage.ready("One.", "Two.", "Three.")
+    try await stage.click(.undo)
+    func holdsStill(_ state: CommandSession.State) async throws {
+      #expect(stage.session?.state == state)
+      try await stage.click(.undo)
+      try await stage.click(.redo)
+      stage.press(kVK_ANSI_LeftBracket, "[", .command)
+      stage.press(kVK_ANSI_Z, "z", [.command, .shift])
+      #expect(stage.session?.state == state)
+      #expect(stage.session?.draftNumber == 2)
+    }
+    _ = stage.fixture.controller.beginTurn()
+    try await holdsStill(.listening)
+    stage.fixture.controller.cancelTurn()
+
+    stage.fixture.world.holdsWriter = true
+    stage.fixture.world.failNextAnswer()
+    await stage.fixture.say("change it")
+    try await holdsStill(.writing)
+    stage.fixture.world.holdsWriter = false
+    await stage.fixture.reach(.failed(.writing))
+    #expect(stage.session?.draftNumber == 2)
+    // The words wait beside whichever draft is on screen.
+    try await stage.click(.undo)
+    #expect(stage.session?.draft == "One.")
+    #expect(stage.has(.retry))
+    stage.fixture.world.answer("Four.", reading: "instruction")
+    try await stage.click(.retry)
+    await stage.fixture.reach(.ready)
+    #expect(stage.session?.versions.map(\.text) == ["One.", "Two.", "Three.", "Four."])
+    #expect(stage.session?.previousText == "One.")
   }
 
   @Test func otherReadingByClickAndByTab() async throws {
@@ -304,7 +400,7 @@ struct CommandPanelClickTests {
     #expect(stage.session?.draft == "Meet at 6.")
   }
 
-  @Test func typingInKeptWordsEndsTheirMarkAndUndoBringsItBack() async throws {
+  @Test func typingInKeptWordsEndsTheirMarkAndTheDraftBeforeStillHasIt() async throws {
     let stage = Stage()
     defer { stage.close() }
     await stage.ready("Meet before the film")

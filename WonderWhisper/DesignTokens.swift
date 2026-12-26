@@ -98,6 +98,8 @@ enum DesignTokens {
       /// Keycaps and the button while it cannot be used.
       static let keycap = dynamic(light: 0xE8E8EA, dark: 0x2C2C30)
       static let disabledText = dynamic(light: 0x8E8E93, dark: 0x7C7C82)
+      /// A step to another draft where there is none.
+      static let disabledSymbol = dynamic(light: 0xB8B8BD, dark: 0x55555A)
       static let buttonSymbol = dynamic(light: 0xA1A1A6, dark: 0x6E6E73)
       static let attention = dynamic(light: 0xB25000, dark: 0xFF9F0A)
       static let failure = dynamic(light: 0xD70015, dark: 0xFF453A)

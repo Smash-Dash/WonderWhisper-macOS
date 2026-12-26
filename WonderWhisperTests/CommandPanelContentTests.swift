@@ -43,17 +43,20 @@ struct CommandPanelContentTests {
     let ticket = try CommandSessionTests.say("ask for a date", in: &session)
     CommandSessionTests.answer("Hi.\n\nWhen?\n\nBye.", ticket: ticket, in: &session)
     let content = Self.content(session)
-    #expect(content.badge == "Draft 2")
+    #expect(content.badge == "Draft 2 of 2")
+    #expect(content.stepper == .init(hasPrevious: true, hasNext: false))
     #expect(content.text == .draft("Hi.\n\nWhen?\n\nBye.", changed: [2], isEditable: true))
     #expect(content.quote == .init(words: "ask for a date", flipTitle: "Use as text"))
-    #expect(content.keys.map(\.cap) == ["Right ⌥", "⌘Z", "Esc"])
+    #expect(content.keys.map(\.cap) == ["Right ⌥", "⌘C", "Esc"])
     #expect(content.button == .init(title: "Paste", isEnabled: true))
   }
 
-  @Test func contentReadingOffersInstructionAndHasNothingToUndo() throws {
+  @Test func contentReadingOffersInstructionAndHasNoOtherDraft() throws {
     let content = Self.content(try CommandSessionTests.written())
     #expect(content.quote?.flipTitle == "Use as an instruction")
-    #expect(content.keys.map(\.title) == ["Change", "Close"])
+    #expect(content.keys.map(\.title) == ["Change", "Copy", "Close"])
+    #expect(content.badge == "Draft 1")
+    #expect(content.stepper == nil)
   }
 
   @Test func changedPlaceSaysWhyAndOffersPasteHereAndCopy() throws {
@@ -225,6 +228,9 @@ struct CommandPanelContentTests {
     #expect(try press(kVK_Tab) == .action(.flipReading))
     #expect(try press(kVK_ANSI_Z, "z", .command) == .action(.undo))
     #expect(try press(kVK_ANSI_Z, "Z", [.command, .shift]) == .action(.redo))
+    #expect(try press(kVK_ANSI_LeftBracket, "[", .command) == .action(.undo))
+    #expect(try press(kVK_ANSI_RightBracket, "]", .command) == .action(.redo))
+    #expect(try press(kVK_ANSI_LeftBracket, "[") == nil)
     #expect(try press(kVK_ANSI_C, "c", .command) == .action(.copy))
     #expect(try press(kVK_ANSI_R, "r", .command) == .action(.retry))
     #expect(try press(kVK_ANSI_A, "a") == nil)

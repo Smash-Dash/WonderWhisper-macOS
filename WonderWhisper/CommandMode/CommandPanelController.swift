@@ -17,6 +17,8 @@ final class CommandPanelController: CommandPanelPresenting {
   private let orderFront: (NSPanel) -> Void
   /// Gives the panel the keyboard. Tests never take it.
   private let makeKey: (NSPanel) -> Void
+  /// Has VoiceOver say something.
+  private let announce: @MainActor (String, NSPanel) -> Void
   let window = CommandPanelWindow()
   private var clickMonitor: Any?
   private var announced: CommandSession.State?
@@ -27,13 +29,17 @@ final class CommandPanelController: CommandPanelPresenting {
     commandMode: CommandModeController, shortcut: @escaping () -> String,
     level: AnyPublisher<Float, Never>, heard: AnyPublisher<String, Never>,
     orderFront: @escaping (NSPanel) -> Void = { $0.orderFrontRegardless() },
-    makeKey: @escaping (NSPanel) -> Void = { $0.makeKey() }
+    makeKey: @escaping (NSPanel) -> Void = { $0.makeKey() },
+    announce: @escaping @MainActor (String, NSPanel) -> Void = {
+      CommandPanelController.announce($0, in: $1)
+    }
   ) {
     self.commandMode = commandMode
     self.shortcut = shortcut
     self.level = level
     self.orderFront = orderFront
     self.makeKey = makeKey
+    self.announce = announce
     window.onAction = { [weak self] in self?.perform($0) }
     commandMode.panel = self
     heard.sink { [weak commandMode] in commandMode?.hear($0) }.store(in: &cancellables)
@@ -85,12 +91,28 @@ final class CommandPanelController: CommandPanelPresenting {
     switch action {
     case .paste: commandMode.paste()
     case .escape: commandMode.escape()
-    case .undo: commandMode.undo()
-    case .redo: commandMode.redo()
+    case .undo: step(commandMode.undo)
+    case .redo: step(commandMode.redo)
     case .copy: commandMode.copy()
     case .retry: commandMode.retry()
     case .flipReading: commandMode.flipReading()
     }
+  }
+
+  /// Shows another draft and says which one it is.
+  private func step(_ show: () -> Void) {
+    let before = commandMode.session?.currentVersion?.id
+    show()
+    guard let session = commandMode.session, session.currentVersion?.id != before,
+          let badge = CommandPanelContent.badge(for: session) else { return }
+    announce(badge, window)
+  }
+
+  static func announce(_ message: String, in window: NSPanel) {
+    NSAccessibility.post(
+      element: window, notification: .announcementRequested,
+      userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue]
+    )
   }
 
   // MARK: - Following the session
@@ -115,10 +137,7 @@ final class CommandPanelController: CommandPanelPresenting {
       message = CommandPanelCopy.transcriptionFailed(isInHistory: isInHistory)
     default: return
     }
-    NSAccessibility.post(
-      element: window, notification: .announcementRequested,
-      userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue]
-    )
+    announce(message, window)
   }
 
   private func focusText() {

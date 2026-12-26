@@ -10,6 +10,8 @@ import Testing
 struct CommandPanelRenderTests {
   private static let outputDirectory = ProcessInfo.processInfo.environment["WW_RENDER_DIR"]
 
+  /// Drawn with a window title that does not fit beside the drafts.
+  private static let narrowTitle = "narrow-title"
   private static let first = """
     Hi Priya,
 
@@ -114,6 +116,47 @@ struct CommandPanelRenderTests {
     let refusedTicket = try CommandSessionTests.say("make it one line", in: &severalRefused)
     severalRefused.refuseAnswer(.brokenLock([kept, "Hi Lena,"], asked: []), ticket: refusedTicket)
 
+    // Paper artboard "Command Mode · switch drafts, recent sessions", left, and its neighbours.
+    let marta = "Hi Marta,\n\nThe tiling looks fantastic, thank you. 3 things to fix from this "
+      + "morning's walkthrough:\n\n"
+    let faults = [
+      "The worktop should be slate, not charcoal.",
+      "The extractor fan needs venting outside, as quoted.",
+      "The plumber missed Tuesday, so we lost a day."
+    ]
+    let list = marta + faults.enumerated().map { "\($0.offset + 1). \($0.element)" }
+      .joined(separator: "\n")
+    var last = try CommandSessionTests.written(
+      marta + faults.joined(separator: " "), said: "tell marta what to fix",
+      selection: "tiling ok. worktop colour wrong, fan not vented, plumber no show tuesday"
+    )
+    for (words, draft) in [
+      ("Make the 3 things a numbered list", list),
+      ("Ask for the date by Friday, leave the rest alone",
+       list + "\n\nCould you send me a date for all 3 by Friday?")
+    ] {
+      let ticket = try CommandSessionTests.say(words, in: &last)
+      CommandSessionTests.answer(draft, ticket: ticket, in: &last)
+    }
+    var middle = last
+    middle.undo()
+    var firstDraft = middle
+    firstDraft.undo()
+    var original = firstDraft
+    original.undo()
+    var fromOlder = middle
+    let olderTicket = try CommandSessionTests.say("Say please and thank you", in: &fromOlder)
+    var olderWriting = fromOlder
+    olderWriting.receivePartial(list + "\n\nThank", ticket: olderTicket)
+    CommandSessionTests.answer(
+      list + "\n\nPlease let me know when, and thank you.", ticket: olderTicket, in: &fromOlder
+    )
+    // With nothing selected at the start there is no step before the first draft.
+    var firstOfAll = changed
+    firstOfAll.undo()
+    var olderListening = middle
+    check(olderListening.beginTurn())
+
     let long = (1...30).map { "\($0). A line of the list that is long enough to be read." }
     return [
       ("01-listening", CommandSession(), spoken),
@@ -139,7 +182,16 @@ struct CommandPanelRenderTests {
       ("21-rest-kept-draft", outside, ""),
       ("22-several-locked", several, ""),
       ("23-locked-listening", lockedTalking, "make it a bit"),
-      ("24-locks-kept-draft", severalRefused, "")
+      ("24-locks-kept-draft", severalRefused, ""),
+      ("25-draft-middle", middle, ""),
+      ("26-draft-first", firstDraft, ""),
+      ("27-draft-last", last, ""),
+      ("28-draft-original", original, ""),
+      ("29-draft-from-an-older-one", fromOlder, ""),
+      ("30-draft-\(narrowTitle)", middle, ""),
+      ("31-draft-listening", olderListening, "make it a bit"),
+      ("32-draft-writing", olderWriting, ""),
+      ("33-draft-first-of-all", firstOfAll, "")
     ]
   }
 
@@ -160,7 +212,10 @@ struct CommandPanelRenderTests {
           content: CommandPanelContent(
             session: session, liveText: liveText, shortcut: "Right ⌥"
           ),
-          icon: icon, appName: "Mail", windowTitle: "Re: Rollout plan", maximumHeight: 480,
+          icon: icon, appName: "Mail", windowTitle: name.hasSuffix(Self.narrowTitle)
+            ? "Re: Kitchen refit, tiling, worktop and extractor fan: what is left for next week"
+            : "Re: Rollout plan",
+          maximumHeight: 480,
           onAction: { _ in }, onEdit: { _ in }, onUnlock: { _ in }
         )
         .padding(40)
