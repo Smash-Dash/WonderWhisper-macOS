@@ -267,10 +267,14 @@ enum CommandPrompt {
     }
     if !exchange.locks.isEmpty {
       parts.append(block("LOCKED_PHRASES", exchange.locks.joined(separator: "\n")))
-    } else if before?.locks.isEmpty == false {
+    } else if before.map({ !$0.locks.isEmpty || $0.answer?.locks.isEmpty == false }) == true {
       parts.append("No words are protected any more.")
     }
     parts += exchange.spoken.map { block("TURN", omitsWords ? omittedWords : $0.transcript) }
+    if !exchange.letGo.isEmpty {
+      parts.append("The user has since let go of these words. They may change:")
+      parts += exchange.letGo.map { tags.escaping($0) }
+    }
     if let readAs = exchange.readAs { parts.append("<READ_AS>\(readAs.rawValue)</READ_AS>") }
     switch exchange.hint {
     case .wholeText: parts.append(wholeTextHint)

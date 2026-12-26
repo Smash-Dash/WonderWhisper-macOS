@@ -141,6 +141,35 @@ struct CommandSessionLockTests {
     #expect(session.lockedPhrases.isEmpty)
   }
 
+  /// A turn that only locked words changed no text, and the writer still has to hear of it.
+  @Test func writerIsToldThatALockOfTheTurnBeforeIsGone() throws {
+    func prompt(_ session: CommandSession) -> String {
+      CommandPrompt.messages(
+        context: CommandContext(), customRules: nil, exchanges: session.exchanges
+      ).last?.text ?? ""
+    }
+    var session = try Self.locked()
+    session.unlock("two")
+    _ = try Base.say("make it shorter", in: &session)
+    #expect(prompt(session).contains("No words are protected any more."))
+
+    session = try Self.locked()
+    session.undo()
+    #expect(session.lockedPhrases.isEmpty)
+    _ = try Base.say("make it shorter", in: &session)
+    #expect(session.exchanges.last?.change == .wentBack)
+    #expect(prompt(session).contains("The user went back to an earlier draft."))
+    #expect(prompt(session).contains("No words are protected any more."))
+
+    // Taken off before the same words are answered again.
+    session = try Base.written("One two.")
+    let ticket = try Base.say("shorter, but don't change two", in: &session)
+    session.refuseAnswer(.brokenLock(["two"], asked: ["two"]), ticket: ticket)
+    session.unlock("two")
+    _ = try need(session.retry())
+    #expect(prompt(session).hasSuffix("They may change:\ntwo"))
+  }
+
   @Test func onlySayingItAnewLocksWhatWasLetGoInThePanel() throws {
     var session = try Self.locked()
     session.unlock("two")
@@ -151,7 +180,7 @@ struct CommandSessionLockTests {
       Self.answer("One two.", ticket: ticket, in: &session)
     }
     var ticket = try Base.say("make it shorter", in: &session)
-    #expect(session.exchanges.last?.letGo == ["two"])
+    #expect(session.exchanges.last?.letGo == [])
     session.writingFailed(ticket: ticket)
     ticket = try Base.say("and don't change two", in: &session)
     #expect(session.exchanges.last?.spoken.count == 2)
@@ -165,7 +194,7 @@ struct CommandSessionLockTests {
 
   @Test func refusedAnswerTellsTheNextRequestWhy() throws {
     var session = try Base.written("One two.")
-    var ticket = try Base.say("shorter", in: &session)
+    var ticket = try Base.say("shorten one and leave the rest alone", in: &session)
     session.refuseAnswer(.unusable, ticket: ticket)
     #expect(session.state == .failed(.writing))
     ticket = try need(session.retry())
@@ -201,6 +230,40 @@ struct CommandSessionLockTests {
     allowed.append(session.writeAgain(ticket: ticket))
     // The first time, the second, after "Try again", for an old turn, for the next one.
     #expect(allowed == [true, false, false, false, true])
+  }
+
+  @Test func laterTurnAboutTheWholeTextIsNotToldToLeaveTheRest() throws {
+    var session = try Base.written("One.\nTwo.")
+    var ticket = try Base.say("change two and leave the rest alone", in: &session)
+    session.refuseAnswer(.outsideScope, ticket: ticket)
+    ticket = try Base.say("make it a question", in: &session)
+    #expect(session.exchanges.last?.hint == .onlyEdits)
+    session.refuseAnswer(.outsideScope, ticket: ticket)
+    ticket = try Base.say("never mind, rewrite the whole thing", in: &session)
+    #expect(session.exchanges.last?.hint == nil)
+    let answer = try CommandAnswerResolver(try need(session.exchanges.last)).answer(
+      in: "<SCOPE>all</SCOPE><DRAFT>All new.</DRAFT>"
+    )
+    check(session.receiveAnswer(answer, ticket: ticket))
+    #expect(session.draft == "All new.")
+  }
+
+  @Test func reopenedSessionHasNoErrorOfAReadingBefore() throws {
+    for isPasted in [false, true] {
+      var session = try Self.locked("Just two.")
+      let ticket = try need(session.flipReading())
+      session.writingFailed(ticket: ticket)
+      if isPasted {
+        _ = try need(session.beginPaste())
+        session.finishPaste(.confirmed)
+      }
+      session.close()
+      check(session.reopen())
+      session.undo()
+      session.redo()
+      #expect(session.state == .ready)
+      #expect(!session.canRetry)
+    }
   }
 
   @Test func lateRefusalChangesNothing() throws {
