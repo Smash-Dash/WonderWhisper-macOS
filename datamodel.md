@@ -587,32 +587,48 @@ erDiagram
 `version` 1, `records` (up to 256) and `forgotten` (Base64 deletion fingerprints). Dates use
 Foundation reference seconds. Existing stores need no migration. Earlier apps ignore the folder.
 A newer version stays untouched except on explicit erasure. Malformed files move to
-`unreadable-<uuid>.json`. A directory lock protects opening, writing and removal. Writers check
-the loaded file before replacing it with a synchronised `pending-<uuid>` file. The directory
+`unreadable-<uuid>.json`. A directory lock protects opening, writing and removal. Saves and
+erasure retry a busy lock up to 20 times at 25 ms intervals. After acquiring the lock, writers
+check the loaded file before replacing it with a synchronised `pending-<uuid>` file. The directory
 is private (0700) and files are 0600. A stale writer must reload before saving again. Explicit
-Delete Everything ignores the loaded revision, retries a busy lock briefly, and refuses a
-linked directory. After an erase failure the store stays empty and blocks writes and reload
-until a successful retry. Repeated erasure is safe.
+Delete Everything ignores the loaded revision and refuses a linked directory. After an erase
+failure the store stays empty and blocks writes and reload until a successful retry.
+Repeated erasure is safe.
 
 Each record has a UUID, a preference (kind, topic and statement), scope (one bundle ID or
 everywhere), origin (said or learnt), status (candidate, active, suspended or dormant), pin,
-creation and change dates, optional activation and last use, optional status before dormancy for clock
-corrections and evidence. Kinds are style, format, spelling, vocabulary and app habit. Topics
-and statements are limited to 96 and 512 UTF-8 bytes respectively. Each vote carries a session
+creation and change dates, optional activation and last use, optional status before dormancy
+for clock corrections, optional `exceptedApp` and evidence. Kinds are style, format, spelling,
+vocabulary and app habit. Topics and statements are limited to 96 and 512 UTF-8 bytes
+respectively. Each vote carries a session
 UUID, paste date, app bundle ID and up to 120 characters of the user's correction. Only pasted
 user corrections qualify. Only the last correction for each kind and topic in a session
 counts. The learner keeps at most 32 votes per candidate and 64 combined.
 Three different sessions on two local dates in the last 30 calendar days activate an app
-preference. A contradiction resets candidate votes or suspends the effective learnt
-preference. Suspending an app exception leaves the wider default intact.
-Fresh votes can qualify again. After 90 unused calendar days, unpinned candidates and their
-evidence are removed and other unpinned records become dormant.
-After 180 unused days unpinned dormant learnt rows are removed. At capacity, an explicit
-instruction can evict the oldest unpinned candidate, then the oldest unpinned dormant learnt
-row. Other rows are protected. Without an eligible slot the caller receives `full`.
+preference. A contradiction resets candidate votes or suspends the effective app-specific
+learnt preference. It leaves spoken instructions alone.
+
+On a learnt Everywhere default, the first disagreement sets `exceptedApp` to that app's
+bundle ID. Selection and learning skip the default there. Markdown lists the exception.
+Repeated disagreements in that app stay local. A second distinct app disagreeing suspends
+the default everywhere and clears the exception. Only an active learnt default or its
+dormant copy can carry an exception. The original app can clear it by qualifying again for
+the same preference or by explicit instruction. Editing the default, moving it to one app
+or choosing Use Everywhere (including a merge) clears it too. Undo restores the prior scope
+and exception.
+
+After 90 unused calendar days, unpinned candidates and their evidence are removed and
+other unpinned records become dormant.
+After 180 unused days unpinned learnt rows can be removed only if already saved as dormant.
+A clock jump or unpinning first saves dormancy so the row can be recovered by pinning or
+correcting the clock. At capacity, an explicit instruction can evict the oldest unpinned
+candidate, then the oldest unpinned learnt row already saved as dormant. Other rows are
+protected. Without an eligible slot the caller receives `full`.
 An active preference in two apps widens the learnt row unless its fingerprint was deleted.
-An explicit app instruction stays local. An edit changes text and scope together, preserving
-the ID and pin. It makes the row explicit and keeps only evidence for the same statement and
+An explicit app instruction stays local. Add replaces rows matching the kind, normalised
+topic and exact scope. The page can preview them with `recordsReplaced(by:in:)`.
+An edit changes text and scope together, preserving the ID and pin. It makes the row
+explicit and keeps only evidence for the same statement and
 an app in the new scope. An active row for that topic already in the destination scope blocks
 a different statement.
 Moving a matching statement to Everywhere merges into the existing row, retaining its ID,

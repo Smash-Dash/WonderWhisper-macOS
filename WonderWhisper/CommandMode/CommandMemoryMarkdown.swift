@@ -12,7 +12,7 @@ extension CommandMemory {
       let preference = record.preference
       let place: String
       switch record.scope {
-      case .everywhere: place = "Everywhere"
+      case .everywhere: place = record.exceptedApp.map { "Everywhere except \($0)" } ?? "Everywhere"
       case .app(let id): place = id
       }
       lines += [

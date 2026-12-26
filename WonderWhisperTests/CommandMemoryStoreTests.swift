@@ -248,6 +248,98 @@ struct CommandMemoryStoreTests {
 }
 
 extension CommandMemoryStoreTests {
+  @Test func explicitEditsClearExceptionsAndUndoRestoresThem() async throws {
+    defer { try? files.removeItem(at: root) }
+    let rules = CommandMemoryTests()
+    var memory = Memory()
+    rules.teach(&memory, rules.brief, in: rules.first)
+    rules.teach(&memory, rules.brief, in: rules.second)
+    let now = rules.start + 2 * rules.day
+    let calendar = rules.calendar()
+    memory.apply(rules.correction(rules.long, in: app), at: now, calendar: calendar)
+    let global = try #require(memory.records.first { $0.scope == .everywhere }?.id)
+    let local = try #require(memory.records.first { $0.scope == .app(app) }?.id)
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    try JSONEncoder().encode(memory).write(to: file)
+    let store = await CommandMemoryStore(supportRoot: root, at: now, calendar: calendar)
+    #expect(store.memory == memory)
+    for (id, value, scope) in [(global, rules.brief, Memory.Scope.everywhere),
+                               (global, rules.long, .everywhere),
+                               (global, rules.brief, .app(rules.first)),
+                               (local, rules.brief, .app(app)),
+                               (local, rules.brief, .everywhere)] {
+      let edit = Memory.Change.edit(id, statement: value.statement, scope: scope)
+      let result = try await store.submit(edit, at: now, calendar: calendar).value
+      #expect(store.memory.records.allSatisfy { $0.exceptedApp == nil })
+      #expect(store.memory.isValid)
+      if id == local && scope == .everywhere {
+        #expect(store.memory.records.map(\.id) == [global])
+      }
+      try await undo(store, result)
+      #expect(store.memory == memory)
+      #expect(store.memory.selected(for: app, types: [.style], at: now, calendar: calendar).isEmpty)
+    }
+  }
+
+  @Test func farFutureOpenAndUnpinSaveDormancyBeforeRemoval() async throws {
+    defer { try? files.removeItem(at: root) }
+    let rules = CommandMemoryTests()
+    let calendar = rules.calendar()
+    let far = rules.start + 400 * rules.day
+    var memory = Memory()
+    rules.teach(&memory, rules.brief, in: app)
+    let id = try #require(memory.records.first?.id)
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    try JSONEncoder().encode(memory).write(to: file)
+    let store = await CommandMemoryStore(supportRoot: root, at: far, calendar: calendar)
+    func savedStatus() throws -> Memory.Record.Status? {
+      try JSONDecoder().decode(Memory.self, from: Data(contentsOf: file)).records.first?.status
+    }
+    #expect(try savedStatus() == .dormant)
+    _ = try await store.reload(at: rules.start + 2 * rules.day, calendar: calendar).value
+    #expect(try savedStatus() == .active)
+    _ = try await store.submit(.pin(id, true), at: rules.start + 2 * rules.day, calendar: calendar).value
+    _ = try await store.submit(.pin(id, false), at: far, calendar: calendar).value
+    #expect(try savedStatus() == .dormant)
+    _ = try await store.submit(.pin(id, true), at: far, calendar: calendar).value
+    #expect(try savedStatus() == .active)
+    _ = try await store.submit(.pin(id, false), at: far, calendar: calendar).value
+    _ = try await store.reload(at: far, calendar: calendar).value
+    #expect(try savedStatus() == nil)
+  }
+
+  @Test(arguments: [false, true])
+  func saveWaitsForBusyLockAndRechecksRevision(firstSaveCommits: Bool) async throws {
+    defer { try? files.removeItem(at: root) }
+    let (started, signal) = AsyncStream<Void>.makeStream()
+    let (resume, release) = AsyncStream<Void>.makeStream()
+    let (done, finish) = AsyncStream<Void>.makeStream()
+    defer { release.finish() }
+    let writer = await CommandMemoryStore(supportRoot: root, beforeReplace: {
+      signal.finish()
+      for await _ in resume {}
+      if !firstSaveCommits { throw CocoaError(.fileWriteUnknown) }
+    })
+    let waiting = await CommandMemoryStore(supportRoot: root, waitForLock: {
+      release.finish()
+      for await _ in done {}
+    })
+    let write = writer.submit(.say(phrase, .everywhere))
+    Task { _ = await write.result; signal.finish(); finish.finish() }
+    for await _ in started {}
+    let save = waiting.submit(.say(other, .everywhere))
+    if firstSaveCommits {
+      await #expect(throws: CocoaError.self) { _ = try await save.value }
+      #expect(waiting.loadStatus == .stale)
+      _ = try await waiting.reload().value
+      #expect(waiting.memory == writer.memory)
+    } else {
+      _ = try await save.value
+      let reopened = await CommandMemoryStore(supportRoot: root)
+      #expect(reopened.memory.records.map(\.preference) == [other])
+    }
+  }
+
   @Test func newerSchemaIsUntouchedEvenWhenThePayloadIsUnknown() async throws {
     defer { try? files.removeItem(at: root) }
     try files.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -37,9 +37,9 @@ final class CommandMemoryStore {
   private func read(at date: Date, calendar: Calendar) async {
     previous = nil
     var (next, status) = await files.load()
-    let count = next.records.count
+    let loaded = next
     next.expire(at: date, calendar: calendar)
-    if count != next.records.count {
+    if next != loaded {
       do { try await files.save(next) }
       catch { status = .unavailable }
     }
@@ -63,13 +63,14 @@ final class CommandMemoryStore {
       switch change {
       case .say, .edit:
         if let id = result.changeID { self.previous = (id, self.memory) }
+        self.previous?.memory.expire(at: date, calendar: calendar)
       case .learn, .used:
         // Replay even a vote that only the instruction being undone suppressed.
         self.previous?.memory.apply(change, at: date, calendar: calendar)
       case .pin, .delete:
         if result.changeID != nil { self.previous = nil }
+        self.previous?.memory.expire(at: date, calendar: calendar)
       }
-      self.previous?.memory.expire(at: date, calendar: calendar)
       if changed { self.memory = next }
       return result
     }
@@ -174,6 +175,14 @@ private actor CommandMemoryFiles {
     } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile { return nil }
   }
 
+  private func writeLock() async throws -> Int32 {
+    for _ in 0..<20 {
+      do { return try lock() }
+      catch CocoaError.fileLocking { try await waitForLock() }
+    }
+    return try lock()
+  }
+
   private func checkRevision() throws {
     guard try read().map({ SHA256.hash(data: $0) }) == revision else {
       throw CocoaError(.fileWriteFileExists)
@@ -214,7 +223,7 @@ private actor CommandMemoryFiles {
 
   func save(_ memory: CommandMemory, deleting: Bool = false) async throws {
     guard memory.isValid else { throw CocoaError(.fileWriteUnknown) }
-    let lockFD = try lock()
+    let lockFD = try await writeLock()
     defer { close(lockFD) }
     try checkRevision()
     try removeCopies(prefix: "pending-")
@@ -238,18 +247,9 @@ private actor CommandMemoryFiles {
 
   /// An explicit erase applies to the whole directory, even if its contents cannot be read.
   func erase() async throws {
-    for attempt in 0...20 {
-      let fd: Int32
-      do {
-        fd = try lock()
-      } catch CocoaError.fileLocking where attempt < 20 {
-        try await waitForLock()
-        continue
-      }
-      defer { close(fd) }
-      try fm.removeItem(at: directory)
-      revision = nil
-      return
-    }
+    let fd = try await writeLock()
+    defer { close(fd) }
+    try fm.removeItem(at: directory)
+    revision = nil
   }
 }

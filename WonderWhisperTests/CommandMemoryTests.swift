@@ -75,7 +75,7 @@ struct CommandMemoryTests {
     #expect(memory.records.first?.status == .active)
   }
 
-  @Test func promotionNeedsTwoIndependentAppsAndAContradictionSuspendsEverywhere() {
+  @Test func promotionAndSuspensionEachNeedTwoIndependentApps() {
     var memory = Memory()
     teach(&memory, brief, in: first)
     for _ in 0..<2 {
@@ -85,9 +85,84 @@ struct CommandMemoryTests {
     memory.apply(correction(brief, in: second), at: start + day * 2, calendar: calendar())
     #expect(memory.records.map(\.scope) == [.everywhere])
     #expect(memory.records.first?.evidence.count == 6)
-    memory.apply(correction(long, in: "test.third"), at: start + 3 * day, calendar: calendar())
+    let now = start + 3 * day
+    for _ in 0..<2 {
+      memory.apply(correction(long, in: "test.third"), at: now, calendar: calendar())
+      #expect(memory.selected(for: "test.third", types: [.style], at: now, calendar: calendar()).isEmpty)
+      for app in [first, second] {
+        let matches = memory.selected(for: app, types: [.style], at: now, calendar: calendar())
+        #expect(matches.map(\.statement) == [brief.statement])
+      }
+    }
+    #expect(memory.markdown().contains("Everywhere except test.third"))
+    memory.apply(correction(long, in: second), at: now, calendar: calendar())
     #expect(memory.records.first { $0.preference == brief }?.status == .suspended)
-    #expect(memory.selected(for: first, types: [.style], at: start + 3 * day, calendar: calendar()).isEmpty)
+    #expect(memory.selected(for: first, types: [.style], at: now, calendar: calendar()).isEmpty)
+    #expect(!memory.markdown().contains("Everywhere except"))
+    #expect(memory.isValid)
+  }
+
+  @Test func exceptionEndsWithFreshEvidenceOrAnInstruction() throws {
+    var memory = Memory()
+    teach(&memory, brief, in: first)
+    teach(&memory, brief, in: second)
+    let id = try #require(memory.records.first?.id)
+    teach(&memory, long, in: first, dayNumber: 2)
+    let now = start + 4 * day
+    var spoken = memory
+    spoken.apply(.say(brief, .app(first)), at: now, calendar: calendar())
+    let defaultRow = try #require(spoken.records.first { $0.id == id })
+    #expect(defaultRow.exceptedApp == nil)
+    #expect(spoken.isValid)
+    for _ in 0..<2 {
+      memory.apply(correction(brief, in: first), at: now, calendar: calendar())
+      #expect(memory.selected(for: first, types: [.style], at: now, calendar: calendar()).isEmpty)
+      #expect(memory.records.first { $0.id == id }?.exceptedApp == first)
+    }
+    memory.apply(correction(brief, in: first), at: now + day, calendar: calendar())
+    #expect(memory.records.filter { $0.status == .active }.map(\.id) == [id])
+    let restored = try #require(memory.records.first { $0.id == id })
+    #expect(restored.exceptedApp == nil)
+    #expect(restored.evidence.count == 9)
+    #expect(memory.isValid)
+  }
+
+  @Test func exceptionsRequireAValidAppAndALearntDefault() throws {
+    var memory = Memory()
+    teach(&memory, brief, in: first)
+    var row = try #require(memory.records.first)
+    func valid(_ row: Memory.Record) throws -> Bool {
+      let data = try JSONEncoder().encode([row])
+      let rows = try JSONSerialization.jsonObject(with: data)
+      let object: [String: Any] = ["version": 1, "forgotten": [], "records": rows]
+      return try JSONDecoder().decode(Memory.self, from: JSONSerialization.data(withJSONObject: object)).isValid
+    }
+    row.exceptedApp = first
+    #expect(try !valid(row))
+    row.scope = .everywhere
+    #expect(try valid(row))
+    row.origin = .said
+    #expect(try !valid(row))
+    row.origin = .learnt
+    row.exceptedApp = "invalid app"
+    #expect(try !valid(row))
+  }
+
+  @Test func previewOfAddMatchesTheRowsReplaced() {
+    var memory = Memory()
+    teach(&memory, brief, in: first)
+    let now = start + day
+    memory.apply(correction(long, in: first), at: now, calendar: calendar())
+    memory.apply(.say(brief, .app(second)), at: now, calendar: calendar())
+    let replacement = Preference(.style, topic: " LENGTH ", statement: "Use one line")
+    let preview = memory.recordsReplaced(by: replacement, in: .app(first))
+    #expect(preview.map(\.status) == [.suspended, .candidate])
+    #expect(memory.recordsReplaced(by: replacement, in: .everywhere).isEmpty)
+    let different = Preference(.format, topic: "length", statement: "One line")
+    #expect(memory.recordsReplaced(by: different, in: .app(first)).isEmpty)
+    let before = Set(memory.records.map(\.id))
+    memory.apply(.say(replacement, .app(first)), at: now, calendar: calendar())
+    #expect(before.subtracting(memory.records.map(\.id)) == Set(preview.map(\.id)))
   }
 
   @Test func contradictionDuringLearningAndExplicitPriority() {
@@ -543,6 +618,21 @@ extension CommandMemoryTests {
     #expect(memory.records.map(\.id) == [id])
   }
 
+  @Test func clockJumpCannotEvictANewlyDormantDefaultAtCapacity() throws {
+    var memory = Memory()
+    teach(&memory, brief, in: first)
+    let id = try #require(memory.records.first?.id)
+    for i in 0..<255 {
+      let value = Preference(.format, topic: "row \(i)", statement: "value \(i)")
+      memory.apply(.say(value, .everywhere), at: start + day, calendar: calendar())
+    }
+    let result = memory.apply(.say(long, .app(second)), at: start + 400 * day, calendar: calendar())
+    #expect(result == .full)
+    #expect(memory.records.first { $0.id == id }?.status == .dormant)
+    memory.expire(at: start + 2 * day, calendar: calendar())
+    #expect(memory.records.first { $0.id == id }?.status == .active)
+  }
+
   @Test func conflictingPinAndClockRollbackCannotCreateTwoWinners() throws {
     var memory = Memory()
     teach(&memory, brief, in: first)
@@ -557,8 +647,8 @@ extension CommandMemoryTests {
 }
 
 extension CommandMemoryTests {
-  /// Only apps with local exceptions receive contrary votes. A correction in one of them
-  /// must leave the default, and every other app's effective preference, alone.
+  /// Between local corrections, disagree in one randomly chosen app using the default.
+  /// No other app should lose its preference until a second app disagrees.
   @Test func seededCorrectionsStayWithinTheException() throws {
     var memory = Memory()
     let apps = (0..<8).map { "test.editor.\($0)" }
@@ -587,6 +677,18 @@ extension CommandMemoryTests {
       let value = current.id == original.id ? brief : [brief, long, third][draw(3)]
       memory.apply(correction(value, in: app), at: base, calendar: calendar())
       #expect(memory.records.contains(original))
+      let saved = memory
+      let dissenting = [first, second][draw(2)]
+      let count = 1 + draw(4)
+      for _ in 0..<count {
+        memory.apply(correction([long, third][draw(2)], in: dissenting), at: base, calendar: calendar())
+        #expect(selected(dissenting).isEmpty)
+        #expect(memory.isValid)
+      }
+      for other in apps + [first, second] where other != dissenting {
+        #expect(selected(other) == saved.selected(for: other, types: [.style], at: base, calendar: calendar()))
+      }
+      memory = saved
       for (i, other) in (apps + [first, second]).enumerated() where other != app {
         #expect(selected(other) == before[i])
       }
