@@ -60,19 +60,21 @@ struct CommandPanelClickTests {
       _ action: CommandPanelAction, sourceLocation: SourceLocation = #_sourceLocation
     ) async throws {
       await settle()
-      let anchor = try #require(
-        anchor(action), "No control for \(action)", sourceLocation: sourceLocation
-      )
-      let centre = anchor.convert(NSPoint(x: anchor.bounds.midX, y: anchor.bounds.midY), to: nil)
-      let host = try #require(window.contentView)
-      let frameView = try #require(host.superview)
-      let hit = frameView.hitTest(frameView.convert(centre, from: nil))
-      #expect(
-        hit.map { $0.isDescendant(of: host) && !($0 is NSTextView) } == true,
-        "The hit test for \(action) reached \(String(describing: hit))",
-        sourceLocation: sourceLocation
-      )
+      var isFound = false
       await SyntheticClickGate.run {
+        // Only now: the panel can have changed its height while another suite was clicking.
+        guard let anchor = anchor(action), let host = window.contentView,
+              let frameView = host.superview else { return }
+        isFound = true
+        let centre = anchor.convert(
+          NSPoint(x: anchor.bounds.midX, y: anchor.bounds.midY), to: nil
+        )
+        let hit = frameView.hitTest(frameView.convert(centre, from: nil))
+        #expect(
+          hit.map { $0.isDescendant(of: host) && !($0 is NSTextView) } == true,
+          "The hit test for \(action) reached \(String(describing: hit))",
+          sourceLocation: sourceLocation
+        )
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
           guard let event = NSEvent.mouseEvent(
             with: type, location: centre, modifierFlags: [],
@@ -80,10 +82,11 @@ struct CommandPanelClickTests {
             context: nil, eventNumber: 0, clickCount: 1,
             pressure: type == .leftMouseDown ? 1 : 0
           ) else { continue }
-          window.sendEvent(event)
+          SyntheticClickGate.send(event, to: window)
           await settle(milliseconds: 50)
         }
       }
+      try #require(isFound, "No control for \(action)", sourceLocation: sourceLocation)
       // The other click suites check that this app was left alone.
       #expect(!window.isKeyWindow && !NSApp.isActive, sourceLocation: sourceLocation)
       // Outside the gate, which every other suite that clicks waits for.
