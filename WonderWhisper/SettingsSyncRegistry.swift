@@ -79,6 +79,9 @@ enum SettingsSyncRegistry {
     Setting("llm.openrouter.routing", .modelSelection, .string),
     Setting("llm.openrouter.reasoning", .modelSelection, .oneOf(reasoningModes)),
     Setting("llm.temperature", .modelSelection, .double(0...2)),
+    Setting(CommandLLMPreferences.Key.routing, .modelSelection, .string),
+    Setting(CommandLLMPreferences.Key.reasoning, .modelSelection, .oneOf(reasoningModes)),
+    Setting(CommandLLMPreferences.Key.timeout, .modelSelection, .double(CommandLLMSettings.timeoutRange)),
 
     // Transcription language and timeout (engine and model stay on each Mac)
     Setting("transcription.language", .transcription, .string),
@@ -138,6 +141,7 @@ enum SettingsSyncRegistry {
     // Model selection: which model each Mac uses (added models and prompts still sync)
     "simple.model.selected": "model selection stays on each Mac",
     "llm.model": "model selection stays on each Mac",
+    CommandLLMPreferences.Key.model: "model selection stays on each Mac",
     "simple.voice.engine": "model selection stays on each Mac (on-device models differ per Mac)",
     "transcription.model": "model selection stays on each Mac",
     "transcription.openrouter.model": "model selection stays on each Mac",

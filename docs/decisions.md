@@ -3,6 +3,20 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-26: Command Mode's own model settings (issue #223)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| New `command.llm.*` keys, absent until the user chooses | Copy dictation's values into them at the first launch; move dictation to new keys | A copy would freeze today's dictation model as a Command choice nobody made. Dictation's keys and requests stay exactly as they were. |
+| Default `moonshotai/kimi-k3.2-flash` with reasoning low | Follow the dictation model | A command writes new text and gains from a little reasoning; cleanup wants none. |
+| With no OpenRouter key and dictation on a Vercel or local model, Command follows dictation's model until one is chosen | Fail with a missing key; always follow dictation | Command Mode keeps working on those Macs after the update, and text stays with the provider the user set up. |
+| While it follows dictation, an unchosen timeout is dictation's too | Always 10 s | A user who raised the timeout for a slow local model needs it for commands on that model as well. |
+| Kimi K3.2 Flash is offered Low and Medium only, and any other stored level is sent as low | Send the stored level; retry without the field when it is refused | It always reasons. Its lowest level is low, and a request without the field runs at its maximum. |
+| One resolver returns plain values (`CommandLLMSettings`) | Let each caller read the keys | The session module (issue #224) and today's path cannot disagree, and a session can keep the values it started with. |
+| The Command model stays on each Mac; reasoning, routing and timeout sync | Sync all four | The rule dictation already follows: keys and local servers differ per Mac. |
+| Reprocess and Compare Models use the settings of the entry's kind | The prompt selected at that moment | A dictation run again after a command must not use the Command model, and the reverse. |
+| Two sections, Dictation and Command, in Settings → Models | A Command page; one section with a switch | Both are visible at once, so it is clear which one a change affects. |
+
 ## 2026-12-22: Real-time-safe system audio tap (issue #214)
 
 | Choice | Rejected | Why |

@@ -119,6 +119,18 @@ engine menu). Issue #23.
   preference.
 - No output-length cap is sent.
 
+### Command Mode model
+
+- Command Mode has its own model, routing priority, reasoning and timeout, in the Command section
+  of Settings → Models. Changing them never changes dictation, and the reverse.
+- Until the user chooses, it uses `moonshotai/kimi-k3.2-flash` on OpenRouter with reasoning low,
+  routing on Auto and a 10 second timeout.
+- With no OpenRouter key, and dictation on a Vercel or local model, it uses dictation's model and
+  timeout until the user chooses a Command model. The picker then says "Same as Dictation".
+- Kimi K3.2 Flash always reasons, so Low and Medium are the only levels offered for it.
+- Reprocess and Compare Models run a command with the Command settings and a dictation with the
+  dictation settings.
+
 ### Spoken formatting commands
 
 - Applied by the default dictation cleanup rules whenever LLM cleanup runs, whatever the

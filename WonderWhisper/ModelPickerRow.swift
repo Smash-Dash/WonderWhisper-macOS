@@ -3,14 +3,19 @@ import SwiftUI
 /// Popup picker over the user's favorite LLMs, showing friendly names. A current selection
 /// that is not a favorite (for example a raw model ID from an older version) stays selectable
 /// under "Current" so the picker never silently changes it.
+/// `automaticTitle` adds a first choice for "nothing chosen", stored as an empty selection.
 struct ModelPickerRow: View {
   let title: String
   @Binding var selection: String
   let favoriteModels: [FavoriteOpenRouterModel]
+  var automaticTitle: String?
 
   var body: some View {
     Picker(selection: $selection) {
-      if !selectionIsFavorite {
+      if let automaticTitle {
+        Text(automaticTitle).tag("")
+      }
+      if !selectionIsFavorite, automaticTitle == nil || !selection.isEmpty {
         Section("Current") {
           Text(selection).tag(selection)
         }

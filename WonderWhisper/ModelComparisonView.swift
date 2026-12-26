@@ -21,15 +21,17 @@ struct ModelComparisonResult: Identifiable, Equatable {
 /// The recording Compare Models starts from: its transcript, and a line saying what it was.
 struct ModelComparisonSource: Equatable {
   let text: String
+  /// Which prompt and settings the recording used.
+  let kind: SimplePromptKind
   /// "9:41 am dictation in Mail".
   let context: String
 
   init(entry: HistoryEntry) {
     text = entry.transcript
     let time = entry.date.formatted(date: .omitted, time: .shortened)
-    let kind = entry.kind == .command ? "command" : "dictation"
+    kind = entry.kind == .command ? .command : .dictation
     let app = entry.appName.map { " in \($0)" } ?? ""
-    context = "\(time) \(kind)\(app)"
+    context = "\(time) \(kind.rawValue)\(app)"
   }
 }
 
@@ -46,6 +48,7 @@ struct ModelComparisonView: View {
 
   @State private var rawText = ""
   @State private var context: String?
+  @State private var kind: SimplePromptKind = .dictation
   @State private var selectedModelIDs: Set<String> = []
   @State private var reasoningByModel: [String: OpenRouterReasoningMode] = [:]
   @State private var runMode: ModelComparisonRunMode = .parallel
@@ -67,8 +70,18 @@ struct ModelComparisonView: View {
     _results = State(initialValue: initialResults)
   }
 
+  /// The favourites, plus Command Mode's own model when a command is compared.
+  private var models: [FavoriteOpenRouterModel] {
+    let favorites = vm.favoriteOpenRouterModels
+    let command = vm.commandLLMSettings.model
+    guard kind == .command, !favorites.contains(where: { $0.id.lowercased() == command.lowercased() })
+    else { return favorites }
+    let name = command == CommandLLMSettings.defaultModel ? CommandLLMSettings.defaultModelName : command
+    return [FavoriteOpenRouterModel(id: command, name: name)] + favorites
+  }
+
   private var selectedModels: [FavoriteOpenRouterModel] {
-    vm.favoriteOpenRouterModels.filter { selectedModelIDs.contains($0.id) }
+    models.filter { selectedModelIDs.contains($0.id) }
   }
 
   private var canProcess: Bool {
@@ -78,7 +91,7 @@ struct ModelComparisonView: View {
   }
 
   private var allSelected: Bool {
-    selectedModelIDs.count == vm.favoriteOpenRouterModels.count
+    selectedModelIDs.count == models.count
   }
 
   var body: some View {
@@ -111,12 +124,13 @@ struct ModelComparisonView: View {
       .frame(maxWidth: .infinity)
     }
     .onAppear {
-      ensureInitialSelection()
       if let source {
         rawText = source.text
         context = source.context
+        kind = source.kind
         self.source = nil
       }
+      ensureInitialSelection()
     }
     .onChange(of: vm.favoriteOpenRouterModels) { _, _ in
       reconcileSelectionWithFavorites()
@@ -144,6 +158,9 @@ struct ModelComparisonView: View {
   /// "9:41 am dictation in Mail · each model cleans the raw text with the Dictation prompt
   /// (Clean prose)".
   private var subtitle: String {
+    if kind == .command, let context {
+      return "\(context) · each model runs the raw text with the Command prompt"
+    }
     let template = vm.dictationPromptTemplates
       .first { $0.id == vm.selectedDictationPromptTemplateID }
       .map { " (\($0.name))" } ?? ""
@@ -199,6 +216,7 @@ struct ModelComparisonView: View {
       .buttonStyle(.primary)
       .controlSize(.small)
       .disabled(!canProcess)
+      .hitTestAnchor(Self.compareControlID)
       .help("Run the raw text through every selected model")
     }
   }
@@ -238,17 +256,17 @@ struct ModelComparisonView: View {
         .buttonStyle(.plain)
         .font(.system(size: 12, weight: .medium))
         .underline()
-        .disabled(vm.favoriteOpenRouterModels.isEmpty || isProcessing)
+        .disabled(models.isEmpty || isProcessing)
       }
       .frame(height: 16)
-      if vm.favoriteOpenRouterModels.isEmpty {
+      if models.isEmpty {
         Text("Add favourite models in Settings › Models to compare them.")
           .font(.system(size: 13))
           .foregroundStyle(.secondary)
           .cardSurface(padding: 12)
       } else {
         VStack(spacing: 0) {
-          ForEach(Array(vm.favoriteOpenRouterModels.enumerated()), id: \.element.id) { index, model in
+          ForEach(Array(models.enumerated()), id: \.element.id) { index, model in
             if index > 0 {
               Rectangle().fill(DesignTokens.Palette.separator).frame(height: 0.5)
             }
@@ -294,7 +312,7 @@ struct ModelComparisonView: View {
 
       Menu {
         Picker("Reasoning", selection: reasoning) {
-          ForEach(OpenRouterReasoningMode.allCases, id: \.self) { mode in
+          ForEach(reasoningLevels(for: model.id), id: \.self) { mode in
             Text(mode.displayName).tag(mode)
           }
         }
@@ -373,6 +391,9 @@ struct ModelComparisonView: View {
     .cardSurface(padding: 14)
   }
 
+  /// `hitTestAnchor` name of the Compare button.
+  static let compareControlID = "comparison.compare"
+
   enum Layout {
     /// Paper: the compare column is 812 wide.
     static let column: CGFloat = 812
@@ -386,57 +407,63 @@ struct ModelComparisonView: View {
       selectedModelIDs.remove(model.id)
     } else {
       selectedModelIDs.insert(model.id)
-      reasoningByModel[model.id] = reasoningByModel[model.id] ?? .off
     }
   }
 
   private func selectAllModels() {
-    selectedModelIDs = Set(vm.favoriteOpenRouterModels.map(\.id))
-    for model in vm.favoriteOpenRouterModels {
-      reasoningByModel[model.id] = reasoningByModel[model.id] ?? .off
-    }
+    selectedModelIDs = Set(models.map(\.id))
   }
 
   private func clearSelectedModels() {
     selectedModelIDs.removeAll()
   }
 
+  private func reasoningLevels(for modelID: String) -> [OpenRouterReasoningMode] {
+    kind == .command ? CommandLLMSettings.reasoningLevels(for: modelID) : OpenRouterReasoningMode.allCases
+  }
+
+  /// Off for a dictation, Command Mode's own level for a command, until one is picked here.
+  private func reasoning(for modelID: String) -> OpenRouterReasoningMode {
+    if let picked = reasoningByModel[modelID] { return picked }
+    guard kind == .command else { return .off }
+    return CommandLLMSettings.supported(vm.commandLLMSettings.reasoning, by: modelID)
+  }
+
   private func reasoningBinding(for modelID: String) -> Binding<OpenRouterReasoningMode> {
     Binding(
-      get: { reasoningByModel[modelID] ?? .off },
+      get: { reasoning(for: modelID) },
       set: { reasoningByModel[modelID] = $0 }
     )
   }
 
   private func ensureInitialSelection() {
     guard selectedModelIDs.isEmpty else { return }
-    let active = vm.simpleSelectedModel.lowercased()
-    if let activeFavorite = vm.favoriteOpenRouterModels.first(where: { $0.id.lowercased() == active }) {
-      selectedModelIDs.insert(activeFavorite.id)
-      reasoningByModel[activeFavorite.id] = .off
-    } else if let first = vm.favoriteOpenRouterModels.first {
-      selectedModelIDs.insert(first.id)
-      reasoningByModel[first.id] = .off
+    let active = (kind == .command ? vm.commandLLMSettings.model : vm.simpleSelectedModel).lowercased()
+    if let model = models.first(where: { $0.id.lowercased() == active }) ?? models.first {
+      selectedModelIDs.insert(model.id)
     }
   }
 
   private func reconcileSelectionWithFavorites() {
-    let validIDs = Set(vm.favoriteOpenRouterModels.map(\.id))
+    let validIDs = Set(models.map(\.id))
     selectedModelIDs = selectedModelIDs.intersection(validIDs)
     reasoningByModel = reasoningByModel.filter { validIDs.contains($0.key) }
     ensureInitialSelection()
   }
 
   private func runComparison() async {
-    let models = selectedModels
-    guard canProcess, !models.isEmpty else { return }
+    let selected = selectedModels
+    guard canProcess else { return }
     isProcessing = true
     defer { isProcessing = false }
 
     results = await vm.compareRawTextAcrossModels(
       rawText,
-      models: models,
-      reasoningByModel: reasoningByModel,
+      kind: kind,
+      models: selected,
+      reasoningByModel: Dictionary(
+        selected.map { ($0.id, reasoning(for: $0.id)) }, uniquingKeysWith: { first, _ in first }
+      ),
       runConcurrently: runMode == .parallel
     )
   }

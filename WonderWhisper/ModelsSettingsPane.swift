@@ -1,10 +1,13 @@
 import SwiftUI
 
-/// Settings → Models: LLM post-processing, favorite models, gateway keys, and OpenRouter
-/// request options.
+/// Settings → Models: LLM post-processing, the model and request options of Dictation and of
+/// Command Mode, favorite models and gateway keys.
 struct ModelsSettingsPane: View {
   @Bindable var vm: DictationViewModel
   @State private var showModelBrowser = false
+  /// Bumped when an OpenRouter key is saved: Command's default can depend on having one, and the
+  /// Keychain is not observed.
+  @State private var openRouterKeySaves = 0
   @State private var localURL = AppConfig.defaults.string(forKey: LocalLLMServer.baseURLKey)
     ?? LocalLLMServer.defaultBaseURL
   @State private var localModels: [String] = []
@@ -23,10 +26,11 @@ struct ModelsSettingsPane: View {
         Text("Post-processing")
       }
 
+      dictationSection
+      commandSection
       favoritesSection
       gatewaysSection
       localServerSection
-      openRouterOptionsSection
     }
     .sheet(isPresented: $showModelBrowser) {
       OpenRouterModelBrowserView(vm: vm)
@@ -50,31 +54,21 @@ struct ModelsSettingsPane: View {
     } header: {
       SettingsSectionTitle(
         "Favorite models",
-        info: "The active model is used for dictation and command cleanup. Favorites also "
-          + "appear in the meeting model pickers."
+        info: "These appear in the model menus for Dictation, Command and meetings."
       )
     }
   }
 
   private func favoriteRow(_ favorite: FavoriteOpenRouterModel) -> some View {
-    let isActive = vm.simpleSelectedModel == favorite.id
-    return LabeledContent {
-      HStack(spacing: DesignTokens.Spacing.small) {
-        if isActive {
-          StatusBadge(.ok, "Active")
-        } else {
-          Button("Use") { vm.setActiveOpenRouterModel(id: favorite.id) }
-            .accessibilityLabel("Use \(favorite.name)")
-        }
-        Button {
-          vm.removeFavoriteOpenRouterModel(id: favorite.id)
-        } label: {
-          Image(systemName: "minus.circle")
-        }
-        .buttonStyle(.borderless)
-        .help("Remove \(favorite.name) from favorites")
-        .accessibilityLabel("Remove \(favorite.name) from favorites")
+    LabeledContent {
+      Button {
+        vm.removeFavoriteOpenRouterModel(id: favorite.id)
+      } label: {
+        Image(systemName: "minus.circle")
       }
+      .buttonStyle(.borderless)
+      .help("Remove \(favorite.name) from favorites")
+      .accessibilityLabel("Remove \(favorite.name) from favorites")
     } label: {
       Text(favorite.name)
       Text(favorite.id)
@@ -88,7 +82,10 @@ struct ModelsSettingsPane: View {
         title: "OpenRouter",
         alias: AppConfig.openrouterAPIKeyAlias,
         prompt: "sk-or-…",
-        onSave: vm.saveOpenRouterKey
+        onSave: {
+          vm.saveOpenRouterKey($0)
+          openRouterKeySaves += 1
+        }
       )
       APIKeyRow(
         title: "Vercel AI Gateway",
@@ -184,30 +181,120 @@ struct ModelsSettingsPane: View {
     }
   }
 
-  private var openRouterOptionsSection: some View {
+  private var dictationSection: some View {
     Section {
-      Picker(selection: $vm.openrouterRouting) {
-        Text("Auto").tag("auto")
-        Text("Latency").tag("latency")
-        Text("Throughput").tag("throughput")
-      } label: {
-        Text("Routing priority")
-        Text("Auto picks the fastest provider for dictation cleanup and lets OpenRouter decide for everything else.")
-      }
-      .pickerStyle(.segmented)
-
-      Picker(selection: $vm.openrouterReasoning) {
-        ForEach(OpenRouterReasoningMode.allCases, id: \.self) { mode in
-          Text(mode.displayName).tag(mode)
-        }
-      } label: {
-        SettingsRowLabel(title: "Reasoning", info: vm.openrouterReasoning.detail)
-      }
+      ModelPickerRow(
+        title: "Model",
+        selection: $vm.simpleSelectedModel,
+        favoriteModels: vm.favoriteOpenRouterModels
+      )
+      .hitTestAnchor(ControlID.dictationModel)
+      routingPicker(
+        $vm.openrouterRouting, subtitle: "Auto picks the fastest provider for each dictation."
+      )
+      .hitTestAnchor(ControlID.dictationRouting)
+      reasoningPicker(
+        $vm.openrouterReasoning, levels: OpenRouterReasoningMode.allCases,
+        info: vm.openrouterReasoning.detail
+      )
+      .hitTestAnchor(ControlID.dictationReasoning)
     } header: {
       SettingsSectionTitle(
-        "OpenRouter options",
-        info: "These apply to OpenRouter models only and are ignored for Vercel-routed models."
+        "Dictation",
+        info: "The model that cleans up what you dictate. Routing priority and reasoning apply to "
+          + "OpenRouter models only."
       )
     }
+  }
+
+  private var commandSection: some View {
+    _ = openRouterKeySaves
+    let resolved = vm.commandLLMSettings
+    return Section {
+      ModelPickerRow(
+        title: "Model",
+        selection: Binding(
+          get: { vm.commandLLMPreferences.model ?? "" },
+          set: { vm.commandLLMPreferences.model = $0.isEmpty ? nil : $0 }
+        ),
+        favoriteModels: vm.favoriteOpenRouterModels,
+        automaticTitle: automaticCommandTitle
+      )
+      .hitTestAnchor(ControlID.commandModel)
+      routingPicker(
+        Binding(get: { resolved.routing }, set: { vm.commandLLMPreferences.routing = $0 }),
+        subtitle: "Auto lets OpenRouter choose the provider."
+      )
+      .hitTestAnchor(ControlID.commandRouting)
+      reasoningPicker(
+        Binding(get: { resolved.reasoning }, set: { vm.commandLLMPreferences.reasoning = $0 }),
+        levels: CommandLLMSettings.reasoningLevels(for: resolved.model),
+        info: "How much the model thinks before it writes. Kimi K3.2 Flash always thinks, so it "
+          + "offers Low and Medium only."
+      )
+      .hitTestAnchor(ControlID.commandReasoning)
+      NumberStepperRow(
+        title: "Timeout",
+        subtitle: "The longest wait for the model to respond.",
+        value: Binding(
+          get: { resolved.timeout }, set: { vm.commandLLMPreferences.timeout = $0 }
+        ),
+        range: CommandLLMSettings.timeoutRange,
+        step: 5,
+        unit: "s"
+      )
+      .hitTestAnchor(ControlID.commandTimeout)
+    } header: {
+      SettingsSectionTitle(
+        "Command",
+        info: "The model Command Mode uses. Changes here never affect dictation. Routing priority "
+          + "and reasoning apply to OpenRouter models only."
+      )
+    }
+  }
+
+  /// What "nothing chosen" means now: the default, or dictation's model when the default cannot be
+  /// reached (`CommandLLMSettings.resolve`).
+  private var automaticCommandTitle: String {
+    var unchosen = vm.commandLLMPreferences
+    unchosen.model = nil
+    return vm.resolvedCommandLLM(unchosen).followsDictation
+      ? "Same as Dictation"
+      : "Default (\(CommandLLMSettings.defaultModelName))"
+  }
+
+  private func routingPicker(_ selection: Binding<String>, subtitle: String) -> some View {
+    Picker(selection: selection) {
+      Text("Auto").tag("auto")
+      Text("Latency").tag("latency")
+      Text("Throughput").tag("throughput")
+    } label: {
+      Text("Routing priority")
+      Text(subtitle)
+    }
+    .pickerStyle(.segmented)
+  }
+
+  private func reasoningPicker(
+    _ selection: Binding<OpenRouterReasoningMode>, levels: [OpenRouterReasoningMode], info: String
+  ) -> some View {
+    Picker(selection: selection) {
+      ForEach(levels, id: \.self) { mode in
+        Text(mode.displayName).tag(mode)
+      }
+    } label: {
+      SettingsRowLabel(title: "Reasoning", info: info)
+    }
+  }
+
+  /// `hitTestAnchor` names of the controls the click tests press.
+  enum ControlID {
+    static let dictationModel = "models.dictation.model"
+    static let dictationRouting = "models.dictation.routing"
+    static let dictationReasoning = "models.dictation.reasoning"
+    static let commandModel = "models.command.model"
+    static let commandRouting = "models.command.routing"
+    static let commandReasoning = "models.command.reasoning"
+    static let commandTimeout = "models.command.timeout"
   }
 }

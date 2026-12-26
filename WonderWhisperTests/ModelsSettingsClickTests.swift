@@ -1,0 +1,341 @@
+import AppKit
+import Foundation
+import SwiftUI
+import Testing
+@testable import WonderWhisper
+
+/// Settings › Models' Dictation and Command sections, and Compare Models for a command, used the
+/// way a person does but off screen. Each control is found by its `hitTestAnchor` and gets a
+/// synthetic mouse-down and mouse-up sent to the hosting window (never the system event stream).
+/// A click on a pop-up makes SwiftUI build its menu and ask AppKit to show it; `MenuCatcher` takes
+/// it there and chooses the item, so no menu appears. The window is borderless, transparent, far
+/// off every display and never key, and the app never activates.
+@MainActor
+@Suite(.serialized)
+struct ModelsSettingsClickTests {
+  private typealias ID = ModelsSettingsPane.ControlID
+
+  @Test func everyCommandControlChangesCommandOnly() async throws {
+    let defaults = AppConfig.defaults
+    defer { CommandLLMPreferences.Key.all.forEach { defaults.removeObject(forKey: $0) } }
+    let vm = DictationViewModel()
+    let favorite = try #require(vm.favoriteOpenRouterModels.first)
+    let dictation = DictationChoices(vm)
+    let stage = Stage(ModelsSettingsPane(vm: vm))
+    defer { stage.close() }
+    await stage.settle()
+
+    // Model: the default is offered by name and can be returned to.
+    #expect(try await stage.selected(ID.commandModel) == "Default (Kimi K3.2 Flash)")
+    // Kimi always reasons, so only the levels it takes are offered.
+    #expect(try await stage.choices(ID.commandReasoning) == ["Low", "Medium"])
+    try await stage.choose(favorite.name, in: ID.commandModel)
+    #expect(vm.commandLLMPreferences.model == favorite.id)
+    #expect(vm.commandLLMSettings.model == favorite.id)
+    #expect(try await stage.choices(ID.commandReasoning) == OpenRouterReasoningMode.allCases.map(\.displayName))
+
+    try await stage.choose("Off", in: ID.commandReasoning)
+    #expect(vm.commandLLMSettings.reasoning == .off)
+
+    for (index, routing) in ["auto", "latency", "throughput"].enumerated().reversed() {
+      try await stage.clickSegment(index, in: ID.commandRouting)
+      #expect(vm.commandLLMSettings.routing == routing)
+    }
+
+    try await stage.clickStepper(up: true, in: ID.commandTimeout)
+    #expect(vm.commandLLMSettings.timeout == 15)
+    try await stage.clickStepper(up: false, in: ID.commandTimeout)
+    try await stage.clickStepper(up: false, in: ID.commandTimeout)
+    #expect(vm.commandLLMSettings.timeout == 5)
+
+    try await stage.choose("Default (Kimi K3.2 Flash)", in: ID.commandModel)
+    #expect(vm.commandLLMPreferences.model == nil)
+    #expect(vm.commandLLMSettings.model == CommandLLMSettings.defaultModel)
+    #expect(vm.commandLLMSettings.reasoning == .low, "Off is not sent to Kimi")
+
+    #expect(DictationChoices(vm) == dictation)
+    #expect(!stage.window.isKeyWindow && !NSApp.isActive)
+  }
+
+  @Test func everyDictationControlChangesDictationOnly() async throws {
+    let vm = DictationViewModel()
+    let original = DictationChoices(vm)
+    let command = vm.commandLLMSettings
+    let favorite = try #require(vm.favoriteOpenRouterModels.last)
+    let stage = Stage(ModelsSettingsPane(vm: vm))
+    defer { stage.close() }
+    await stage.settle()
+
+    try await stage.choose(favorite.name, in: ID.dictationModel)
+    #expect(vm.simpleSelectedModel == favorite.id)
+    #expect(AppConfig.defaults.string(forKey: SimpleDefaultsKey.selectedModel) == favorite.id)
+    #expect(try await stage.choices(ID.dictationReasoning) == OpenRouterReasoningMode.allCases.map(\.displayName))
+    try await stage.choose("Low", in: ID.dictationReasoning)
+    #expect(vm.openrouterReasoning == .low)
+    for (index, routing) in ["auto", "latency", "throughput"].enumerated().reversed() {
+      try await stage.clickSegment(index, in: ID.dictationRouting)
+      #expect(vm.openrouterRouting == routing)
+    }
+    #expect(vm.commandLLMSettings == command)
+    #expect(!stage.window.isKeyWindow && !NSApp.isActive)
+
+    vm.simpleSelectedModel = original.model
+    vm.openrouterReasoning = original.reasoning
+    vm.openrouterRouting = original.routing
+    await stage.settle()
+  }
+
+  /// With no OpenRouter key and a local dictation model, the unchosen model says what it follows.
+  @Test func theUnchosenModelSaysWhenItFollowsDictation() async throws {
+    KeychainService().deleteSecret(forKey: AppConfig.openrouterAPIKeyAlias)
+    let vm = DictationViewModel()
+    let original = vm.simpleSelectedModel
+    vm.simpleSelectedModel = "local:test-model"
+    let stage = Stage(ModelsSettingsPane(vm: vm))
+    defer { stage.close() }
+    await stage.settle()
+    #expect(try await stage.selected(ID.commandModel) == "Same as Dictation")
+    #expect(vm.commandLLMSettings.model == "local:test-model")
+    vm.simpleSelectedModel = original
+    await stage.settle()
+  }
+
+  private struct DictationChoices: Equatable {
+    let model: String
+    let reasoning: OpenRouterReasoningMode
+    let routing: String
+    let timeout: Double
+
+    @MainActor init(_ vm: DictationViewModel) {
+      model = vm.simpleSelectedModel
+      reasoning = vm.openrouterReasoning
+      routing = vm.openrouterRouting
+      timeout = vm.transcriptionTimeoutSeconds
+    }
+  }
+}
+
+/// In the local server suite because the server's address is a shared test default.
+extension LocalLLMServerTests {
+  /// Compare Models opened from a command: Command Mode's model is offered and picked though it
+  /// is not a favourite, and Compare sends it the Command prompt.
+  @Test @MainActor func compareRunsACommandWithTheCommandPromptAndModel() async throws {
+    let reply = Data(#"{"choices":[{"index":0,"message":{"role":"assistant","content":"Done."}}]}"#.utf8)
+    try await withServer([(200, reply)]) { server, _ in
+      defer { AppConfig.defaults.removeObject(forKey: CommandLLMPreferences.Key.model) }
+      let vm = DictationViewModel()
+      vm.commandLLMPreferences.model = "local:command-model"
+      let entry = CommandLLMSettingsTests.entry(.command, transcript: "write to the bank")
+      let stage = Stage(ModelComparisonView(vm: vm, source: .constant(ModelComparisonSource(entry: entry))))
+      defer { stage.close() }
+      await stage.settle()
+
+      await stage.click(try stage.centre(of: ModelComparisonView.compareControlID))
+      for _ in 0..<100 where server.httpRequests.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+      #expect(server.httpRequests.count == 1)
+      let body = try #require(server.httpRequests.first?.body)
+      let json = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+      #expect(json["model"] as? String == "command-model")
+      let messages = try #require(json["messages"] as? [[String: Any]])
+      let system = vm.prompts.prompt(withID: SimplePromptKind.command.promptID)?.systemPrompt
+      #expect(system != nil && messages.first?["content"] as? String == system)
+      #expect((messages.last?["content"] as? String)?.contains("write to the bank") == true)
+      #expect(!stage.window.isKeyWindow && !NSApp.isActive)
+      await stage.settle()
+    }
+  }
+}
+
+// MARK: - Stage
+
+/// A borderless, transparent window far off every display that is never made key: the Settings
+/// page's width, and tall enough that the grouped form lays out every row.
+@MainActor
+private final class Stage {
+  let window: NSWindow
+  private let host: NSView
+
+  init(_ view: some View) {
+    let size = CGSize(
+      width: DesignTokens.Width.settingsWindow - DesignTokens.Width.settingsSidebar, height: 2_400
+    )
+    window = NSWindow(
+      contentRect: NSRect(origin: CGPoint(x: -20_000, y: -20_000), size: size),
+      styleMask: [.borderless], backing: .buffered, defer: false
+    )
+    window.isReleasedWhenClosed = false
+    window.alphaValue = 0
+    host = NSHostingView(rootView: view)
+    host.frame = NSRect(origin: .zero, size: size)
+    window.contentView = host
+    window.orderFrontRegardless()
+  }
+
+  func close() {
+    window.orderOut(nil)
+    window.close()
+  }
+
+  func settle(seconds: Double = 0.4) async {
+    host.layoutSubtreeIfNeeded()
+    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    host.layoutSubtreeIfNeeded()
+  }
+
+  // MARK: Finding controls
+
+  private func views<T: NSView>(_ type: T.Type) -> [T] {
+    var found: [T] = []
+    func walk(_ view: NSView) {
+      if let match = view as? T, !view.isHiddenOrHasHiddenAncestor { found.append(match) }
+      view.subviews.forEach(walk)
+    }
+    walk(host)
+    return found
+  }
+
+  private func frame(_ view: NSView) -> CGRect { view.convert(view.bounds, to: nil) }
+
+  private func anchorFrame(_ id: String) throws -> CGRect {
+    let anchor = views(HitTestAnchor.AnchorView.self).first { $0.accessibilityIdentifier() == id }
+    return frame(try #require(anchor, "No control \(id)"))
+  }
+
+  func centre(of id: String) throws -> CGPoint {
+    let frame = try anchorFrame(id)
+    return CGPoint(x: frame.midX, y: frame.midY)
+  }
+
+  /// The AppKit control on the row marked `id`, which a click at its centre must reach.
+  func control<T: NSControl>(_ type: T.Type, in id: String) throws -> T {
+    let row = try anchorFrame(id)
+    let control = try #require(
+      views(type).first { row.insetBy(dx: -2, dy: -2).contains(CGPoint(x: row.midX, y: frame($0).midY)) },
+      "No \(type) in \(id)"
+    )
+    let centre = CGPoint(x: frame(control).midX, y: frame(control).midY)
+    let root = window.contentView?.superview ?? host
+    let hit = root.hitTest(root.convert(centre, from: nil))
+    #expect(hit === control || hit?.isDescendant(of: control) == true,
+            "\(id): the hit test reached \(hit.map { String(describing: Swift.type(of: $0)) } ?? "nil")")
+    return control
+  }
+
+  // MARK: Using them
+
+  /// Clicks the pop-up on the row marked `id` and hands `use` the menu it asks AppKit to show.
+  private func openMenu<T>(_ id: String, _ use: @escaping (NSMenu) throws -> T) async throws -> T {
+    let row = try anchorFrame(id)
+    var result: Result<T, Error>?
+    MenuCatcher.arm { menu in result = Result { try use(menu) } }
+    // The pop-up ends at the row's trailing edge.
+    await click(CGPoint(x: row.maxX - 24, y: row.midY))
+    for _ in 0..<60 where result == nil { try await Task.sleep(nanoseconds: 50_000_000) }
+    MenuCatcher.disarm()
+    await settle()
+    return try #require(result, "A click on \(id) opened no menu").get()
+  }
+
+  /// The choices a pop-up offers, without section titles.
+  func choices(_ id: String) async throws -> [String] {
+    try await openMenu(id) { menu in
+      menu.items.filter { !$0.isSeparatorItem && $0.action != nil }.map(\.title)
+    }
+  }
+
+  /// The choice with the tick.
+  func selected(_ id: String) async throws -> String? {
+    try await openMenu(id) { menu in menu.items.first { $0.state == .on }?.title }
+  }
+
+  func choose(_ title: String, in id: String) async throws {
+    try await openMenu(id) { menu in
+      let index = try #require(
+        menu.items.firstIndex { $0.title == title && $0.action != nil }, "\(id) has no \(title)"
+      )
+      #expect(menu.items[index].isEnabled)
+      menu.performActionForItem(at: index)
+    }
+  }
+
+  func clickSegment(_ index: Int, in id: String) async throws {
+    let control = try control(NSSegmentedControl.self, in: id)
+    let frame = frame(control)
+    let width = frame.width / CGFloat(control.segmentCount)
+    await click(CGPoint(x: frame.minX + width * (CGFloat(index) + 0.5), y: frame.midY))
+  }
+
+  func clickStepper(up: Bool, in id: String) async throws {
+    let frame = frame(try control(NSStepper.self, in: id))
+    await click(CGPoint(x: frame.midX, y: frame.midY + (up ? 1 : -1) * frame.height / 4))
+  }
+
+  /// AppKit controls track the mouse in a loop of their own inside the mouse-down, so the
+  /// mouse-up is queued in this app first; SwiftUI buttons take it from the queue afterwards.
+  func click(_ point: CGPoint) async {
+    await SyntheticClickGate.run {
+      func event(_ type: NSEvent.EventType) -> NSEvent? {
+        NSEvent.mouseEvent(
+          with: type, location: point, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
+        )
+      }
+      guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return }
+      NSApp.postEvent(up, atStart: false)
+      window.sendEvent(down)
+      await settle()
+    }
+  }
+}
+
+// MARK: - Menus
+
+/// Takes every menu this process asks AppKit to show and shows none of them. All of AppKit's
+/// "pop up" methods are replaced for the life of the test process, not only the one SwiftUI uses
+/// today, so neither a late menu nor another macOS version can put one on a display.
+@MainActor
+private enum MenuCatcher {
+  private static var handler: ((NSMenu) -> Void)?
+
+  /// The next menu goes to `handler`, at the point where AppKit would have tracked the mouse in it.
+  static func arm(_ handler: @escaping (NSMenu) -> Void) {
+    _ = installed
+    self.handler = handler
+  }
+
+  static func disarm() { handler = nil }
+
+  private static func caught(_ menu: NSMenu?) {
+    guard let menu, let handler else { return }
+    self.handler = nil
+    handler(menu)
+  }
+
+  private static let installed: Bool = {
+    for name in ["NSMenu", "NSCocoaMenuImpl", "NSContextMenuImpl"] {
+      guard let type: AnyClass = NSClassFromString(name) else { continue }
+      for target in [type, object_getClass(type)].compactMap({ $0 }) { replacePopUps(of: target) }
+    }
+    return true
+  }()
+
+  private static func replacePopUps(of type: AnyClass) {
+    var count: UInt32 = 0
+    guard let methods = class_copyMethodList(type, &count) else { return }
+    defer { free(methods) }
+    for index in 0..<Int(count) {
+      let selector = NSStringFromSelector(method_getName(methods[index]))
+      guard selector.contains(":"),
+            ["popUp", "_popUp", "presentPopup"].contains(where: selector.hasPrefix)
+      else { continue }
+      // The menu is the receiver, or the first argument; every one of these takes an object
+      // first among its non-floating-point arguments. 0 reads as "nothing chosen".
+      let show: @convention(block) (AnyObject, AnyObject?) -> Int = { receiver, argument in
+        MainActor.assumeIsolated { caught(receiver as? NSMenu ?? argument as? NSMenu) }
+        return 0
+      }
+      method_setImplementation(methods[index], imp_implementationWithBlock(show))
+    }
+  }
+}
