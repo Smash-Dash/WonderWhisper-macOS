@@ -83,7 +83,8 @@ struct CommandAnswerResolverTests {
     for first in [Self.whole("The plan is good.") + lock, Self.edits("2", "<EDIT>x</EDIT>") + lock] {
       var refusal: Refusal?
       do { _ = try resolver.answer(in: first) } catch let error as Refusal { refusal = error }
-      let second = try #require(resolver.forSecondTry(after: try #require(refusal), to: first))
+      let reason = try #require(refusal)
+      let second = try #require(resolver.forSecondTry(after: reason, to: first))
       #expect(throws: Refusal.brokenLock(["Hi Priya,"], asked: ["Hi Priya,"])) {
         try second.answer(in: Self.whole("The plan is good."))
       }
