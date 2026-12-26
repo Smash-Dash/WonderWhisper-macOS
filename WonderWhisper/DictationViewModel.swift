@@ -903,7 +903,7 @@ final class DictationViewModel {
 
     func cancel() {
         dictationCancelled.send()
-        if dictationSessions.promptID == SimplePromptKind.command.promptID { commandMode.cancelTurn() }
+        if isCommandTurn { commandMode.cancelTurn() }
         Task {
             let session = dictationSessions.sessionID
             let wasStopping = dictationSessions.phase == .stopping
@@ -2220,6 +2220,7 @@ final class DictationViewModel {
 
     private func beginBeeperRecording(promptID: UUID, trigger: DictationTriggerTimes? = nil) async {
         guard beeper.isEnabled else { return }
+        isCommandTurn = false
         beeper.prepareRecording(promptID: promptID)
         await MainActor.run {
             self.beginOptimisticRecording()
