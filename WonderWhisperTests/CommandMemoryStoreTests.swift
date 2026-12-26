@@ -304,7 +304,10 @@ extension CommandMemoryStoreTests {
     _ = try await store.submit(.pin(id, true), at: far, calendar: calendar).value
     #expect(try savedStatus() == .active)
     _ = try await store.submit(.pin(id, false), at: far, calendar: calendar).value
-    _ = try await store.reload(at: far, calendar: calendar).value
+    // Unpinning saved dormancy just now, so the row has 90 more days whatever its age.
+    _ = try await store.reload(at: far + 90 * rules.day - 1, calendar: calendar).value
+    #expect(try savedStatus() == .dormant)
+    _ = try await store.reload(at: far + 90 * rules.day, calendar: calendar).value
     #expect(try savedStatus() == nil)
   }
 

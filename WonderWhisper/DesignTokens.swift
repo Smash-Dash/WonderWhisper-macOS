@@ -54,6 +54,8 @@ enum DesignTokens {
     static let windowBackground = dynamic(light: 0xFFFFFF, dark: 0x0A0A0B)
     /// A card or grouped surface resting on the window background.
     static let cardFill = dynamic(light: 0xF5F5F5, dark: 0x121214)
+    /// A text field or a dialog on the page or on a card.
+    static let raisedFill = dynamic(light: 0xFFFFFF, dark: 0x1C1C1F)
     /// The one separator and hairline colour: card edges and row splits.
     static let separator = dynamic(light: 0xE5E5EA, dark: 0x1F1F22)
     /// The edge of an outline button.
@@ -81,6 +83,8 @@ enum DesignTokens {
     static let success = Color.green
     static let warning = Color.orange
     static let error = Color.red
+    /// Text on a filled red button.
+    static let onError = dynamic(light: 0x1D0503, dark: 0x1D0503)
     /// Experimental features.
     static let experimental = Color.orange
 

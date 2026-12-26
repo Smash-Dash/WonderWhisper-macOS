@@ -4,7 +4,8 @@ import AppKit
 /// Lets one synthetic click at a time run across the off-screen click suites
 /// (`MainHeaderClickTests`, `MCPPublicAccessSettingsClickTests`, `IntegrationsSettingsClickTests`,
 /// `UpdateSidebarClickTests`, `PromptDetailsClickTests`, `TimelineActionsTests`,
-/// `ModelsSettingsClickTests`, `CommandPanelClickTests`).
+/// `ModelsSettingsClickTests`, `CommandPanelClickTests`, `CommandMemoryPageClickTests`,
+/// `CommandMemoryPageKeyboardTests`).
 /// Each click is a mouse-down, a short wait and a mouse-up. Suites run in parallel on the main
 /// actor, so without the gate one suite's mouse-down could land between another's down and up,
 /// and SwiftUI would drop the first press.
