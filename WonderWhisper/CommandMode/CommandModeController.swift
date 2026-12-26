@@ -123,6 +123,7 @@ final class CommandModeController {
     let askToExpose = services.askToExpose
     let limit = exposureLimit
     return Task.detached(priority: .userInitiated) {
+      exposure.waitForEarlierEnds()
       let place = readPlace(target.processIdentifier)
       guard case .notExposed = place.field, exposure.ask({ askToExpose(target) }) else {
         return place
