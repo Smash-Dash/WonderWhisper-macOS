@@ -37,8 +37,9 @@ final class CommandModeController {
     var hasContext = false
     var writing: Task<Void, Never>?
     var record = CommandHistoryRecord(transcript: "", output: "")
-    /// What its entries in History hold.
-    var saved: [(transcript: String, output: String)] = []
+    /// What its entries in History were made from. The same draft can go to different places with
+    /// and without the spaces that were around the selection.
+    var saved: [(transcript: String, draft: String)] = []
     var timings: CommandTurnTimings?
     var pastedNotice: Task<Void, Never>?
   }
@@ -430,7 +431,8 @@ final class CommandModeController {
     run.pastedNotice?.cancel()
     // The session can be opened again, but not once the app has quit.
     if !open.isPasted {
-      save(open.writtenDraft.map { Self.text($0, replacing: run.selection) } ?? "")
+      let draft = open.writtenDraft ?? ""
+      save(draft, as: draft.isEmpty ? "" : Self.text(draft, replacing: run.selection))
     }
     session?.close()
     run.exposure.end()
@@ -561,7 +563,7 @@ final class CommandModeController {
       )
     }
     run.record.target = target
-    save(text)
+    save(paste.text, as: text)
     guard let field = now.place.element else {
       try? await Task.sleep(nanoseconds: UInt64(Self.blindKeyWait * 1_000_000_000))
       return .unconfirmed
@@ -634,15 +636,15 @@ final class CommandModeController {
     }
   }
 
-  /// Keeps the session in History, as `output` left it: pasted, or closed without a paste. A
-  /// session is one entry; only a later change of its words or its text makes another.
-  private func save(_ output: String) {
+  /// Keeps the session in History with `draft`, as `output` left it: pasted, or closed without a
+  /// paste. A session is one entry; only a later change of its words or its text makes another.
+  private func save(_ draft: String, as output: String) {
     var record = run.record
     record.transcript = session?.turns.map(\.transcript).joined(separator: "\n") ?? ""
     record.output = output
     guard !(record.transcript.isEmpty && output.isEmpty),
-          !run.saved.contains(where: { $0 == (record.transcript, output) }) else { return }
-    run.saved.append((record.transcript, output))
+          !run.saved.contains(where: { $0 == (record.transcript, draft) }) else { return }
+    run.saved.append((record.transcript, draft))
     services.save(record)
     // Its recording has moved into that entry.
     run.record.recording = nil
