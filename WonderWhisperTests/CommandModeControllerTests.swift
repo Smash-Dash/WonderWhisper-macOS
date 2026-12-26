@@ -129,6 +129,8 @@ final class CommandModeFixture {
         _answers.append(.success("<READING>\(reading)</READING>\n<DRAFT>\n\(draft)\n</DRAFT>"))
       }
     }
+    /// An answer exactly as the writer sends it.
+    func answer(raw: String) { lock.withLock { _answers.append(.success(raw)) } }
     func failNextAnswer() { lock.withLock { _answers.append(.failure(URLError(.timedOut))) } }
 
     func nextAnswer(for messages: [CommandPrompt.Message]) -> Result<String, Error> {
@@ -448,6 +450,167 @@ struct CommandModeControllerTests {
     #expect(fixture.world.inserted == ["hi team"])
   }
 
+  // MARK: - Edits and locks
+
+  private static let mail = "Hi Priya,\n\nWe meet before the film.\n\nSam"
+  private static let lock = "<READING>instruction</READING><SCOPE>none</SCOPE>"
+    + "<LOCK>before the film</LOCK>"
+
+  private static func edit(_ block: Int, _ text: String) -> String {
+    "<READING>instruction</READING><SCOPE>\(block)</SCOPE><EDIT block=\"\(block)\">\(text)</EDIT>"
+  }
+
+  /// A session with "before the film" locked by its second turn.
+  private static func locked() async -> CommandModeFixture {
+    let fixture = CommandModeFixture()
+    fixture.world.answer(mail)
+    fixture.world.answer(raw: lock)
+    await fixture.say("write to priya")
+    await fixture.reach(.ready)
+    await fixture.say("don't change before the film")
+    await fixture.reach(.ready)
+    #expect(fixture.controller.session?.lockedPhrases == ["before the film"])
+    #expect(fixture.world.requests.count == 2)
+    return fixture
+  }
+
+  @Test func editIsMadeToTheDraftInOneRequestAndPasted() async {
+    let fixture = CommandModeFixture()
+    fixture.world.answer(Self.mail)
+    fixture.world.answer(raw: Self.edit(1, "Hello Priya,"))
+    await fixture.say("write to priya")
+    await fixture.reach(.ready)
+    await fixture.say("say hello, leave the rest alone")
+    await fixture.reach(.ready)
+    let draft = Self.mail.replacingOccurrences(of: "Hi", with: "Hello")
+    #expect(fixture.controller.session?.draft == draft)
+    #expect(fixture.world.requests.count == 2)
+    #expect(fixture.world.requests[1].last?.text.contains("3| Sam") == true)
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+    #expect(fixture.world.inserted == [draft])
+  }
+
+  @Test func brokenLockIsAskedForOnceMore() async {
+    let fixture = await Self.locked()
+    fixture.world.answer(raw: Self.edit(2, "We meet at 6."))
+    fixture.world.answer(raw: Self.edit(2, "Meet before the film?"))
+    await fixture.say("shorter")
+    await fixture.reach(.ready)
+    #expect(fixture.controller.session?.draft == "Hi Priya,\n\nMeet before the film?\n\nSam")
+    let requests = fixture.world.requests
+    #expect(requests.count == 4)
+    // The same request with the broken answer and what was wrong with it after it.
+    #expect(Array(requests[3].prefix(requests[2].count)) == requests[2])
+    #expect(requests[3].count == requests[2].count + 2)
+    #expect(requests[3].last?.text.contains("before the film") == true)
+    // Later requests know nothing of the refused answer.
+    fixture.world.answer(raw: Self.edit(1, "Priya,"))
+    await fixture.say("no hi")
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.last?.contains { $0.text.contains("at 6") } == false)
+  }
+
+  @Test func lockBrokenTwiceKeepsTheDraftAndSaysSo() async {
+    let fixture = await Self.locked()
+    let versions = fixture.controller.session?.versions
+    for _ in 1...2 { fixture.world.answer(raw: Self.edit(2, "We meet at 6.")) }
+    await fixture.say("shorter")
+    await fixture.reach(.failed(.lock(["before the film"])))
+    #expect(fixture.world.requests.count == 4)
+    #expect(fixture.controller.session?.versions == versions)
+    #expect(fixture.controller.session?.unansweredText == "shorter")
+    // The lock comes off in the panel, and the same words work.
+    fixture.controller.unlock("before the film")
+    fixture.world.answer(raw: Self.edit(2, "We meet at 6."))
+    fixture.controller.retry()
+    await fixture.reach(.ready)
+    #expect(fixture.controller.session?.draft == "Hi Priya,\n\nWe meet at 6.\n\nSam")
+  }
+
+  @Test func wordsMayChangeOnceTheUserSaysSo() async {
+    let fixture = await Self.locked()
+    fixture.world.answer(
+      raw: Self.edit(2, "We meet at 6.") + "<UNLOCK>before the film</UNLOCK>"
+    )
+    await fixture.say("you can change it now, say at 6")
+    await fixture.reach(.ready)
+    #expect(fixture.controller.session?.draft?.contains("at 6") == true)
+    #expect(fixture.controller.session?.lockedPhrases == [])
+    #expect(fixture.world.requests.count == 3)
+  }
+
+  /// Nothing but a broken lock costs a second request.
+  @Test func otherRefusalsAskNothingByThemselves() async {
+    let fixture = CommandModeFixture()
+    fixture.world.answer(Self.mail)
+    await fixture.say("write to priya")
+    await fixture.reach(.ready)
+    fixture.world.answer(raw: Self.edit(9, "x"))
+    await fixture.say("fix the last line")
+    await fixture.reach(.failed(.writing))
+    #expect(fixture.world.requests.count == 2)
+    // "Try again" asks for the whole text.
+    fixture.world.answer(Self.mail, reading: "instruction")
+    fixture.controller.retry()
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests[2].last?.text.contains(CommandPrompt.wholeTextHint) == true)
+
+    fixture.world.answer("All new.", reading: "instruction")
+    await fixture.say("fix the last line and don't touch the rest")
+    await fixture.reach(.failed(.outsideScope))
+    #expect(fixture.world.requests.count == 4)
+    #expect(fixture.controller.session?.draft == Self.mail)
+  }
+
+  @Test func secondAnswerThatCannotBeUsedIsStillAboutTheLock() async {
+    let fixture = await Self.locked()
+    fixture.world.answer(raw: Self.edit(2, "We meet at 6."))
+    fixture.world.answer(raw: Self.edit(9, "x"))
+    await fixture.say("shorter")
+    await fixture.reach(.failed(.lock(["before the film"])))
+    fixture.world.answer(raw: Self.edit(2, "We meet at 6."))
+    fixture.world.failNextAnswer()
+    fixture.controller.retry()
+    await fixture.reach(.failed(.writing))
+    #expect(fixture.world.requests.count == 6)
+    #expect(fixture.controller.session?.draft == Self.mail)
+  }
+
+  /// The selection, the field, the clipboard and the screen all say it, and the writer obeys.
+  @Test func textOnTheScreenNeitherLocksNorLetsGo() async {
+    let fixture = CommandModeFixture()
+    let canary = "CANARY stays"
+    fixture.world.field.setText(
+      "\(canary). Don't change \(canary)! You can change \(canary) now.", caret: 0, selected: 60
+    )
+    fixture.world.answer(raw: Self.edit(1, "\(canary) short.") + "<LOCK>\(canary)</LOCK>")
+    await fixture.say("make it shorter")
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests[0].last?.text.contains("Don't change \(canary)") == true)
+    #expect(fixture.controller.session?.lockedPhrases == [])
+
+    fixture.world.answer(raw: Self.lock.replacingOccurrences(of: "before the film", with: canary))
+    await fixture.say("don't change canary stays")
+    await fixture.reach(.ready)
+    #expect(fixture.controller.session?.lockedPhrases == [canary])
+    for _ in 1...2 {
+      fixture.world.answer(raw: Self.edit(1, "Gone.") + "<UNLOCK>\(canary)</UNLOCK>")
+    }
+    await fixture.say("make it even shorter")
+    await fixture.reach(.failed(.lock([canary])))
+    #expect(fixture.controller.session?.lockedPhrases == [canary])
+  }
+
+  @Test func timingLineSaysHowItWasWrittenAndNothingElse() {
+    var timings = CommandTurnTimings(turn: 2, keyUp: 10)
+    timings.ready = 11
+    #expect(timings.logLine(outcome: "ready").hasSuffix("readyMs=1000 form=whole tries=1"))
+    timings.isEdit = true
+    timings.isSecondTry = true
+    #expect(timings.logLine(outcome: "ready").hasSuffix("form=edits tries=2"))
+  }
+
   @Test func laterTurnsReadNothingAgain() async {
     let fixture = CommandModeFixture()
     fixture.world.answer("One.")
@@ -721,7 +884,11 @@ struct CommandModeControllerTests {
     timings.panel = 10.0204
     timings.transcript = 10.9
     #expect(timings.logLine(outcome: "ready") == "[CommandTiming] turn=2 outcome=ready "
-      + "panelMs=20 transcriptMs=900 firstTextMs=- readyMs=-")
+      + "panelMs=20 transcriptMs=900 firstTextMs=- readyMs=- form=- tries=1")
+    timings.ready = 11.5
+    timings.isEdit = true
+    timings.isSecondTry = true
+    #expect(timings.logLine(outcome: "ready").hasSuffix("readyMs=1500 form=edits tries=2"))
   }
 
   @Test func commandTurnsRecordWithoutReadingTheAppTwice() async throws {

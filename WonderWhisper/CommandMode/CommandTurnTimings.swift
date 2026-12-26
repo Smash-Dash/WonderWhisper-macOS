@@ -11,12 +11,18 @@ struct CommandTurnTimings: Equatable, Sendable {
   /// The first words of the draft were shown.
   var firstText: TimeInterval?
   var ready: TimeInterval?
+  /// Whether the answer was edits to blocks and not a whole text.
+  var isEdit = false
+  /// Whether it had to be asked for a second time, for a broken lock.
+  var isSecondTry = false
 
   func logLine(outcome: String) -> String {
     let fields = [("panelMs", panel), ("transcriptMs", transcript), ("firstTextMs", firstText),
                   ("readyMs", ready)].map { name, time in
       "\(name)=" + (time.map { "\(Int((($0 - keyUp) * 1_000).rounded()))" } ?? "-")
     }
+    let form = ready == nil ? "-" : isEdit ? "edits" : "whole"
     return "[CommandTiming] turn=\(turn) outcome=\(outcome) " + fields.joined(separator: " ")
+      + " form=\(form) tries=\(isSecondTry ? 2 : 1)"
   }
 }

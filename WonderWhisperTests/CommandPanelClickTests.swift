@@ -11,7 +11,7 @@ import Testing
 /// (`CommandModeFixture`).
 ///
 /// Exercised: Paste, Paste here, Paste as spoken, Esc (cancel, stop, close), Undo, Copy, Try
-/// again and Use as text, each by click and by key; typing, Shift-Return and Redo by key. Not
+/// again and Use as text, each by click and by key; × on kept words by click; typing, Shift-Return and Redo by key. Not
 /// exercised here: that the panel takes the keyboard from the app behind it, which needs a real
 /// one.
 @MainActor
@@ -51,15 +51,31 @@ struct CommandPanelClickTests {
 
     var window: NSPanel { panel.window }
 
-    func has(_ action: CommandPanelAction) -> Bool { anchor(action) != nil }
+    func has(_ action: CommandPanelAction) -> Bool { anchor(action.controlID) != nil }
+    func has(lock index: Int) -> Bool {
+      anchor(CommandPanelContent.Lock.controlID(index)) != nil
+    }
 
     /// Clicks a control where it is drawn, after checking that a hit test there reaches it.
     func click(
       _ action: CommandPanelAction, sourceLocation: SourceLocation = #_sourceLocation
     ) async throws {
+      try await click(control: action.controlID, sourceLocation: sourceLocation)
+    }
+
+    /// Lets the kept words at this place in their row change again.
+    func click(
+      lock index: Int, sourceLocation: SourceLocation = #_sourceLocation
+    ) async throws {
+      try await click(
+        control: CommandPanelContent.Lock.controlID(index), sourceLocation: sourceLocation
+      )
+    }
+
+    private func click(control: String, sourceLocation: SourceLocation) async throws {
       await settle()
       let anchor = try #require(
-        anchor(action), "No control for \(action)", sourceLocation: sourceLocation
+        anchor(control), "No control for \(control)", sourceLocation: sourceLocation
       )
       let centre = anchor.convert(NSPoint(x: anchor.bounds.midX, y: anchor.bounds.midY), to: nil)
       let host = try #require(window.contentView)
@@ -67,7 +83,7 @@ struct CommandPanelClickTests {
       let hit = frameView.hitTest(frameView.convert(centre, from: nil))
       #expect(
         hit.map { $0.isDescendant(of: host) && !($0 is NSTextView) } == true,
-        "The hit test for \(action) reached \(String(describing: hit))",
+        "The hit test for \(control) reached \(String(describing: hit))",
         sourceLocation: sourceLocation
       )
       await SyntheticClickGate.run {
@@ -109,10 +125,8 @@ struct CommandPanelClickTests {
       await settle()
     }
 
-    private func anchor(_ action: CommandPanelAction) -> NSView? {
-      find(HitTestAnchor.AnchorView.self).first {
-        $0.accessibilityIdentifier() == action.controlID
-      }
+    private func anchor(_ control: String) -> NSView? {
+      find(HitTestAnchor.AnchorView.self).first { $0.accessibilityIdentifier() == control }
     }
 
     private func find<Kind: NSView>(_ kind: Kind.Type) -> [Kind] {
@@ -206,6 +220,100 @@ struct CommandPanelClickTests {
     try await stage.click(.paste)
     await stage.fixture.reach(.pasted(confirmed: true))
     #expect(stage.fixture.world.inserted == ["hi team"])
+  }
+
+  private static func lockAnswer(_ phrases: String...) -> String {
+    "<READING>instruction</READING><SCOPE>none</SCOPE>"
+      + phrases.map { "<LOCK>\($0)</LOCK>" }.joined()
+  }
+
+  @Test func keptWordsAreLetGoByClick() async throws {
+    let stage = Stage()
+    defer { stage.close() }
+    await stage.ready("Meet before the film on Saturday.")
+    let plain = stage.window.frame.height
+    stage.fixture.world.answer(raw: Self.lockAnswer("before the film", "Saturday"))
+    await stage.fixture.say("don't change before the film and saturday")
+    await stage.fixture.reach(.ready)
+    await stage.settle()
+    #expect(stage.session?.lockedPhrases == ["before the film", "Saturday"])
+    #expect(stage.has(lock: 1))
+    #expect(stage.window.frame.height > plain)
+    let storage = try #require(stage.textView?.textStorage)
+    #expect(storage.attribute(.underlineStyle, at: 5, effectiveRange: nil) != nil)
+    #expect(storage.attribute(.underlineStyle, at: 0, effectiveRange: nil) == nil)
+
+    try await stage.click(lock: 0)
+    #expect(stage.session?.lockedPhrases == ["Saturday"])
+    #expect(storage.attribute(.underlineStyle, at: 5, effectiveRange: nil) == nil)
+    #expect(!stage.has(lock: 1))
+    try await stage.click(lock: 0)
+    #expect(stage.session?.lockedPhrases == [])
+    #expect(!stage.has(lock: 0))
+    #expect(stage.session?.draft == "Meet before the film on Saturday.")
+  }
+
+  /// The row scrolls when it is full, and nothing in it does anything while a turn is heard.
+  @Test func keptWordsStayInOneRowAndHoldStillDuringATurn() async throws {
+    let stage = Stage()
+    defer { stage.close() }
+    let phrases = (1...9).map { "a fairly long phrase number \($0)" }
+    await stage.ready(phrases.joined(separator: ", "))
+    stage.fixture.world.answer(raw: Self.lockAnswer(phrases[0]))
+    await stage.fixture.say("don't change the first one")
+    await stage.fixture.reach(.ready)
+    await stage.settle()
+    let oneRow = stage.window.frame.height
+    stage.fixture.world.answer(raw: phrases.dropFirst().reduce(Self.lockAnswer()) {
+      $0 + "<LOCK>\($1)</LOCK>"
+    })
+    await stage.fixture.say("don't change the others")
+    await stage.fixture.reach(.ready)
+    await stage.settle()
+    #expect(stage.session?.lockedPhrases.count == 9)
+    #expect(stage.window.frame.height == oneRow)
+
+    _ = stage.fixture.controller.beginTurn()
+    try await stage.click(lock: 0)
+    #expect(stage.session?.lockedPhrases.count == 9)
+    stage.fixture.controller.cancelTurn()
+  }
+
+  @Test func draftKeptForItsLockIsTriedAgainAfterLettingGo() async throws {
+    let stage = Stage()
+    defer { stage.close() }
+    await stage.ready("Meet before the film.")
+    stage.fixture.world.answer(raw: Self.lockAnswer("before the film"))
+    await stage.fixture.say("don't change before the film")
+    await stage.fixture.reach(.ready)
+    let change = "<SCOPE>1</SCOPE><EDIT block=\"1\">Meet at 6.</EDIT>"
+    for _ in 1...3 { stage.fixture.world.answer(raw: change) }
+    await stage.fixture.say("say at 6")
+    await stage.fixture.reach(.failed(.lock(["before the film"])))
+    try await stage.click(lock: 0)
+    try await stage.click(.retry)
+    await stage.fixture.reach(.ready)
+    #expect(stage.session?.draft == "Meet at 6.")
+  }
+
+  @Test func typingInKeptWordsEndsTheirMarkAndUndoBringsItBack() async throws {
+    let stage = Stage()
+    defer { stage.close() }
+    await stage.ready("Meet before the film")
+    stage.fixture.world.answer(raw: Self.lockAnswer("before the film"))
+    await stage.fixture.say("don't change before the film")
+    await stage.fixture.reach(.ready)
+    await stage.settle()
+    let text = try #require(stage.textView)
+    check(stage.window.makeFirstResponder(text))
+    text.setSelectedRange(NSRange(location: 8, length: 0))
+    stage.press(kVK_ANSI_X, "x")
+    #expect(stage.session?.draft == "Meet befxore the film")
+    await stage.settle()
+    #expect(!stage.has(lock: 0))
+    stage.press(kVK_ANSI_Z, "z", .command)
+    await stage.settle()
+    #expect(stage.has(lock: 0))
   }
 
   @Test func escapeCancelsStopsAndCloses() async throws {

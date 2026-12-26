@@ -257,43 +257,36 @@ final class CommandModeController {
   // MARK: - Writing
 
   private func write(_ ticket: CommandTicket) {
-    guard let open = session else { return }
+    guard let open = session, let exchange = open.exchanges.last else { return }
     let run = run
     let preferences = services.preferences()
     let settings = services.writerSettings()
     let messages = CommandPrompt.messages(
       context: run.context, customRules: preferences.customRules,
-      americanSpelling: preferences.usesAmericanSpelling, lockedPhrases: open.lockedPhrases,
-      exchanges: open.exchanges
+      americanSpelling: preferences.usesAmericanSpelling, exchanges: open.exchanges
     )
     run.record.messages = messages
     run.record.writerModel = settings.model
-    let start = open.exchanges.last?.start
+    let resolver = CommandAnswerResolver(exchange, spellingRules: preferences.spellingRules)
     let started = DictationClock.now()
-    let send = services.write
-    let latest = LatestText()
     run.writing?.cancel()
     run.writing = Task {
       do {
-        let raw = try await send(messages, settings) { text in
-          guard latest.replace(with: text) else { return }
-          Task { @MainActor [weak self] in
-            guard let self, run === self.run, let text = latest.take(),
-                  let draft = CommandAnswerParser.partialDraft(in: text) else { return }
-            self.show(partial: draft, ticket: ticket)
-          }
-        }
-        try Task.checkCancellation()
-        var answer = try CommandAnswerParser.answer(in: raw, current: start)
-        answer.draft = TextReplacement.apply(
-          to: answer.draft, withRules: preferences.spellingRules
+        let answer = try await answer(
+          to: messages, settings: settings, resolver: resolver, ticket: ticket, run: run
         )
         guard run === self.run, session?.receiveAnswer(answer, ticket: ticket) == true else {
           return
         }
         run.record.writerSeconds =
           (run.record.writerSeconds ?? 0) + DictationClock.now() - started
+        if case .edits = answer.form { run.timings?.isEdit = true }
         logTimings("ready")
+      } catch let refusal as CommandAnswerResolver.Refusal {
+        guard run === self.run, !Task.isCancelled else { return }
+        AppLog.dictation.error("Command answer refused: \(refusal.name, privacy: .public)")
+        session?.refuseAnswer(refusal, ticket: ticket)
+        logTimings("refused")
       } catch {
         guard run === self.run, !Task.isCancelled else { return }
         AppLog.dictation.error(
@@ -305,8 +298,56 @@ final class CommandModeController {
     }
   }
 
-  private func show(partial: String, ticket: CommandTicket) {
-    session?.receivePartial(partial, ticket: ticket)
+  /// The writer's answer, once the resolver has let it through. One that changes locked words is
+  /// asked for a second time; no other answer is.
+  private func answer(
+    to messages: [CommandPrompt.Message], settings: CommandLLMSettings,
+    resolver: CommandAnswerResolver, ticket: CommandTicket, run: Run
+  ) async throws -> CommandAnswer {
+    let first = try await stream(
+      messages, settings: settings, resolver: resolver, ticket: ticket, run: run
+    )
+    do {
+      return try resolver.answer(in: first)
+    } catch let broken as CommandAnswerResolver.Refusal {
+      guard case .brokenLock(let phrases, _) = broken else { throw broken }
+      guard run === self.run else { throw CancellationError() }
+      session?.writeAgain(ticket: ticket)
+      run.timings?.isSecondTry = true
+      let second = try await stream(
+        messages + CommandPrompt.correction(of: first, broken: phrases), settings: settings,
+        resolver: resolver, ticket: ticket, run: run
+      )
+      // Whatever else is wrong with the second one, the lock is why there is no new draft.
+      do { return try resolver.answer(in: second) } catch let refusal as CommandAnswerResolver.Refusal {
+        if case .brokenLock = refusal { throw refusal }
+        throw broken
+      }
+    }
+  }
+
+  /// One request, shown while it is answered.
+  private func stream(
+    _ messages: [CommandPrompt.Message], settings: CommandLLMSettings,
+    resolver: CommandAnswerResolver, ticket: CommandTicket, run: Run
+  ) async throws -> String {
+    let latest = LatestText()
+    // Text still on its way to the main thread belongs to an answer that is over.
+    defer { latest.close() }
+    let raw = try await services.write(messages, settings) { text in
+      guard latest.replace(with: text) else { return }
+      Task { @MainActor [weak self] in
+        guard let self, run === self.run, let text = latest.take(),
+              let partial = resolver.partial(of: text) else { return }
+        self.show(partial, ticket: ticket)
+      }
+    }
+    try Task.checkCancellation()
+    return raw
+  }
+
+  private func show(_ partial: CommandAnswerResolver.Partial, ticket: CommandTicket) {
+    session?.receivePartial(partial.text, line: partial.line, ticket: ticket)
     if run.timings?.firstText == nil, session?.partial != nil {
       run.timings?.firstText = DictationClock.now()
     }
@@ -317,6 +358,7 @@ final class CommandModeController {
   func undo() { session?.undo() }
   func redo() { session?.redo() }
   func edit(_ text: String) { session?.edit(text) }
+  func unlock(_ phrase: String) { session?.unlock(phrase) }
 
   func retry() {
     guard let ticket = session?.retry() else { return }
@@ -552,12 +594,21 @@ final class CommandModeController {
 private final class LatestText: @unchecked Sendable {
   private let lock = NSLock()
   private var text: String?
+  private var isClosed = false
 
   /// True when nothing was waiting, so an update has to be scheduled.
   func replace(with newer: String) -> Bool {
     lock.withLock {
+      guard !isClosed else { return false }
       defer { text = newer }
       return text == nil
+    }
+  }
+
+  func close() {
+    lock.withLock {
+      isClosed = true
+      text = nil
     }
   }
 

@@ -19,10 +19,10 @@ struct CommandPanelContent: Equatable {
   enum Text: Equatable {
     /// The words as spoken.
     case spoken(String)
-    /// A draft still being written; its end is dimmed.
-    case arriving(String)
-    /// `changed` are the lines that differ from the version before.
-    case draft(String, changed: Set<Int>, isEditable: Bool)
+    /// A draft still being written; `line` is dimmed, or its end when that is nil.
+    case arriving(String, line: Int? = nil)
+    /// `changed` are the lines that differ from the version before, `kept` the locked words.
+    case draft(String, changed: Set<Int>, kept: [NSRange] = [], isEditable: Bool)
   }
 
   struct Notice: Equatable {
@@ -30,6 +30,16 @@ struct CommandPanelContent: Equatable {
     var title: String
     var detail: String?
     var tone: Tone
+  }
+
+  /// Words that stay as they are.
+  struct Lock: Equatable {
+    var phrase: String
+    /// Whether the user can let them change now.
+    var isRemovable: Bool
+
+    /// Identifies the control that does it, by its place in the row.
+    static func controlID(_ index: Int) -> String { "command.panel.unlock.\(index)" }
   }
 
   struct Quote: Equatable {
@@ -52,6 +62,7 @@ struct CommandPanelContent: Equatable {
 
   var badge: String?
   var text: Text
+  var locks: [Lock] = []
   var quote: Quote?
   var notices: [Notice] = []
   /// What is happening, when that is all the footer says.
@@ -79,8 +90,9 @@ struct CommandPanelContent: Equatable {
         draft,
         changed: session.draftNumber == nil
           ? [] : CommandChangedLines.changed(from: session.previousText, to: draft),
-        isEditable: session.canEdit
+        kept: Self.ranges(of: session.lockedPhrases, in: draft), isEditable: session.canEdit
       )
+      locks = session.lockedPhrases.map { Lock(phrase: $0, isRemovable: session.canUnlock) }
     } else {
       text = .spoken(session.unansweredText ?? liveText)
     }
@@ -99,7 +111,7 @@ struct CommandPanelContent: Equatable {
       keys = [close]
 
     case .writing:
-      if let partial = session.partial { text = .arriving(partial) }
+      if let partial = session.partial { text = .arriving(partial, line: session.partialLine) }
       quote = draft == nil && session.partial == nil
         ? nil : session.exchanges.last?.spoken.last.map { Quote(words: $0.transcript) }
       keys = [Key(action: .escape, cap: "Esc", title: CommandPanelCopy.stop)]
@@ -133,6 +145,10 @@ struct CommandPanelContent: Equatable {
     }
   }
 
+  private static func ranges(of phrases: [String], in draft: String) -> [NSRange] {
+    phrases.flatMap { CommandLockedPhrase.ranges(of: $0, in: draft) }.map { NSRange($0, in: draft) }
+  }
+
   private static func quote(for session: CommandSession) -> Quote? {
     if session.draft != nil, let unanswered = session.unansweredText {
       return Quote(words: unanswered)
@@ -156,6 +172,12 @@ struct CommandPanelContent: Equatable {
         ))
       case .noSpeech: notices.append(Notice(title: CommandPanelCopy.noSpeech, tone: .attention))
       case .writing: notices.append(Notice(title: CommandPanelCopy.writerFailed, tone: .failure))
+      case .lock(let phrases):
+        notices.append(Notice(
+          title: CommandPanelCopy.keptWordsWouldChange(phrases), tone: .attention
+        ))
+      case .outsideScope:
+        notices.append(Notice(title: CommandPanelCopy.restWouldChange, tone: .attention))
       case .stopped: notices.append(Notice(title: CommandPanelCopy.stopped, tone: .attention))
       }
     }

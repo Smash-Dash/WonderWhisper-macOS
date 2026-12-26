@@ -50,6 +50,7 @@ final class CommandPanelController: CommandPanelPresenting {
           NSRunningApplication(processIdentifier: $0.processIdentifier)?.icon
         },
         onAction: { [weak self] in self?.perform($0) },
+        onUnlock: { [weak commandMode] in commandMode?.unlock($0) },
         onHeight: { [weak self] in self?.fit(height: $0) },
         onState: { [weak self] in self?.stateChanged($0) }
       ))
@@ -107,6 +108,8 @@ final class CommandPanelController: CommandPanelPresenting {
     switch state {
     case .ready: message = "Draft ready"
     case .failed(.writing): message = CommandPanelCopy.writerFailed
+    case .failed(.lock(let phrases)): message = CommandPanelCopy.keptWordsWouldChange(phrases)
+    case .failed(.outsideScope): message = CommandPanelCopy.restWouldChange
     case .failed(.noSpeech): message = CommandPanelCopy.noSpeech
     case .failed(.transcription(let isInHistory)):
       message = CommandPanelCopy.transcriptionFailed(isInHistory: isInHistory)
@@ -194,6 +197,7 @@ struct CommandPanelRoot: View {
   let maximumHeight: CGFloat
   let icon: NSImage?
   let onAction: (CommandPanelAction) -> Void
+  let onUnlock: (String) -> Void
   let onHeight: (CGFloat) -> Void
   let onState: (CommandSession.State) -> Void
 
@@ -210,7 +214,8 @@ struct CommandPanelRoot: View {
           maximumHeight: maximumHeight,
           level: level,
           onAction: onAction,
-          onEdit: { commandMode.edit($0) }
+          onEdit: { commandMode.edit($0) },
+          onUnlock: onUnlock
         )
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
         .onChange(of: session.state, initial: true) { _, state in onState(state) }

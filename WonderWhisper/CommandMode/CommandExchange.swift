@@ -21,13 +21,25 @@ struct CommandTurn: Equatable, Sendable, Identifiable {
   var isAnswered = false
 }
 
-/// The writer's finished answer to a request.
+/// The writer's finished answer to a request, as `CommandAnswerResolver` let it through.
 struct CommandAnswer: Equatable, Sendable {
+  /// How it was written, which later requests repeat.
+  enum Form: Equatable, Sendable {
+    case whole
+    case edits([CommandEdit], scope: CommandScope)
+  }
+
   /// Nil when the model did not say.
   var reading: CommandReading?
+  /// The whole new draft, also when the answer only had edits.
   var draft: String
   /// A public fact the model asked for instead of guessing. The draft has a visible gap there.
   var lookup: String?
+  var form = Form.whole
+  /// Words this turn asked to keep, which are in the draft.
+  var locks: [String] = []
+  /// Locked words this turn said may change.
+  var releases: [String] = []
 }
 
 /// One state of the text. Versions are never changed once another one follows them.
@@ -59,11 +71,24 @@ struct CommandExchange: Equatable, Sendable {
     case reread
   }
 
+  /// What the writer is told when its answer before this one was refused.
+  enum Hint: Equatable, Sendable {
+    /// Its edits could not be used.
+    case wholeText
+    /// It changed more than the user allowed.
+    case onlyEdits
+  }
+
   let spoken: [CommandTurn]
   let readAs: CommandReading?
   let change: DraftChange
   /// The draft the request starts from; nil when there is none yet.
   let start: String?
+  /// Names that draft, so that edits made for another one are noticed.
+  let draftNumber: Int?
+  /// The locked words that are in that draft.
+  let locks: [String]
+  let hint: Hint?
   var answer: CommandAnswer?
 }
 

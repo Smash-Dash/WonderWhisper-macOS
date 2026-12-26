@@ -1,0 +1,87 @@
+import Foundation
+
+/// What the user's own words ask for, found without a model. The writer reads what is on the
+/// screen too, so its claim that something was asked for only counts when the words of the turn
+/// bear it out. English only: in other languages nothing is locked by voice.
+struct CommandSpokenCue: Sendable {
+  private let words: String
+
+  init(_ transcript: String) { words = Self.plain(transcript) }
+
+  /// Whether the turn asks to keep `phrase`. Words with other uses, such as "keep it short", only
+  /// count when the phrase was said as well.
+  func asksToKeep(_ phrase: String) -> Bool {
+    if Self.keeping.contains(where: words.contains) { return true }
+    return names(phrase) && Self.maybeKeeping.contains(where: words.contains)
+  }
+
+  /// Which of the locked words `held` the turn lets go, when the writer says it is `claimed`.
+  /// Words the user named count alone. "You can change it now" lets go of one: a second one could
+  /// only come from somewhere else.
+  func releases(_ claimed: [String], of held: [String]) -> [String] {
+    guard allowsChange else { return [] }
+    if held.contains(where: names) { return claimed.filter(names) }
+    let isSeveral = Self.several.contains(where: words.contains)
+    return claimed.count == 1 || isSeveral ? claimed : []
+  }
+
+  private func names(_ phrase: String) -> Bool {
+    let phrase = Self.plain(phrase)
+    return phrase != " " && words.contains(phrase)
+  }
+
+  /// Whether the turn says that locked words may change.
+  var allowsChange: Bool { Self.releasing.contains(where: words.contains) }
+
+  /// Whether the turn says in so many words that everything else stays.
+  var protectsTheRest: Bool {
+    words.range(of: Self.theRest, options: .regularExpression) != nil
+  }
+
+  private static let keeping = [
+    " dont change ", " not change ", " never change ", " without changing ", " dont touch ",
+    " not touch ", " without touching ", " dont alter ", " not alter ", " dont edit ", " not edit ",
+    " dont rewrite ", " not rewrite ", " dont reword ", " not reword ", " as it is ", " as is ",
+    " as they are ", " as it was ", " word for word ", " verbatim ", " unchanged ", " untouched ",
+    " lock ", " stay the same ", " stays the same "
+  ]
+
+  private static let maybeKeeping = [
+    " keep ", " keeps ", " keeping ", " leave ", " leaving ", " stay ", " stays ", " stick with ",
+    " protect ", " preserve ", " retain ", " hold on to ", " exactly ", " the same "
+  ]
+
+  private static let releasing = [
+    " can change ", " may change ", " can now change ", " change it now ", " change that now ",
+    " can be changed ", " may be changed ", " free to change ", " can edit ", " can touch ",
+    " can alter ", " can rewrite ", " can reword ", " can replace ", " can drop ", " unlock ",
+    " release ", " stop keeping ", " dont need to keep ", " dont have to keep ",
+    " no need to keep ", " doesnt need to stay ", " doesnt have to stay ", " no longer needs to stay ",
+    " no longer has to stay "
+  ]
+
+  private static let several = [
+    " all ", " any ", " anything ", " everything ", " both ", " them ", " these ", " those "
+  ]
+
+  private static let theRest = [
+    #" leave (?:all )?(?:the rest|everything else|the others?) (?!to )"#,
+    #" keep (?:all )?(?:the rest|everything else) (?:exactly|as|the same|unchanged|untouched|$)"#,
+    #" (?:dont|not|without) (?:change|changing|touch|touching|alter|altering|edit|editing) "#
+      + #"(?:any of )?(?:the rest|anything else|everything else|the others?) "#,
+    #" (?:change|touch|edit) nothing else "#,
+    #" only (?:change|touch|edit) "# + notAllOfIt,
+    #" (?:change|touch|edit) only "# + notAllOfIt
+  ].joined(separator: "|")
+
+  /// "Only change the tone" is about the whole text.
+  private static let notAllOfIt = #"(?!(?:the |its |my )?(?:tone|style|voice|language|spellings?|"#
+    + #"grammar|punctuation|wording|words|format|formatting|layout|length|order|tense|typos) )"#
+
+  /// Lower case, without apostrophes and punctuation, with a space around every word.
+  private static func plain(_ text: String) -> String {
+    let letters = text.lowercased().filter { !"'’‘`".contains($0) }
+      .map { $0.isLetter || $0.isNumber ? $0 : " " }
+    return " " + String(letters).split(separator: " ").map { $0 + " " }.joined()
+  }
+}

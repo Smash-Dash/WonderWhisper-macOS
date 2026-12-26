@@ -75,6 +75,42 @@ struct CommandPanelRenderTests {
       ),
       ticket: gapTicket
     ))
+    // Paper frame "Locked words and lookup", then the states around it.
+    let kept = "before the film"
+    let lena = "Hi Lena,\n\nLet’s meet before the film on Saturday, at the cinema by the river.\n\nSam"
+    var locked = try CommandSessionTests.written(lena, said: "write to lena")
+    let lockTicket = try CommandSessionTests.say("don’t change before the film", in: &locked)
+    check(locked.receiveAnswer(
+      CommandAnswer(reading: .instruction, draft: lena, locks: [kept]), ticket: lockTicket
+    ))
+    var lockedChange = locked
+    let changeTicket = try CommandSessionTests.say("ask her to bring the tickets", in: &lockedChange)
+    var editing = lockedChange
+    let asking = "Could you bring the tickets?"
+    editing.receivePartial(
+      lena.replacingOccurrences(of: "\n\nSam", with: "\n\nCould you bring\n\nSam"), line: 4,
+      ticket: changeTicket
+    )
+    var refused = lockedChange
+    refused.refuseAnswer(.brokenLock([kept], asked: []), ticket: changeTicket)
+    var outside = lockedChange
+    outside.refuseAnswer(.outsideScope, ticket: changeTicket)
+    CommandSessionTests.answer(
+      lena.replacingOccurrences(of: "\n\nSam", with: "\n\n\(asking)\n\nSam"), ticket: changeTicket,
+      in: &lockedChange
+    )
+    var lockedTalking = lockedChange
+    check(lockedTalking.beginTurn())
+    var several = locked
+    let severalTicket = try CommandSessionTests.say("keep the greeting and the place", in: &several)
+    check(several.receiveAnswer(
+      CommandAnswer(
+        reading: .instruction, draft: lena,
+        locks: ["Hi Lena,", "at the cinema by the river", "on Saturday", "Sam"]
+      ),
+      ticket: severalTicket
+    ))
+
     let long = (1...30).map { "\($0). A line of the list that is long enough to be read." }
     return [
       ("01-listening", CommandSession(), spoken),
@@ -92,7 +128,14 @@ struct CommandPanelRenderTests {
       ("13-sent-not-confirmed", sent, ""),
       ("14-transcription-failed-not-saved", unsaved, ""),
       ("15-paste-not-allowed", untrusted, ""),
-      ("16-paste-attempted-reopened", again, "")
+      ("16-paste-attempted-reopened", again, ""),
+      ("17-locked", locked, ""),
+      ("18-locked-changed", lockedChange, ""),
+      ("19-editing-in-place", editing, ""),
+      ("20-lock-kept-draft", refused, ""),
+      ("21-rest-kept-draft", outside, ""),
+      ("22-several-locked", several, ""),
+      ("23-locked-listening", lockedTalking, "make it a bit")
     ]
   }
 
@@ -114,7 +157,7 @@ struct CommandPanelRenderTests {
             session: session, liveText: liveText, shortcut: "Right ⌥"
           ),
           icon: icon, appName: "Mail", windowTitle: "Re: Rollout plan", maximumHeight: 480,
-          onAction: { _ in }, onEdit: { _ in }
+          onAction: { _ in }, onEdit: { _ in }, onUnlock: { _ in }
         )
         .padding(40)
         .background(Color(nsColor: .windowBackgroundColor))

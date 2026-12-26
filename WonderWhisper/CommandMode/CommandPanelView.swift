@@ -19,6 +19,7 @@ struct CommandPanelView: View {
   var level: AnyPublisher<Float, Never> = Empty().eraseToAnyPublisher()
   let onAction: (CommandPanelAction) -> Void
   let onEdit: (String) -> Void
+  let onUnlock: (String) -> Void
 
   var body: some View {
     VStack(spacing: 0) {
@@ -27,6 +28,7 @@ struct CommandPanelView: View {
         if !content.hasNoText {
           CommandDraftEditor(text: content.text, maximumHeight: textHeight, onEdit: onEdit)
         }
+        if !content.locks.isEmpty { locks }
         if let quote = content.quote { row { quoteRow(quote) } }
         if content.hasNoText {
           notices
@@ -51,7 +53,8 @@ struct CommandPanelView: View {
 
   private var textHeight: CGFloat {
     // The rows below the text are about this tall each.
-    let rows = (content.quote == nil ? 0 : 45) + CGFloat(content.notices.count) * 50
+    let rows = (content.locks.isEmpty ? 0 : 36) + (content.quote == nil ? 0 : 45)
+      + CGFloat(content.notices.count) * 50
     return max(69, maximumHeight - Self.headerHeight - Self.footerHeight - 22 - rows)
   }
 
@@ -86,6 +89,56 @@ struct CommandPanelView: View {
       Colors.hairline.frame(height: 1)
       content()
     }
+  }
+
+  /// One row of small pills, whatever their number: the ones that do not fit scroll into view,
+  /// and the row fades out at its end to show that it goes on.
+  private var locks: some View {
+    ViewThatFits(in: .horizontal) {
+      pills
+      ScrollView(.horizontal) { pills.padding(.trailing, 32) }
+        .scrollIndicators(.never)
+        .mask {
+          HStack(spacing: 0) {
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+              .frame(width: 32)
+          }
+        }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(height: 24)
+  }
+
+  private var pills: some View {
+    HStack(spacing: 8) {
+      ForEach(Array(content.locks.enumerated()), id: \.offset) { index, lock in
+        pill(lock, controlID: CommandPanelContent.Lock.controlID(index))
+      }
+    }
+  }
+
+  private func pill(_ lock: CommandPanelContent.Lock, controlID: String) -> some View {
+    HStack(spacing: 0) {
+      Text(CommandPanelCopy.kept(lock.phrase))
+        .lineLimit(1)
+        .padding(.leading, 10)
+      Button { onUnlock(lock.phrase) } label: {
+        Text("×").frame(width: 24, height: 24).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .focusable(false)
+      .disabled(!lock.isRemovable)
+      .help(CommandPanelCopy.unlock(lock.phrase))
+      .accessibilityLabel(CommandPanelCopy.unlock(lock.phrase))
+      .accessibilityIdentifier(controlID)
+      .hitTestAnchor(controlID)
+    }
+    .font(DesignTokens.Typography.secondary)
+    .foregroundStyle(Colors.spokenText)
+    .frame(height: 24)
+    .background(Colors.hairline, in: Capsule())
+    .fixedSize()
   }
 
   private func quoteRow(_ quote: CommandPanelContent.Quote) -> some View {

@@ -11,6 +11,10 @@ struct CommandSession: Equatable, Sendable {
     case noSpeech
     /// The writer failed. The words are kept.
     case writing
+    /// The writer changed these locked words twice. The words and the draft are kept.
+    case lock([String])
+    /// The writer changed what the user said to leave alone. The words and the draft are kept.
+    case outsideScope
     /// The user stopped the writer. The words are kept.
     case stopped
   }
@@ -50,12 +54,16 @@ struct CommandSession: Equatable, Sendable {
   private(set) var exchanges: [CommandExchange] = []
   /// The draft as far as it has streamed; only while writing.
   private(set) var partial: String?
+  /// The line of `partial` being written; nil for its end.
+  private(set) var partialLine: Int?
   /// Why the original place may no longer be pasted into; nil while it may.
   private(set) var placeMismatch: CommandPlaceMismatch?
   /// Why the last paste was not sent, when there is something to say about it.
   private(set) var pasteProblem: String?
-  /// Words that stay exactly as they are in every version.
-  var lockedPhrases: [String] = []
+  /// Words the user asked to keep, also those let go again.
+  private var locks: [CommandLock] = []
+  /// Turns whose locks do not count: read as text after all, or undone when they did nothing else.
+  private var undoneTurns: Set<Int> = []
 
   private var cursor: Int?
   private var turnID = 1
@@ -67,6 +75,8 @@ struct CommandSession: Equatable, Sendable {
   /// The reading asked for by a re-read that failed. Its words were answered before, so nothing
   /// else says that there is something to try again.
   private var failedReread: CommandReading?
+  /// What the next request tells the writer about its last answer.
+  private var hint: CommandExchange.Hint?
   /// The state a paste started in, which a paste that was not sent returns to.
   private var stateBeforePaste = State.ready
 
@@ -110,9 +120,15 @@ struct CommandSession: Equatable, Sendable {
   var canRedo: Bool { isAtRest && cursor.map { $0 < versions.count - 1 } == true }
   var canFlipReading: Bool { state == .ready && currentReading != nil }
   var canRetry: Bool {
-    (state == .failed(.writing) || state == .failed(.stopped))
-      && (unansweredText != nil || failedReread != nil)
+    switch state {
+    case .failed(.writing), .failed(.stopped), .failed(.lock), .failed(.outsideScope):
+      return unansweredText != nil || failedReread != nil
+    default: return false
+    }
   }
+  /// The locked words the current draft has. Those the user took out by hand are not claimed.
+  var lockedPhrases: [String] { draft.map { phrases(lockedIn: $0) } ?? [] }
+  var canUnlock: Bool { isAtRest }
   var canEdit: Bool { isAtRest && cursor != nil }
   var canPaste: Bool { isAtRest && pasteText != nil }
   /// Whether the next paste goes to a place the user still has to click.
@@ -169,6 +185,7 @@ struct CommandSession: Equatable, Sendable {
     case .listening, .transcribing, .pasting, .pasted, .closed: return false
     }
     turnID += 1
+    if failedReread != nil { hint = nil }
     failedReread = nil
     canExtendHandEdit = false
     pasteProblem = nil
@@ -209,9 +226,17 @@ struct CommandSession: Equatable, Sendable {
 
   // MARK: - Writing
 
-  mutating func receivePartial(_ draft: String, ticket: CommandTicket) {
+  mutating func receivePartial(_ draft: String, line: Int? = nil, ticket: CommandTicket) {
     guard isCurrent(ticket) else { return }
     partial = draft
+    partialLine = line
+  }
+
+  /// The answer broke a lock and is asked for once more. Nothing of it stays on screen.
+  mutating func writeAgain(ticket: CommandTicket) {
+    guard isCurrent(ticket) else { return }
+    partial = nil
+    partialLine = nil
   }
 
   /// Whether the answer was used. A late one is not.
@@ -224,10 +249,42 @@ struct CommandSession: Equatable, Sendable {
     exchanges[index].answer = answer
     for turn in turns.indices { turns[turn].isAnswered = true }
     let base = writingBase
+    let isReread = exchanges[index].change == .reread
     append(answer.draft, origin: .turn(ticket.turn, reading: answer.reading, base: base))
+    if isReread {
+      // The same words, read as text, ask for nothing.
+      if answer.reading == .content {
+        undoneTurns.insert(ticket.turn)
+      } else {
+        undoneTurns.remove(ticket.turn)
+      }
+    }
+    for lock in locks.indices where answer.releases.contains(locks[lock].phrase) {
+      locks[lock].releasedIn = ticket.turn
+    }
+    lock(answer.locks, turn: ticket.turn)
     partial = nil
+    partialLine = nil
     state = .ready
     return true
+  }
+
+  /// The answer was refused. The draft and the words stay as they are. What the turn asked to
+  /// keep is kept from now on, although its change did not come about.
+  mutating func refuseAnswer(
+    _ refusal: CommandAnswerResolver.Refusal, ticket: CommandTicket
+  ) {
+    guard isCurrent(ticket) else { return }
+    writingFailed(ticket: ticket)
+    switch refusal {
+    case .unusable: hint = .wholeText
+    case .outsideScope:
+      hint = .onlyEdits
+      state = .failed(.outsideScope)
+    case .brokenLock(let phrases, let asked):
+      state = .failed(.lock(phrases))
+      lock(asked, turn: ticket.turn)
+    }
   }
 
   mutating func writingFailed(ticket: CommandTicket) {
@@ -280,14 +337,19 @@ struct CommandSession: Equatable, Sendable {
       writingBase = currentVersion?.id
     }
     let start = writingBase.flatMap { id in versions.first { $0.id == id }?.text }
-    exchanges.append(
-      CommandExchange(spoken: spoken, readAs: readAs, change: change, start: start)
-    )
+    let ignored: Set<Int> = change == .reread && readAs == .content ? [last.id] : []
+    exchanges.append(CommandExchange(
+      spoken: spoken, readAs: readAs, change: change, start: start,
+      draftNumber: writingBase.map { $0 + 1 },
+      locks: start.map { phrases(lockedIn: $0, ignoring: ignored) } ?? [], hint: hint
+    ))
+    hint = nil
     attempt += 1
     failedReread = nil
     canExtendHandEdit = false
     pasteProblem = nil
     partial = nil
+    partialLine = nil
     state = .writing
     return CommandTicket(turn: last.id, attempt: attempt)
   }
@@ -305,20 +367,60 @@ struct CommandSession: Equatable, Sendable {
 
   private mutating func abandonExchange() {
     partial = nil
+    partialLine = nil
     attempt += 1
-    if exchanges.last?.answer == nil { _ = exchanges.popLast() }
+    // What it was told still holds for the request that takes its place.
+    if exchanges.last?.answer == nil { hint = exchanges.popLast()?.hint }
+  }
+
+  // MARK: - Locked words
+
+  /// The user takes a lock off in the panel.
+  mutating func unlock(_ phrase: String) {
+    guard canUnlock else { return }
+    locks.removeAll { $0.phrase == phrase }
+  }
+
+  private mutating func lock(_ phrases: [String], turn: Int) {
+    for phrase in phrases where !phrase.isEmpty {
+      guard !locksInForce().contains(where: { $0.phrase == phrase }) else { continue }
+      locks.removeAll { $0.phrase == phrase }
+      locks.append(CommandLock(phrase: phrase, turn: turn))
+    }
+  }
+
+  private func locksInForce(ignoring turns: Set<Int> = []) -> [CommandLock] {
+    let undone = undoneTurns.union(turns)
+    return locks.filter { lock in
+      !undone.contains(lock.turn) && lock.releasedIn.map(undone.contains) != false
+    }
+  }
+
+  private func phrases(lockedIn draft: String, ignoring turns: Set<Int> = []) -> [String] {
+    locksInForce(ignoring: turns).map(\.phrase)
+      .filter { CommandLockedPhrase.contains($0, in: draft) }
+  }
+
+  /// The turn behind version `index` when all it did was to lock or let go of words.
+  private func lockOnlyTurn(at index: Int) -> Int? {
+    guard index > 0, case .turn(let id, let reading, _) = versions[index].origin,
+          reading != .content,
+          versions[index].text.utf8.elementsEqual(versions[index - 1].text.utf8) else { return nil }
+    return id
   }
 
   // MARK: - Versions
 
   mutating func undo() {
     guard canUndo, let cursor else { return }
+    if let turn = lockOnlyTurn(at: cursor) { undoneTurns.insert(turn) }
     move(to: cursor - 1)
   }
 
   mutating func redo() {
     guard canRedo, let cursor else { return }
     move(to: cursor + 1)
+    if let turn = lockOnlyTurn(at: cursor + 1) { undoneTurns.remove(turn) }
   }
 
   /// The user's own typing. One stretch of typing is one version.
@@ -334,6 +436,7 @@ struct CommandSession: Equatable, Sendable {
 
   private mutating func move(to index: Int) {
     cursor = index
+    hint = nil
     // The re-read was of a version that is no longer the current one.
     if failedReread != nil {
       failedReread = nil

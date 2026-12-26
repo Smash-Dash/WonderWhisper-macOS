@@ -22,8 +22,20 @@ enum CommandPanelCopy {
   static let useAsText = "Use as text"
   static let useAsInstruction = "Use as an instruction"
 
+  // Kept words
+  static func kept(_ words: String) -> String { "Kept: “\(short(words))”" }
+  /// Read out for the control that lets kept words change again.
+  static func unlock(_ words: String) -> String { "Stop keeping “\(short(words))”" }
+
   // Notices
   static let writerFailed = "Couldn’t write a draft. Try again."
+  static func keptWordsWouldChange(_ words: [String]) -> String {
+    words.count == 1
+      ? "Your draft hasn’t changed. That would have altered “\(short(words[0]))”."
+      : "Your draft hasn’t changed. That would have altered words you’re keeping."
+  }
+  static let restWouldChange =
+    "Your draft hasn’t changed. That would have altered other parts of it."
   static let stopped = "Stopped. Try again when you’re ready."
   static func transcriptionFailed(isInHistory: Bool) -> String {
     isInHistory
@@ -38,6 +50,12 @@ enum CommandPanelCopy {
     "Allow WonderWhisper under Accessibility in System Settings, then paste again."
   static let notSent = "Couldn’t paste. Try again."
   static let choosePlace = "Click where you want the text, then choose Paste here."
+
+  /// On one line, and with its middle left out when it is long.
+  private static func short(_ words: String) -> String {
+    let line = words.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    return line.count > 44 ? "\(line.prefix(28))…\(line.suffix(12))" : line
+  }
 
   static func mismatch(_ mismatch: CommandPlaceMismatch) -> String {
     switch mismatch {
