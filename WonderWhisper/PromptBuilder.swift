@@ -114,7 +114,7 @@ struct PromptBuilder {
     /// `cappedActiveTextField` as it is sent: tags escaped, and `cursorMarker` where the cursor
     /// is when that is known. Empty for a field with no text. Spaces next to the cursor stay:
     /// they say whether the dictation continues a word, a line or a paragraph.
-    private static func markedActiveTextField(_ text: String, cursor: Int?) -> String {
+    static func markedActiveTextField(_ text: String, cursor: Int?) -> String {
         guard let caret = cursorIndex(in: text, utf16Offset: cursor) else {
             return escapingTags(in: cappedActiveTextField(text, cursor: nil))
         }
@@ -160,27 +160,10 @@ struct PromptBuilder {
         "OUTPUT", "FORMATTED_TEXT"
     ]
 
-    /// The `<` of an envelope tag. Written in capitals as the message writes it, a tag always
-    /// matches. In any other case it matches only as a bare tag, and an opening one only when it
-    /// does not follow a word, so ordinary code (`<input type="text">`, `Promise<Output>`) is
-    /// left as it is.
-    private static let envelopeTagStart: NSRegularExpression? = {
-        let names = envelopeTags.joined(separator: "|")
-        let pattern = [
-            #"<(?=\s*/?\s*(?:\#(names))\b)"#,
-            #"<(?=\s*/\s*(?i:\#(names))\s*>)"#,
-            #"(?<!\w)<(?=\s*(?i:\#(names))\s*/?\s*>)"#
-        ].joined(separator: "|")
-        return try? NSRegularExpression(pattern: pattern)
-    }()
+    private static let envelopeEscaper = PromptTagEscaper(tags: envelopeTags)
 
     /// `text` with the `<` of every envelope tag written `&lt;`, so it reads as text.
-    static func escapingTags(in text: String) -> String {
-        guard text.contains("<"), let envelopeTagStart else { return text }
-        return envelopeTagStart.stringByReplacingMatches(
-            in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "&lt;"
-        )
-    }
+    static func escapingTags(in text: String) -> String { envelopeEscaper.escaping(text) }
 
     /// The cursor as an index on a character boundary; nil when unknown or out of range.
     private static func cursorIndex(in text: String, utf16Offset: Int?) -> String.Index? {

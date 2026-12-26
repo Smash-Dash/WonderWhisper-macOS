@@ -3,6 +3,44 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-26: Command Mode sessions (issue #224)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| A pure `CommandSession` value decides what is allowed; `CommandModeController` carries it out | State spread over the view model and the panel | Late answers, double Return and closing at a bad moment are plain tests. |
+| A borderless non-activating panel that becomes key | Activate WonderWhisper; a global event tap for the keys | The app behind keeps its active state, field and selection. A tap would see every key the user types. |
+| The panel takes the keyboard only when the recording has ended and the selection is read | At key-down | Reading some selections needs a copy, which goes to whatever has the keyboard. |
+| The place is checked after the panel has left the screen, and read once more as the last thing before the insertion | Check at Return, then hide; insert on the first reading | Only then does the app itself say where its focus is. Reading the field and the selection takes a moment, in which the user can go to another field of the same app. |
+| Any difference refuses, titles included, except a leading "(3) ", dot or asterisk and Slack's " - 2 new items" | Compare titles exactly; ignore every number | In Slack or a mail app the title is the only sign of another message, but its unread count changes by itself and would refuse most pastes there. "Report (1)" and "Report (2)" still differ. |
+| Ask an app that exposes nothing to turn its Accessibility on (`AXManualAccessibility`) | Accept it on window and title alone | On a cloud Mac a paste after Tab went into another field of the same Electron window, which only its Accessibility can tell. It costs that app some work until it quits. |
+| Turn on `AXEnhancedUserInterface` in known Chromium browsers, only while a session is open | Paste there on window and title alone; leave it on | Chrome knows no other switch. Without it a paste went into another field of the same tab, and a selection was replaced unseen. The switch claims a screen reader is running and window managers misplace such windows, so it is put back at once and never touched when it was on already. |
+| Look for a selection the app does not tell of with its Copy menu item only | Command-C as well | A remote desktop can pass Command-C on as Control-C, which stops a program there. The menu item copies in the app itself or does nothing. |
+| No Copy menu item, or no answer from it, refuses once and offers "Paste here" | Paste and list it as a known limit | Selected text was overwritten unseen. One more Return is cheaper than lost text. |
+| Hold the keys typed after Return with an event tap until the text is seen in the field, 1.5 s at most, then pass them on in order | Check again just before the insertion and accept what is left; keep the keyboard in the panel for longer | Tab 64 ms after Return moved the focus between the last check and the paste. An app only says where its focus is once it has the keyboard, and the paste itself is a key event in most browsers, so the panel cannot keep the keyboard until then. The tap needs no permission that pasting does not need already. |
+| A marker event ends the hold: everything that comes before it in the tap is passed on ahead of what comes after it | Post the kept keys and switch the tap off | Keys typed at that moment would overtake the kept ones, and so did all but the first of the kept ones themselves on a cloud Mac. |
+| The marker is the release of F20 | A key code that no keyboard has | macOS drops such an event without a word. |
+| Take the address off a kept key that WonderWhisper had been given already | Pass on every event as it came; put the key together anew | macOS sends the first back to WonderWhisper. Of the second it drops the release, so the app saw a key go down and never come up. |
+| Read an app that cannot be asked for its Accessibility again for 0.2 seconds, but not when a session is opened again | Refuse, or accept what it tells at the paste | The first question after Safari was started finds no field and wakes it; the answer is there about 25 ms later. A field told only at the paste could be another one, and so could one clicked during a longer wait. |
+| Keys that go on without the marker are posted to the session, so the shortcuts see them twice | Post them behind the taps | There an accent typed after a Tab came apart in Chrome, 7 times out of 7. It only happens when the marker is lost or WonderWhisper quits in that moment. |
+| Pass on the release of a key pressed before the hold, and drop a second plain Return | Hold and pass on everything | A release that comes late leaves a key stuck. The second Return of a double press would send the message in a chat. |
+| Refuse the paste once the keys may go on before it is in, and accept no Return while a reopened session waits for its place | Hand the held keys over and hold again | A Tab in the first hold moved the focus, and the paste followed it into the next field. |
+| The hold comes after the shortcuts in the order of event taps | In front of them | In front, they got each key late or twice, and a key still waiting in one of them got past the hold. |
+| Do not hold modifiers | Hold them like keys | Each key carries its own. A held release looked to the shortcuts like a modifier kept down, which starts a recording. |
+| Empty WonderWhisper's own event queue into the hold before its tap runs | A monitor beside the tap | A release could reach the tap before its press left the queue, which left the key down. |
+| A paste is confirmed only in the field that was checked, read through its own element | Read whatever has the focus | After a move of the focus that is the wrong field, and it was called confirmed. |
+| An unanswered or unreadable field refuses; an app that says it has none is accepted on process, window and title | Treat both the same | Silence for a moment is not the same as an app without Accessibility. |
+| Never send a paste again | Retry when it cannot be read back | It may have landed. |
+| Using the words the other way adds a draft after the current one | Replace the current one | Undo returns to the first reading. |
+| "Paste as spoken" only while nothing is written; a failed change pastes the draft as it is | Paste the instruction | "Make it shorter" is not what the user wants in their message. |
+| The answer is tagged text (`READING`, `DRAFT`) | JSON; tool calls | The draft can be shown while it streams, on every gateway. |
+| A missing public fact is a gap in the draft | Reply only with a lookup request, as in the evaluated prompt | Without web lookup (issue #226) the user would get nothing for the rest of what they said. |
+| Command turns use the recording and transcription path of a dictation and stop there | A second recorder; the cleanup path with other prompts | Every engine, recovery and microphone fix applies to both, and dictation's requests and paste stay as they were. |
+| Closing saves the words and the draft to History | Only pasted sessions are saved | Reopening ends when the app quits, and someone who spoke for minutes must find the text again. |
+| Only a session of one turn keeps its recording | Keep the first turn's; join them | History can transcribe an entry again, and would replace every later turn with the first. The words are in the entry. |
+| Spelling follows the Mac's region | British for everyone | The app is public. Digits and no dashes stay: the Command rules the app ships say so too. |
+| A long session is cut to half the limit, and what was left out stays out | Leave out just enough each time | The start of the request then stays the same between two cuts, so prompt caches keep working. |
+| `ConversationHistory/` files stay, unread | Delete or migrate them | They are the user's, and four messages without their drafts are no use to a session. |
+
 ## 2026-12-26: Command Mode's own model settings (issue #223)
 
 | Choice | Rejected | Why |

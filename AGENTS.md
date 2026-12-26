@@ -10,7 +10,7 @@ Note to agents and contributors: Keep this document up to date with any changes.
 WonderWhisper stores SwiftUI sources under `WonderWhisper/`, with views, view models, and helpers grouped by feature. Shared assets live in `WonderWhisper/Assets.xcassets`, while project settings and entitlements sit beside the sources. Unit tests reside in `WonderWhisperTests/`. Local build artifacts accumulate under `build/`, and Xcode writes derived data to `DerivedData_WW/`.
 
 ### Architecture Overview
-Core components: `DictationViewModel` (orchestrates recording → transcription → OpenRouter → insertion; the experimental Beeper integration lives in its `BeeperController`), `MeetingCoordinator` (orchestrates dual-source meeting capture, streaming transcription, notes, and export), `HistoryStore` & `ConversationHistoryStore` (file-based JSON persistence), the `TranscriptionProvider` protocol (`ParakeetTranscriptionProvider`, `QwenASRTranscriptionProvider`, cloud providers), and service layers (`AudioRecorder`, `ScreenContextService`, `InsertionService`, `PromptHotkeyManager`). `HotkeyManager` retains only the Paste Last Carbon shortcut and shared shortcut value types. Storage paths remain under `~/Library/Application Support/HermesWhisper/` for compatibility with existing history, meeting audio, screenshots, and conversation state. The bundle identifier and Keychain service likewise retain their Hermes-era values so the WonderWhisper rebrand does not reset macOS permissions, settings, or credentials. API keys are stored in macOS Keychain via `KeychainService`.
+Core components: `DictationViewModel` (orchestrates recording → transcription → OpenRouter → insertion; the experimental Beeper integration lives in its `BeeperController`), `MeetingCoordinator` (orchestrates dual-source meeting capture, streaming transcription, notes, and export), `CommandModeController` (Command Mode sessions, see below), `HistoryStore` (file-based JSON persistence), the `TranscriptionProvider` protocol (`ParakeetTranscriptionProvider`, `QwenASRTranscriptionProvider`, cloud providers), and service layers (`AudioRecorder`, `ScreenContextService`, `InsertionService`, `PromptHotkeyManager`). `HotkeyManager` retains only the Paste Last Carbon shortcut and shared shortcut value types. Storage paths remain under `~/Library/Application Support/HermesWhisper/` for compatibility with existing history, meeting audio, screenshots, and conversation state. The bundle identifier and Keychain service likewise retain their Hermes-era values so the WonderWhisper rebrand does not reset macOS permissions, settings, or credentials. API keys are stored in macOS Keychain via `KeychainService`.
 
 ### Dictation Pipeline Timing and Local Dictation
 Each dictation logs one `[Timing]` line (`DictationStageTimings`): physical key-down, hotkey
@@ -176,6 +176,46 @@ their storage (`$WW_QA_ROOT` or `$TMPDIR/WonderWhisper-QA`) and Keychain items a
 A QA build also takes API keys from `WW_QA_KEY_<alias>` launch environment variables (for example
 `WW_QA_KEY_SONIOX_API_KEY`), reads `qa.*` switches (`QADefaultsKey`), and pastes only into the
 bundle named by `qa.insertion.targetBundle`; all of this is compiled out of Release.
+
+### Command Mode Sessions
+Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/spec.md`).
+- `CommandSession` is a pure value with the turns, drafts, undo and states. Change what is allowed
+  there, with a test in `CommandSessionTests`; `CommandModeController` only carries it out.
+- A Command turn is recorded and transcribed like a dictation, then `finishTranscriptionOnly` hands
+  its transcript to the session (`DictationViewModel+CommandMode.swift`). It never reaches the
+  cleanup or paste of a dictation.
+- `CommandWriter` sends one streamed request per turn. `CommandPrompt` keeps the start of the
+  messages the same for the whole session (prompt caching): append, never rewrite earlier ones. The
+  one exception is the cut to half the size when a session passes the character limit.
+- `CommandPasteGuard` compares the place frozen at key-down with the place now. The last reading of
+  the place is the last thing before the insertion: read nothing after it. When it cannot tell,
+  it refuses. Titles are compared without unread counts (`CommandPlace.withoutUnread`).
+  `insertCommandDraft` is called once per Return and never retried. The text is looked for in the
+  element that was checked, never in whatever has the focus by then.
+- `CommandKeyHold` keeps typed keys from every app between Return and the text being in the field
+  (`CommandHeldKeys` has the rules, tested without a keyboard). Whoever holds must let go on every
+  path, and before the panel takes the keyboard again; the hold also ends by itself. Events posted
+  while the tap is on pass through it: switch it off before keys are sent on from anywhere else
+  than its callback, or they change their order. Its tap comes after those of the shortcuts, which
+  have to see every key once and when it is typed. Nothing is pasted once `mayPaste` is false. Never
+  put a kept key together anew: macOS drops its release. Its times depend on each other
+  (`theLatestPasteIsInBeforeTheKeysGoOn`).
+- What arrives late for a recording names it with `CommandModeController.Turn`, never with a turn
+  number alone: every session counts its turns from 1.
+- An app that tells nothing through Accessibility is asked to (`AppAccessibilitySwitch`), for as long
+  as `CommandExposure` lasts: one per opening of a session, ended when it is pasted, closed or
+  cancelled and at quit. A place is read only once earlier ends are through. New browsers go in `AppAccessibilitySwitch.browsers`. Never set
+  `AXEnhancedUserInterface` anywhere else, and never turn it off when it was on before.
+- Every recording has one owner: the History entry of a session with one turn, or nobody, and then
+  `CommandModeController` deletes it.
+- `CommandPanelContent` decides what the panel shows, `CommandPanelCopy` holds every line of text,
+  and `CommandPanelWindow` handles the keys. The panel must never activate the app or become main,
+  and must be off the screen before a paste is checked.
+- Tests: `CommandModeFixture` scripts the app, writer and insertion. `CommandPanelClickTests` drives
+  the real panel far off screen; `CommandPanelRenderTests` draws every state with
+  `TEST_RUNNER_WW_RENDER_DIR`.
+- One `[CommandTiming]` log line per turn has key-up to panel, transcript, first text and ready, in
+  milliseconds. Never log what was said or written.
 
 ### MCP Server
 A read-only MCP server for meetings (`MCP*.swift`, guide in `docs/mcp.md`), off by default,
@@ -618,6 +658,12 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-26 (#224) Command Mode is a session: a panel with the draft, changed by voice or by hand,
+  pasted only on Return and only where it started. New `WonderWhisper/CommandMode/`. The old
+  four-message memory (`ConversationHistoryStore`) is gone; its files stay unread. "Reopen Last
+  Command" is in the menu bar menu. Pasting through the menu bar, dictations included, no longer
+  takes "Undo Paste" for Paste (`InsertionService.isPasteItem`). The Command page has no "Selected
+  text" switch any more: a session always reads the selection.
 - 2026-12-26 (#231) MCP quit warns if discovery is still pending at the deadline. Controller
   tests bind port zero, click suites queue first layouts, and timing tests coordinate on the
   release task, held transcript samples and admitted connections.

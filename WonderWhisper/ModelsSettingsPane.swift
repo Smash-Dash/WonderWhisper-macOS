@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Settings → Models: LLM post-processing, the model and request options of Dictation and of
-/// Command Mode, favorite models and gateway keys.
+/// Command Mode, favourite models and gateway keys.
 struct ModelsSettingsPane: View {
   @Bindable var vm: DictationViewModel
   @State private var showModelBrowser = false
@@ -37,7 +37,7 @@ struct ModelsSettingsPane: View {
   private var favoritesSection: some View {
     Section {
       if vm.favoriteOpenRouterModels.isEmpty {
-        Text("No favorites yet.")
+        Text("No favourites yet.")
           .foregroundStyle(.secondary)
       } else {
         ForEach(vm.favoriteOpenRouterModels) { favorite in
@@ -50,7 +50,7 @@ struct ModelsSettingsPane: View {
       }
     } header: {
       SettingsSectionTitle(
-        "Favorite models",
+        "Favourite models",
         info: "These appear in the model menus for Dictation, Command and meetings."
       )
     }
@@ -64,8 +64,8 @@ struct ModelsSettingsPane: View {
         Image(systemName: "minus.circle")
       }
       .buttonStyle(.borderless)
-      .help("Remove \(favorite.name) from favorites")
-      .accessibilityLabel("Remove \(favorite.name) from favorites")
+      .help("Remove \(favorite.name) from favourites")
+      .accessibilityLabel("Remove \(favorite.name) from favourites")
     } label: {
       Text(favorite.name)
       Text(favorite.id)
@@ -89,7 +89,7 @@ struct ModelsSettingsPane: View {
     } header: {
       SettingsSectionTitle(
         "LLM gateways",
-        info: "Each favorite routes through the gateway it was added from, so you can mix both "
+        info: "Each favourite routes through the gateway it was added from, so you can mix both "
           + "catalogs. Save a key for every gateway you use."
       )
     }
@@ -184,7 +184,7 @@ struct ModelsSettingsPane: View {
       )
       .hitTestAnchor(ControlID.dictationModel)
       routingPicker(
-        $vm.openrouterRouting, subtitle: "Auto picks the fastest provider for each dictation."
+        $vm.openrouterRouting, subtitle: "Auto favours speed for each dictation."
       )
       .hitTestAnchor(ControlID.dictationRouting)
       reasoningPicker(
@@ -219,19 +219,18 @@ struct ModelsSettingsPane: View {
           get: { vm.commandLLMPreferences.routing ?? "auto" },
           set: { vm.commandLLMPreferences.routing = $0 }
         ),
-        subtitle: "Auto picks the fastest provider for each command."
+        subtitle: "Auto favours speed for each command."
       )
       .hitTestAnchor(ControlID.commandRouting)
       reasoningPicker(
         Binding(get: { resolved.reasoning }, set: { vm.commandLLMPreferences.reasoning = $0 }),
         levels: CommandLLMSettings.reasoningLevels(for: resolved.model),
-        info: "How much the model thinks before it writes. Kimi K3.2 Flash always thinks, so it "
-          + "offers Low and Medium only."
+        info: "How much reasoning the model uses. For Kimi K3.2 Flash, choose Low or Medium."
       )
       .hitTestAnchor(ControlID.commandReasoning)
       NumberStepperRow(
         title: "Timeout",
-        subtitle: "The longest wait for the model to respond.",
+        subtitle: "How long to wait for the response to start or continue.",
         value: Binding(
           get: { resolved.timeout }, set: { vm.commandLLMPreferences.timeout = $0 }
         ),

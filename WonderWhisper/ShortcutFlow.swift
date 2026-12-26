@@ -20,7 +20,7 @@ enum ShortcutFlow: String, CaseIterable, Identifiable {
   var detail: String {
     switch self {
     case .dictation: return "Hold to dictate into the focused app."
-    case .command: return "Transform selected or on-screen text."
+    case .command: return "Hold to speak. Hold again to change your draft."
     case .beeper: return "Record and send a Beeper message."
     }
   }

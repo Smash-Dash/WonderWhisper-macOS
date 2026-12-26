@@ -36,7 +36,7 @@ page.
 | Spacing | `xxSmall` / `xSmall` / `small` / `medium` / `large` / `xLarge` | 4 / 8 / 12 / 16 / 24 / 32 | Gaps within a row use 4 to 8, padding inside a card 16, gaps between cards 24 |
 | Radius | `control` | 6 | Inline controls |
 | | `card` | 10 | Cards, grouped content |
-| | `panel` | 16 | Floating windows over other apps (streaming preview, Beeper response panel, live meeting panel) |
+| | `panel` | 16 | Floating windows over other apps (streaming preview, Beeper response panel, live meeting panel, Command panel) |
 | Type | `pageTitle` | `.title2` semibold | One heading per page (meeting title) |
 | | `headline` | `.headline` | Section titles |
 | | `body` | `.body` | Row titles, body text |
@@ -54,6 +54,7 @@ page.
 | | `outline` | #3A3A3D / #C7C7CC | The edge of an outline button |
 | | `command` | system purple | The command mark on Timeline rows |
 | | `panelCardFill`, `panelSeparator` | system fills | Cards and hairlines on floating panels (material over other apps) |
+| | `CommandPanel.*` (`surface`, `border`, `hairline`, `secondaryText`, `spokenText`, `arrivingText`, `keycap`, `disabledText`, `buttonSymbol`, `attention`, `failure`) | paired values from Paper | The Command panel only, an opaque surface over other apps |
 | | `recording`, `error` | red | Live recording, failures |
 | | `success` | green | Saved, enabled |
 | | `warning`, `experimental` | orange | Needs attention, experimental features |
@@ -91,6 +92,8 @@ grouped `Form` draws Settings cards; `CardSurface` draws them everywhere else.
 | `MeetingStatusLine` | `TimelinePage.swift` | What meetings are doing (recording, loading, an error) above the Meetings page |
 | `.iconOnlyLabel(_:)` | `MeetingDetailPage.swift` | Inside `ViewThatFits`, drops a row of labelled actions to icons (title kept for VoiceOver) instead of clipping |
 | `MeetingNoteChip` | `MeetingCompanionComponents.swift` | A note the live meeting panel drew on (context cards, Ask answers) |
+| `CommandPanelView` | `CommandMode/CommandPanelView.swift` | The Command panel: 560 wide, header 44, footer 52, keys as keycap and title, one filled action |
+| `CommandDraftEditor` | `CommandMode/CommandDraftEditor.swift` | Editable text 15/23 with a 2 pt bar beside changed paragraphs; grows, then scrolls |
 | `.meetingPanelSurface()` | `MeetingCompanionComponents.swift` | Material on the panel radius with a hairline, for the live meeting panel and toast |
 
 ## Layout

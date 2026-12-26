@@ -50,7 +50,11 @@ final class RecordingBarOverlayController {
       .combineLatest(viewModel.statusPublisher)
       .receive(on: DispatchQueue.main)
       .sink { [weak self] isRecording, status in
-        self?.update(isRecording: isRecording, status: status)
+        // The Command panel shows its own recording.
+        let isCommandTurn = self?.vm?.isCommandTurn == true
+        self?.update(
+          isRecording: isRecording && !isCommandTurn, status: isCommandTurn ? "Idle" : status
+        )
       }
       .store(in: &cancellables)
 

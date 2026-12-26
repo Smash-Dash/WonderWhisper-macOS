@@ -4,7 +4,7 @@ import AppKit
 /// Lets one synthetic click at a time run across the off-screen click suites
 /// (`MainHeaderClickTests`, `MCPPublicAccessSettingsClickTests`, `IntegrationsSettingsClickTests`,
 /// `UpdateSidebarClickTests`, `PromptDetailsClickTests`, `TimelineActionsTests`,
-/// `ModelsSettingsClickTests`).
+/// `ModelsSettingsClickTests`, `CommandPanelClickTests`).
 /// Each click is a mouse-down, a short wait and a mouse-up. Suites run in parallel on the main
 /// actor, so without the gate one suite's mouse-down could land between another's down and up,
 /// and SwiftUI would drop the first press.
@@ -31,6 +31,19 @@ enum SyntheticClickGate {
         await layout()
       }
     }
+  }
+
+  /// Sends a mouse event to its window by way of this app's own queue, as one from a real mouse
+  /// comes. AppKit counts the buttons there: 2 seconds after the last mouse-up it saw, it cancels
+  /// every press in the app, unless it saw the button go down again. A press sent straight to a
+  /// window is lost when that timer, late on a busy main thread, runs right after it.
+  static func send(_ event: NSEvent, to window: NSWindow) {
+    NSApp.postEvent(event, atStart: true)
+    let next = NSApp.nextEvent(
+      matching: .init(type: event.type), until: .distantPast, inMode: .eventTracking,
+      dequeue: true
+    )
+    window.sendEvent(next ?? event)
   }
 
   /// Hand ownership directly to the oldest waiter. No polling on the main actor.

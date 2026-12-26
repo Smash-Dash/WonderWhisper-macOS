@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var recordingBarOverlay: RecordingBarOverlayController?
   // periphery:ignore - only held, to keep the self-subscribing transcript overlay alive
   private var streamingTranscriptOverlay: StreamingTranscriptOverlay?
+  // periphery:ignore - only held, to keep the Command panel alive
+  private var commandPanel: CommandPanelController?
   // periphery:ignore - only held, to keep the Beeper reply window controller alive
   private var hermesResponseWindow: HermesResponseWindowController?
   // periphery:ignore - only held, to keep the meeting overlay alive
@@ -35,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Live transcript overlay for Soniox/xAI streaming. It self-subscribes to the view model
     // (show/hide/updateText), so it works whether or not a window is open.
     streamingTranscriptOverlay = StreamingTranscriptOverlay(viewModel: vm)
+    commandPanel = vm.makeCommandPanel()
     hermesResponseWindow = HermesResponseWindowController(viewModel: vm)
     meetingOverlay = MeetingOverlayWindowController(coordinator: vm.meetingCoordinator)
     // Touch the shared updater so Sparkle starts its scheduled check timer.
@@ -91,6 +94,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// not outlive the server.
   func applicationWillTerminate(_ notification: Notification) {
     SystemAudioController.shared.restoreImmediatelyForQuit()
+    CommandExposure.Line.live.endAllForQuit()
+    CommandKeyHold.endForQuit()
     MCPServerController.shared.endPublicAccessForQuit()
   }
 }

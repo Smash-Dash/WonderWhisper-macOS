@@ -248,6 +248,8 @@ final class HistoryStore: ObservableObject {
         loadInitialEntries()
     }
 
+    /// Returns the id of the entry being saved.
+    @discardableResult
     func append(fileURL: URL?,
                 appName: String?,
                 bundleID: String?,
@@ -268,7 +270,7 @@ final class HistoryStore: ObservableObject {
                 promptID: UUID? = nil,
                 captureOutcome: HistoryCaptureOutcome? = nil,
                 copyFileOnly: Bool = false,
-                onPublished: (@Sendable () -> Void)? = nil) async {
+                onPublished: (@Sendable () -> Void)? = nil) async -> UUID {
         // Returns once the save is queued, so a dictation never waits on the disk; `onPublished`
         // runs on the main thread once the entry is in `entries`, and never when saving failed,
         // so a caller holding the text for Paste Last keeps it.
@@ -374,6 +376,19 @@ final class HistoryStore: ObservableObject {
                 }
             } catch {
                 AppLog.dictation.error("Failed to save history entry: \(error.localizedDescription)")
+            }
+        }
+        return id
+    }
+
+    /// Whether the entry `append` returned was saved and has its recording. Waits for the save.
+    func hasRecording(ofSaved id: UUID) async -> Bool {
+        await withCheckedContinuation { continuation in
+            backgroundQueue.async {
+                DispatchQueue.main.async {
+                    let entry = self.entries.first { $0.id == id }
+                    continuation.resume(returning: entry?.audioFilename != nil)
+                }
             }
         }
     }

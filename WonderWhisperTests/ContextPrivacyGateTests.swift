@@ -51,6 +51,18 @@ final class ScriptedAXElement: ContextAXElement {
     if let caret { setSelectedRange(location: caret, length: selected) }
   }
 
+  /// Puts `text` where its selection is, or at the end when it does not tell of one.
+  func type(_ text: String) {
+    let whole = (document ?? "") as NSString
+    let range = attributes[kAXSelectedTextRangeAttribute]?.range
+    let place = range.map { NSRange(location: $0.location, length: $0.length) }
+      ?? NSRange(location: whole.length, length: 0)
+    setText(
+      whole.replacingCharacters(in: place, with: text),
+      caret: range.map { $0.location + text.utf16.count }
+    )
+  }
+
   /// Reports `range` as its selection, whatever text it holds.
   func setSelectedRange(location: Int, length: Int) {
     var range = CFRange(location: location, length: length)
@@ -66,6 +78,14 @@ final class ScriptedAXElement: ContextAXElement {
   func focusedElement() -> (error: AXError, element: (any ContextAXElement)?) { focus }
 
   func windowNumber() -> Int? { window }
+
+  /// The title of the focused window; only for an application element.
+  var focusedTitle: String?
+  func focusedWindowTitle() -> String? { focusedTitle }
+
+  func isSameElement(as other: any ContextAXElement) -> Bool {
+    (other as? ScriptedAXElement) === self
+  }
 
   func answers(for names: [String]) -> [String: ContextAXAnswer] {
     askedAttributes += names

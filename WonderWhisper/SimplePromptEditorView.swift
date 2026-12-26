@@ -72,7 +72,7 @@ struct SimplePromptEditorView: View {
         "Shortcut",
         subtitle: kind == .dictation
           ? "Hold to dictate into the focused app."
-          : "Press to transform selected or on-screen text."
+          : "Hold to speak. Hold again to change your draft."
       ) {
         PillChip(settings.selection?.displayName ?? "None", systemImage: "keyboard") {
           SettingsRouter.shared.show(.shortcuts)
@@ -109,16 +109,19 @@ struct SimplePromptEditorView: View {
         )
       )
 
-      SettingsToggleRow(
-        "Selected text",
-        subtitle: "Highlighted text in the current app.",
-        info: "Needs screen context or clipboard turned on.",
-        isOn: Binding(
-          get: { settings.enableSelectedText },
-          set: { vm.setSimpleSelectedText($0, for: kind) }
+      // A Command session always reads the selection: it is the draft to change.
+      if kind == .dictation {
+        SettingsToggleRow(
+          "Selected text",
+          subtitle: "Highlighted text in the current app.",
+          info: "Needs screen context or clipboard turned on.",
+          isOn: Binding(
+            get: { settings.enableSelectedText },
+            set: { vm.setSimpleSelectedText($0, for: kind) }
+          )
         )
-      )
-      .disabled(!settings.enableScreenContext && !settings.enableClipboardContext)
+        .disabled(!settings.enableScreenContext && !settings.enableClipboardContext)
+      }
 
       SettingsToggleRow(
         "Active text field",

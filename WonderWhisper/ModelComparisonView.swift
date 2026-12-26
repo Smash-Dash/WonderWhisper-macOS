@@ -159,7 +159,7 @@ struct ModelComparisonView: View {
   /// (Clean prose)".
   private var subtitle: String {
     if kind == .command, let context {
-      return "\(context) · each model runs the raw text with the Command prompt"
+      return "\(context) · each model uses your original words and Command instructions"
     }
     let template = vm.dictationPromptTemplates
       .first { $0.id == vm.selectedDictationPromptTemplateID }

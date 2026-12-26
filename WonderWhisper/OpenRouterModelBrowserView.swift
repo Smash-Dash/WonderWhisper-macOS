@@ -195,14 +195,15 @@ struct OpenRouterModelBrowserView: View {
         toggleFavorite(model)
       } label: {
         Label(
-          isFavorite ? "Favorite" : "Add to Favorites",
+          isFavorite ? "Favourite" : "Add to Favourites",
           systemImage: isFavorite ? "star.fill" : "star"
         )
       }
       .buttonStyle(.bordered)
       .tint(isFavorite ? .yellow : nil)
       .accessibilityLabel(
-        isFavorite ? "Remove \(model.displayName) from favorites" : "Add \(model.displayName) to favorites"
+        isFavorite ? "Remove \(model.displayName) from favourites"
+          : "Add \(model.displayName) to favourites"
       )
     }
     .padding(.vertical, DesignTokens.Spacing.xxSmall)
