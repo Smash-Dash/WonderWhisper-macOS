@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 /// Lets one synthetic click at a time run across the off-screen click suites
 /// (`MainHeaderClickTests`, `MCPPublicAccessSettingsClickTests`, `IntegrationsSettingsClickTests`,
@@ -11,14 +12,39 @@ import Foundation
 enum SyntheticClickGate {
   private static var isBusy = false
 
-  /// Runs `click` once no other suite is inside one. Every step runs on the main actor, so the
-  /// check and the claim cannot be split by another click.
-  static func run(_ click: () async -> Void) async {
-    while isBusy {
-      try? await Task.sleep(nanoseconds: 10_000_000)
+  private static var waiting: [CheckedContinuation<Void, Never>] = []
+
+  /// Space out the expensive first layouts across turns of the main loop. Subsequent layouts
+  /// can be inside an input sequence already and must not try to take the gate again.
+  static func settle(_ window: NSWindow, host: NSView, seconds: Double = 0.4) async {
+    func layout() async {
+      host.layoutSubtreeIfNeeded()
+      try? await Task.sleep(for: .seconds(seconds))
+      host.layoutSubtreeIfNeeded()
     }
-    isBusy = true
-    defer { isBusy = false }
-    await click()
+    if window.contentView === host {
+      await layout()
+    } else {
+      await run {
+        window.contentView = host
+        window.orderFrontRegardless()
+        await layout()
+      }
+    }
+  }
+
+  /// Hand ownership directly to the oldest waiter. No polling on the main actor.
+  static func run(_ action: () async -> Void) async {
+    if isBusy {
+      await withCheckedContinuation { waiting.append($0) }
+    } else {
+      isBusy = true
+    }
+    await action()
+    if waiting.isEmpty {
+      isBusy = false
+    } else {
+      waiting.removeFirst().resume()
+    }
   }
 }

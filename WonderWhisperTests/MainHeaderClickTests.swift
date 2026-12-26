@@ -208,10 +208,10 @@ struct MainHeaderClickTests {
     #expect(!isOpen(), "the close button closes search")
     #expect(query().isEmpty, "closing clears the query")
 
-    stage.press("f", keyCode: 3, modifiers: .command)
+    await stage.press("f", keyCode: 3, modifiers: .command)
     #expect(isOpen(), "⌘F opens search")
     setQuery("court")
-    stage.press("\u{1B}", keyCode: 53, modifiers: [])
+    await stage.press("\u{1B}", keyCode: 53, modifiers: [])
     #expect(!isOpen(), "Escape closes search")
     #expect(query().isEmpty)
   }
@@ -297,9 +297,7 @@ private final class Stage {
     let host = NSHostingView(rootView: AnyView(view))
     host.frame = NSRect(origin: .zero, size: size)
     host.additionalSafeAreaInsets = NSEdgeInsets(top: inset, left: 0, bottom: 0, right: 0)
-    window.contentView = host
     self.host = host
-    window.orderFrontRegardless()
   }
 
   func close() {
@@ -308,9 +306,7 @@ private final class Stage {
   }
 
   func settle(seconds: Double = 0.4) async {
-    host.layoutSubtreeIfNeeded()
-    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-    host.layoutSubtreeIfNeeded()
+    await SyntheticClickGate.settle(window, host: host, seconds: seconds)
   }
 
   // MARK: Controls
@@ -411,7 +407,7 @@ private final class Stage {
   }
 
   /// A key press as the app would route it: key equivalents first, then the first responder.
-  func press(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags) {
+  func press(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags) async {
     guard let event = NSEvent.keyEvent(
       with: .keyDown, location: .zero, modifierFlags: modifiers,
       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -419,9 +415,7 @@ private final class Stage {
       isARepeat: false, keyCode: keyCode
     ) else { return }
     if !window.performKeyEquivalent(with: event) { window.sendEvent(event) }
-    host.layoutSubtreeIfNeeded()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
-    host.layoutSubtreeIfNeeded()
+    await settle()
   }
 
   func capture(to directory: String, name: String) throws {

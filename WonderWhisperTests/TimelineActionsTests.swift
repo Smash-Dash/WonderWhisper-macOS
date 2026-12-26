@@ -58,11 +58,8 @@ struct TimelineActionsTests {
     window.isReleasedWhenClosed = false
     window.alphaValue = 0
     let host = NSHostingView(rootView: row)
-    window.contentView = host
-    window.orderFrontRegardless()
     defer { window.orderOut(nil); window.close() }
-    try await Task.sleep(for: .milliseconds(400))
-    host.layoutSubtreeIfNeeded()
+    await SyntheticClickGate.settle(window, host: host)
 
     func anchor(_ view: NSView, id: String) -> NSView? {
       if view is HitTestAnchor.AnchorView, view.accessibilityIdentifier() == id { return view }
