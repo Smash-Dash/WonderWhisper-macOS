@@ -25,6 +25,8 @@ enum CommandSessionEval {
   struct Case: Sendable {
     let name: String
     var context = CommandContext()
+    /// What was read around the field, as the app would have added it.
+    var references: [CommandReference] = []
     var selection: String?
     let steps: [Step]
   }
@@ -46,6 +48,12 @@ enum CommandSessionEval {
     var problem: String?
     var failedChecks: [String] = []
     var draft = ""
+    /// The words a search was made with, how long it took, and when the draft had its fact, both
+    /// from the moment the request was sent.
+    var searched: String?
+    var search: Double?
+    var filled: Double?
+    var sources: [String] = []
 
     var passes: Bool { problem == nil && failedChecks.isEmpty }
   }
@@ -54,11 +62,15 @@ enum CommandSessionEval {
     [CommandPrompt.Message], @escaping @Sendable (String) -> Void
   ) async throws -> String
 
+  typealias Search = @Sendable (_ words: String) async throws -> CommandLookupOutcome
+
   static func run(
-    _ script: Case, arm: Arm, model: String = "", run: Int = 0, write: Write
+    _ script: Case, arm: Arm, model: String = "", run: Int = 0,
+    search: @escaping Search = { _ in .notFound }, write: Write
   ) async -> [Turn] {
     var session = CommandSession()
     if let selection = script.selection { session.setSelection(selection) }
+    script.references.forEach { session.add($0) }
     var results: [Turn] = []
     for step in script.steps {
       switch step {
@@ -73,7 +85,8 @@ enum CommandSessionEval {
         )
         if let ticket = session.receiveTranscript(words, turn: session.currentTurn) {
           await answer(
-            ticket, in: &session, context: script.context, arm: arm, result: &turn, write: write
+            ticket, in: &session, context: script.context, arm: arm, result: &turn, search: search,
+            write: write
           )
         } else {
           turn.problem = "the session took no words"
@@ -89,13 +102,30 @@ enum CommandSessionEval {
 
   private static func answer(
     _ ticket: CommandTicket, in session: inout CommandSession, context: CommandContext, arm: Arm,
-    result: inout Turn, write: Write
+    result: inout Turn, search: @escaping Search, write: Write
   ) async {
     guard let exchange = session.exchanges.last else { return }
     let resolver = CommandAnswerResolver(exchange)
     var messages = CommandPrompt.messages(
-      context: context, customRules: nil, exchanges: session.exchanges
+      context: context, customRules: nil, references: session.references,
+      exchanges: session.exchanges
     )
+    let said = session.turns.map(\.transcript)
+    let lookup = OSAllocatedUnfairLock<Lookup?>(initialState: nil)
+    /// Like the app: as soon as the answer says what is missing, and once.
+    @Sendable func lookUp(_ raw: String) {
+      guard let wanted = resolver.lookupRequest(in: raw), let words = CommandLookupQuery.words(
+        wanted: wanted, asking: exchange.spoken.map(\.transcript), said: said
+      ) else { return }
+      lookup.withLock { running in
+        guard running == nil else { return }
+        running = Lookup(words: words, task: Task {
+          let started = DictationClock.now()
+          let outcome = (try? await search(words)) ?? .failed
+          return (outcome, DictationClock.now() - started)
+        })
+      }
+    }
     if arm == .whole, exchange.start != nil, let last = messages.popLast() {
       messages.append(CommandPrompt.Message(
         role: last.role, text: last.text + "\n" + CommandPrompt.wholeTextHint
@@ -106,6 +136,7 @@ enum CommandSessionEval {
     func ask(_ messages: [CommandPrompt.Message]) async throws -> String {
       result.tries += 1
       let raw = try await write(messages) { text in
+        lookUp(text)
         guard firstText.withLock({ $0 == nil }), hasText(text, arm: arm, resolver: resolver) else {
           return
         }
@@ -113,6 +144,7 @@ enum CommandSessionEval {
         firstText.withLock { $0 = $0 ?? now - started }
       }
       result.written += raw.count
+      lookUp(raw)
       return raw
     }
     do {
@@ -130,8 +162,18 @@ enum CommandSessionEval {
         }
       }
       if case .edits = answer.form { result.form = "edits" } else { result.form = "whole" }
+      let running = lookup.withLock { $0 }
+      let begun = running == nil ? nil : session.beginLookup(for: ticket)
       session.receiveAnswer(answer, ticket: ticket)
       result.ready = DictationClock.now() - started
+      if let running, let begun {
+        result.searched = running.words
+        let (outcome, seconds) = await running.task.value
+        session.finishLookup(outcome, id: begun.id)
+        result.search = seconds
+        if case .found = session.lookup?.state { result.filled = DictationClock.now() - started }
+        result.sources = session.sources.map(\.url.absoluteString)
+      }
     } catch let refusal as CommandAnswerResolver.Refusal {
       result.problem = refusal.name
       session.refuseAnswer(refusal, ticket: ticket)
@@ -141,6 +183,11 @@ enum CommandSessionEval {
       session.writingFailed(ticket: ticket)
     }
     result.firstText = firstText.withLock { $0 }
+  }
+
+  private struct Lookup: Sendable {
+    let words: String
+    let task: Task<(CommandLookupOutcome, Double), Never>
   }
 
   private static func hasText(
@@ -196,6 +243,21 @@ enum CommandSessionEval {
         }
       }
       lines.append("")
+      let searches = turns.filter { $0.model == model && $0.searched != nil }
+      if !searches.isEmpty {
+        lines.append(
+          "Lookups: \(searches.filter { $0.filled != nil }.count)/\(searches.count) filled, "
+            + "search \(seconds(searches.compactMap(\.search))), "
+            + "draft filled \(seconds(searches.compactMap(\.filled))) (medians)"
+        )
+        for turn in searches {
+          lines.append(
+            "- \(turn.name), run \(turn.run + 1): searched “\(turn.searched ?? "")”, sources "
+              + (turn.sources.isEmpty ? "none" : turn.sources.joined(separator: ", "))
+          )
+        }
+        lines.append("")
+      }
       for turn in turns where turn.model == model && !turn.passes {
         let reasons = [turn.problem].compactMap { $0 } + turn.failedChecks
         lines.append(

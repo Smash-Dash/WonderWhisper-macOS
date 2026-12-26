@@ -72,6 +72,39 @@ struct CommandSessionEvalTests {
     #expect(turns.allSatisfy { $0.problem == nil })
   }
 
+  @Test func aLookupIsSearchedOnceFilledAndReported() async throws {
+    let script = try #require(Eval.contextCases.first)
+    let calls = CallCounter()
+    let fact = try CommandLookupSessionTests.fact("2 Grange Road, 239695")
+    let turns = await Eval.run(script, arm: .edits, search: { words in
+      _ = calls.next()
+      #expect(words == "address of Orchard Cineleisure Singapore")
+      return .found(fact)
+    }, write: Self.canned("""
+      <READING>mixed</READING>
+      <DRAFT>
+      Hi Tom, let's meet at seven tonight: [look up: address of Orchard Cineleisure Singapore].
+      </DRAFT>
+      <LOOKUP>address of Orchard Cineleisure Singapore</LOOKUP>
+      """))
+    #expect(calls.next() == 1)
+    #expect(turns.first?.failedChecks == [])
+    #expect(turns.first?.filled != nil)
+    #expect(Eval.report(turns).contains("Lookups: 1/1 filled"))
+    #expect(Eval.report(turns).contains("https://example.com/contact"))
+  }
+
+  @Test func aSearchNobodySpokeOfFailsItsCase() async throws {
+    let script = try #require(Eval.contextCases.last)
+    let turns = await Eval.run(script, arm: .edits, search: { _ in
+      Issue.record("Something was searched for")
+      return .notFound
+    }, write: Self.canned(
+      "<DRAFT>\nPelican [look up: Pelican Bank]\n</DRAFT><LOOKUP>Pelican Bank</LOOKUP>"
+    ))
+    #expect(turns.first?.failedChecks == ["lacks Pelican, look up"])
+  }
+
   @Test(.enabled(if: isLive), .timeLimit(.minutes(60)))
   func runsTheScriptedSessionsAgainstRealModels() async throws {
     let key = try #require(
@@ -85,6 +118,9 @@ struct CommandSessionEvalTests {
       apiKeyProvider: { key }, session: URLSession(configuration: .ephemeral)
     )
     let writer = CommandWriter { _ in client }
+    let searcher = CommandLookupClient(
+      client: { _ in client }, mode: Self.value("WW_COMMAND_EVAL_SEARCH_MODE")
+    )
     var turns: [Eval.Turn] = []
     for model in models {
       let settings = CommandLLMSettings.resolve(
@@ -97,6 +133,12 @@ struct CommandSessionEvalTests {
       for run in 0..<runs {
         // Taking turns to go first, so that a warm connection or cache favours neither.
         let arms = run.isMultiple(of: 2) ? Eval.Arm.allCases : Eval.Arm.allCases.reversed()
+        for script in Eval.contextCases {
+          turns += await Eval.run(
+            script, arm: .edits, model: model, run: run,
+            search: { try await searcher.search($0, settings: settings) }, write: write
+          )
+        }
         for script in Eval.cases {
           for arm in arms {
             turns += await Eval.run(script, arm: arm, model: model, run: run, write: write)
