@@ -624,7 +624,8 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
 - 2026-12-26 (#224) Command Mode is a session: a panel with the draft, changed by voice or by hand,
   pasted only on Return and only where it started. New `WonderWhisper/CommandMode/`. The old
   four-message memory (`ConversationHistoryStore`) is gone; its files stay unread. "Reopen Last
-  Command" is in the menu bar menu.
+  Command" is in the menu bar menu. The Command page has no "Selected text" switch any more: a
+  session always reads the selection.
 - 2026-12-23 (#220) `Scripts/release.sh` now updates the Homebrew cask as its last step, through
   `Scripts/publish_homebrew_cask.sh`. The tap had stayed on 2026-07-27.1.
 - 2026-12-22 (#218) The app target's Release configuration sets `DEAD_CODE_STRIPPING = YES`, so the
