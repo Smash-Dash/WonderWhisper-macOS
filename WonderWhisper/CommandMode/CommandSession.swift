@@ -202,9 +202,12 @@ struct CommandSession: Equatable, Sendable {
     return beginWriting(readAs: nil, change: draftChange)
   }
 
-  mutating func transcriptionFailed(turn: Int, isInHistory: Bool) {
-    guard turn == turnID, state == .listening || state == .transcribing else { return }
+  /// False when that turn is no longer under way.
+  @discardableResult
+  mutating func transcriptionFailed(turn: Int, isInHistory: Bool) -> Bool {
+    guard turn == turnID, state == .listening || state == .transcribing else { return false }
     state = .failed(.transcription(isInHistory: isInHistory))
+    return true
   }
 
   // MARK: - Writing

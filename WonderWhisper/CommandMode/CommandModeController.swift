@@ -93,6 +93,8 @@ final class CommandModeController {
   }
 
   var target: ContextTarget? { run.target }
+  /// Of the turn that is being transcribed or written.
+  var timings: CommandTurnTimings? { run.timings }
   var canReopen: Bool { session?.canReopen == true }
   /// Whether a session is listening, so that the panel stands in for the recording bar.
   var isListening: Bool { session?.state == .listening }
@@ -207,8 +209,9 @@ final class CommandModeController {
 
   /// `turn` is the one `currentTurn` named when its recording stopped.
   func transcriptionFailed(turn: Turn, isInHistory: Bool) {
-    guard turn.run === run else { return }
-    session?.transcriptionFailed(turn: turn.number, isInHistory: isInHistory)
+    guard turn.run === run, session?.transcriptionFailed(
+      turn: turn.number, isInHistory: isInHistory
+    ) == true else { return }
     logTimings("transcriptionFailed")
   }
 
@@ -216,7 +219,8 @@ final class CommandModeController {
 
   func receive(_ result: DictationController.TranscriptionOnlyResult, turn: Turn) async {
     let run = turn.run
-    run.timings?.transcript = DictationClock.now()
+    // They can be those of a later turn by now.
+    if run.timings?.turn == turn.number { run.timings?.transcript = DictationClock.now() }
     let hasWords = result.transcript.rangeOfCharacter(from: .alphanumerics) != nil
     let reading = await run.reading?.value
     guard run === self.run, var open = session, open.currentTurn == turn.number,

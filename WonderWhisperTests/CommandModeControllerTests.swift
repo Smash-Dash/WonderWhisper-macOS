@@ -746,6 +746,28 @@ struct CommandModeControllerTests {
     await fixture.reach(.pasted(confirmed: true))
   }
 
+  @Test func lateNewsOfAnOldTurnLeavesTheTimingsOfTheNextAlone() async {
+    let fixture = CommandModeFixture()
+    fixture.world.answer("One.")
+    await fixture.say("one")
+    await fixture.reach(.ready)
+    func record() -> CommandModeController.Turn {
+      _ = fixture.controller.beginTurn()
+      fixture.controller.recordingStarted()
+      fixture.controller.recordingStopped(keyUp: DictationClock.now())
+      return fixture.controller.currentTurn
+    }
+    let second = record()
+    fixture.controller.close()
+    fixture.controller.reopen()
+    _ = record()
+    fixture.controller.transcriptionFailed(turn: second, isInHistory: false)
+    #expect(fixture.controller.timings != nil)
+    await fixture.controller.receive(CommandModeFixture.result("late"), turn: second)
+    #expect(fixture.controller.timings?.transcript == nil)
+    #expect(fixture.controller.session?.state == .transcribing)
+  }
+
   @Test func cancelledFirstTurnTakesTheRequestBack() async {
     let fixture = CommandModeFixture()
     fixture.world.exposesWhileAsked = true
