@@ -19,9 +19,7 @@ enum CommandPasteGuard {
       return .unknownPlace
     }
     guard window == currentWindow else { return .otherWindow }
-    guard start.listedTitle == now.listedTitle, start.reportedTitle == now.reportedTitle else {
-      return .otherTitle
-    }
+    guard now.hasSameTitle(as: start) else { return .otherTitle }
     if let mismatch = fieldMismatch(from: start, to: now) { return mismatch }
     return selectionMismatch(
       from: start.selection, to: now.selection, replacing: replacing,
@@ -52,6 +50,8 @@ enum CommandPasteGuard {
     guard let replacing else {
       // Text selected since then would be overwritten.
       if case .text = now, now != start { return .selectionChanged }
+      // Nothing was selected then, and now the app does not say.
+      if start == .none, now == .unreadable { return .unknownPlace }
       return nil
     }
     switch now {
@@ -67,11 +67,17 @@ enum CommandPasteGuard {
     }
   }
 
-  /// Whether the text before the cursor ends with what was pasted. Apps change line ends and
-  /// spaces, so only the other characters are compared.
-  static func isPasted(_ text: String, before cursor: Int?, in field: String) -> Bool {
-    let before = cursor.map { String(decoding: Array(field.utf16.prefix($0)), as: UTF16.self) }
+  /// Whether the field changed from `earlier` and the text before the cursor now ends with what
+  /// was pasted. A field that ended with it already and ignored the paste has not changed. Apps
+  /// change line ends and spaces, so only the other characters are compared.
+  static func isPasted(
+    _ text: String, from earlier: ActiveTextFieldContext?, to field: ActiveTextFieldContext?
+  ) -> Bool {
+    guard let field, field != earlier else { return false }
+    let before = field.cursorLocation.map {
+      String(decoding: Array(field.text.utf16.prefix($0)), as: UTF16.self)
+    } ?? field.text
     let pasted = text.filter { !$0.isWhitespace }.suffix(200)
-    return !pasted.isEmpty && (before ?? field).filter { !$0.isWhitespace }.hasSuffix(pasted)
+    return !pasted.isEmpty && before.filter { !$0.isWhitespace }.hasSuffix(pasted)
   }
 }

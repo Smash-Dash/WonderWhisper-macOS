@@ -35,7 +35,8 @@ final class CommandModeController {
     var hasContext = false
     var writing: Task<Void, Never>?
     var record = CommandHistoryRecord(transcript: "", output: "")
-    var savedWords: String?
+    /// What its last entry in History holds.
+    var saved: (transcript: String, output: String)?
     var timings: CommandTurnTimings?
     var pastedNotice: Task<Void, Never>?
   }
@@ -58,18 +59,22 @@ final class CommandModeController {
   @ObservationIgnored private let focusSettle: TimeInterval
   /// How long the pasted text is looked for before the paste counts as not confirmed.
   @ObservationIgnored private let readBackLimit: TimeInterval
-  /// How long an app that exposes nothing gets before it is asked once more; browsers and
-  /// Electron apps turn their Accessibility on when first asked.
-  @ObservationIgnored private let exposureDelay: TimeInterval
+  /// How long an app that exposes nothing gets to do so once it was asked to; Electron apps
+  /// keep their Accessibility off until then.
+  @ObservationIgnored private let exposureLimit: TimeInterval
+  /// How long the panel says that a paste could not be confirmed.
+  @ObservationIgnored private let noticeTime: TimeInterval
 
   init(
     services: CommandModeServices, focusSettle: TimeInterval = 0.05,
-    readBackLimit: TimeInterval = 0.8, exposureDelay: TimeInterval = 0.4
+    readBackLimit: TimeInterval = 0.8, exposureLimit: TimeInterval = 1.2,
+    noticeTime: TimeInterval = 4
   ) {
     self.services = services
     self.focusSettle = focusSettle
     self.readBackLimit = readBackLimit
-    self.exposureDelay = exposureDelay
+    self.exposureLimit = exposureLimit
+    self.noticeTime = noticeTime
   }
 
   var target: ContextTarget? { run.target }
@@ -96,13 +101,21 @@ final class CommandModeController {
     run.target = target
     run.record.target = target
     let readPlace = services.place
-    let delay = exposureDelay
+    let askToExpose = services.askToExpose
+    let limit = exposureLimit
     run.place = Task.detached(priority: .userInitiated) {
       let place = readPlace(target.processIdentifier)
       guard case .notExposed = place.field else { return place }
-      try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-      let later = readPlace(target.processIdentifier)
-      return later.isSameWindow(as: place) ? later : place
+      askToExpose(target.processIdentifier)
+      let deadline = DictationClock.now() + limit
+      while DictationClock.now() < deadline {
+        try? await Task.sleep(nanoseconds: UInt64(limit / 8 * 1_000_000_000))
+        let later = readPlace(target.processIdentifier)
+        guard later.isSameWindow(as: place) else { break }
+        if case .notExposed = later.field { continue }
+        return later
+      }
+      return place
     }
     self.run = run
     session = CommandSession()
@@ -179,7 +192,11 @@ final class CommandModeController {
     guard run === self.run, var open = session, open.currentTurn == turn,
           open.state == .transcribing else {
       // Closed or cancelled meanwhile. The session is not brought back, but the words are kept.
-      if hasWords { services.save(record(of: result, target: run.target)) }
+      if hasWords {
+        services.save(record(of: result, target: run.target))
+      } else {
+        discard(result.fileURL)
+      }
       return
     }
     guard hasWords else {
@@ -202,10 +219,18 @@ final class CommandModeController {
         fieldCursor: reading?.field?.cursorLocation, screenTerms: result.screenContext,
         clipboardText: result.clipboardText, vocabulary: services.preferences().vocabulary
       )
-      run.record.recording = result.fileURL
       run.record.selectedText = reading?.selection
       run.record.fieldText = reading?.field?.text
       run.record.screenTerms = result.screenContext
+    }
+    // History can transcribe an entry again from its recording, which then has to hold every
+    // word of it. With a second turn neither recording does.
+    if open.turns.isEmpty {
+      run.record.recording = result.fileURL
+    } else {
+      discard(run.record.recording)
+      discard(result.fileURL)
+      run.record.recording = nil
     }
     run.record.transcriptionModel = result.transcriptionModel
     run.record.transcriptionSeconds =
@@ -224,7 +249,8 @@ final class CommandModeController {
     let settings = services.writerSettings()
     let messages = CommandPrompt.messages(
       context: run.context, customRules: preferences.customRules,
-      lockedPhrases: open.lockedPhrases, exchanges: open.exchanges
+      americanSpelling: preferences.usesAmericanSpelling, lockedPhrases: open.lockedPhrases,
+      exchanges: open.exchanges
     )
     run.record.messages = messages
     run.record.writerModel = settings.model
@@ -310,14 +336,9 @@ final class CommandModeController {
     guard let open = session, open.state != .pasting else { return }
     run.writing?.cancel()
     run.pastedNotice?.cancel()
-    // Words no draft was made of would otherwise be gone with the app.
-    if !open.isPasted, let words = open.unansweredText, words != run.savedWords {
-      run.savedWords = words
-      var record = run.record
-      record.transcript = words
-      // The recording stays with the session, whose own entry may still follow.
-      record.recording = nil
-      services.save(record)
+    // The session can be opened again, but not once the app has quit.
+    if !open.isPasted {
+      save(open.writtenDraft.map { Self.text($0, replacing: run.selection) } ?? "")
     }
     session?.close()
     dismiss()
@@ -326,6 +347,7 @@ final class CommandModeController {
   /// Brings the last session back.
   func reopen() {
     guard session?.reopen() == true else { return }
+    run.pastedNotice?.cancel()
     present()
     panel?.takeKeyboard()
   }
@@ -351,7 +373,7 @@ final class CommandModeController {
       case .unconfirmed:
         present()
         run.pastedNotice = Task {
-          try? await Task.sleep(nanoseconds: 4_000_000_000)
+          try? await Task.sleep(nanoseconds: UInt64(noticeTime * 1_000_000_000))
           if !Task.isCancelled, run === self.run { close() }
         }
       case .refused, .notSent:
@@ -371,11 +393,12 @@ final class CommandModeController {
     try? await Task.sleep(nanoseconds: UInt64(focusSettle * 1_000_000_000))
     let readPlace = services.place
     let selectedText = services.selectedText
+    let fieldText = services.fieldText
     let replaced = paste.here ? nil : run.selection
     let now = await Task.detached(priority: .userInitiated) {
       let now = readPlace(target.processIdentifier)
       let copied = replaced != nil && now.selection == .unreadable ? selectedText(target) : nil
-      return (place: now, copied: copied)
+      return (place: now, copied: copied, text: fieldText(target))
     }.value
     if let mismatch = CommandPasteGuard.mismatch(
       from: paste.here ? now.place : start, to: now.place, replacing: replaced,
@@ -390,16 +413,13 @@ final class CommandModeController {
     }
     guard method.issuedPaste else {
       if method == .targetUnavailable { return .refused(.otherApp) }
-      return .notSent(method == .notTrusted ? CommandPanelCopy.notTrusted : CommandPanelCopy.notSent)
+      return .notSent(
+        method == .notTrusted ? CommandPanelCopy.notTrusted : CommandPanelCopy.notSent
+      )
     }
-    var record = run.record
-    record.target = target
-    record.transcript = session?.turns.map(\.transcript).joined(separator: "\n") ?? ""
-    record.output = text
-    services.save(record)
-    // Its recording has moved into that entry.
-    run.record.recording = nil
-    return await isPasted(text, in: target) ? .confirmed : .unconfirmed
+    run.record.target = target
+    save(text)
+    return await isPasted(text, in: target, from: now.text) ? .confirmed : .unconfirmed
   }
 
   /// The draft with the spaces and line ends the replaced selection had around it.
@@ -411,14 +431,14 @@ final class CommandModeController {
     return before + draft + String(after)
   }
 
-  private func isPasted(_ text: String, in target: ContextTarget) async -> Bool {
+  private func isPasted(
+    _ text: String, in target: ContextTarget, from earlier: ActiveTextFieldContext?
+  ) async -> Bool {
     let fieldText = services.fieldText
     let deadline = DictationClock.now() + readBackLimit
     repeat {
       let field = await Task.detached { fieldText(target) }.value
-      if let field, CommandPasteGuard.isPasted(
-        text, before: field.cursorLocation, in: field.text
-      ) { return true }
+      if CommandPasteGuard.isPasted(text, from: earlier, to: field) { return true }
       try? await Task.sleep(nanoseconds: 80_000_000)
     } while DictationClock.now() < deadline
     return false
@@ -445,6 +465,24 @@ final class CommandModeController {
       guard run === self.run, isPresented, session?.state != .listening else { return }
       panel?.takeKeyboard()
     }
+  }
+
+  /// Keeps the session in History, as `output` left it: pasted, or closed without a paste. A
+  /// session is one entry; only a later change of its words or its text makes another.
+  private func save(_ output: String) {
+    var record = run.record
+    record.transcript = session?.turns.map(\.transcript).joined(separator: "\n") ?? ""
+    record.output = output
+    guard !(record.transcript.isEmpty && output.isEmpty),
+          run.saved.map({ $0 == (record.transcript, output) }) != true else { return }
+    run.saved = (record.transcript, output)
+    services.save(record)
+    // Its recording has moved into that entry.
+    run.record.recording = nil
+  }
+
+  private func discard(_ recording: URL?) {
+    if let recording { services.discard(recording) }
   }
 
   private func record(

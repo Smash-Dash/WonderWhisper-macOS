@@ -75,6 +75,13 @@ struct LiveContextAXElement: ContextAXElement {
     AXUIElementSetMessagingTimeout(element, Self.messagingTimeout)
   }
 
+  /// Asks an Electron app, for which this must stand for the application, to describe what is in
+  /// its windows. It leaves that out until assistive software asks, and keeps it on until it
+  /// quits. Other apps do not know the attribute and ignore it.
+  func turnOnAccessibility() {
+    AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+  }
+
   func focusedElement() -> (error: AXError, element: (any ContextAXElement)?) {
     let answer = self.answer(for: kAXFocusedUIElementAttribute as String)
     guard let value = answer.value, CFGetTypeID(value) == AXUIElementGetTypeID() else {

@@ -173,10 +173,71 @@ struct CommandPasteGuardTests {
   }
 
   @Test func pastedTextIsRecognisedBeforeTheCursor() {
-    #expect(CommandPasteGuard.isPasted("new\nline", before: 11, in: "a new line there"))
-    #expect(CommandPasteGuard.isPasted("new line", before: nil, in: "a new\r\nline"))
-    #expect(!CommandPasteGuard.isPasted("new line", before: 3, in: "a new line"))
-    #expect(!CommandPasteGuard.isPasted("new line", before: 2, in: "a "))
-    #expect(!CommandPasteGuard.isPasted(" ", before: 2, in: "a "))
+    func isPasted(
+      _ text: String, before cursor: Int?, in field: String,
+      earlier: ActiveTextFieldContext? = ActiveTextFieldContext(text: "a  there", cursorLocation: 2)
+    ) -> Bool {
+      CommandPasteGuard.isPasted(
+        text, from: earlier, to: ActiveTextFieldContext(text: field, cursorLocation: cursor)
+      )
+    }
+    #expect(isPasted("new\nline", before: 11, in: "a new line there"))
+    #expect(isPasted("new line", before: nil, in: "a new\r\nline"))
+    #expect(!isPasted("new line", before: 3, in: "a new line"))
+    #expect(!isPasted("new line", before: 2, in: "a "))
+    #expect(!isPasted(" ", before: 2, in: "a "))
+    // An empty field has nothing to tell before the paste.
+    #expect(isPasted("new line", before: 8, in: "new line", earlier: nil))
+  }
+
+  @Test func fieldThatIgnoredThePasteIsNotConfirmed() {
+    let field = ActiveTextFieldContext(text: "a new line", cursorLocation: 10)
+    #expect(!CommandPasteGuard.isPasted("new line", from: field, to: field))
+    #expect(!CommandPasteGuard.isPasted("new line", from: field, to: nil))
+    // The same words over themselves only move the cursor.
+    let selected = ActiveTextFieldContext(text: "a new line", cursorLocation: 2)
+    #expect(CommandPasteGuard.isPasted("new line", from: selected, to: field))
+  }
+
+  /// Chat and mail apps change their title when something arrives.
+  @Test func unreadCountInTheTitleIsNotAnotherPlace() {
+    let same: [(String, String)] = [
+      ("Inbox", "(3) Inbox"), ("(3) Inbox", "(4) Inbox"), ("(99+) Chats", "(9) Chats"),
+      ("Chat", "• Chat"), ("● Chat", "Chat"), ("* general", "general"),
+      ("general - Team - Slack", "general - Team - 2 new items - Slack"),
+      ("general - Team - 1 new item - Slack", "general - Team - 12 new items - Slack")
+    ]
+    for (before, after) in same {
+      let reported = Desk()
+      reported.app.focusedTitle = before
+      #expect(reported.mismatch { reported.app.focusedTitle = after } == nil, "\(before), \(after)")
+      let listed = Desk()
+      listed.listedTitle = before
+      #expect(listed.mismatch { listed.listedTitle = after } == nil, "\(before), \(after)")
+    }
+  }
+
+  @Test func everythingElseInTheTitleIsAnotherPlace() {
+    let different: [(String, String)] = [
+      ("Report (1)", "Report (2)"), ("Report (1)", "Report"), ("(3) Inbox", "(3) Sent"),
+      ("(draft) Plan", "Plan"), ("(3)Inbox", "Inbox"), ("Plan *", "Plan"), ("a • b", "a b"),
+      ("general - Team - Slack", "random - Team - 2 new items - Slack"),
+      ("Order - 2 new items for you", "Order"), ("2 new items", "3 new items"), ("4 Plan", "Plan")
+    ]
+    for (before, after) in different {
+      let desk = Desk()
+      desk.app.focusedTitle = before
+      #expect(
+        desk.mismatch { desk.app.focusedTitle = after } == .otherTitle, "\(before), \(after)"
+      )
+    }
+  }
+
+  @Test func selectionThatCanNoLongerBeReadIsRefused() {
+    let desk = Desk()
+    #expect(desk.mismatch {
+      desk.field.attributes[kAXSelectedTextRangeAttribute] = nil
+      desk.field.attributes[kAXSelectedTextAttribute] = nil
+    } == .unknownPlace)
   }
 }

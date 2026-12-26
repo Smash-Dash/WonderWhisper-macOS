@@ -30,6 +30,7 @@ final class CommandModeFixture {
     private var _holdsWriter = false
     private var _landsInField = true
     private var _silentReads = 0
+    private var _exposureRequests = 0
 
     let field = ScriptedAXElement()
     let app: ScriptedAXElement
@@ -64,6 +65,9 @@ final class CommandModeFixture {
       get { lock.withLock { _silentReads } }
       set { lock.withLock { _silentReads = newValue } }
     }
+    /// How often the app was asked to turn its Accessibility on.
+    var exposureRequests: Int { lock.withLock { _exposureRequests } }
+    func askToExpose() { lock.withLock { _exposureRequests += 1 } }
     var inserted: [String] { lock.withLock { _inserted } }
     var requests: [[CommandPrompt.Message]] { lock.withLock { _requests } }
     var placeReads: Int { lock.withLock { _placeReads } }
@@ -114,11 +118,12 @@ final class CommandModeFixture {
   let world = World()
   let panel = Panel()
   private(set) var saved: [CommandHistoryRecord] = []
+  private(set) var discarded: [URL] = []
   private(set) var clipboard: String?
   var preferences = CommandPreferences()
   private(set) var controller: CommandModeController!
 
-  init() {
+  init(noticeTime: TimeInterval = 4) {
     let world = world
     let target = ContextTarget(
       processIdentifier: 501, appName: "Slack", bundleID: "test.slack",
@@ -132,6 +137,7 @@ final class CommandModeFixture {
       services: CommandModeServices(
         target: { target },
         place: { world.place(of: $0) },
+        askToExpose: { _ in world.askToExpose() },
         selectedText: { _ in world.copied },
         fieldText: { _ in
           guard world.landsInField, let text = world.inserted.last else {
@@ -147,18 +153,23 @@ final class CommandModeFixture {
         },
         insert: { text, _ in world.insert(text) },
         save: { [weak self] in self?.saved.append($0) },
+        discard: { [weak self] in self?.discarded.append($0) },
         copy: { [weak self] in self?.clipboard = $0 },
         writerSettings: { CommandWriterSettings() },
         preferences: { [weak self] in self?.preferences ?? CommandPreferences() }
       ),
-      focusSettle: 0, readBackLimit: 0.2, exposureDelay: 0.01
+      focusSettle: 0, readBackLimit: 0.2, exposureLimit: 0.2, noticeTime: noticeTime
     )
     controller.panel = panel
   }
 
+  static func recording(of transcript: String) -> URL {
+    URL(fileURLWithPath: "/dev/null").appendingPathComponent("\(transcript).wav")
+  }
+
   static func result(_ transcript: String) -> DictationController.TranscriptionOnlyResult {
     .init(
-      fileURL: URL(fileURLWithPath: "/dev/null"), appName: "Slack", bundleID: "test.slack",
+      fileURL: recording(of: transcript), appName: "Slack", bundleID: "test.slack",
       transcript: transcript, screenContext: nil, screenContextMethod: nil, selectedText: nil,
       activeTextField: nil, transcriptionModel: "test", transcriptionSeconds: 1, totalSeconds: 1
     )
@@ -442,8 +453,99 @@ struct CommandModeControllerTests {
     await fixture.say("hi team")
     await fixture.reach(.ready)
     #expect(fixture.world.placeReads == 2)
+    #expect(fixture.world.exposureRequests == 1)
     fixture.controller.paste()
     await fixture.reach(.pasted(confirmed: true))
+  }
+
+  @Test func onlyAnAppThatExposesNothingIsAskedTo() async {
+    let telling = CommandModeFixture()
+    telling.world.answer("Hi team.")
+    await telling.say("hi team")
+    #expect(telling.world.exposureRequests == 0)
+
+    let silent = CommandModeFixture()
+    silent.world.silentReads = .max
+    silent.world.answer("Hi team.")
+    await silent.say("hi team")
+    await silent.reach(.ready)
+    #expect(silent.world.exposureRequests == 1)
+    // Its window and title are all there is to go by, as #224 allows.
+    silent.controller.paste()
+    await silent.reach(.pasted(confirmed: true))
+  }
+
+  @Test func reopenedSessionIsNotClosedByTheNoticeOfThePasteBefore() async throws {
+    let fixture = CommandModeFixture(noticeTime: 0.2)
+    fixture.world.landsInField = false
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: false))
+    fixture.controller.reopen()
+    try await Task.sleep(nanoseconds: 500_000_000)
+    #expect(fixture.controller.isPresented)
+    #expect(fixture.controller.session?.state == .ready)
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: false))
+    await fixture.wait("the notice to go") { !fixture.controller.isPresented }
+  }
+
+  // MARK: - History
+
+  @Test func draftClosedWithoutAPasteIsKeptOnce() async {
+    let fixture = CommandModeFixture()
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    fixture.controller.close()
+    #expect(fixture.saved.map(\.output) == ["Hi team."])
+    #expect(fixture.saved.map(\.transcript) == ["hi team"])
+    #expect(fixture.saved.first?.recording == CommandModeFixture.recording(of: "hi team"))
+    #expect(fixture.world.inserted.isEmpty)
+    // The same text again is the same entry, closed or pasted.
+    fixture.controller.reopen()
+    fixture.controller.close()
+    fixture.controller.reopen()
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+    fixture.controller.close()
+    #expect(fixture.saved.count == 1)
+    // Changed text is not, and its recording is in the first one.
+    fixture.controller.reopen()
+    fixture.controller.edit("Hi all.")
+    fixture.controller.close()
+    #expect(fixture.saved.map(\.output) == ["Hi team.", "Hi all."])
+    #expect(fixture.saved.last?.recording == nil)
+    #expect(fixture.discarded.isEmpty)
+  }
+
+  @Test func recordingsOfASessionWithSeveralTurnsAreDeleted() async {
+    let fixture = CommandModeFixture()
+    for draft in ["One.", "Two.", "Three."] { fixture.world.answer(draft) }
+    for words in ["one", "two", "three"] {
+      await fixture.say(words)
+      await fixture.reach(.ready)
+    }
+    #expect(fixture.discarded == ["one", "two", "three"].map(CommandModeFixture.recording(of:)))
+    fixture.controller.close()
+    // Transcribing an entry again uses its recording, which would be one turn of three.
+    #expect(fixture.saved.map(\.transcript) == ["one\ntwo\nthree"])
+    #expect(fixture.saved.map(\.output) == ["Three."])
+    #expect(fixture.saved.first?.recording == nil)
+  }
+
+  @Test func recordingOfATurnWithoutWordsAfterCloseIsDeleted() async {
+    let fixture = CommandModeFixture()
+    _ = fixture.controller.beginTurn()
+    fixture.controller.recordingStarted()
+    fixture.controller.recordingStopped(keyUp: DictationClock.now())
+    let turn = fixture.controller.currentTurn
+    fixture.controller.close()
+    await fixture.controller.receive(CommandModeFixture.result(" ..."), turn: turn)
+    #expect(fixture.saved.isEmpty)
+    #expect(fixture.discarded == [CommandModeFixture.recording(of: " ...")])
   }
 
   @Test func spellingRulesAndCopyUseTheDraft() async {

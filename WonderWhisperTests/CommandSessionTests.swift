@@ -149,6 +149,40 @@ struct CommandSessionTests {
     #expect(session.draft == "Two")
   }
 
+  @Test func flippingKeepsTheWordsAnsweredTogether() throws {
+    var session = try Self.written("One")
+    _ = try Self.say("add two", in: &session)
+    // Said while the change before it was still being written.
+    let both = try Self.say("add three", in: &session)
+    Self.answer("One. Two. Three.", ticket: both, in: &session)
+    let ticket = try need(session.flipReading())
+    let words = ["add two", "add three"]
+    #expect(session.exchanges.last?.spoken.map(\.transcript) == words)
+    #expect(session.exchanges.last?.start == "One")
+    session.writingFailed(ticket: ticket)
+    let again = try need(session.retry())
+    #expect(session.exchanges.last?.spoken.map(\.transcript) == words)
+    Self.answer("One. Add two. Add three.", ticket: again, in: &session)
+    _ = try need(session.flipReading())
+    #expect(session.exchanges.last?.spoken.map(\.transcript) == words)
+  }
+
+  @Test func refusedPasteAsksForAPlaceInEveryStateThatCanPaste() throws {
+    var written = try Self.written()
+    #expect(!written.asksForPlace)
+    _ = try need(written.beginPaste())
+    written.finishPaste(.refused(.otherField))
+    #expect(written.state == .ready && written.asksForPlace)
+
+    // The words as spoken, after the writer failed.
+    var spoken = CommandSession()
+    let ticket = try need(spoken.receiveTranscript("hi", turn: spoken.currentTurn))
+    spoken.writingFailed(ticket: ticket)
+    _ = try need(spoken.beginPaste())
+    spoken.finishPaste(.refused(.otherWindow))
+    #expect(spoken.state == .failed(.writing) && spoken.asksForPlace)
+  }
+
   @Test func mixedAndUnreportedReadingsFlipToContent() {
     #expect(CommandReading.mixed.flipped == .content)
     #expect(CommandReading.instruction.flipped == .content)

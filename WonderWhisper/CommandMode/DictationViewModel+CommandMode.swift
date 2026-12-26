@@ -15,11 +15,13 @@ extension DictationViewModel {
     let commandMode = CommandModeController(services: CommandModeServices(
       target: { screen.keyDownTarget(sessionEpoch: 0) },
       place: { CommandPlaceReader.live.place(of: $0) },
+      askToExpose: { LiveContextAXElement(processIdentifier: $0).turnOnAccessibility() },
       selectedText: { screen.selectedText(in: $0) },
       fieldText: { screen.activeTextField(in: $0) },
       write: { try await writer.write($0, settings: $1, onText: $2) },
       insert: { await recording.insertCommandDraft($0, target: $1) },
       save: { record in Task { await history.append(record) } },
+      discard: { try? FileManager.default.removeItem(at: $0) },
       copy: { text in
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
@@ -47,7 +49,8 @@ extension DictationViewModel {
       customRules: CommandRules.custom(in: simpleCommand.rules),
       vocabulary: vocabCustom,
       spellingRules: vocabSpelling,
-      readsFieldText: simpleCommand.enableActiveTextField
+      readsFieldText: simpleCommand.enableActiveTextField,
+      usesAmericanSpelling: Locale.current.region == .unitedStates
     )
   }
 

@@ -96,7 +96,7 @@ final class CommandPanelController: CommandPanelPresenting {
 
   private func stateChanged(_ state: CommandSession.State) {
     if state == .ready { focusText() }
-    if window.isVisible, state == .ready, commandMode.session?.placeMismatch != nil {
+    if window.isVisible, commandMode.session?.asksForPlace == true {
       watchClicks()
     } else {
       stopWatchingClicks()

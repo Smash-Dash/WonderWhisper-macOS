@@ -8,6 +8,8 @@ struct CommandModeServices {
   var target: () -> ContextTarget?
   /// Read off the main thread: the app may be slow to answer.
   var place: @Sendable (pid_t) -> CommandPlace
+  /// Asks an app that tells nothing through Accessibility to turn it on.
+  var askToExpose: @Sendable (pid_t) -> Void
   /// The selected text, copied when the app does not tell it otherwise.
   var selectedText: @Sendable (ContextTarget) -> String?
   var fieldText: @Sendable (ContextTarget) -> ActiveTextFieldContext?
@@ -18,6 +20,8 @@ struct CommandModeServices {
   /// Nil when the paste could not start because something else is being recorded or pasted.
   var insert: @Sendable (_ text: String, _ target: pid_t?) async -> DictationPasteMethod?
   var save: (CommandHistoryRecord) -> Void
+  /// Deletes a recording that no entry in History will keep.
+  var discard: (URL) -> Void
   var copy: (String) -> Void
   var writerSettings: () -> CommandWriterSettings
   var preferences: () -> CommandPreferences
@@ -29,6 +33,8 @@ struct CommandPreferences: Equatable {
   var vocabulary = ""
   var spellingRules = ""
   var readsFieldText = true
+  /// For English text: American on a Mac set to the United States, British on any other.
+  var usesAmericanSpelling = false
 }
 
 /// What History keeps of a session.
@@ -36,7 +42,7 @@ struct CommandHistoryRecord {
   var recording: URL?
   var target: ContextTarget?
   var transcript: String
-  /// Empty when nothing was pasted.
+  /// The text pasted, or the draft as it was when the panel was closed.
   var output: String
   var selectedText: String?
   var fieldText: String?

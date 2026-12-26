@@ -80,6 +80,41 @@ struct CommandPromptTests {
     let reread = try #require(Self.messages(session).last?.text)
     #expect(reread.contains("<CURRENT_DRAFT>\nOne.\n</CURRENT_DRAFT>"))
     #expect(reread.hasSuffix("<READ_AS>content</READ_AS>"))
+    #expect(reread.contains("this turn read the other way"))
+  }
+
+  @Test func rereadOfSeveralTurnsSaysWhichOneIsMeant() throws {
+    var session = try CommandSessionTests.written("One.")
+    _ = try CommandSessionTests.say("two", in: &session)
+    let both = try CommandSessionTests.say("three", in: &session)
+    CommandSessionTests.answer("One. Two. Three.", ticket: both, in: &session)
+    _ = session.flipReading()
+    #expect(Self.messages(session).last?.text == """
+      The user wants the last of these turns read the other way, from the draft before it.
+      <CURRENT_DRAFT>
+      One.
+      </CURRENT_DRAFT>
+      <TURN>
+      two
+      </TURN>
+      <TURN>
+      three
+      </TURN>
+      <READ_AS>content</READ_AS>
+      """)
+  }
+
+  @Test func spellingFollowsTheMac() {
+    func rules(american: Bool) -> String {
+      CommandPrompt.messages(
+        context: CommandContext(), customRules: nil, americanSpelling: american,
+        lockedPhrases: [], exchanges: []
+      )[0].text
+    }
+    let british = rules(american: false), american = rules(american: true)
+    #expect(british.contains("- British spelling in English text, digits for numbers"))
+    #expect(!american.contains("British"))
+    #expect(american == british.replacingOccurrences(of: "British", with: "American"))
   }
 
   @Test func onlyCustomRulesReachTheWriter() throws {
@@ -138,7 +173,7 @@ struct CommandPromptTests {
     #expect(full.contains("SOURCE ") && full.contains("D1 "))
 
     let ruleSize = Self.messages(session)[0].text.count
-    let cut = Self.messages(session, limit: ruleSize + 7_000).map(\.text).joined()
+    let cut = Self.messages(session, limit: ruleSize + 13_000).map(\.text).joined()
     #expect(!cut.contains("D1 "))
     #expect(cut.contains("SOURCE "))
     #expect(cut.contains("D6 "))
@@ -146,6 +181,27 @@ struct CommandPromptTests {
     let smallest = Self.messages(session, limit: 10).map(\.text).joined()
     for kept in ["ask 0", "ask 2", "ask 6", "D6 ", "Acme Ltd"] { #expect(smallest.contains(kept)) }
     #expect(!smallest.contains("SOURCE ") && !smallest.contains("D5 "))
+  }
+
+  /// The start of a request only changes when the limit is passed, not with every turn after it.
+  @Test func messagesStayTheSameBetweenTwoCuts() throws {
+    var session = CommandSession()
+    var ticket = try need(session.receiveTranscript("ask 0", turn: session.currentTurn))
+    let limit = Self.messages(session)[0].text.count + 12_000
+    var before = Self.messages(session, limit: limit)
+    var cuts = 0
+    for turn in 1...30 {
+      CommandSessionTests.answer(
+        "D\(turn) " + String(repeating: "d", count: 1_000), ticket: ticket, in: &session
+      )
+      ticket = try CommandSessionTests.say("ask \(turn)", in: &session)
+      let now = Self.messages(session, limit: limit)
+      #expect(now.reduce(0) { $0 + $1.text.count } <= limit)
+      #expect(now.contains { $0.text.contains("D\(turn) ") })
+      if Array(now.prefix(before.count)) != before { cuts += 1 }
+      before = now
+    }
+    #expect((2...8).contains(cuts), "\(cuts) cuts")
   }
 
   @Test func draftGoneBackToIsKeptWhateverIsLeftOut() throws {

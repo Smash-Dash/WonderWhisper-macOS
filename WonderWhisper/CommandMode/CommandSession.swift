@@ -115,6 +115,8 @@ struct CommandSession: Equatable, Sendable {
   }
   var canEdit: Bool { isAtRest && cursor != nil }
   var canPaste: Bool { isAtRest && pasteText != nil }
+  /// Whether the next paste goes to a place the user still has to click.
+  var asksForPlace: Bool { canPaste && placeMismatch != nil }
   /// Whether pasting now would paste the words as spoken, because no draft came of them.
   var pastesAsSpoken: Bool { pasteText != nil && writtenDraft == nil }
   var canReopen: Bool {
@@ -137,7 +139,7 @@ struct CommandSession: Equatable, Sendable {
   }
 
   /// The current draft, unless it is empty or still the untouched selection.
-  private var writtenDraft: String? {
+  var writtenDraft: String? {
     guard let version = currentVersion, version.origin != .selection,
           !version.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
     return version.text
@@ -246,8 +248,8 @@ struct CommandSession: Equatable, Sendable {
 
   mutating func retry() -> CommandTicket? {
     guard canRetry else { return nil }
-    if let failedReread, let turn = currentReading?.turn {
-      return beginWriting(readAs: failedReread, change: .reread, rereading: turn)
+    if let failedReread {
+      return beginWriting(readAs: failedReread, change: .reread, rereading: currentTurns)
     }
     return beginWriting(readAs: nil, change: draftChange)
   }
@@ -256,14 +258,21 @@ struct CommandSession: Equatable, Sendable {
   mutating func flipReading() -> CommandTicket? {
     guard canFlipReading, let current = currentReading else { return nil }
     return beginWriting(
-      readAs: (current.reading ?? .instruction).flipped, change: .reread, rereading: current.turn
+      readAs: (current.reading ?? .instruction).flipped, change: .reread, rereading: currentTurns
     )
   }
 
+  /// Everything the current version answered. Words said while an answer was still being written
+  /// were answered together, and a re-read must not lose the ones before the last.
+  private var currentTurns: [CommandTurn] {
+    guard let turn = currentReading?.turn else { return [] }
+    return exchanges.last { $0.answer != nil && $0.spoken.last?.id == turn.id }?.spoken ?? [turn]
+  }
+
   private mutating func beginWriting(
-    readAs: CommandReading?, change: CommandExchange.DraftChange, rereading: CommandTurn? = nil
+    readAs: CommandReading?, change: CommandExchange.DraftChange, rereading: [CommandTurn]? = nil
   ) -> CommandTicket? {
-    let spoken = rereading.map { [$0] } ?? turns.filter { !$0.isAnswered }
+    let spoken = rereading ?? turns.filter { !$0.isAnswered }
     guard let last = spoken.last else { return nil }
     if rereading != nil, case .turn(_, _, let base) = currentVersion?.origin {
       writingBase = base

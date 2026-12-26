@@ -36,8 +36,21 @@ struct CommandPlace: @unchecked Sendable {
 
   func isSameWindow(as other: CommandPlace) -> Bool {
     isFrontmost && other.isFrontmost && processIdentifier == other.processIdentifier
-      && windowNumber == other.windowNumber && listedTitle == other.listedTitle
-      && reportedTitle == other.reportedTitle
+      && windowNumber == other.windowNumber && hasSameTitle(as: other)
+  }
+
+  func hasSameTitle(as other: CommandPlace) -> Bool {
+    Self.withoutUnread(listedTitle) == Self.withoutUnread(other.listedTitle)
+      && Self.withoutUnread(reportedTitle) == Self.withoutUnread(other.reportedTitle)
+  }
+
+  /// A window title without what a chat or mail app changes in it when something arrives: a count
+  /// in brackets, a dot or an asterisk at the very start, and Slack's " - 2 new items". Every
+  /// other character says where the user is.
+  static func withoutUnread(_ title: String?) -> String? {
+    title?
+      .replacing(#/^(?:\(\d+\+?\)\s+|[•●*]\s*)/#, with: "")
+      .replacing(#/ - \d+ new items?(?= - |$)/#, with: "")
   }
 
   /// The app's own name for the window first.
