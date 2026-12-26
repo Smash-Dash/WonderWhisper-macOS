@@ -1492,12 +1492,26 @@ actor DictationController {
         return true
     }
 
+    /// Reads the clipboard and gets the paste ready ahead of `insertCommandDraft`. Left alone
+    /// while a dictation has its own insertion prepared.
+    func prepareCommandDraft(for bundleID: String?) {
+        guard !isSessionActive else { return }
+        inserter.prepareInsertion(targetBundleIdentifier: bundleID)
+    }
+
+    func discardCommandDraft() {
+        guard !isSessionActive else { return }
+        inserter.discardPreparedInsertion()
+    }
+
     /// Pastes a Command draft into `target` (nil: WonderWhisper itself), once
     /// `CommandPasteGuard` has allowed it. Nil when a recording or a paste is in progress.
     func insertCommandDraft(_ text: String, target: pid_t?) -> DictationPasteMethod? {
         guard !isSessionActive else { return nil }
         state = .inserting
         let method = inserter.insert(text, targetProcessIdentifier: target)
+        // Not every way of inserting uses the clipboard.
+        inserter.discardPreparedInsertion()
         state = .idle
         return method
     }

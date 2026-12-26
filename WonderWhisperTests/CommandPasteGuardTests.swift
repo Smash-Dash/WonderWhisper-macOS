@@ -190,6 +190,22 @@ struct CommandPasteGuardTests {
     #expect(isPasted("new line", before: 8, in: "new line", earlier: nil))
   }
 
+  @Test func pastedTextIsRecognisedInFrontOfWhatWasTypedAfterIt() {
+    let earlier = ActiveTextFieldContext(text: "new line, a", cursorLocation: 11)
+    func isPasted(_ text: String, before cursor: Int) -> Bool {
+      CommandPasteGuard.isPasted(
+        "new line", from: earlier, to: ActiveTextFieldContext(text: text, cursorLocation: cursor)
+      )
+    }
+    #expect(isPasted("new line, a new line ok", before: 23))
+    // Only typed, and the words were there before.
+    #expect(!isPasted("new line, a ok", before: 14))
+    // Nobody knows what a field that told nothing held before.
+    #expect(!CommandPasteGuard.isPasted(
+      "new line", from: nil, to: ActiveTextFieldContext(text: "a new line", cursorLocation: 10)
+    ))
+  }
+
   @Test func fieldThatIgnoredThePasteIsNotConfirmed() {
     let field = ActiveTextFieldContext(text: "a new line", cursorLocation: 10)
     #expect(!CommandPasteGuard.isPasted("new line", from: field, to: field))

@@ -189,10 +189,17 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   one exception is the cut to half the size when a session passes the character limit.
 - `CommandPasteGuard` compares the place frozen at key-down with the place now. The last reading of
   the place is the last thing before the insertion: read nothing after it. When it cannot tell,
-  it refuses. Titles are compared without unread counts (`CommandPlace.withoutUnread`). `insertCommandDraft` is called once per Return and never retried.
+  it refuses. Titles are compared without unread counts (`CommandPlace.withoutUnread`).
+  `insertCommandDraft` is called once per Return and never retried. The text is looked for in the
+  element that was checked, never in whatever has the focus by then.
+- `CommandKeyHold` keeps typed keys from every app between Return and the text being in the field
+  (`CommandHeldKeys` has the rules, tested without a keyboard). Whoever holds must let go on every
+  path, and before the panel takes the keyboard again; the hold also ends by itself.
+- What arrives late for a recording names it with `CommandModeController.Turn`, never with a turn
+  number alone: every session counts its turns from 1.
 - An app that tells nothing through Accessibility is asked to (`AppAccessibilitySwitch`), for as long
   as `CommandExposure` lasts: one per opening of a session, ended when it is pasted, closed or
-  cancelled and at quit. New browsers go in `AppAccessibilitySwitch.browsers`. Never set
+  cancelled and at quit. A place is read only once earlier ends are through. New browsers go in `AppAccessibilitySwitch.browsers`. Never set
   `AXEnhancedUserInterface` anywhere else, and never turn it off when it was on before.
 - Every recording has one owner: the History entry of a session with one turn, or nobody, and then
   `CommandModeController` deletes it.

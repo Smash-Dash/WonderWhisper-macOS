@@ -370,25 +370,63 @@ struct SelectionCopyFallbackTests {
     }
   }
 
-  /// In an app that tells nothing, keys could mean anything: only its Copy menu item is pressed.
-  @Test(arguments: [nil, false, true] as [Bool?])
-  func whereKeysMustNotBeSentOnlyTheMenuCopies(menuWorks: Bool?) {
+  // MARK: - Is anything selected
+
+  /// Only the Copy menu item says so, and the clipboard is as before in every case.
+  @Test func probeTellsSomethingFromNothingAndFromNotKnowing() {
+    func probe(
+      hasItem: Bool = true, works: Bool = true, copies: ((NSPasteboard) -> Void)? = nil,
+      while change: @escaping (Desk) -> Void = { _ in }
+    ) -> SelectionCopyFallback.Answer? {
+      var answer: SelectionCopyFallback.Answer?
+      Self.withPrivatePasteboard { pb in
+        Self.writeUserClipboard(to: pb)
+        let before = Self.contents(of: pb)
+        let desk = Desk()
+        answer = Self.fallback(
+          on: pb, desk: desk,
+          menuSearch: {
+            change(desk)
+            return hasItem
+          },
+          menuCopy: {
+            if works { copies?(pb) }
+            return works
+          }
+        ).probe()
+        #expect(Self.contents(of: pb) == before)
+        #expect(desk.commandCs == 0)
+      }
+      return answer
+    }
+    #expect(probe(copies: { Self.copy("words", to: $0) }) == .something)
+    // An image, or a line end: the paste would replace that as well.
+    #expect(probe(copies: {
+      $0.clearContents()
+      $0.setData(Data([1, 2]), forType: Self.custom)
+    }) == .something)
+    #expect(probe(copies: { Self.copy("\n", to: $0) }) == .something)
+    #expect(probe() == .nothing)
+    #expect(probe(hasItem: false) == .unknown)
+    #expect(probe(works: false) == .unknown)
+    // Not allowed at that moment, or another app came to the front.
+    #expect(probe(while: { $0.moveToAnotherWindow() }) == .unknown)
+    #expect(probe(while: { $0.cancel() }) == .unknown)
+  }
+
+  /// A copy that somebody else makes meanwhile stays, and says nothing about the app.
+  @Test func probeLeavesANewerCopyAlone() {
     Self.withPrivatePasteboard { pb in
       Self.writeUserClipboard(to: pb)
-      let before = Self.contents(of: pb)
-      let countBefore = pb.changeCount
       let desk = Desk()
-      var fallback = Self.fallback(
-        on: pb, desk: desk, menuSearch: { menuWorks != nil },
-        menuCopy: {
-          if menuWorks == true { Self.copy("selected words", to: pb) }
-          return menuWorks == true
-        }
-      )
-      fallback.sendCommandC = nil
-      #expect(fallback.run() == (menuWorks == true ? "selected words" : nil))
-      #expect(Self.contents(of: pb) == before)
-      if menuWorks == nil { #expect(pb.changeCount == countBefore) }
+      var probe = Self.fallback(on: pb, desk: desk, menuCopy: { true })
+      probe.isAllowed = {
+        Self.copy("somebody else's", to: pb)
+        return true
+      }
+      #expect(probe.probe() == .unknown)
+      #expect(pb.string(forType: .string) == "somebody else's")
+      #expect(desk.menuCopies == 0)
     }
   }
 

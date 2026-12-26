@@ -184,17 +184,23 @@ started, only when the user says so.
 - **Paste** checks the place again as the last thing before the insertion: app, window number,
   title, focused field, password fields and, when it replaces one, the selection. If anything
   differs nothing is pasted; the panel says what changed and offers "Paste here" and Copy. An unread count or dot in the
-  title does not count as a difference. A paste is sent once and never repeated. When the text
-  cannot be read back, the panel says the paste could not be confirmed.
+  title does not count as a difference. A paste is sent once and never repeated. It counts as
+  confirmed only when the text is seen in the field that was checked; in any other case, and in an
+  app that does not show its fields, the panel says the paste could not be confirmed.
+- Keys typed after Return belong after the text: they are held until it is in, for a fraction of a
+  second and never longer than 1.5 seconds, and then go to the app in the order they were typed. A
+  second Return straight after the first is dropped. Nothing is held at any other time.
 - An app that tells nothing of its fields is asked to turn its Accessibility on, which takes it
   about 2 seconds. Electron apps keep it on until they quit. The Chromium browsers in
   `AppAccessibilitySwitch.browsers` have it on only while the panel is open, unless it was on
   already. The first draft waits for the answer, 2.5 seconds after key-down at most, because text
   may turn out to be selected.
 - An app that still tells nothing is accepted only with the same process, window and title: there
-  another field in the same window cannot be told apart. Before the paste its own Copy menu item is
-  pressed once and the clipboard put back. If that copied text, nothing is pasted and the panel
-  asks for the place, because the paste would replace a selection the panel never showed.
+  another field in the same window cannot be told apart.
+- When an app does not say whether text is selected, the paste could replace a selection the panel
+  never showed. So its own Copy menu item is pressed once before the paste and the clipboard put
+  back. If that copies anything, or if there is no way to tell because the app has no such menu
+  item, nothing is pasted and the panel offers "Paste here", which does not ask again.
 - **When something fails** the words stay in the panel, with Try again and "Paste as spoken". A
   recording that cannot be transcribed goes to History, where it can be run again.
 - A fact the model was not given and would have to look up is left as `[look up: …]`, and the panel

@@ -67,17 +67,33 @@ enum CommandPasteGuard {
     }
   }
 
-  /// Whether the field changed from `earlier` and the text before the cursor now ends with what
-  /// was pasted. A field that ended with it already and ignored the paste has not changed. Apps
-  /// change line ends and spaces, so only the other characters are compared.
+  /// Whether what was pasted has arrived in the field that was `earlier` before: the field has
+  /// changed, and the text before its cursor ends with the pasted text, or holds it once more
+  /// than before when something was typed after it. Apps change line ends and spaces, so only the
+  /// other characters are compared.
   static func isPasted(
     _ text: String, from earlier: ActiveTextFieldContext?, to field: ActiveTextFieldContext?
   ) -> Bool {
     guard let field, field != earlier else { return false }
-    let before = field.cursorLocation.map {
+    let whole = text.filter { !$0.isWhitespace }
+    let pasted = String(whole.suffix(200))
+    guard !pasted.isEmpty else { return false }
+    let before = beforeCursor(of: field)
+    // A field that told nothing before can have held the text already, unless it holds no other.
+    guard let earlier else { return before.hasSuffix(pasted) && whole.hasSuffix(before) }
+    return before.hasSuffix(pasted)
+      || before.occurrences(of: pasted) > beforeCursor(of: earlier).occurrences(of: pasted)
+  }
+
+  /// The text in front of the cursor, or all of it, without spaces and line ends.
+  private static func beforeCursor(of field: ActiveTextFieldContext) -> String {
+    let text = field.cursorLocation.map {
       String(decoding: Array(field.text.utf16.prefix($0)), as: UTF16.self)
     } ?? field.text
-    let pasted = text.filter { !$0.isWhitespace }.suffix(200)
-    return !pasted.isEmpty && before.filter { !$0.isWhitespace }.hasSuffix(pasted)
+    return text.filter { !$0.isWhitespace }
   }
+}
+
+private extension String {
+  func occurrences(of part: String) -> Int { components(separatedBy: part).count - 1 }
 }
