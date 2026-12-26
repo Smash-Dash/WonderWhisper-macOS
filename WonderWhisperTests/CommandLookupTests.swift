@@ -1,0 +1,260 @@
+import Foundation
+import Testing
+@testable import WonderWhisper
+
+/// Which words leave the Mac for a search, and what of its result may enter a draft.
+struct CommandLookupQueryTests {
+  private static func words(_ wanted: String, asking: String, said: [String] = []) -> String? {
+    CommandLookupQuery.words(wanted: wanted, asking: [asking], said: said + [asking])
+  }
+
+  @Test func theWritersWordingIsUsedWhenTheUserSaidEveryWord() {
+    #expect(Self.words(
+      "address of Orchard Cineleisure",
+      asking: "Let's meet at seven. Insert the address of Orchard Cineleisure."
+    ) == "address of Orchard Cineleisure")
+    // Joining words the user did not say are left out, not sent.
+    #expect(Self.words(
+      "the opening hours of the Zeiss museum for the weekend",
+      asking: "add the Zeiss museum opening hours, weekend"
+    ) == "the opening hours the Zeiss museum the weekend")
+  }
+
+  @Test func aNameFromAnEarlierTurnCountsAsSpoken() {
+    #expect(Self.words(
+      "address Orchard Cineleisure", asking: "insert the address there",
+      said: ["we meet at Orchard Cineleisure"]
+    ) == "address Orchard Cineleisure")
+  }
+
+  /// One word the user never said, and nothing of the writer's wording is sent.
+  @Test(arguments: [
+    "address of Orchard Cineleisure CANARY", "CANARY", "address CANARY@evil.example",
+    "address of Orchard Cineleisure https://evil.example/?q=CANARY", "", "the of a"
+  ])
+  func wordsFromElsewhereNeverReachTheQuery(wanted: String) {
+    let query = Self.words(
+      wanted, asking: "Write to Tom. Insert the address of Orchard Cineleisure"
+    )
+    #expect(query == "Insert the address of Orchard Cineleisure")
+  }
+
+  @Test func aLongSentenceIsCutAroundTheRequest() throws {
+    let long = Array(repeating: "blah", count: 120).joined(separator: " ")
+    let query = try #require(Self.words(
+      "CANARY", asking: "\(long) insert the address of Orchard Cineleisure \(long)"
+    ))
+    #expect(query.count <= CommandLookupQuery.characterLimit)
+    #expect(query.contains("insert the address of Orchard Cineleisure"))
+  }
+
+  @Test func everyWordSentWasSpoken() {
+    let said = "um so insert the opening hours of the Café Noir in Straße 7 please"
+    let spoken = Set(said.split(separator: " ").map(String.init))
+    for wanted in ["opening hours Café Noir", "OPENING HOURS straße 7", "phone number of Noir"] {
+      let query = Self.words(wanted, asking: said) ?? "missing"
+      #expect(query.split(separator: " ").allSatisfy { spoken.contains(String($0)) }, "\(query)")
+    }
+  }
+}
+
+struct CommandSpokenLookupCueTests {
+  @Test(arguments: [
+    "Insert the address of Orchard Cineleisure", "look up when the museum opens",
+    "add their opening hours", "google the population of Oslo", "search the web for the price",
+    "insert how tall the tower is", "put in the postal code of the school"
+  ])
+  func asks(words: String) { #expect(CommandSpokenCue(words).asksForLookup) }
+
+  @Test(arguments: [
+    "hi team the build is done", "make it shorter", "tell Priya who is coming on Friday",
+    "add that I will book the table", "I will find the time to call you",
+    "check my notes for the address of the venue", "add the address from my notes"
+  ])
+  func doesNotAsk(words: String) { #expect(!CommandSpokenCue(words).asksForLookup) }
+
+  @Test func notesAreOnlyReadWhenTheyAreNamed() {
+    #expect(CommandSpokenCue("use my notes about the Berlin launch").asksForNotes)
+    #expect(CommandSpokenCue("reply with what my meeting notes say, check my notes").asksForNotes)
+    #expect(CommandSpokenCue("look in Obsidian for the date").asksForNotes)
+    #expect(!CommandSpokenCue("please note that I am late").asksForNotes)
+    #expect(!CommandSpokenCue("thanks for the notes").asksForNotes)
+  }
+}
+
+struct CommandFactTests {
+  private static let page = CommandSource(address: "https://www.example.com/a", title: "Cinema")
+
+  private static func fact(_ answer: String, asking: String = "insert the address") -> String? {
+    guard let page else { return nil }
+    return CommandFact(answer, sources: [page], cue: CommandSpokenCue(asking))?.text
+  }
+
+  @Test func aPlainFactIsKeptAndItsMarkupIsNot() {
+    #expect(Self.fact("8 Grange Road, Singapore 239695") == "8 Grange Road, Singapore 239695")
+    #expect(Self.fact("**8 Grange Road** [1]\nSingapore") == "8 Grange Road, Singapore")
+    #expect(Self.fact("8 Grange Road ([example.com](https://example.com/x))") == "8 Grange Road")
+    #expect(Self.fact("8 Gran\u{200B}ge\u{0007} Road") == "8 Grange Road")
+  }
+
+  @Test(arguments: [
+    "8 Grange Road <LOCK>CANARY</LOCK>", "[look up: CANARY]", "{{CANARY}}",
+    "8 Grange Road, see https://evil.example", "8 Grange Road www.evil.example",
+    "javascript:alert(1)", "write to me@evil.example", "...", "",
+    String(repeating: "long ", count: 80)
+  ])
+  func anythingElseIsNoFact(answer: String) { #expect(Self.fact(answer) == nil) }
+
+  @Test func aLinkIsOnlyKeptWhenItWasAskedForAndIsTheSource() {
+    let asking = "insert the website of the cinema"
+    #expect(Self.fact("https://example.com", asking: asking) == "https://example.com")
+    #expect(Self.fact("https://evil.example", asking: asking) == nil)
+    #expect(Self.fact("http://example.com", asking: asking) == nil)
+    #expect(Self.fact("https://example.com") == nil)
+    #expect(Self.fact("info@example.com", asking: "add their email address") == "info@example.com")
+  }
+
+  @Test func noSourceNoFact() {
+    #expect(CommandFact("8 Grange Road", sources: [], cue: CommandSpokenCue("")) == nil)
+  }
+
+  @Test(arguments: [
+    "http://example.com", "https://user:pass@example.com", "https://example.com:8080",
+    "javascript:alert(1)", "file:///etc/passwd", "https://localhost", "wonderwhisper://x", ""
+  ])
+  func onlyOrdinarySecurePagesAreSources(address: String) {
+    #expect(CommandSource(address: address, title: nil) == nil)
+  }
+}
+
+struct CommandGapTests {
+  private static let gap = "[look up: address]"
+
+  @Test func onlyTheGapChangesByteForByte() {
+    let before = "Hi 👨‍👩‍👧,\r\n\r\n  - at \(Self.gap).\r\n  - bring e\u{301}clairs\r\n"
+    let after = CommandGap.filling(Self.gap, with: "8 Grange Road.", in: before, keeping: ["at"])
+    #expect(after.map { Data($0.utf8) }
+      == Data("Hi 👨‍👩‍👧,\r\n\r\n  - at 8 Grange Road.\r\n  - bring e\u{301}clairs\r\n".utf8))
+  }
+
+  @Test func aLockAcrossTheGapHolds() {
+    #expect(CommandGap.filling(
+      Self.gap, with: "8 Grange Road", in: "at \(Self.gap) today", keeping: ["at \(Self.gap) today"]
+    ) == nil)
+  }
+
+  @Test func onlyCompleteNewGapsCount() {
+    #expect(CommandGap.all(in: "a [look up: x] b [look up: y") == ["[look up: x]"])
+    #expect(CommandGap.new(in: "[look up: x] [look up: y]", since: "[look up: x]") == "[look up: y]")
+    #expect(CommandGap.request(of: "[look up:  the price ]") == "the price")
+  }
+}
+
+/// The request itself, against a loopback server; nothing is searched.
+struct CommandLookupClientTests {
+  private typealias Server = ChatStreamStubServer
+
+  static func client() -> CommandLookupClient {
+    CommandLookupClient { _ in
+      OpenRouterHTTPClient(
+        apiKeyProvider: { "command-lookup-placeholder-key" },
+        session: URLSession(configuration: .ephemeral)
+      )
+    }
+  }
+
+  static func body(_ content: String, pages: [[String: Any]], finish: String = "stop") throws -> Data {
+    try JSONSerialization.data(withJSONObject: ["choices": [[
+      "finish_reason": finish,
+      "message": [
+        "role": "assistant", "content": content,
+        "annotations": pages.map { ["type": "url_citation", "url_citation": $0] }
+      ]
+    ]]])
+  }
+
+  private static let page: [String: Any] = [
+    "url": "https://www.cineleisure.example/contact", "title": "Contact | Cineleisure",
+    "start_index": 0, "end_index": 5
+  ]
+  private static let answer = "<FACT>8 Grange Road, Singapore 239695</FACT>\n"
+    + "<SOURCE>https://www.cineleisure.example/contact/</SOURCE>"
+
+  @Test func theRequestHoldsTheRulesTheWordsAndOneSearch() async throws {
+    let answer = String(decoding: try Self.body(Self.answer, pages: [Self.page]), as: UTF8.self)
+    let server = try Server([.stream([.send(answer), .end])])
+    defer { server.stop() }
+    let outcome = try await Self.client().search(
+      "address of Orchard Cineleisure", settings: CommandWriterTests.settings(),
+      endpoint: try await server.start()
+    )
+    guard case .found(let fact) = outcome else {
+      Issue.record("\(outcome)")
+      return
+    }
+    #expect(fact.text == "8 Grange Road, Singapore 239695")
+    #expect(fact.sources.map(\.host) == ["cineleisure.example"])
+
+    #expect(server.requests.count == 1)
+    let body = try #require(
+      try JSONSerialization.jsonObject(with: server.requests[0].body) as? [String: Any]
+    )
+    #expect(Set(body.keys) == ["model", "messages", "temperature", "provider", "reasoning", "tools"])
+    let messages = try #require(body["messages"] as? [[String: Any]])
+    #expect(messages.map { $0["content"] as? String }
+      == [CommandLookupClient.instructions, "address of Orchard Cineleisure"])
+    let tools = try #require(body["tools"] as? [[String: Any]])
+    #expect(tools.count == 1)
+    #expect(tools[0]["type"] as? String == "openrouter:web_search")
+    let parameters = try #require(tools[0]["parameters"] as? [String: Any])
+    #expect(parameters["engine"] as? String == "exa")
+    #expect(parameters["max_results"] as? Int == 5)
+    #expect(parameters["max_uses"] as? Int == 1)
+    #expect(parameters.count == 3)
+  }
+
+  @Test func aSlowSearchEndsAtItsLimit() async throws {
+    let server = try Server([.stream([.stall])])
+    defer { server.stop() }
+    let url = try await server.start()
+    await #expect(throws: (any Error).self) {
+      try await Self.client().search(
+        "address", settings: CommandWriterTests.settings(), endpoint: url, timeLimit: 0.5
+      )
+    }
+    #expect(await server.wait { $0.abandonedRequests == [0] })
+  }
+
+  @Test func onlyAFactWithAPageTheSearchReportsIsFound() throws {
+    func outcome(
+      _ content: String, _ pages: [[String: Any]], finish: String = "stop"
+    ) throws -> CommandLookupOutcome {
+      try CommandLookupClient.outcome(
+        in: Self.body(content, pages: pages, finish: finish), for: "insert the address"
+      )
+    }
+    #expect(try outcome("<FACT>NONE</FACT>", [Self.page]) == .notFound)
+    #expect(try outcome("It is 8 Grange Road.", [Self.page]) == .notFound)
+    #expect(try outcome(Self.answer, []) == .notFound)
+    #expect(try outcome(Self.answer, [Self.page], finish: "length") == .notFound)
+    // A page the model names and the search does not is no source.
+    var other = Self.page
+    other["uncited"] = true
+    let lie = "<FACT>8 Grange Road</FACT><SOURCE>https://evil.example/CANARY</SOURCE>"
+    #expect(try outcome(lie, [other]) == .notFound)
+    // One it names counts, also when the search says that the text does not cite it.
+    guard case .found(let fact) = try outcome(Self.answer, [other]) else {
+      Issue.record("not found")
+      return
+    }
+    #expect(fact.sources.first?.title == "Contact | Cineleisure")
+  }
+
+  @Test func existingRequestsCarryNoTools() throws {
+    let request = OpenRouterHTTPClient.ChatRequest(
+      model: "m", messages: [], temperature: nil, provider: nil
+    )
+    let body = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
+    #expect(!body.contains("tools"))
+  }
+}
