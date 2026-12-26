@@ -213,23 +213,24 @@ struct CloudBatchAndXAIReliabilityTests {
         retryBaseDelay: 0.5
       )
     )
-    let t0 = DictationClock.now()
+    // File conversion and URLSession scheduling say nothing about the retry decision.
+    // Even a wait followed by the original error without a second request must fail.
+    let settings = TranscriptionSettings(
+      endpoint: URL(string: "https://openrouter.test/api/v1/audio/transcriptions")!,
+      model: "google/gemini-2.5-flash-cap",
+      timeout: 5,
+      language: "en"
+    )
     do {
-      _ = try await provider.transcribe(
-        fileURL: wavURL,
-        settings: TranscriptionSettings(
-          endpoint: URL(string: "https://openrouter.test/api/v1/audio/transcriptions")!,
-          model: "google/gemini-2.5-flash-cap",
-          timeout: 5,
-          language: "en"
-        )
-      )
+      _ = try await CloudHTTPRetry.$onRetrySleep.withValue({ seconds in
+        Issue.record("Unexpected backoff of \(seconds) s for Retry-After: 10")
+      }) {
+        try await provider.transcribe(fileURL: wavURL, settings: settings)
+      }
       Issue.record("Expected ProviderError.http(429)")
     } catch let ProviderError.http(status, _) {
-      let elapsedMs = (DictationClock.now() - t0) * 1_000
       #expect(status == 429)
       #expect(stub.requestCount == 1)
-      #expect(elapsedMs < 500, "Retry-After > 2 s must fail immediately, took \(Int(elapsedMs)) ms")
     }
   }
 
