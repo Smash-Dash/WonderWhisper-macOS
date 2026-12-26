@@ -1,6 +1,7 @@
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
+import os
 
 /// The keys typed between Return in the Command panel and the moment the text is in the app.
 /// Knows nothing of where events come from; `CommandKeyHold` connects it to the keyboard.
@@ -14,8 +15,12 @@ import Foundation
 final class CommandHeldKeys: @unchecked Sendable {
   /// Marks the event that says "everything typed before this is in". Its place among the other
   /// events is what keeps the order: what comes before it is still kept, what comes after it
-  /// finds nothing left to wait for.
-  private static let marker: Int64 = 0x5757_4B48
+  /// finds nothing left to wait for. Each hold has its own: that of an earlier one can be late.
+  private let marker = markers.withLock { number in
+    number += 1
+    return number
+  }
+  private static let markers = OSAllocatedUnfairLock<Int64>(initialState: 0x5757_4B48)
   private static let returnKeys = [Int64(kVK_Return), Int64(kVK_ANSI_KeypadEnter)]
 
   private let lock = NSLock()
@@ -32,7 +37,7 @@ final class CommandHeldKeys: @unchecked Sendable {
 
   /// The event to send once the keys may go on: the release of a key that keyboards no longer
   /// have, so that it means nothing if it ever reaches an app. macOS drops made-up key codes.
-  static func makeMarker() -> CGEvent? {
+  func makeMarker() -> CGEvent? {
     let event = CGEvent(
       keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_F20), keyDown: false
     )
@@ -45,7 +50,7 @@ final class CommandHeldKeys: @unchecked Sendable {
   func take(
     _ type: CGEventType, _ event: CGEvent, isOurs: Bool, forward: (CGEvent) -> Void
   ) -> Bool {
-    if event.getIntegerValueField(.eventSourceUserData) == Self.marker {
+    if event.getIntegerValueField(.eventSourceUserData) == marker {
       finish(forward)
       return true
     }
@@ -91,40 +96,15 @@ final class CommandHeldKeys: @unchecked Sendable {
   }
 
   /// The event itself ends when it is taken out of the stream. One that was already addressed to
-  /// WonderWhisper would only come back here, so it is made anew and goes to the app in front.
+  /// WonderWhisper would only come back here, so the address comes off and it goes to the app in
+  /// front. Everything else stays: macOS drops the release of a key that was put together anew.
   private static func copy(_ event: CGEvent) -> CGEvent? {
-    guard event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid()) else {
-      return event.copy()
-    }
-    let key = event.getIntegerValueField(.keyboardEventKeycode)
-    guard let copy = CGEvent(
-      keyboardEventSource: CGEventSource(event: event), virtualKey: CGKeyCode(key),
-      keyDown: event.type == .keyDown
-    ) else { return nil }
-    copy.flags = event.flags
-    copy.timestamp = event.timestamp
-    for field in [
-      CGEventField.keyboardEventAutorepeat, .keyboardEventKeyboardType, .eventSourceUserData
-    ] {
-      copy.setIntegerValueField(field, value: event.getIntegerValueField(field))
-    }
-    // Text that another program sent without a key says so with key 0, which is also the letter
-    // A. Everywhere else the key says it, and accents are only put together from keys.
-    let text = Self.text(of: event)
-    if key == 0, isPlain(event), !event.flags.contains(.maskAlphaShift), !text.isEmpty,
-       text != Self.text(of: copy) {
-      copy.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text)
+    let copy = event.copy()
+    if event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid()) {
+      copy?.setIntegerValueField(.eventTargetUnixProcessID, value: 0)
+      copy?.setIntegerValueField(.eventTargetProcessSerialNumber, value: 0)
     }
     return copy
-  }
-
-  private static func text(of event: CGEvent) -> [UniChar] {
-    var length = 0
-    var text = [UniChar](repeating: 0, count: 64)
-    event.keyboardGetUnicodeString(
-      maxStringLength: text.count, actualStringLength: &length, unicodeString: &text
-    )
-    return Array(text.prefix(length))
   }
 
   private static func isPlain(_ event: CGEvent) -> Bool {
