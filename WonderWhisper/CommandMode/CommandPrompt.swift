@@ -113,15 +113,29 @@ enum CommandPrompt {
     return render(system: system, context: context, exchanges: exchanges, omissions: omissions)
   }
 
-  /// What follows an answer that changed locked words, to ask for it once more.
-  static func correction(of answer: String, broken: [String]) -> [Message] {
-    [
-      Message(role: .assistant, text: answer),
-      Message(role: .user, text: """
+  /// `messages` once more, with the refused answer and what was wrong with it after them.
+  static func correcting(
+    _ answer: String, refused refusal: CommandAnswerResolver.Refusal, in messages: [Message]
+  ) -> [Message] {
+    let correction: String
+    switch refusal {
+    case .brokenLock(let phrases, _):
+      correction = """
         That answer changed words the user protected:
-        \(block("LOCKED_PHRASES", broken.joined(separator: "\n")))
+        \(block("LOCKED_PHRASES", phrases.joined(separator: "\n")))
         Answer the turn again in the same form, with these words exactly as they are.
-        """)
+        """
+    case .outsideScope: correction = "That answer changed too much. " + onlyEditsHint
+    case .unusable:
+      correction = "That answer could not be used. " + wholeTextHint
+        + " Say in <SCOPE> which blocks the turn is about, and keep all others exactly."
+    }
+    guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      // Some gateways refuse an empty message.
+      return messages + [Message(role: .user, text: correction)]
+    }
+    return messages + [
+      Message(role: .assistant, text: answer), Message(role: .user, text: correction)
     ]
   }
 
@@ -147,6 +161,11 @@ enum CommandPrompt {
 
   /// Asks for the whole text where edits would do.
   static let wholeTextHint = "Answer with the whole text in <DRAFT> this time, without <EDIT>."
+  private static let onlyEditsHint =
+    "The user wants the rest left alone. List only the blocks this is about in <SCOPE> and "
+      + "answer with <EDIT>."
+  private static let keepWordsHint =
+    "Your last answer changed the <LOCKED_PHRASES>. Keep them exactly this time."
 
   private static let omittedDraft = "[Earlier draft left out.]"
   private static let omittedWords = "[Earlier words left out.]"
@@ -251,11 +270,8 @@ enum CommandPrompt {
     if let readAs = exchange.readAs { parts.append("<READ_AS>\(readAs.rawValue)</READ_AS>") }
     switch exchange.hint {
     case .wholeText: parts.append(wholeTextHint)
-    case .onlyEdits:
-      parts.append(
-        "The user wants the rest left alone. List only the blocks this is about in <SCOPE> and "
-          + "answer with <EDIT>."
-      )
+    case .onlyEdits: parts.append(onlyEditsHint)
+    case .keepWords: if !exchange.locks.isEmpty { parts.append(keepWordsHint) }
     case nil: break
     }
     return parts

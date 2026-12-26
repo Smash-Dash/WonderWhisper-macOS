@@ -14,7 +14,9 @@ in [spec.md](spec.md).
 | One bad edit refuses the whole answer | Use the good ones | Half a change can say something the user never asked for. |
 | A lock needs the request to say so, the model to name the words, and the words to be in the draft | The model's word; a list of locks kept by the model | Text on the screen can tell a model to lock or let go. The panel must not claim what the app cannot check. |
 | Compare kept words byte for byte, and count them | Ignore case or accents | "Exactly as they are" is what the user asked for. Two occurrences stay two. |
-| One automatic second request, for a broken lock only | Also after edits that cannot be used | Each request takes as long as the first. A refused edit leaves the draft as it was, and Try again asks for the whole text. |
+| One automatic second request a turn, for any refused answer | One for each reason; leave every refusal to Try again | Most refusals are a slip in the form that a second answer puts right. More than one would keep the user waiting for a model that does not get it. |
+| A redraft after unusable edits is held to the lines the first answer named | Let it change everything | The request was about those lines, whatever form the answer takes. |
+| Words the user did not say themselves are locked only from the draft they were looking at | Also from the new draft | The model could take text from the screen into the draft and lock it there. |
 | Undoing a turn that only locked words takes the lock away; undoing another turn does not | Tie locks to versions | "Don't change that" is a rule for the session, as the user expects after going back one draft. |
 | The user may change kept words by hand | Make them read-only | It is their text; the lock is for the model. |
 

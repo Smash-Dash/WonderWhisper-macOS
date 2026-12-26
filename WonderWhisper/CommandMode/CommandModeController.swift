@@ -298,8 +298,8 @@ final class CommandModeController {
     }
   }
 
-  /// The writer's answer, once the resolver has let it through. One that changes locked words is
-  /// asked for a second time; no other answer is.
+  /// The writer's answer, once the resolver has let it through. One that is refused is asked for
+  /// once more, and only once a turn: every other turn is a single request.
   private func answer(
     to messages: [CommandPrompt.Message], settings: CommandLLMSettings,
     resolver: CommandAnswerResolver, ticket: CommandTicket, run: Run
@@ -309,19 +309,22 @@ final class CommandModeController {
     )
     do {
       return try resolver.answer(in: first)
-    } catch let broken as CommandAnswerResolver.Refusal {
-      guard case .brokenLock(let phrases, _) = broken else { throw broken }
+    } catch let refusal as CommandAnswerResolver.Refusal {
       guard run === self.run else { throw CancellationError() }
-      session?.writeAgain(ticket: ticket)
+      guard let resolver = resolver.forSecondTry(after: refusal, to: first),
+            session?.writeAgain(ticket: ticket) == true else { throw refusal }
+      AppLog.dictation.log("Command answer asked for again: \(refusal.name, privacy: .public)")
       run.timings?.isSecondTry = true
       let second = try await stream(
-        messages + CommandPrompt.correction(of: first, broken: phrases), settings: settings,
+        CommandPrompt.correcting(first, refused: refusal, in: messages), settings: settings,
         resolver: resolver, ticket: ticket, run: run
       )
-      // Whatever else is wrong with the second one, the lock is why there is no new draft.
-      do { return try resolver.answer(in: second) } catch let refusal as CommandAnswerResolver.Refusal {
-        if case .brokenLock = refusal { throw refusal }
-        throw broken
+      do {
+        return try resolver.answer(in: second)
+      } catch let last as CommandAnswerResolver.Refusal {
+        // A broken lock is always worth naming. Otherwise the first reason is the one to tell.
+        if case .brokenLock = last { throw last }
+        throw refusal
       }
     }
   }

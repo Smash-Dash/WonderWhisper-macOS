@@ -123,9 +123,11 @@ enum CommandSessionEval {
       case .edits:
         do {
           answer = try resolver.answer(in: raw)
-        } catch CommandAnswerResolver.Refusal.brokenLock(let phrases, _) {
-          answer = try resolver.answer(
-            in: try await ask(messages + CommandPrompt.correction(of: raw, broken: phrases))
+        } catch let refusal as CommandAnswerResolver.Refusal {
+          guard let second = resolver.forSecondTry(after: refusal, to: raw),
+                session.writeAgain(ticket: ticket) else { throw refusal }
+          answer = try second.answer(
+            in: try await ask(CommandPrompt.correcting(raw, refused: refusal, in: messages))
           )
         }
       }

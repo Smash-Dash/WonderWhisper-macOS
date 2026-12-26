@@ -77,6 +77,8 @@ struct CommandSession: Equatable, Sendable {
   private var failedReread: CommandReading?
   /// What the next request tells the writer about its last answer.
   private var hint: CommandExchange.Hint?
+  /// Whether the turn has had its one automatic second request. "Try again" does not bring it back.
+  private var hasWrittenAgain = false
   /// The state a paste started in, which a paste that was not sent returns to.
   private var stateBeforePaste = State.ready
 
@@ -216,6 +218,7 @@ struct CommandSession: Equatable, Sendable {
       return nil
     }
     turns.append(CommandTurn(id: turn, transcript: text))
+    hasWrittenAgain = false
     return beginWriting(readAs: nil, change: draftChange)
   }
 
@@ -232,11 +235,12 @@ struct CommandSession: Equatable, Sendable {
     partialLine = line
   }
 
-  /// The answer broke a lock and is asked for once more. Nothing of it stays on screen.
-  mutating func writeAgain(ticket: CommandTicket) {
-    guard isCurrent(ticket) else { return }
-    partial = nil
-    partialLine = nil
+  /// Whether the refused answer to `ticket` may be asked for once more without the user: once a
+  /// turn, whatever the reason. What has arrived stays on screen until the new answer does.
+  mutating func writeAgain(ticket: CommandTicket) -> Bool {
+    guard isCurrent(ticket), !hasWrittenAgain else { return false }
+    hasWrittenAgain = true
+    return true
   }
 
   /// Whether the answer was used. A late one is not.
@@ -282,6 +286,7 @@ struct CommandSession: Equatable, Sendable {
       hint = .onlyEdits
       state = .failed(.outsideScope)
     case .brokenLock(let phrases, let asked):
+      hint = .keepWords
       state = .failed(.lock(phrases))
       lock(asked, turn: ticket.turn)
     }
@@ -314,6 +319,7 @@ struct CommandSession: Equatable, Sendable {
   /// Answers the current version's turn again, read the other way, from the version before it.
   mutating func flipReading() -> CommandTicket? {
     guard canFlipReading, let current = currentReading else { return nil }
+    hasWrittenAgain = false
     return beginWriting(
       readAs: (current.reading ?? .instruction).flipped, change: .reread, rereading: currentTurns
     )

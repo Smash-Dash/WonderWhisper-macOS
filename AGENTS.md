@@ -195,8 +195,9 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   user's own words, in English, as a second check: a lock, a release and "leave the rest alone"
   count only when they were said. Never decide any of the three from the answer or context alone.
 - Locks belong to the session (`CommandSession.lockedPhrases`), are compared byte for byte and
-  checked in every finished answer. A broken one is the only thing that sends a second request
-  by itself. Spelling rules never touch locked words.
+  checked in every finished answer. Spelling rules never touch locked words.
+- A turn sends one request. A refused answer, whatever the reason, may cost one more by itself
+  (`CommandSession.writeAgain`), never a third.
 - `CommandPasteGuard` compares the place frozen at key-down with the place now. The last reading of
   the place is the last thing before the insertion: read nothing after it. When it cannot tell,
   it refuses. Titles are compared without unread counts (`CommandPlace.withoutUnread`). `insertCommandDraft` is called once per Return and never retried.
@@ -657,7 +658,7 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
 ## Changelog
 - 2026-12-26 (#225) Command Mode edits only the lines a request is about: the writer names them and
   the app copies the rest byte for byte or refuses the answer. "Don't change …" keeps words until
-  the user lets them go, by voice or in the panel. New `CommandDraftBlocks`, `CommandEdit`,
+  the user lets them go, by voice or in the panel. A refused answer is asked for once more. New `CommandDraftBlocks`, `CommandEdit`,
   `CommandLock`, `CommandSpokenCue`, `CommandAnswerResolver` and `Scripts/eval-command-mode.sh`.
 - 2026-12-26 (#224) Command Mode is a session: a panel with the draft, changed by voice or by hand,
   pasted only on Return and only where it started. New `WonderWhisper/CommandMode/`. The old

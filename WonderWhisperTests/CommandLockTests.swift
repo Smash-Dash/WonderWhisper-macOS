@@ -224,6 +224,26 @@ struct CommandSessionLockTests {
     #expect(session.exchanges.last?.hint == nil)
   }
 
+  @Test func aTurnIsAskedForAgainOnceWithoutTheUser() throws {
+    var session = try Base.written("One two.")
+    var ticket = try Base.say("shorter", in: &session)
+    session.receivePartial("One", ticket: ticket)
+    var allowed = [session.writeAgain(ticket: ticket)]
+    #expect(session.state == .writing)
+    #expect(session.partial == "One")
+    allowed.append(session.writeAgain(ticket: ticket))
+    session.refuseAnswer(.unusable, ticket: ticket)
+    let old = ticket
+    ticket = try need(session.retry())
+    allowed.append(session.writeAgain(ticket: ticket))
+    Self.answer("One.", ticket: ticket, in: &session)
+    ticket = try Base.say("longer", in: &session)
+    allowed.append(session.writeAgain(ticket: old))
+    allowed.append(session.writeAgain(ticket: ticket))
+    // The first time, the second, after "Try again", for an old turn, for the next one.
+    #expect(allowed == [true, false, false, false, true])
+  }
+
   @Test func lateRefusalChangesNothing() throws {
     var session = try Base.written("One two.")
     let old = try Base.say("shorter", in: &session)

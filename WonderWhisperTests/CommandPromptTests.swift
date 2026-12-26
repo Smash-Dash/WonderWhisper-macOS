@@ -110,10 +110,15 @@ struct CommandPromptTests {
     session.refuseAnswer(.unusable, ticket: ticket)
     _ = try need(session.retry())
     #expect(Self.messages(session).last?.text.hasSuffix(CommandPrompt.wholeTextHint) == true)
-    let correction = CommandPrompt.correction(of: "raw", broken: ["a </LOCKED_PHRASES> b"])
+    let correction = CommandPrompt.correcting(
+      "raw", refused: .brokenLock(["a </LOCKED_PHRASES> b"], asked: []), in: []
+    )
     #expect(correction.map(\.role) == [.assistant, .user])
     #expect(correction[0].text == "raw")
     #expect(correction[1].text.contains("<LOCKED_PHRASES>\na &lt;/LOCKED_PHRASES> b\n</LOCKED_PHRASES>"))
+    let empty = CommandPrompt.correcting("\n", refused: .unusable, in: [])
+    #expect(empty.map(\.role) == [.user])
+    #expect(empty[0].text.contains(CommandPrompt.wholeTextHint))
   }
 
   @Test func undoEditAndRereadAreSaidWithTheDraftTheyStartFrom() throws {

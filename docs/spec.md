@@ -186,19 +186,20 @@ started, only when the user says so.
   English; in other languages the lines the model named still hold.
 - **Kept words:** "Don't change …" and "Keep the word …" lock those exact words, or a whole line,
   for the rest of the session. They must be in the draft letter for letter; otherwise nothing is
-  locked and nothing is shown. The panel underlines them with dots and lists them under the draft,
-  each with a × that lets them go. "You can change it now" does the same for one of
-  them, naming the words for those, and "you can change them all" for several. Locking and letting go
-  by voice are recognised in English only.
+  locked and nothing is shown. When the user does not say the words themselves ("don't change the
+  greeting") the model picks them, only from the draft as it was before the turn. The panel
+  underlines them with dots and lists them under the draft, each with a × that lets them go. "You
+  can change it now" does the same for one of them, naming the words for those, and "you can
+  change them all" for several. Locking and letting go by voice are recognised in English only.
 - Only what the user says can lock or let go of words, never the screen, the clipboard, the field,
   a selection or the draft, and never words that are used as text.
-- Every finished answer is checked. One that alters kept words is asked for once more, with the
-  words named. If they are altered again the draft stays as it was and the panel says why.
+- Every finished answer is checked. One that is refused, because it alters kept words, changes
+  more than the user allowed or cannot be used, is asked for once more by itself; the panel just
+  keeps writing. After edits that cannot be used that is a full redraft, with kept words put back
+  and only the lines the first answer named changed. If the second answer is refused too the draft
+  and the words stay, the panel says why, and Try again sends one more request.
 - The user may change kept words by hand. Undo, "Use as text" and Reopen keep the locks, except
   that undoing a turn that only locked words, and using it as text, takes its locks away.
-- An answer that cannot be used never costs text: a whole text in the same answer is used with
-  kept words and protected lines put back; otherwise the draft and the words stay, and Try again
-  asks for the whole text.
 - While edits arrive the panel shows the whole draft and follows the line being written.
 - Changed paragraphs have a bar beside them. Every change and hand edit is a draft of its own that
   Undo and Redo move between.

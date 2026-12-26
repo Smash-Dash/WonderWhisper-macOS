@@ -77,6 +77,8 @@ struct CommandExchange: Equatable, Sendable {
     case wholeText
     /// It changed more than the user allowed.
     case onlyEdits
+    /// It changed locked words.
+    case keepWords
   }
 
   let spoken: [CommandTurn]

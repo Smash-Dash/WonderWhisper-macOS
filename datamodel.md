@@ -1122,7 +1122,7 @@ sequenceDiagram
     DictationViewModel->>CommandModeController: receive(transcript)
     CommandModeController->>CommandWriter: one streamed request
     CommandWriter-->>CommandModeController: reading, scope and edits or draft
-    CommandModeController->>CommandModeController: CommandAnswerResolver (one retry for a broken lock)
+    CommandModeController->>CommandModeController: CommandAnswerResolver (one second request a turn at most)
     User->>CommandModeController: talk again, edit, undo (repeat)
     User->>CommandModeController: Return
     CommandModeController->>CommandModeController: CommandPasteGuard

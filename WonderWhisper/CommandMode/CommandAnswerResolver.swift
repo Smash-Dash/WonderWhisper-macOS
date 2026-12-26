@@ -36,7 +36,10 @@ struct CommandAnswerResolver: Sendable {
   private let cue: CommandSpokenCue
   private let readAs: CommandReading?
   /// The request asked for the whole text because edits had failed: locked blocks are put back.
-  private let restoresLocked: Bool
+  private var restoresLocked: Bool
+  /// The blocks the refused answer before this one named. A whole text that names none itself is
+  /// held to them.
+  private var statedBefore: CommandScope?
   private let spellingRules: String
 
   init(_ exchange: CommandExchange, spellingRules: String = "") {
@@ -48,6 +51,33 @@ struct CommandAnswerResolver: Sendable {
     readAs = exchange.readAs
     restoresLocked = exchange.hint == .wholeText
     self.spellingRules = spellingRules
+  }
+
+  /// What judges the answer to the one automatic second request after `refusal`; nil when asking
+  /// again would not help.
+  func forSecondTry(after refusal: Refusal, to raw: String) -> CommandAnswerResolver? {
+    guard refusal == .unusable else { return self }
+    // Without a draft there were no edits to go wrong.
+    guard !blocks.blocks.isEmpty else { return nil }
+    var second = self
+    second.restoresLocked = true
+    second.statedBefore = usableScope(of: CommandAnswerParser.parts(of: raw))
+    return second
+  }
+
+  /// The blocks an answer named, unless they do not fit the draft or its own edits.
+  private func usableScope(of parts: CommandAnswerParser.Parts) -> CommandScope? {
+    guard case .blocks(let ranges, let after)? = parts.scope, !parts.hasUnreadableScope,
+          !(ranges.isEmpty && after.isEmpty), parts.draftNumber.map({ $0 == draftNumber }) != false,
+          ranges.allSatisfy({ $0.upperBound <= blocks.blocks.count }),
+          after.allSatisfy({ $0 <= blocks.blocks.count }), let scope = parts.scope else { return nil }
+    let staysInside = parts.edits.allSatisfy { edit in
+      switch edit.place {
+      case .replacing(let range): return range.allSatisfy(scope.allows(block:))
+      case .after(let block): return scope.allows(after: block)
+      }
+    }
+    return staysInside ? scope : nil
   }
 
   // MARK: - While it arrives
@@ -71,7 +101,11 @@ struct CommandAnswerResolver: Sendable {
   // MARK: - The finished answer
 
   func answer(in raw: String) throws -> CommandAnswer {
-    let parts = CommandAnswerParser.parts(of: raw)
+    var parts = CommandAnswerParser.parts(of: raw)
+    if let statedBefore, parts.edits.isEmpty, !parts.hasUnreadableScope,
+       (parts.scope ?? .all) == .all {
+      parts.scope = statedBefore
+    }
     let reading = readAs ?? parts.reading
     // Words to write up are not orders, whatever they say.
     let isOrder = reading != .content
@@ -106,7 +140,10 @@ struct CommandAnswerResolver: Sendable {
       case .words(let words): phrase = words
       case .blocks(let range): phrase = blocks.text(of: range)
       }
+      // Words the user did not say themselves have to be in the draft they were looking at. The
+      // writer could otherwise take some from the screen into the new draft and lock them there.
       guard let phrase, cue.asksToKeep(phrase),
+            cue.names(phrase) || CommandLockedPhrase.contains(phrase, in: base ?? ""),
             !(held + phrases).contains(where: { Self.isSame($0, phrase) }) else { continue }
       phrases.append(phrase)
     }
@@ -134,7 +171,7 @@ struct CommandAnswerResolver: Sendable {
       } catch let error as CommandEditError {
         // The same answer may still hold the whole text.
         guard let draft = parts.draft else {
-          throw error == .outsideScope ? Refusal.outsideScope : .unusable
+          throw error == .outsideScope && cue.protectsTheRest ? Refusal.outsideScope : .unusable
         }
         return try whole(draft, of: parts, keeping: kept, restoring: true)
       }
