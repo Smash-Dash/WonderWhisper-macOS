@@ -7,6 +7,18 @@ import Testing
 struct CommandDictationPathTests {
   private typealias Harness = DictationReplayHarness
 
+  /// History once every save asked for so far is published. A save is queued before the
+  /// recording's call returns, so this needs no waiting time to show that there was none.
+  private func savedEntries(_ harness: Harness) async throws -> [HistoryEntry] {
+    let saves = try #require(harness.historySaveQueue)
+    let history = try #require(harness.history)
+    return await withCheckedContinuation { done in
+      saves.async {
+        DispatchQueue.main.async { done.resume(returning: history.entries) }
+      }
+    }
+  }
+
   @Test func commandTurnIsTranscribedWithoutCleanupPasteOrHistory() async throws {
     var script = Harness.Script()
     script.transcript = "ask for the total"
@@ -24,7 +36,7 @@ struct CommandDictationPathTests {
     let recording = try #require(result.fileURL)
     #expect(FileManager.default.fileExists(atPath: recording.path))
     #expect(harness.inserter.inserted.isEmpty)
-    #expect(await harness.newestHistoryEntry() == nil)
+    #expect(try await savedEntries(harness).isEmpty)
     #expect(await harness.controller.currentState() == .idle)
   }
 
@@ -54,7 +66,7 @@ struct CommandDictationPathTests {
     await #expect(throws: (any Error).self) {
       try await harness.controller.finishTranscriptionOnly()
     }
-    #expect(await harness.newestHistoryEntry() == nil)
+    #expect(try await savedEntries(harness).isEmpty)
   }
 
   @Test func draftIsInsertedOnceIntoItsTargetExactlyAsWritten() async throws {

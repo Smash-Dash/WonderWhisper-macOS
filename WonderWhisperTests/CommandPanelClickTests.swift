@@ -43,9 +43,9 @@ struct CommandPanelClickTests {
     var session: CommandSession? { fixture.controller.session }
     var textView: CommandDraftTextView? { find(CommandDraftTextView.self).first }
 
-    func settle() async {
+    func settle(milliseconds: UInt64 = 200) async {
       window.contentView?.layoutSubtreeIfNeeded()
-      try? await Task.sleep(nanoseconds: 200_000_000)
+      try? await Task.sleep(nanoseconds: milliseconds * 1_000_000)
       window.contentView?.layoutSubtreeIfNeeded()
     }
 
@@ -79,9 +79,11 @@ struct CommandPanelClickTests {
             pressure: type == .leftMouseDown ? 1 : 0
           ) else { continue }
           window.sendEvent(event)
-          await settle()
+          await settle(milliseconds: 50)
         }
       }
+      // Outside the gate, which every other suite that clicks waits for.
+      await settle()
     }
 
     func press(_ code: Int, _ characters: String = "", _ modifiers: NSEvent.ModifierFlags = []) {
