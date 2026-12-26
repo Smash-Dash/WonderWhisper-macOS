@@ -29,43 +29,43 @@ struct CommandLLMSettings: Equatable, Sendable {
   static let defaultModel = "moonshotai/kimi-k3.2-flash"
   static let defaultModelName = "Kimi K3.2 Flash"
   static let defaultReasoning = OpenRouterReasoningMode.low
-  static let defaultRouting = "auto"
   static let defaultTimeout: TimeInterval = 10
   static let timeoutRange: ClosedRange<TimeInterval> = 5...120
 
   /// The stored model ID, with its `vercel:` or `local:` prefix if it has one.
   let model: String
   let reasoning: OpenRouterReasoningMode
-  /// "auto" (OpenRouter decides), "latency" or "throughput".
+  /// The provider sort to send: "latency" or "throughput", never "auto". Auto asks for latency,
+  /// because a command waits on its first words.
   let routing: String
   /// Seconds, within `timeoutRange`. For a streamed request, the longest silence allowed.
   let timeout: TimeInterval
-  /// No model was chosen and the default cannot be reached, so `model` is dictation's.
+  /// No model was chosen and dictation does not run on OpenRouter, so `model` is dictation's.
   let followsDictation: Bool
 
   var gateway: Gateway { Gateway(model: model) }
 
-  /// A chosen value always wins. Without a chosen model it is `defaultModel`, unless there is no
-  /// OpenRouter key and dictation runs on Vercel or a local server: then the model is dictation's,
-  /// and so is an unchosen timeout (a local model can need longer to load).
-  ///
-  /// `hasOpenRouterKey` reads the Keychain, so it is asked only when the answer matters.
+  /// A chosen value always wins. Without a chosen model it is `defaultModel`, unless dictation
+  /// runs on Vercel or a local server: then the model is dictation's, saved OpenRouter key or
+  /// not, so commands never move to another provider unasked. An unchosen timeout is then
+  /// dictation's too (a local model can need longer to load).
   static func resolve(
     _ preferences: CommandLLMPreferences,
     dictationModel: String,
-    dictationTimeout: TimeInterval,
-    hasOpenRouterKey: () -> Bool
+    dictationTimeout: TimeInterval
   ) -> CommandLLMSettings {
     let chosen = trimmed(preferences.model)
     let dictation = trimmed(dictationModel)
-    let follows = chosen.isEmpty && Gateway(model: dictation) != .openRouter && !hasOpenRouterKey()
+    let follows = chosen.isEmpty && Gateway(model: dictation) != .openRouter
     let model = follows ? dictation : (chosen.isEmpty ? defaultModel : chosen)
-    let routing = trimmed(preferences.routing)
     let timeout = preferences.timeout ?? (follows ? dictationTimeout : defaultTimeout)
     return CommandLLMSettings(
       model: model,
       reasoning: supported(preferences.reasoning ?? defaultReasoning, by: model),
-      routing: routing.isEmpty ? defaultRouting : routing,
+      // The length is not known yet, so this is dictation's rule for a short text.
+      routing: OpenRouterLLMProvider.dictationRouting(
+        preference: trimmed(preferences.routing), transcriptWords: 0
+      ),
       timeout: min(max(timeout, timeoutRange.lowerBound), timeoutRange.upperBound),
       followsDictation: follows
     )

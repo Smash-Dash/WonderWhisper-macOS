@@ -316,10 +316,7 @@ final class DictationViewModel {
         CommandLLMSettings.resolve(
             preferences,
             dictationModel: simpleSelectedModel,
-            dictationTimeout: transcriptionTimeoutSeconds,
-            hasOpenRouterKey: {
-                KeychainService().getSecret(forKey: AppConfig.openrouterAPIKeyAlias)?.isEmpty == false
-            }
+            dictationTimeout: transcriptionTimeoutSeconds
         )
     }
     var llmTemperature: Double = AppConfig.defaults.object(forKey: "llm.temperature") as? Double ?? 0.2 {
@@ -2613,7 +2610,8 @@ final class DictationViewModel {
         await controller.reprocess(
             entry: entry,
             userPrompt: prompt?.userPrompt ?? userPrompt,
-            configuration: makeConfiguration(using: prompt)
+            // Without the override the instructions would be the selected prompt's.
+            configuration: makeConfiguration(using: prompt, systemPromptOverride: prompt?.systemPrompt)
         )
         // Back to the selected prompt's configuration.
         updateProviders()

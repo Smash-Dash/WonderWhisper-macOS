@@ -5,9 +5,6 @@ import SwiftUI
 struct ModelsSettingsPane: View {
   @Bindable var vm: DictationViewModel
   @State private var showModelBrowser = false
-  /// Bumped when an OpenRouter key is saved: Command's default can depend on having one, and the
-  /// Keychain is not observed.
-  @State private var openRouterKeySaves = 0
   @State private var localURL = AppConfig.defaults.string(forKey: LocalLLMServer.baseURLKey)
     ?? LocalLLMServer.defaultBaseURL
   @State private var localModels: [String] = []
@@ -82,10 +79,7 @@ struct ModelsSettingsPane: View {
         title: "OpenRouter",
         alias: AppConfig.openrouterAPIKeyAlias,
         prompt: "sk-or-…",
-        onSave: {
-          vm.saveOpenRouterKey($0)
-          openRouterKeySaves += 1
-        }
+        onSave: vm.saveOpenRouterKey
       )
       APIKeyRow(
         title: "Vercel AI Gateway",
@@ -208,7 +202,6 @@ struct ModelsSettingsPane: View {
   }
 
   private var commandSection: some View {
-    _ = openRouterKeySaves
     let resolved = vm.commandLLMSettings
     return Section {
       ModelPickerRow(
@@ -222,8 +215,11 @@ struct ModelsSettingsPane: View {
       )
       .hitTestAnchor(ControlID.commandModel)
       routingPicker(
-        Binding(get: { resolved.routing }, set: { vm.commandLLMPreferences.routing = $0 }),
-        subtitle: "Auto lets OpenRouter choose the provider."
+        Binding(
+          get: { vm.commandLLMPreferences.routing ?? "auto" },
+          set: { vm.commandLLMPreferences.routing = $0 }
+        ),
+        subtitle: "Auto picks the fastest provider for each command."
       )
       .hitTestAnchor(ControlID.commandRouting)
       reasoningPicker(
@@ -253,8 +249,8 @@ struct ModelsSettingsPane: View {
     }
   }
 
-  /// What "nothing chosen" means now: the default, or dictation's model when the default cannot be
-  /// reached (`CommandLLMSettings.resolve`).
+  /// What "nothing chosen" means now: the default, or dictation's model when that is not on
+  /// OpenRouter (`CommandLLMSettings.resolve`).
   private var automaticCommandTitle: String {
     var unchosen = vm.commandLLMPreferences
     unchosen.model = nil
