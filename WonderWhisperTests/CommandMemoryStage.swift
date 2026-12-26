@@ -17,11 +17,11 @@ final class CommandMemoryStage {
 
   init(
     _ model: CommandMemoryPageModel, size: CGSize = CGSize(width: 880, height: 1_100),
-    scheme: ColorScheme = .dark
+    scheme: ColorScheme = .dark, looksActive: Bool = false
   ) {
     PopoverCatcher.install()
     self.model = model
-    window = NSWindow(
+    window = (looksActive ? ActiveLookWindow.self : NSWindow.self).init(
       contentRect: NSRect(origin: CGPoint(x: -20_000, y: -20_000), size: size),
       styleMask: [.borderless], backing: .buffered, defer: false
     )
@@ -33,7 +33,7 @@ final class CommandMemoryStage {
   }
 
   func close() {
-    #expect(!window.isKeyWindow && !NSApp.isActive)
+    #expect(NSApp.keyWindow !== window && !NSApp.isActive)
     window.orderOut(nil)
     window.close()
   }

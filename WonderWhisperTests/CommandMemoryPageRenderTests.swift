@@ -15,7 +15,8 @@ struct CommandMemoryPageRenderTests {
 
   private func render(
     _ name: String, _ records: [CommandMemory.Record] = [], size: CGSize = window,
-    file: String? = nil, prepare: (CommandMemoryPageModel) async -> Void = { _ in }
+    file: String? = nil, looksActive: Bool = false,
+    prepare: (CommandMemoryPageModel) async -> Void = { _ in }
   ) async throws {
     let directory = try #require(Self.directory)
     try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
@@ -24,7 +25,9 @@ struct CommandMemoryPageRenderTests {
       defer { fixture.remove() }
       if let file { try Data(file.utf8).write(to: fixture.file) }
       let model = try await fixture.model(records)
-      let stage = CommandMemoryStage(model, size: size, scheme: scheme)
+      let stage = CommandMemoryStage(
+        model, size: size, scheme: scheme, looksActive: looksActive
+      )
       defer { stage.close() }
       await stage.settle()
       await prepare(model)
@@ -48,6 +51,14 @@ struct CommandMemoryPageRenderTests {
         $0.toggle(states[index].id)
       }
     }
+  }
+
+  /// The other captures show an inactive window, where macOS draws a switch that is on in grey.
+  @Test(.enabled(if: directory != nil))
+  func activeWindow() async throws {
+    let records = try Fixture.filled()
+    try await render("32-active", records, looksActive: true)
+    try await render("33-active-learning-off", records, looksActive: true) { $0.learns = false }
   }
 
   @Test(.enabled(if: directory != nil))
