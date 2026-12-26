@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import Network
 import Testing
 @testable import WonderWhisper
@@ -545,11 +546,10 @@ struct MCPPublicAccessControllerTests {
   ) throws -> (MCPServerController, () -> Void) {
     let suite = "WonderWhisperTests.MCPPublic.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
-    defaults.set(MCPRawHTTP.freePort(), forKey: MCPServerController.DefaultsKey.port)
     let store = try MCPTestMeetingStore()
     let controller = MCPServerController(defaults: defaults, tokenStore: tokens,
                                          meetingsDirectory: { store.meetingsDirectory },
-                                         funnel: fake.funnel)
+                                         funnel: fake.funnel, useEphemeralPort: true)
     return (controller, {
       controller.shutdown()
       _ = store
@@ -560,7 +560,9 @@ struct MCPPublicAccessControllerTests {
   /// Turns the server on and waits until it runs and its first Funnel check is done.
   private func start(_ controller: MCPServerController) async {
     controller.setEnabled(true)
-    await waitUntil { controller.status == .running(port: controller.port) }
+    await waitUntil { controller.status != .starting }
+    #expect(controller.port > 0)
+    #expect(controller.status == .running(port: controller.port))
     await controller.waitForPublicAccessWork()
   }
 
@@ -787,7 +789,9 @@ struct MCPPublicAccessControllerTests {
     defer { cleanUp() }
     // As at a relaunch after a crash: the server comes up with a good token and finds the
     // route at its first check. It is removed, not trusted.
-    fake.funnelPort = controller.port
+    // Install the route synchronously as soon as the port is known, before the first check.
+    let route = controller.$port.dropFirst().first().sink { fake.funnelPort = $0 }
+    defer { route.cancel() }
     await start(controller)
     #expect(controller.publicAccess == .off)
     #expect(fake.funnelPort == nil)

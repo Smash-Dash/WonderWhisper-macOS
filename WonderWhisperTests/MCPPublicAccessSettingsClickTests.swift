@@ -104,12 +104,11 @@ struct MCPPublicAccessSettingsClickTests {
     -> (MCPServerController, () -> Void) {
     let suite = "WonderWhisperTests.MCPPublicUI.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
-    defaults.set(MCPRawHTTP.freePort(), forKey: MCPServerController.DefaultsKey.port)
     let store = try MCPTestMeetingStore()
     let controller = MCPServerController(defaults: defaults,
                                          tokenStore: MCPInMemoryTokenStore(),
                                          meetingsDirectory: { store.meetingsDirectory },
-                                         funnel: fake.funnel)
+                                         funnel: fake.funnel, useEphemeralPort: true)
     return (controller, {
       controller.shutdown()
       _ = store

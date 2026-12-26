@@ -78,17 +78,15 @@ struct MCPServerEndToEndHarness {
 
     let running = MCPServerController(
       defaults: defaults, tokenStore: MCPInMemoryTokenStore(),
-      meetingsDirectory: { store.meetingsDirectory }, funnel: .disabled)
+      meetingsDirectory: { store.meetingsDirectory }, funnel: .disabled, useEphemeralPort: true)
     defer { running.shutdown() }
-    running.setPort(MCPRawHTTP.freePort())
     running.setTailscaleHostname("my-mac.tailnet-name.ts.net")
     running.setEnabled(true)
     try await Task.sleep(nanoseconds: 300_000_000)
     try await render(MCPServerSettingsForm(controller: running), directory: directory,
                      name: "mcp-settings-running")
 
-    let blocked = MCPRawHTTP.freePort()
-    let holder = try #require(MCPRawHTTP.occupy(port: blocked))
+    let (blocked, holder) = try #require(MCPRawHTTP.occupyFreePort())
     defer { close(holder) }
     let otherSuite = "WonderWhisperTests.MCPRender.\(UUID().uuidString)"
     let otherDefaults = try #require(UserDefaults(suiteName: otherSuite))

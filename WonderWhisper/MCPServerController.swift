@@ -104,7 +104,8 @@ final class MCPServerController: ObservableObject {
     tokenStore: any MCPTokenStoring = MCPKeychainTokenStore(),
     meetingsDirectory: @escaping () -> URL = { MCPMeetingReader.appMeetingsDirectory },
     limits: MCPServerLimits = .standard,
-    funnel: MCPTailscaleFunnel = MCPTailscaleFunnel()
+    funnel: MCPTailscaleFunnel = MCPTailscaleFunnel(),
+    useEphemeralPort: Bool = false
   ) {
     self.defaults = defaults
     self.tokenStore = tokenStore
@@ -113,7 +114,8 @@ final class MCPServerController: ObservableObject {
     self.funnel = funnel
     let settings = Self.loadSettings(from: defaults)
     isEnabled = settings.enabled
-    port = settings.port
+    // Tests can let the listener choose its first port without changing preference validation.
+    port = useEphemeralPort ? 0 : settings.port
     tailscaleHostname = settings.tailscaleHostname
   }
 
@@ -688,6 +690,10 @@ final class MCPServerController: ObservableObject {
     case .starting:
       status = .starting
     case let .running(port):
+      if self.port == 0 {
+        self.port = Int(port)
+        gate?.hostPolicy = hostPolicy
+      }
       status = .running(port: Int(port))
       // Every time a listener starts, look again: a Funnel route may have been set up while it
       // was off. A persistent one is taken down, an external one makes it refuse requests.

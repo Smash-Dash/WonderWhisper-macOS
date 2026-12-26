@@ -74,7 +74,6 @@ struct IntegrationsSettingsClickTests {
     let vm = try await liveViewModel()
     let suite = "WonderWhisperTests.IntegrationsUI.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
-    defaults.set(MCPRawHTTP.freePort(), forKey: MCPServerController.DefaultsKey.port)
     let store = try MCPTestMeetingStore()
     let fake = FakeTailscale()
     let controller = MCPServerController(defaults: defaults,
