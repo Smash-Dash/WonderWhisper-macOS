@@ -110,6 +110,9 @@ struct CommandPanelRenderTests {
       ),
       ticket: severalTicket
     ))
+    var severalRefused = several
+    let refusedTicket = try CommandSessionTests.say("make it one line", in: &severalRefused)
+    severalRefused.refuseAnswer(.brokenLock([kept, "Hi Lena,"], asked: []), ticket: refusedTicket)
 
     let long = (1...30).map { "\($0). A line of the list that is long enough to be read." }
     return [
@@ -135,7 +138,8 @@ struct CommandPanelRenderTests {
       ("20-lock-kept-draft", refused, ""),
       ("21-rest-kept-draft", outside, ""),
       ("22-several-locked", several, ""),
-      ("23-locked-listening", lockedTalking, "make it a bit")
+      ("23-locked-listening", lockedTalking, "make it a bit"),
+      ("24-locks-kept-draft", severalRefused, "")
     ]
   }
 
