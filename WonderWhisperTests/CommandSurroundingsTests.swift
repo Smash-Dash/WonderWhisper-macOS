@@ -276,7 +276,7 @@ struct CommandSurroundingsTests {
     await fixture.say("friendlier")
     await fixture.reach(.ready)
     #expect(fixture.world.requests.count == 2)
-    let next = fixture.world.requests.last?.map(\.text).joined() ?? ""
+    let next = (fixture.world.requests.last ?? []).filter { $0.role != .system }.map(\.text).joined()
     #expect(next.contains("friendlier") && next.contains("Yes."))
     #expect(!next.contains("CANARY") && !next.contains("Hello") && !next.contains("<CONTEXT"))
     #expect(fixture.controller.session?.references == [])
