@@ -253,13 +253,15 @@ struct CommandSessionLockTests {
       var session = try Self.locked("Just two.")
       let ticket = try need(session.flipReading())
       session.writingFailed(ticket: ticket)
+      #expect(session.canRetry)
+      // The error waits at its draft while another one is on screen.
+      session.undo()
       if isPasted {
         _ = try need(session.beginPaste())
         session.finishPaste(.confirmed)
       }
       session.close()
       check(session.reopen())
-      session.undo()
       session.redo()
       #expect(session.state == .ready)
       #expect(!session.canRetry)
