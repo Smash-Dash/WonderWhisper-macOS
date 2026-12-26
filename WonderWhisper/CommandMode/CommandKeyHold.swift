@@ -20,11 +20,14 @@ struct CommandKeysHeld: Sendable {
 /// key that still waits in one of them cannot get past this. The keys go on when the paste says
 /// so and at the latest after `limit`, whatever the paste and the main thread are doing by then.
 final class CommandKeyHold: @unchecked Sendable {
-  private static let limit: TimeInterval = 1.5
-  /// A paste that has not started by then could end after the keys have gone on.
-  private static let pasteLimit: TimeInterval = 1
+  static let limit: TimeInterval = 1.5
+  /// A paste that has not started by then could end after the keys have gone on. What is left
+  /// until the marker is sent has to be enough for the paste and for seeing it in the field.
+  static let pasteLimit: TimeInterval = 0.75
   /// How long the marker may take to come round before the keys are sent on without it.
-  private static let markerLimit: TimeInterval = 0.25
+  static let markerLimit: TimeInterval = 0.25
+  /// How long a key may be on its way from the taps to WonderWhisper's own queue.
+  private static let transit: TimeInterval = 0.004
   /// A tap that is switched off can still hold events in its queue.
   private static let afterlife: TimeInterval = 0.5
   /// After the shortcuts, whose taps are at the head.
@@ -47,7 +50,8 @@ final class CommandKeyHold: @unchecked Sendable {
     let hold = CommandKeyHold()
     guard let thread = hold.install() else { return .none }
     // From here on new events wait in the tap. The ones WonderWhisper had already been given are
-    // older than all of those, so they are taken first.
+    // older than all of those, so they are taken first, with those still on their way to it.
+    Thread.sleep(forTimeInterval: transit)
     hold.takeQueue()
     thread.start()
     current = hold
@@ -139,7 +143,7 @@ final class CommandKeyHold: @unchecked Sendable {
       releasedAt = DictationClock.now()
       return true
     }
-    if isFirst { CommandHeldKeys.makeMarker().map(Self.send) }
+    if isFirst { keys.makeMarker().map(Self.send) }
   }
 
   /// Sends the keys on from outside the tap. It is switched off first: a key that waits in it

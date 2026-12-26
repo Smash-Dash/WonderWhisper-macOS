@@ -42,7 +42,7 @@ struct CommandHeldKeysTests {
       let key = event.getIntegerValueField(.keyboardEventKeycode)
       delivered.append("\(key)\(event.type == .keyDown ? "↓" : "↑")")
     }
-    func release() { send(CommandHeldKeys.makeMarker()) }
+    func release() { send(keys.makeMarker()) }
   }
 
   private static func strokes(_ codes: Int...) -> [String] {
@@ -84,7 +84,47 @@ struct CommandHeldKeysTests {
     #expect(handed.count == 1)
   }
 
+  /// macOS drops the release of a key that was put together anew. So a key the panel was given is the same event in everything but its address.
+  @MainActor
+  @Test(arguments: [kVK_Tab, kVK_ANSI_A], [true, false])
+  func aKeyThePanelWasGivenOnlyLosesItsAddress(key: Int, hasText: Bool) throws {
+    let desk = Desk()
+    let keyboard = try #require(CGEventSource(stateID: .hidSystemState))
+    let typed = try [true, false].map { isDown in
+      let event = try #require(
+        CGEvent(keyboardEventSource: keyboard, virtualKey: CGKeyCode(key), keyDown: isDown)
+      )
+      event.timestamp = 7_000
+      if hasText { event.keyboardSetUnicodeString(stringLength: 1, unicodeString: [0x00DF]) }
+      event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(getpid()))
+      event.setIntegerValueField(.eventSourceUnixProcessID, value: 1)
+      return event
+    }
+    typed.forEach { desk.send($0) }
+    var handed: [CGEvent] = []
+    desk.keys.finish { handed.append($0) }
+    try #require(handed.map(\.type) == [.keyDown, .keyUp])
+    let address: [CGEventField] = [.eventTargetUnixProcessID, .eventTargetProcessSerialNumber]
+    for (event, copy) in zip(typed, handed) {
+      #expect(address.map { copy.getIntegerValueField($0) } == [0, 0])
+      #expect(copy.timestamp == event.timestamp)
+      #expect(copy.flags == event.flags)
+      #expect(Self.text(of: copy) == Self.text(of: event))
+      for field in [
+        CGEventField.keyboardEventKeycode, .keyboardEventAutorepeat, .keyboardEventKeyboardType,
+        .eventSourceUnixProcessID, .eventSourceUserData, .eventSourceUserID,
+        .eventSourceGroupID, .eventSourceStateID
+      ] {
+        #expect(
+          copy.getIntegerValueField(field) == event.getIntegerValueField(field),
+          "field \(field.rawValue)"
+        )
+      }
+    }
+  }
+
   /// A key the panel was given goes to the app in front, not back to the panel.
+  @MainActor
   @Test func keysAddressedToWonderWhisperAreAddressedAnew() throws {
     let desk = Desk()
     let own = Int64(getpid())
@@ -111,14 +151,11 @@ struct CommandHeldKeysTests {
 
   /// Key 0 is the letter A as well. Text fixed on it would keep an accent or an input method
   /// from being put together with it.
+  @MainActor
   @Test(arguments: [[], .maskAlternate, .maskControl, .maskShift, .maskAlphaShift] as [CGEventFlags])
   func theLetterAStaysAKey(flags: CGEventFlags) throws {
     let desk = Desk()
     let event = try #require(desk.event(kVK_ANSI_A, down: true, flags: flags))
-    // What the keyboard sends with Caps Lock on.
-    if flags == .maskAlphaShift {
-      event.keyboardSetUnicodeString(stringLength: 1, unicodeString: [0x41])
-    }
     event.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(getpid()))
     desk.send(event)
     var handed: [CGEvent] = []
@@ -131,6 +168,8 @@ struct CommandHeldKeysTests {
     #expect(NSEvent(cgEvent: copy)?.characters == NSEvent(cgEvent: other)?.characters)
   }
 
+  /// On the main thread: macOS ends a process that looks up a key's text from two at once.
+  @MainActor
   private static func text(of event: CGEvent) -> [UniChar] {
     var length = 0
     var letters = [UniChar](repeating: 0, count: 4)
@@ -142,7 +181,7 @@ struct CommandHeldKeysTests {
 
   /// macOS drops an event with a key code no keyboard has, and the hold would wait in vain.
   @Test func theMarkerIsAKeyThatMacOSPassesOn() throws {
-    let marker = try #require(CommandHeldKeys.makeMarker())
+    let marker = try #require(CommandHeldKeys().makeMarker())
     #expect(marker.type == .keyUp)
     #expect(marker.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_F20))
   }
@@ -200,6 +239,28 @@ struct CommandHeldKeysTests {
     desk.keys.finish { desk.deliver($0) }
     desk.type(kVK_ANSI_A)
     #expect(desk.delivered == Self.strokes(kVK_Tab, kVK_ANSI_A))
+  }
+
+  /// The marker of one paste can come round when the next one is already holding keys.
+  @Test func aLateMarkerDoesNotEndTheNextHold() {
+    let earlier = Desk()
+    let desk = Desk()
+    desk.type(kVK_Tab)
+    desk.send(earlier.keys.makeMarker())
+    #expect(!desk.keys.isOver)
+    desk.type(kVK_ANSI_A)
+    #expect(desk.keys.total == 4)
+    desk.release()
+    #expect(desk.keys.isOver)
+    #expect(desk.delivered.suffix(4) == Self.strokes(kVK_Tab, kVK_ANSI_A)[...])
+  }
+
+  /// A paste that starts at the last moment still has time to be seen before the keys go on.
+  @Test func theLatestPasteIsInBeforeTheKeysGoOn() {
+    let left = CommandKeyHold.limit - CommandKeyHold.markerLimit - CommandKeyHold.pasteLimit
+    #expect(left >= 0.5)
+    #expect(left > CommandModeController.keyWait)
+    #expect(CommandModeController.keyWait >= CommandModeController.blindKeyWait)
   }
 
   // MARK: - With the shortcuts
@@ -374,7 +435,7 @@ struct CommandHeldKeysTests {
         if endsByItself {
           keys.finish(deliver)
         } else {
-          let marker = try #require(CommandHeldKeys.makeMarker())
+          let marker = try #require(keys.makeMarker())
           #expect(keys.take(.keyUp, marker, isOurs: false, forward: deliver))
         }
       }

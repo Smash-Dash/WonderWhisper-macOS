@@ -159,7 +159,8 @@ struct CommandPasteGuardTests {
     let protected = silent()
     #expect(protected.mismatch { protected.secureInput = true } == .secureField)
     let exposed = silent()
-    #expect(exposed.mismatch { exposed.app.focus = (.success, exposed.field) } == .otherField)
+    // It tells its field only now. Nobody moved for all we know, so the panel must not say so.
+    #expect(exposed.mismatch { exposed.app.focus = (.success, exposed.field) } == .unknownPlace)
   }
 
   @Test func appThatDoesNotAnswerIsRefused() {
@@ -228,6 +229,19 @@ struct CommandPasteGuardTests {
     #expect(!isPasted("world", from: "Hello world", cursor: 5, to: "Hello, world"))
     // It arrived, and the focus went on afterwards.
     #expect(isPasted("new world", from: "Hello world", cursor: 5, to: "Hello new world world"))
+  }
+
+  /// A field that tells its cursor only sometimes, or never.
+  @Test(arguments: [(nil, nil), (nil, 12), (5, nil)] as [(Int?, Int?)])
+  func aCursorThatIsNotToldConfirmsNothing(before: Int?, after: Int?) {
+    func isPasted(_ field: String) -> Bool {
+      CommandPasteGuard.isPasted(
+        "world", from: ActiveTextFieldContext(text: "Hello world", cursorLocation: before),
+        to: ActiveTextFieldContext(text: field, cursorLocation: after)
+      )
+    }
+    #expect(!isPasted("Hello, world"))
+    #expect(isPasted("Hello, world world"))
   }
 
   /// Chat and mail apps change their title when something arrives.
