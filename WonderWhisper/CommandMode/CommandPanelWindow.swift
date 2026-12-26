@@ -2,8 +2,9 @@ import AppKit
 import Carbon.HIToolbox
 
 /// The panel's window. It takes the keyboard without activating WonderWhisper, so the app behind
-/// it stays the active one, and it handles the session's keys before the text in it does.
-final class CommandPanelWindow: NSPanel {
+/// it stays the active one, and it handles the session's keys before the text in it does. Tests
+/// use a subclass that never takes the keyboard.
+class CommandPanelWindow: NSPanel {
   var onAction: ((CommandPanelAction) -> Void)?
 
   init() {

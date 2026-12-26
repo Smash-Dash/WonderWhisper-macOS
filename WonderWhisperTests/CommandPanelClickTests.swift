@@ -17,6 +17,11 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct CommandPanelClickTests {
+  /// A click would make the panel key, and the app active with it.
+  private final class StageWindow: CommandPanelWindow {
+    override var canBecomeKey: Bool { false }
+  }
+
   @MainActor
   private final class Stage {
     let fixture = CommandModeFixture()
@@ -27,6 +32,7 @@ struct CommandPanelClickTests {
       panel = CommandPanelController(
         commandMode: fixture.controller, shortcut: { "Right ⌥" },
         level: Empty().eraseToAnyPublisher(), heard: Empty().eraseToAnyPublisher(),
+        window: StageWindow(),
         orderFront: { window in
           window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
           window.alphaValue = 0
@@ -98,6 +104,8 @@ struct CommandPanelClickTests {
           await settle(milliseconds: 50)
         }
       }
+      // Other suites check that no click activates the app, and run at the same time.
+      #expect(!window.isKeyWindow && !NSApp.isActive, sourceLocation: sourceLocation)
       // Outside the gate, which every other suite that clicks waits for.
       await settle()
     }
@@ -380,7 +388,7 @@ struct CommandPanelClickTests {
     let stage = Stage()
     defer { stage.close() }
     await stage.ready("One.")
-    #expect(stage.window.canBecomeKey)
+    #expect(CommandPanelWindow().canBecomeKey)
     #expect(!stage.window.canBecomeMain)
     #expect(stage.window.styleMask.contains(.nonactivatingPanel))
     #expect(stage.window.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary]))
