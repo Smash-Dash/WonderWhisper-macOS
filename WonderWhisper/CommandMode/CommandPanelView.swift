@@ -91,7 +91,7 @@ struct CommandPanelView: View {
   private func stepper(_ stepper: CommandPanelContent.Stepper, badge: String) -> some View {
     HStack(spacing: 2) {
       chevron(
-        .undo, title: CommandPanelCopy.previousDraft, badge: badge, isEnabled: stepper.hasPrevious
+        .undo, title: stepper.previousTitle, badge: badge, isEnabled: stepper.hasPrevious
       )
       Text(badge)
         .font(DesignTokens.Typography.secondary)
@@ -129,7 +129,9 @@ struct CommandPanelView: View {
     .help(title)
     .accessibilityLabel(title)
     .accessibilityValue(badge)
-    .accessibilityHint(action == .undo ? "Key: ⌘[" : "Key: ⌘]")
+    .accessibilityHint(
+      action == .undo ? CommandPanelCopy.previousDraftHint : CommandPanelCopy.nextDraftHint
+    )
     .accessibilityIdentifier(action.controlID)
     .hitTestAnchor(action.controlID)
   }

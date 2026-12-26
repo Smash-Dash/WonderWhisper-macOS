@@ -55,7 +55,12 @@ struct CommandDraftStepTests {
 
     var one = try Base.written("One.", selection: "Old.")
     #expect(Self.content(one).badge == "Draft 1")
-    #expect(Self.content(one).stepper == .init(hasPrevious: true, hasNext: false))
+    #expect(Self.content(one).stepper == .init(
+      hasPrevious: true, hasNext: false, previousTitle: "Show original"
+    ))
+    var talking = one
+    check(talking.beginTurn())
+    #expect(Self.content(talking).stepper?.previousTitle == "Show original")
     one.undo()
     let original = Self.content(one)
     #expect(original.badge == "Original")
@@ -67,6 +72,9 @@ struct CommandDraftStepTests {
 
     // A change made from it is one more draft.
     var session = try Self.three(selection: "Old.")
+    session.undo()
+    #expect(Self.content(session).stepper?.previousTitle == "Previous draft")
+    session.redo()
     for _ in 1...3 { session.undo() }
     #expect(session.draftNumber == nil && session.draftCount == 3)
     let ticket = try Base.say("shorter", in: &session)
@@ -206,6 +214,22 @@ struct CommandDraftStepTests {
     stays(ready, "pasting")
     ready.finishPaste(.unconfirmed)
     stays(ready, "pasted")
+  }
+
+  @Test func historyKeepsTheDraftOnScreenOrElseTheNewestWithText() throws {
+    var session = try Self.three(selection: "Old.")
+    session.undo()
+    #expect(session.writtenDraft == "Two.")
+    var emptied = session
+    emptied.edit(" ")
+    #expect(emptied.draftNumber == 4 && emptied.writtenDraft == "Three.")
+    for _ in 1...2 { session.undo() }
+    #expect(session.draft == "Old." && session.writtenDraft == "Three.")
+    // Nothing was written: the selected text is not a draft, and neither is an empty one.
+    var untouched = CommandSession()
+    untouched.setSelection("Old.")
+    #expect(untouched.writtenDraft == nil)
+    #expect(try Base.written("", selection: "Old.").writtenDraft == nil)
   }
 
   @Test func reopenedSessionHasAllItsDraftsWhateverWasOnScreen() throws {

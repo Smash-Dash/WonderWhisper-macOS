@@ -61,6 +61,8 @@ struct CommandPanelContent: Equatable {
   struct Stepper: Equatable {
     var hasPrevious: Bool
     var hasNext: Bool
+    /// Says where the first control leads.
+    var previousTitle = CommandPanelCopy.previousDraft
   }
 
   struct Button: Equatable {
@@ -96,7 +98,11 @@ struct CommandPanelContent: Equatable {
 
     badge = Self.badge(for: session)
     if session.versions.count > 1 {
-      stepper = Stepper(hasPrevious: session.canUndo, hasNext: session.canRedo)
+      stepper = Stepper(
+        hasPrevious: session.canUndo, hasNext: session.canRedo,
+        previousTitle: session.hasSelection && session.draftNumber == 1
+          ? CommandPanelCopy.showOriginal : CommandPanelCopy.previousDraft
+      )
     }
     if let draft {
       text = .draft(

@@ -15,7 +15,11 @@ enum CommandPanelCopy {
   }
   /// Read out for the two controls beside the number, and shown when the pointer rests on them.
   static let previousDraft = "Previous draft"
+  /// The first of them on Draft 1, when text was selected.
+  static let showOriginal = "Show original"
   static let nextDraft = "Next draft"
+  static let previousDraftHint = "Press Command and left bracket"
+  static let nextDraftHint = "Press Command and right bracket"
 
   // Keys
   static let change = "Change"
