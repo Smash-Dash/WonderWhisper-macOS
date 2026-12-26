@@ -84,6 +84,25 @@ enum DesignTokens {
     /// Experimental features.
     static let experimental = Color.orange
 
+    /// The Command panel: a solid surface over other apps, from the Paper page "Command Mode".
+    enum CommandPanel {
+      static let surface = dynamic(light: 0xFFFFFF, dark: 0x161618)
+      static let border = dynamic(light: 0xD1D1D6, dark: 0x333336)
+      static let hairline = dynamic(light: 0xE5E5EA, dark: 0x29292C)
+      /// Window title, quoted words, key labels.
+      static let secondaryText = dynamic(light: 0x6E6E73, dark: 0xA1A1A6)
+      /// Words as they were said, before anything was written.
+      static let spokenText = dynamic(light: 0x48484A, dark: 0xC7C7CC)
+      /// The end of a draft that is still arriving.
+      static let arrivingText = dynamic(light: 0x8E8E93, dark: 0x8E8E93)
+      /// Keycaps and the button while it cannot be used.
+      static let keycap = dynamic(light: 0xE8E8EA, dark: 0x2C2C30)
+      static let disabledText = dynamic(light: 0x8E8E93, dark: 0x7C7C82)
+      static let buttonSymbol = dynamic(light: 0xA1A1A6, dark: 0x6E6E73)
+      static let attention = dynamic(light: 0xB25000, dark: 0xFF9F0A)
+      static let failure = dynamic(light: 0xD70015, dark: 0xFF453A)
+    }
+
     /// A colour that follows the light or dark appearance of the view it is drawn in.
     static func dynamic(light: UInt32, dark: UInt32) -> Color {
       Color(nsColor: NSColor(name: nil) { appearance in

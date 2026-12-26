@@ -1,0 +1,240 @@
+import AppKit
+import Combine
+import SwiftUI
+
+/// Puts the open Command session on screen, in one panel that is only ever shown or hidden.
+@MainActor
+final class CommandPanelController: CommandPanelPresenting {
+  /// The most of the screen's height the panel takes.
+  private static let heightShare: CGFloat = 0.6
+  /// Where the panel's top is, as a share of the screen's height from its top.
+  private static let topShare: CGFloat = 0.2
+
+  private let commandMode: CommandModeController
+  private let shortcut: () -> String
+  private let level: AnyPublisher<Float, Never>
+  /// Moves the panel in front. Tests keep theirs off every display.
+  private let orderFront: (NSPanel) -> Void
+  /// Gives the panel the keyboard. Tests never take it.
+  private let makeKey: (NSPanel) -> Void
+  let window = CommandPanelWindow()
+  private var clickMonitor: Any?
+  private var announced: CommandSession.State?
+  private var shownSession: Int?
+  private var cancellables: Set<AnyCancellable> = []
+
+  init(
+    commandMode: CommandModeController, shortcut: @escaping () -> String,
+    level: AnyPublisher<Float, Never>, heard: AnyPublisher<String, Never>,
+    orderFront: @escaping (NSPanel) -> Void = { $0.orderFrontRegardless() },
+    makeKey: @escaping (NSPanel) -> Void = { $0.makeKey() }
+  ) {
+    self.commandMode = commandMode
+    self.shortcut = shortcut
+    self.level = level
+    self.orderFront = orderFront
+    self.makeKey = makeKey
+    window.onAction = { [weak self] in self?.perform($0) }
+    commandMode.panel = self
+    heard.sink { [weak commandMode] in commandMode?.hear($0) }.store(in: &cancellables)
+  }
+
+  func show() {
+    if shownSession != commandMode.sessionNumber {
+      shownSession = commandMode.sessionNumber
+      announced = nil
+      let host = CommandPanelHostingView(rootView: CommandPanelRoot(
+        commandMode: commandMode, shortcut: shortcut, level: level,
+        maximumHeight: (screen?.visibleFrame.height ?? 900) * Self.heightShare,
+        icon: commandMode.target.flatMap {
+          NSRunningApplication(processIdentifier: $0.processIdentifier)?.icon
+        },
+        onAction: { [weak self] in self?.perform($0) },
+        onHeight: { [weak self] in self?.fit(height: $0) },
+        onState: { [weak self] in self?.stateChanged($0) }
+      ))
+      host.sizingOptions = []
+      window.contentView = host
+      position()
+      host.layoutSubtreeIfNeeded()
+    }
+    if !window.isVisible { orderFront(window) }
+    if let state = commandMode.session?.state { stateChanged(state) }
+  }
+
+  func takeKeyboard() {
+    guard window.isVisible else { return }
+    makeKey(window)
+    focusText()
+  }
+
+  func releaseKeyboard() {
+    guard window.isKeyWindow else { return }
+    // Only a window that leaves the screen gives the keyboard back to the app behind it.
+    window.orderOut(nil)
+    orderFront(window)
+  }
+
+  func hide() {
+    stopWatchingClicks()
+    window.orderOut(nil)
+  }
+
+  private func perform(_ action: CommandPanelAction) {
+    switch action {
+    case .paste: commandMode.paste()
+    case .escape: commandMode.escape()
+    case .undo: commandMode.undo()
+    case .redo: commandMode.redo()
+    case .copy: commandMode.copy()
+    case .retry: commandMode.retry()
+    case .flipReading: commandMode.flipReading()
+    }
+  }
+
+  // MARK: - Following the session
+
+  private func stateChanged(_ state: CommandSession.State) {
+    if state == .ready { focusText() }
+    if window.isVisible, state == .ready, commandMode.session?.placeMismatch != nil {
+      watchClicks()
+    } else {
+      stopWatchingClicks()
+    }
+    guard state != announced else { return }
+    announced = state
+    let message: String
+    switch state {
+    case .ready: message = "Draft ready"
+    case .failed(.writing): message = CommandPanelCopy.writerFailed
+    case .failed(.noSpeech): message = CommandPanelCopy.noSpeech
+    case .failed(.transcription): message = CommandPanelCopy.transcriptionFailed
+    default: return
+    }
+    NSAccessibility.post(
+      element: window, notification: .announcementRequested,
+      userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue]
+    )
+  }
+
+  private func focusText() {
+    guard window.isKeyWindow, let host = window.contentView,
+          let text = Self.textView(in: host), window.firstResponder !== text else { return }
+    window.makeFirstResponder(text)
+  }
+
+  private static func textView(in view: NSView) -> CommandDraftTextView? {
+    if let text = view as? CommandDraftTextView { return text }
+    for subview in view.subviews {
+      if let text = textView(in: subview) { return text }
+    }
+    return nil
+  }
+
+  /// While the panel asks for a place, a click into another app is the answer. The keyboard then
+  /// comes back here, so that Return pastes there.
+  private func watchClicks() {
+    guard clickMonitor == nil, !AppConfig.runsHeadless else { return }
+    clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
+      Task { @MainActor in
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        guard let self, self.clickMonitor != nil else { return }
+        self.takeKeyboard()
+      }
+    }
+  }
+
+  private func stopWatchingClicks() {
+    if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+    clickMonitor = nil
+  }
+
+  // MARK: - Place on screen
+
+  /// The screen of the window being worked in.
+  private var screen: NSScreen? {
+    guard let bounds = commandMode.target?.window?.bounds,
+          let main = NSScreen.screens.first else { return NSScreen.main }
+    // The window server counts from the top of the first screen, AppKit from its bottom.
+    let centre = NSPoint(x: bounds.midX, y: main.frame.maxY - bounds.midY)
+    return NSScreen.screens.first { $0.frame.contains(centre) } ?? NSScreen.main
+  }
+
+  private func position() {
+    guard let visible = screen?.visibleFrame else { return }
+    window.setFrameTopLeftPoint(NSPoint(
+      x: (visible.midX - window.frame.width / 2).rounded(),
+      y: (visible.maxY - visible.height * Self.topShare).rounded()
+    ))
+  }
+
+  /// Grows and shrinks downwards; the header stays where it is.
+  private func fit(height: CGFloat) {
+    guard height > 0, abs(window.frame.height - height) > 0.5 else { return }
+    let top = window.frame.maxY
+    window.setFrame(
+      NSRect(x: window.frame.minX, y: top - height, width: CommandPanelView.width, height: height),
+      display: true
+    )
+    window.invalidateShadow()
+  }
+}
+
+/// Lets the first click on a control count while another app is active.
+final class CommandPanelHostingView: NSHostingView<CommandPanelRoot> {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Follows the session and redraws the panel.
+struct CommandPanelRoot: View {
+  let commandMode: CommandModeController
+  let shortcut: () -> String
+  let level: AnyPublisher<Float, Never>
+  let maximumHeight: CGFloat
+  let icon: NSImage?
+  let onAction: (CommandPanelAction) -> Void
+  let onHeight: (CGFloat) -> Void
+  let onState: (CommandSession.State) -> Void
+
+  var body: some View {
+    VStack(spacing: 0) {
+      if let session = commandMode.session {
+        CommandPanelView(
+          content: CommandPanelContent(
+            session: session, liveText: commandMode.liveText, shortcut: shortcut()
+          ),
+          icon: icon,
+          appName: commandMode.target?.appName ?? "",
+          windowTitle: commandMode.windowTitle,
+          maximumHeight: maximumHeight,
+          level: level,
+          onAction: onAction,
+          onEdit: { commandMode.edit($0) }
+        )
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
+        .onChange(of: session.state, initial: true) { _, state in onState(state) }
+        .onChange(of: session.placeMismatch) { onState(session.state) }
+      }
+      Spacer(minLength: 0)
+    }
+    .ignoresSafeArea()
+  }
+}
+
+extension HotkeyManager.Selection {
+  /// The key as it is drawn on a keycap.
+  var keycap: String {
+    switch self {
+    case .fnGlobe: return "Fn"
+    case .leftCommand: return "Left ⌘"
+    case .leftOption: return "Left ⌥"
+    case .control: return "⌃"
+    case .rightCommand: return "Right ⌘"
+    case .rightOption: return "Right ⌥"
+    case .commandRightShift: return "⌘ Right ⇧"
+    case .optionRightShift: return "⌥ Right ⇧"
+    case .backslash: return "\\"
+    case .f5: return "F5"
+    }
+  }
+}

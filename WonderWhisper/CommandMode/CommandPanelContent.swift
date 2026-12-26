@@ -1,0 +1,189 @@
+import Foundation
+
+/// Something the user can do in the Command panel, by key or by click.
+enum CommandPanelAction: String, CaseIterable, Sendable {
+  case paste
+  case escape
+  case undo
+  case redo
+  case copy
+  case retry
+  case flipReading
+
+  /// Identifies the control, for VoiceOver and the off-screen click tests.
+  var controlID: String { "command.panel.\(rawValue)" }
+}
+
+/// Everything the Command panel shows for one state of a session.
+struct CommandPanelContent: Equatable {
+  enum Text: Equatable {
+    /// The words as spoken.
+    case spoken(String)
+    /// A draft still being written; its end is dimmed.
+    case arriving(String)
+    /// `changed` are the lines that differ from the version before.
+    case draft(String, changed: Set<Int>, isEditable: Bool)
+  }
+
+  struct Notice: Equatable {
+    enum Tone: Equatable { case attention, failure }
+    var title: String
+    var detail: String?
+    var tone: Tone
+  }
+
+  struct Quote: Equatable {
+    var words: String
+    /// The other way to read them; nil when they cannot be read again now.
+    var flipTitle: String?
+  }
+
+  struct Key: Equatable {
+    /// Nil for the Command shortcut, which works everywhere and is only shown here.
+    var action: CommandPanelAction?
+    var cap: String
+    var title: String
+  }
+
+  struct Button: Equatable {
+    var title: String
+    var isEnabled: Bool
+  }
+
+  var badge: String?
+  var text: Text
+  var quote: Quote?
+  var notices: [Notice] = []
+  /// What is happening, when that is all the footer says.
+  var status: String?
+  var isListening = false
+  var keys: [Key] = []
+  var button: Button?
+
+  /// Whether a notice is all there is to show.
+  var hasNoText: Bool { text == .spoken("") && !notices.isEmpty }
+
+  init(session: CommandSession, liveText: String, shortcut: String) {
+    let draft = session.draft
+    let talkAgain = Key(
+      action: nil, cap: shortcut,
+      title: draft == nil ? CommandPanelCopy.talk : CommandPanelCopy.change
+    )
+    let undo = Key(action: .undo, cap: "⌘Z", title: CommandPanelCopy.undo)
+    let close = Key(action: .escape, cap: "Esc", title: CommandPanelCopy.close)
+
+    badge = session.draftNumber.map(CommandPanelCopy.draft)
+      ?? (session.currentVersion == nil ? nil : CommandPanelCopy.original)
+    if let draft {
+      text = .draft(
+        draft,
+        changed: session.draftNumber == nil
+          ? [] : CommandChangedLines.changed(from: session.previousText, to: draft),
+        isEditable: session.canEdit
+      )
+    } else {
+      text = .spoken(session.unansweredText ?? liveText)
+    }
+
+    switch session.state {
+    case .listening:
+      if draft != nil, !liveText.isEmpty { quote = Quote(words: liveText) }
+      if draft == nil { text = .spoken(liveText) }
+      isListening = true
+      status = CommandPanelCopy.listening
+      keys = [Key(action: .escape, cap: "Esc", title: CommandPanelCopy.cancel)]
+
+    case .transcribing:
+      if draft == nil { text = .spoken(liveText) }
+      status = CommandPanelCopy.transcribing
+      keys = [close]
+
+    case .writing:
+      if let partial = session.partial { text = .arriving(partial) }
+      quote = draft == nil && session.partial == nil
+        ? nil : session.exchanges.last?.spoken.last.map { Quote(words: $0.transcript) }
+      keys = [Key(action: .escape, cap: "Esc", title: CommandPanelCopy.stop)]
+      button = Button(title: CommandPanelCopy.paste, isEnabled: false)
+
+    case .ready, .failed, .pasting:
+      quote = Self.quote(for: session)
+      notices = Self.notices(for: session)
+      if session.placeMismatch != nil, session.state == .ready {
+        keys = [Key(action: .copy, cap: "⌘C", title: CommandPanelCopy.copy), close]
+      } else if session.canRetry {
+        keys = [Key(action: .retry, cap: "⌘R", title: CommandPanelCopy.tryAgain), close]
+      } else {
+        keys = [talkAgain] + (session.canUndo ? [undo] : []) + [close]
+      }
+      if session.canPaste || session.state == .ready {
+        let title = session.pastesAsSpoken ? CommandPanelCopy.pasteAsSpoken : CommandPanelCopy.paste
+        button = Button(
+          title: session.placeMismatch == nil ? title : CommandPanelCopy.pasteHere,
+          isEnabled: session.canPaste
+        )
+      }
+
+    case .pasted:
+      if let draft { text = .draft(draft, changed: [], isEditable: false) }
+      notices = [Notice(title: CommandPanelCopy.unconfirmed, tone: .attention)]
+      keys = [Key(action: .copy, cap: "⌘C", title: CommandPanelCopy.copy), close]
+
+    case .closed:
+      break
+    }
+  }
+
+  private static func quote(for session: CommandSession) -> Quote? {
+    if session.draft != nil, let unanswered = session.unansweredText {
+      return Quote(words: unanswered)
+    }
+    guard let current = session.currentReading else { return nil }
+    let flipsTo = (current.reading ?? .instruction).flipped
+    return Quote(
+      words: current.turn.transcript,
+      flipTitle: !session.canFlipReading ? nil
+        : flipsTo == .content ? CommandPanelCopy.useAsText : CommandPanelCopy.useAsInstruction
+    )
+  }
+
+  private static func notices(for session: CommandSession) -> [Notice] {
+    var notices: [Notice] = []
+    if case .failed(let failure) = session.state {
+      switch failure {
+      case .transcription:
+        notices.append(Notice(title: CommandPanelCopy.transcriptionFailed, tone: .failure))
+      case .noSpeech: notices.append(Notice(title: CommandPanelCopy.noSpeech, tone: .attention))
+      case .writing: notices.append(Notice(title: CommandPanelCopy.writerFailed, tone: .failure))
+      case .stopped: notices.append(Notice(title: CommandPanelCopy.stopped, tone: .attention))
+      }
+    }
+    if let problem = session.pasteProblem {
+      notices.append(Notice(title: problem, tone: .attention))
+    }
+    if let mismatch = session.placeMismatch {
+      notices.append(Notice(
+        title: CommandPanelCopy.mismatch(mismatch), detail: CommandPanelCopy.choosePlace,
+        tone: .attention
+      ))
+    }
+    if notices.isEmpty, session.draft?.contains(CommandAnswerParser.gapStart) == true,
+       session.exchanges.contains(where: { $0.answer?.lookup != nil }) {
+      notices.append(Notice(title: CommandPanelCopy.lookup, tone: .attention))
+    }
+    return notices
+  }
+}
+
+/// Which lines of a draft are new or different from the version before.
+enum CommandChangedLines {
+  static func changed(from old: String?, to new: String) -> Set<Int> {
+    guard let old else { return [] }
+    let lines = new.components(separatedBy: "\n")
+    let difference = lines.difference(from: old.components(separatedBy: "\n"))
+    return Set(difference.insertions.compactMap { change in
+      guard case .insert(let offset, let line, _) = change,
+            !line.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+      return offset
+    })
+  }
+}

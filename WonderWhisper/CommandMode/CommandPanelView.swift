@@ -1,0 +1,222 @@
+import Combine
+import SwiftUI
+
+/// The Command panel, drawn from one `CommandPanelContent`. Values are those of the Paper page
+/// "Command Mode".
+struct CommandPanelView: View {
+  static let width: CGFloat = 560
+  private static let headerHeight: CGFloat = 44
+  private static let footerHeight: CGFloat = 52
+
+  private typealias Colors = DesignTokens.Palette.CommandPanel
+
+  let content: CommandPanelContent
+  let icon: NSImage?
+  let appName: String
+  let windowTitle: String?
+  /// The panel's text scrolls once the whole panel would be taller than this.
+  var maximumHeight: CGFloat = 600
+  var level: AnyPublisher<Float, Never> = Empty().eraseToAnyPublisher()
+  let onAction: (CommandPanelAction) -> Void
+  let onEdit: (String) -> Void
+
+  var body: some View {
+    VStack(spacing: 0) {
+      header
+      VStack(alignment: .leading, spacing: 12) {
+        if !content.hasNoText {
+          CommandDraftEditor(text: content.text, maximumHeight: textHeight, onEdit: onEdit)
+        }
+        if let quote = content.quote { row { quoteRow(quote) } }
+        if content.hasNoText {
+          notices
+        } else if !content.notices.isEmpty {
+          row { notices }
+        }
+      }
+      .padding(EdgeInsets(top: 4, leading: 20, bottom: 18, trailing: 20))
+      footer
+    }
+    .frame(width: Self.width)
+    .fixedSize(horizontal: false, vertical: true)
+    .background(Colors.surface)
+    .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.panel, style: .continuous))
+    .overlay {
+      RoundedRectangle(cornerRadius: DesignTokens.Radius.panel, style: .continuous)
+        .strokeBorder(Colors.border, lineWidth: 1)
+    }
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("Command Mode")
+  }
+
+  private var textHeight: CGFloat {
+    // The rows below the text are about this tall each.
+    let rows = (content.quote == nil ? 0 : 45) + CGFloat(content.notices.count) * 50
+    return max(69, maximumHeight - Self.headerHeight - Self.footerHeight - 22 - rows)
+  }
+
+  private var header: some View {
+    HStack(spacing: 8) {
+      if let icon {
+        Image(nsImage: icon).resizable().frame(width: 16, height: 16).accessibilityHidden(true)
+      }
+      Text(appName)
+        .font(DesignTokens.Typography.body.weight(.medium))
+        .foregroundStyle(DesignTokens.Palette.primary)
+      if let windowTitle, !windowTitle.isEmpty, windowTitle != appName {
+        Text(windowTitle)
+          .font(DesignTokens.Typography.body)
+          .foregroundStyle(Colors.secondaryText)
+      }
+      Spacer(minLength: 8)
+      if let badge = content.badge {
+        Text(badge)
+          .font(DesignTokens.Typography.secondary)
+          .foregroundStyle(Colors.secondaryText)
+          .layoutPriority(1)
+      }
+    }
+    .lineLimit(1)
+    .padding(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 16))
+    .frame(height: Self.headerHeight)
+  }
+
+  private func row(@ViewBuilder _ content: () -> some View) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Colors.hairline.frame(height: 1)
+      content()
+    }
+  }
+
+  private func quoteRow(_ quote: CommandPanelContent.Quote) -> some View {
+    HStack(spacing: 12) {
+      Text("\u{201C}\(quote.words.replacingOccurrences(of: "\n", with: " "))\u{201D}")
+        .font(DesignTokens.Typography.body)
+        .foregroundStyle(Colors.secondaryText)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .accessibilityLabel("You said: \(quote.words)")
+      Spacer(minLength: 0)
+      if let title = quote.flipTitle {
+        control(.flipReading, cap: "⇥", title: title)
+      }
+    }
+    .frame(minHeight: 20)
+  }
+
+  private var notices: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      ForEach(content.notices, id: \.title) { notice in
+        VStack(alignment: .leading, spacing: 2) {
+          Text(notice.title)
+            .font(DesignTokens.Typography.body.weight(.medium))
+            .foregroundStyle(notice.tone == .failure ? Colors.failure : Colors.attention)
+          if let detail = notice.detail {
+            Text(detail)
+              .font(DesignTokens.Typography.body)
+              .foregroundStyle(Colors.secondaryText)
+          }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+      }
+    }
+  }
+
+  private var footer: some View {
+    HStack(spacing: 14) {
+      if content.isListening { CommandWaveform(level: level) }
+      if let status = content.status {
+        Text(status)
+          .font(DesignTokens.Typography.secondary)
+          .foregroundStyle(Colors.secondaryText)
+        Spacer(minLength: 0)
+      }
+      ForEach(content.keys, id: \.cap) { key in
+        if let action = key.action {
+          control(action, cap: key.cap, title: key.title)
+        } else {
+          keyLabel(cap: key.cap, title: key.title).accessibilityElement(children: .combine)
+        }
+      }
+      if content.status == nil { Spacer(minLength: 0) }
+      if let button = content.button { primary(button) }
+    }
+    .padding(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
+    .frame(height: Self.footerHeight)
+    .overlay(alignment: .top) { Colors.hairline.frame(height: 1) }
+  }
+
+  private func control(_ action: CommandPanelAction, cap: String, title: String) -> some View {
+    Button { onAction(action) } label: {
+      keyLabel(cap: cap, title: title).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .focusable(false)
+    .accessibilityLabel(title)
+    .accessibilityHint("Key: \(cap)")
+    .accessibilityIdentifier(action.controlID)
+    .hitTestAnchor(action.controlID)
+  }
+
+  private func keyLabel(cap: String, title: String) -> some View {
+    HStack(spacing: 6) {
+      Text(cap)
+        .font(DesignTokens.Typography.secondary.weight(.medium))
+        .foregroundStyle(DesignTokens.Palette.primary)
+        .padding(.horizontal, 6)
+        .frame(height: 20)
+        .background(Colors.keycap, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+      Text(title)
+        .font(DesignTokens.Typography.secondary)
+        .foregroundStyle(Colors.secondaryText)
+    }
+    .fixedSize()
+  }
+
+  private func primary(_ button: CommandPanelContent.Button) -> some View {
+    Button { onAction(.paste) } label: {
+      HStack(spacing: 8) {
+        Text(button.title).font(DesignTokens.Typography.body.weight(.semibold))
+        Image(systemName: "return")
+          .font(DesignTokens.Typography.secondary)
+          .foregroundStyle(button.isEnabled ? Colors.buttonSymbol : Colors.disabledText)
+      }
+      .foregroundStyle(button.isEnabled ? DesignTokens.Palette.onPrimary : Colors.disabledText)
+      .padding(.horizontal, 14)
+      .frame(height: 30)
+      .background(
+        button.isEnabled ? DesignTokens.Palette.primary : Colors.keycap,
+        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .focusable(false)
+    .disabled(!button.isEnabled)
+    .fixedSize()
+    .accessibilityLabel(button.title)
+    .accessibilityHint("Key: Return")
+    .accessibilityIdentifier(CommandPanelAction.paste.controlID)
+    .hitTestAnchor(CommandPanelAction.paste.controlID)
+  }
+}
+
+/// Ten bars that follow the microphone.
+private struct CommandWaveform: View {
+  let level: AnyPublisher<Float, Never>
+  @State private var levels = Array(repeating: Float(0.15), count: 10)
+
+  var body: some View {
+    HStack(spacing: 3) {
+      ForEach(levels.indices, id: \.self) { index in
+        Capsule()
+          .fill(DesignTokens.Palette.CommandPanel.failure)
+          .frame(width: 3, height: 4 + 16 * CGFloat(min(max(levels[index], 0), 1)))
+      }
+    }
+    .frame(height: 20)
+    .onReceive(level) { levels = Array(levels.dropFirst()) + [$0] }
+    .accessibilityHidden(true)
+  }
+}
