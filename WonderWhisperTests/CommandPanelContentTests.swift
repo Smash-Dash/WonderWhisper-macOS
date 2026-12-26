@@ -43,17 +43,20 @@ struct CommandPanelContentTests {
     let ticket = try CommandSessionTests.say("ask for a date", in: &session)
     CommandSessionTests.answer("Hi.\n\nWhen?\n\nBye.", ticket: ticket, in: &session)
     let content = Self.content(session)
-    #expect(content.badge == "Draft 2")
+    #expect(content.badge == "Draft 2 of 2")
+    #expect(content.stepper == .init(hasPrevious: true, hasNext: false))
     #expect(content.text == .draft("Hi.\n\nWhen?\n\nBye.", changed: [2], isEditable: true))
     #expect(content.quote == .init(words: "ask for a date", flipTitle: "Use as text"))
-    #expect(content.keys.map(\.cap) == ["Right ⌥", "⌘Z", "Esc"])
+    #expect(content.keys.map(\.cap) == ["Right ⌥", "⌘C", "Esc"])
     #expect(content.button == .init(title: "Paste", isEnabled: true))
   }
 
-  @Test func contentReadingOffersInstructionAndHasNothingToUndo() throws {
+  @Test func contentReadingOffersInstructionAndHasNoOtherDraft() throws {
     let content = Self.content(try CommandSessionTests.written())
     #expect(content.quote?.flipTitle == "Use as an instruction")
-    #expect(content.keys.map(\.title) == ["Change", "Close"])
+    #expect(content.keys.map(\.title) == ["Change", "Copy", "Close"])
+    #expect(content.badge == "Draft 1")
+    #expect(content.stepper == nil)
   }
 
   @Test func changedPlaceSaysWhyAndOffersPasteHereAndCopy() throws {
@@ -211,7 +214,7 @@ struct CommandPanelContentTests {
     #expect(offered.button?.isEnabled == true)
     let content = Self.content(session)
     #expect(content.notices.map(\.title) == [CommandPanelCopy.lookup])
-    #expect(content.keys.map(\.title) == ["Change", "Close"])
+    #expect(content.keys.map(\.title) == ["Change", "Copy", "Close"])
   }
 
   @Test func aSearchIsSaidInOneLineUntilItEnds() throws {
@@ -236,7 +239,7 @@ struct CommandPanelContentTests {
     var none = session
     none.finishLookup(.notFound, id: lookup.id)
     #expect(Self.content(none).notices.map(\.title) == [CommandPanelCopy.lookupNotFound])
-    #expect(Self.content(none).keys.map(\.title) == ["Change", "Close"])
+    #expect(Self.content(none).keys.map(\.title) == ["Change", "Copy", "Close"])
     none.edit(CommandLookupSessionTests.filled)
     #expect(Self.content(none).notices.isEmpty)
     var stopped = session
@@ -248,6 +251,21 @@ struct CommandPanelContentTests {
     let filled = Self.content(session)
     #expect(filled.sources.map(CommandPanelCopy.source) == ["Source: Cinema · example.com"])
     #expect(filled.notices.isEmpty && filled.status == nil)
+  }
+
+  /// The panel speaks of the draft on screen only.
+  @Test func anotherDraftDuringASearchLooksAsItAlwaysDoes() throws {
+    var (session, lookup) = try CommandLookupSessionTests.searching(selection: "Hi Tom,")
+    session.undo()
+    let during = Self.content(session)
+    #expect(during.badge == "Original")
+    #expect(during.status == nil && during.notices.isEmpty)
+    #expect(during.keys.map(\.title) == ["Change", "Copy", "Close"])
+    #expect(during.button == .init(title: "Paste", isEnabled: true))
+    session.finishLookup(.notFound, id: lookup.id)
+    #expect(Self.content(session) == during)
+    session.redo()
+    #expect(Self.content(session).notices.map(\.title) == [CommandPanelCopy.lookupNotFound])
   }
 
   @Test func onlyWhatWasUsedIsShownAndCanBeTakenOut() throws {
@@ -304,6 +322,9 @@ struct CommandPanelContentTests {
     #expect(try press(kVK_Tab) == .action(.flipReading))
     #expect(try press(kVK_ANSI_Z, "z", .command) == .action(.undo))
     #expect(try press(kVK_ANSI_Z, "Z", [.command, .shift]) == .action(.redo))
+    #expect(try press(kVK_ANSI_LeftBracket, "[", .command) == .action(.undo))
+    #expect(try press(kVK_ANSI_RightBracket, "]", .command) == .action(.redo))
+    #expect(try press(kVK_ANSI_LeftBracket, "[") == nil)
     #expect(try press(kVK_ANSI_C, "c", .command) == .action(.copy))
     #expect(try press(kVK_ANSI_R, "r", .command) == .action(.retry))
     #expect(try press(kVK_ANSI_A, "a") == nil)

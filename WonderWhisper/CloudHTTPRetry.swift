@@ -113,8 +113,12 @@ enum CloudHTTPRetry {
     return min(maxWaitSeconds, backoff + jitter)
   }
 
+  /// Tests observe backoff in their own request without replacing or shortening the wait.
+  @TaskLocal static var onRetrySleep: (@Sendable (TimeInterval) -> Void)?
+
   private static func sleep(seconds: TimeInterval) async throws {
     guard seconds > 0 else { return }
+    onRetrySleep?(seconds)
     try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
   }
 

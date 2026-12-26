@@ -36,7 +36,10 @@ enum CommandPasteGuard {
     case (.notExposed, .notExposed):
       // Only the window can say that this is the same place, so its title has to be known.
       return now.windowTitle == nil ? .unknownPlace : nil
-    case (.notExposed, .element), (.element, .notExposed):
+    case (.notExposed, .element):
+      // The app tells its field only now. Nothing says that it is another one, or the same.
+      return .unknownPlace
+    case (.element, .notExposed):
       return .otherField
     case (.secure, _), (.unknown, _), (_, .unknown), (_, .secure):
       return .unknownPlace
@@ -67,17 +70,41 @@ enum CommandPasteGuard {
     }
   }
 
-  /// Whether the field changed from `earlier` and the text before the cursor now ends with what
-  /// was pasted. A field that ended with it already and ignored the paste has not changed. Apps
-  /// change line ends and spaces, so only the other characters are compared.
+  /// Whether what was pasted has arrived in the field that was `earlier` before: the field has
+  /// changed, and the text before its cursor ends with the pasted text, or holds it once more
+  /// than before when something was typed after it. Apps change line ends and spaces, so only the
+  /// other characters are compared.
   static func isPasted(
     _ text: String, from earlier: ActiveTextFieldContext?, to field: ActiveTextFieldContext?
   ) -> Bool {
     guard let field, field != earlier else { return false }
-    let before = field.cursorLocation.map {
+    let whole = letters(of: text)
+    let pasted = String(whole.suffix(200))
+    guard !pasted.isEmpty else { return false }
+    // Without a cursor, as in a field that lost the focus, the end of the text says nothing: it
+    // may always have been there.
+    if let earlier, field.cursorLocation == nil || earlier.cursorLocation == nil {
+      return letters(of: field.text).occurrences(of: pasted)
+        > letters(of: earlier.text).occurrences(of: pasted)
+    }
+    let before = beforeCursor(of: field)
+    // A field that told nothing before can have held the text already, unless it holds no other.
+    guard let earlier else { return before.hasSuffix(pasted) && whole.hasSuffix(before) }
+    return before.hasSuffix(pasted)
+      || before.occurrences(of: pasted) > beforeCursor(of: earlier).occurrences(of: pasted)
+  }
+
+  /// The text in front of the cursor, or all of it, without spaces and line ends.
+  private static func beforeCursor(of field: ActiveTextFieldContext) -> String {
+    let text = field.cursorLocation.map {
       String(decoding: Array(field.text.utf16.prefix($0)), as: UTF16.self)
     } ?? field.text
-    let pasted = text.filter { !$0.isWhitespace }.suffix(200)
-    return !pasted.isEmpty && before.filter { !$0.isWhitespace }.hasSuffix(pasted)
+    return letters(of: text)
   }
+
+  private static func letters(of text: String) -> String { text.filter { !$0.isWhitespace } }
+}
+
+private extension String {
+  func occurrences(of part: String) -> Int { components(separatedBy: part).count - 1 }
 }

@@ -186,62 +186,90 @@ started, only when the user says so.
   English; in other languages the lines the model named still hold.
 - **Kept words:** "Don't change …" and "Keep the word …" lock those exact words, or a whole line,
   for the rest of the session. They must be in the draft letter for letter; otherwise nothing is
-  locked and nothing is shown. The panel underlines them with dots and lists them under the draft,
-  each with a × that lets them go. "You can change it now" does the same for one of
-  them, naming the words for those, and "you can change them all" for several. Locking and letting go
-  by voice are recognised in English only.
+  locked and nothing is shown. When the user does not say the words themselves ("don't change the
+  greeting") the model picks them, only from the draft as it was before the turn. The panel
+  underlines them with dots and lists them under the draft, each with a × that lets them go. "You
+  can change it now" does the same for one of them, naming the words for those, and "you can
+  change them all" for several. Locking and letting go by voice are recognised in English only.
 - Only what the user says can lock or let go of words, never the screen, the clipboard, the field,
   a selection or the draft, and never words that are used as text.
-- Every finished answer is checked. One that alters kept words is asked for once more, with the
-  words named. If they are altered again the draft stays as it was and the panel says why.
-- The user may change kept words by hand. Undo, "Use as text" and Reopen keep the locks, except
-  that undoing a turn that only locked words, and using it as text, takes its locks away.
-- An answer that cannot be used never costs text: a whole text in the same answer is used with
-  kept words and protected lines put back; otherwise the draft and the words stay, and Try again
-  asks for the whole text.
+- Every finished answer is checked. One that is refused, because it alters kept words, changes
+  more than the user allowed or cannot be used, is asked for once more by itself; the panel just
+  keeps writing. After edits that cannot be used that is a full redraft, with kept words put back
+  and only the lines the first answer named changed. If the second answer is refused too the draft
+  and the words stay, the panel says why, and Try again sends one more request.
+- The user may change kept words by hand. A lock holds in every draft that has the words, and
+  Reopen keeps it, with two exceptions: a turn that only locked words, or only let them go, holds
+  from its own draft on, and words that are used as text lock nothing. × lets go in all drafts.
 - While edits arrive the panel shows the whole draft and follows the line being written.
-- Changed paragraphs have a bar beside them. Every change and hand edit is a draft of its own that
-  Undo and Redo move between.
+- Changed paragraphs have a bar beside them, compared with the draft they were made from.
+- **Drafts:** every change and every stretch of typing is a draft of its own with a fixed number.
+  From the second on the header shows "‹ Draft 2 of 3 ›"; the chevrons, ⌘[ and ⌘], and ⌘Z and ⇧⌘Z
+  all do the same: show the draft before or after. The draft on screen is the draft: Paste, Paste
+  here, Copy, typing, kept words, "Use as text" and the next spoken change all work on it. Looking
+  at another draft changes nothing. A change or typing in an older draft adds a new one at the end;
+  no draft is ever removed, and a reopened session has them all. Text that was selected at the
+  start is "Original", the step before Draft 1; it works like any draft, so a paste of it puts the
+  old text back. Before Draft 1 the selected text has no Paste. While a turn is heard, written or
+  pasted the chevrons wait. The model is told when the user went back, and which draft it starts
+  from.
 - Keys: the shortcut talks again, Return pastes, Shift-Return makes a new line, Esc cancels,
-  stops or closes, Tab uses the words the other way, ⌘Z / ⇧⌘Z undo and redo, ⌘C copies, ⌘R tries
-  again. Every one but the shortcut, Shift-Return and Redo is also a control. The app behind the
+  stops or closes, Tab uses the words the other way, ⌘[ / ⌘] and ⌘Z / ⇧⌘Z show the previous and
+  the next draft, ⌘C copies, ⌘R tries again. Every one but the shortcut and Shift-Return is also a
+  control. The app behind the
   panel stays active.
 - **Paste** checks the place again as the last thing before the insertion: app, window number,
   title, focused field, password fields and, when it replaces one, the selection. If anything
   differs nothing is pasted; the panel says what changed and offers "Paste here" and Copy. An unread count or dot in the
-  title does not count as a difference. A paste is sent once and never repeated. When the text
-  cannot be read back, the panel says the paste could not be confirmed.
+  title does not count as a difference. A paste is sent once and never repeated. It counts as
+  confirmed only when the text is seen in the field that was checked; in any other case, and in an
+  app that does not show its fields, the panel says the paste could not be confirmed.
+- Keys typed after Return belong after the text: they are held until it is in, for a fraction of a
+  second and never longer than 1.5 seconds, and then go to the app in the order they were typed. A
+  second Return straight after the first is dropped. Nothing is held at any other time. If the
+  text could not go in while they are held, it is not pasted and the panel says so.
+- Return and the Paste button do nothing while a session that was opened again waits for its app
+  to tell the place. The panel stays and keeps the keyboard. It waits only for an app that can be
+  asked to turn its Accessibility on.
 - An app that tells nothing of its fields is asked to turn its Accessibility on, which takes it
-  about 2 seconds. Electron apps keep it on until they quit. The Chromium browsers in
+  about 2 seconds. One that cannot be asked, such as Safari, is read again for up to 0.2 seconds,
+  because the first question wakes it. An app that tells its field only later is refused with "Can't
+  tell where the text would go". Electron apps keep it on until they quit. The Chromium browsers in
   `AppAccessibilitySwitch.browsers` have it on only while the panel is open, unless it was on
   already. The first draft waits for the answer, 2.5 seconds after key-down at most, because text
   may turn out to be selected.
 - An app that still tells nothing is accepted only with the same process, window and title: there
-  another field in the same window cannot be told apart. Before the paste its own Copy menu item is
-  pressed once and the clipboard put back. If that copied text, nothing is pasted and the panel
-  asks for the place, because the paste would replace a selection the panel never showed.
+  another field in the same window cannot be told apart.
+- When an app does not say whether text is selected, the paste could replace a selection the panel
+  never showed. So its own Copy menu item is pressed once before the paste and the clipboard put
+  back. If that copies anything, or if there is no way to tell because the app has no such menu
+  item, nothing is pasted and the panel offers "Paste here", which does not ask again.
 - **When something fails** the words stay in the panel, with Try again and "Paste as spoken". A
   recording that cannot be transcribed goes to History, where it can be run again.
 - **Looking up a fact:** "Insert the address of …" leaves `[look up: …]` in the draft, and the app
   searches the web for it with a request of its own (OpenRouter's web search, with the model of
   Command Mode). The rest of the draft is shown and can be edited meanwhile. The fact takes the
-  place of the brackets and nothing else changes; undo takes back the whole turn.
+  place of the brackets and nothing else changes; the draft keeps its number.
   - A search is only made when the words of that turn ask for a public fact ("look up", "insert the
     address of", "put their opening hours in"). This is recognised in English. Any other turn makes
     one request, as before. A private detail ("my address", "her number", "their home address")
     never starts one.
   - When the brackets are there and no search was started, the panel offers "Look it up" (⌘R),
     also after later turns. That click is the request, in any language. It is not offered while
-    lookups are off or the gateway has no search.
+    lookups are off, the gateway has no search, or a search runs for another draft.
   - Only words the user has said in this session are sent: the model's wording when every word of
     it was spoken, otherwise the spoken sentence that asked, or after "Look it up" the whole turn
     that left the brackets, cut to 200 characters. Never the draft, a selection, text from
     the screen, messages or notes.
-  - The search has 8 seconds. Return does nothing until it ends, so that the brackets are not pasted
-    a moment before the fact; afterwards Return pastes, whatever the outcome. Esc stops the search
-    first and closes the panel the next time.
-  - Undo, typing over the brackets, using the words the other way, closing, and a new turn once its
-    words are sent end the search. A late result changes nothing.
+  - The search has 8 seconds. On the draft that waits for it Return does nothing until it ends, so
+    that the brackets are not pasted a moment before the fact; afterwards Return pastes, whatever
+    the outcome. Esc there stops the search first and closes the panel the next time.
+  - The search belongs to the draft with the brackets, not to the screen. Looking at another draft
+    or the Original leaves it running, and that draft can be copied, changed by hand and pasted as
+    always. The fact goes into the draft with the brackets and every one made from it that still has
+    them, whichever is on screen, and into no other. The panel speaks only of the draft on screen.
+  - Typing over the brackets, using the words the other way, a paste, closing, and a new turn once
+    its words are sent end the search. A late result changes nothing.
   - What comes back is one line of plain text of at most 300 characters, with a page the search
     itself reports. Anything else counts as not found: tags, brackets, or a link or email address
     nobody asked for. It can lock nothing and start no other search.
@@ -272,8 +300,9 @@ started, only when the user says so.
 - "Reopen Last Command" in the menu bar menu brings the last session back until the app quits. A
   session that was pasted already is only pasted again with "Paste here".
 - History gets one entry per session, when it is pasted or closed, with all its words and the
-  draft as it was then. Only a later change to a reopened session adds another. History does not
-  say whether a draft was pasted.
+  draft on screen. When that is the Original or an emptied draft, a close keeps the newest draft
+  with text. A reopened session only adds an entry for something that is not there yet. History
+  does not say whether a draft was pasted.
 - The recording is kept with a session of one turn. With more turns the recordings are deleted:
   "transcribe again" in History would replace the words of the whole session with those of one.
 - English text is written in American spelling on a Mac set to the United States and in British

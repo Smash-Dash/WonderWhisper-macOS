@@ -22,7 +22,7 @@ struct CommandLookupSessionTests {
     let ticket = try need(session.receiveTranscript("insert the address", turn: 1))
     let lookup = try need(session.beginLookup(for: ticket))
     check(session.receiveAnswer(
-      CommandAnswer(reading: .content, draft: draft, lookup: "the address", locks: locks),
+      CommandAnswer(reading: .mixed, draft: draft, lookup: "the address", locks: locks),
       ticket: ticket
     ))
     return (session, lookup)
@@ -58,16 +58,17 @@ struct CommandLookupSessionTests {
   /// A gap that no search was started for can still be asked for, also after later turns.
   @Test func anOpenGapIsOfferedUntilItIsSearchedFor() throws {
     var session = try CommandSessionTests.written(Self.draft)
-    #expect(session.gapToOffer == Self.gap)
+    #expect(session.gapToOffer?.text == Self.gap)
     let asked = session.exchanges.first?.spoken
     let ticket = try CommandSessionTests.say("shorter", in: &session)
     #expect(session.gapToOffer == nil)
     check(session.receiveAnswer(
       CommandAnswer(reading: .instruction, draft: "At \(Self.gap)."), ticket: ticket
     ))
-    #expect(session.gapToOffer == Self.gap)
     // The words that go out are those of the turn that left it, not "shorter".
-    #expect(session.exchange(leaving: Self.gap)?.spoken == asked)
+    let gap = try need(session.gapToOffer)
+    #expect(gap == .init(text: Self.gap, version: 0))
+    #expect(session.exchange(leaving: gap)?.spoken == asked)
     let lookup = try need(session.beginOfferedLookup())
     #expect(session.isLookingUp && !session.canPaste)
     #expect(session.gapToOffer == nil)
@@ -120,16 +121,137 @@ struct CommandLookupSessionTests {
     #expect(session.sources.isEmpty)
   }
 
-  @Test func undoEndsTheSearchAndALateResultChangesNothing() throws {
+  // MARK: - Another draft on screen
+
+  /// The Original is on screen when the search ends: only the draft with the gap changes.
+  @Test func aSearchGoesOnWhileTheOriginalIsOnScreen() throws {
     var (session, lookup) = try Self.searching(selection: "Hi Tom,")
     session.undo()
-    #expect(!session.isLookingUp)
+    #expect(session.isSearching && !session.isLookingUp)
+    // It can be pasted, and what is typed in it is not about the search.
+    #expect(session.draft == "Hi Tom," && session.canPaste)
+    session.edit("Hi Tim,")
+    session.stopLookup()
+    #expect(session.isSearching)
     session.finishLookup(.found(try Self.fact()), id: lookup.id)
-    #expect(session.draft == "Hi Tom,")
-    session.redo()
-    #expect(session.draft == Self.draft)
-    #expect(session.canPaste)
+    #expect(session.versions.map(\.text) == ["Hi Tom,", Self.filled, "Hi Tim,"])
+    #expect(session.draft == "Hi Tim,")
+    #expect(session.sources.isEmpty)
+    session.undo()
+    #expect(session.draft == Self.filled)
+    #expect(session.sources.count == 1)
+    #expect(session.unfilledLookup == nil && session.gapToOffer == nil)
   }
+
+  /// An earlier draft is on screen when the search ends, and the user comes back.
+  @Test func goingBackToTheDraftWithTheGapFindsTheSearchAsItStands() throws {
+    var session = try CommandSessionTests.written("One.")
+    let ticket = try CommandSessionTests.say("insert the address", in: &session)
+    let lookup = try need(session.beginLookup(for: ticket))
+    CommandSessionTests.answer(Self.draft, ticket: ticket, in: &session)
+    session.undo()
+    #expect(!session.isLookingUp && session.canPaste)
+    session.redo()
+    #expect(session.isLookingUp && !session.canPaste)
+    session.undo()
+    for outcome in [CommandLookupOutcome.notFound, .failed, .found(try Self.fact())] {
+      var ended = session
+      ended.finishLookup(outcome, id: lookup.id)
+      // It says nothing about the draft on screen.
+      #expect(ended.draft == "One.")
+      #expect(ended.unfilledLookup == nil && !ended.canLookUpAgain && ended.gapToOffer == nil)
+      ended.redo()
+      switch outcome {
+      case .notFound: #expect(ended.unfilledLookup == .notFound && ended.draft == Self.draft)
+      case .failed: #expect(ended.canLookUpAgain && ended.draft == Self.draft)
+      case .found: #expect(ended.draft == Self.filled)
+      }
+      #expect(ended.canPaste)
+    }
+  }
+
+  @Test func everyDraftMadeFromTheOneWithTheGapIsFilled() throws {
+    var (typed, lookup) = try Self.searching()
+    typed.edit(Self.draft.replacingOccurrences(of: "Tom", with: "Tim"))
+    typed.undo()
+    typed.edit(Self.draft.replacingOccurrences(of: "Tom", with: "Ann"))
+    #expect(typed.versions.map(\.base) == [nil, 0, 0])
+    typed.finishLookup(.found(try Self.fact()), id: lookup.id)
+    #expect(typed.versions.map(\.text) == ["Tom", "Tim", "Ann"].map {
+      Self.filled.replacingOccurrences(of: "Tom", with: $0)
+    })
+
+    // The same with two answers, and the search asked for in one of them.
+    var spoken = try CommandSessionTests.written(Self.draft)
+    for draft in ["A \(Self.gap).", "B \(Self.gap)."] {
+      while spoken.canUndo { spoken.undo() }
+      let ticket = try CommandSessionTests.say("shorter", in: &spoken)
+      CommandSessionTests.answer(draft, ticket: ticket, in: &spoken)
+    }
+    let offered = try need(spoken.beginOfferedLookup())
+    spoken.undo()
+    #expect(spoken.isLookingUp)
+    spoken.finishLookup(.found(try Self.fact()), id: offered.id)
+    #expect(spoken.versions.map(\.text) == [Self.filled, "A 8 Grange Road.", "B 8 Grange Road."])
+  }
+
+  /// The same brackets in a draft that was not made from it can mean something else.
+  @Test func aDraftThatWasNotMadeFromTheOneWithTheGapStays() throws {
+    var session = try CommandSessionTests.written("A \(Self.gap).", selection: "Old")
+    session.undo()
+    let ticket = try CommandSessionTests.say("insert the address", in: &session)
+    let lookup = try need(session.beginLookup(for: ticket))
+    CommandSessionTests.answer("B \(Self.gap).", ticket: ticket, in: &session)
+    session.undo()
+    // One search at a time.
+    #expect(!session.isLookingUp && session.gapToOffer == nil)
+    #expect(session.canPaste)
+    session.finishLookup(.found(try Self.fact()), id: lookup.id)
+    #expect(session.versions.map(\.text) == ["Old", "A \(Self.gap).", "B 8 Grange Road."])
+    #expect(session.sources.isEmpty)
+    #expect(session.gapToOffer == .init(text: Self.gap, version: 1))
+  }
+
+  /// Brackets go out only once no search is running that would fill them.
+  @Test func aDraftThatStillHasItsGapCanBePasted() throws {
+    let (session, lookup) = try Self.searching(selection: "Old")
+    var waiting = session
+    check(waiting.beginPaste() == nil)
+    waiting.finishLookup(.notFound, id: lookup.id)
+    #expect(waiting.beginPaste()?.text == Self.draft)
+
+    var other = session
+    other.undo()
+    #expect(other.beginPaste()?.text == "Old")
+    #expect(other.isSearching)
+    other.finishPaste(.refused(.otherApp))
+    #expect(other.isSearching)
+    check(other.beginPaste() != nil)
+    // Nobody waits for it any more.
+    other.finishPaste(.confirmed)
+    #expect(other.lookup == nil)
+    check(other.reopen())
+    other.redo()
+    #expect(other.draft == Self.draft && other.canPaste)
+    #expect(other.gapToOffer?.text == Self.gap)
+  }
+
+  /// Its words count from the draft on screen, whichever search ran.
+  @Test func theWriterIsToldOfAFilledGapOnlyFromThatDraft() throws {
+    var (session, lookup) = try Self.searching(selection: "Old")
+    session.undo()
+    session.finishLookup(.found(try Self.fact()), id: lookup.id)
+    var older = session
+    _ = try CommandSessionTests.say("shorter", in: &older)
+    #expect(older.exchanges.last?.change == .wentBack)
+    #expect(older.exchanges.last?.start == "Old")
+    session.redo()
+    _ = try CommandSessionTests.say("shorter", in: &session)
+    #expect(session.exchanges.last?.change == .filled)
+    #expect(session.exchanges.last?.start == Self.filled)
+  }
+
+  // MARK: - Ends of a search
 
   @Test func aNewRequestEndsTheSearchAndSpeakingAloneDoesNot() throws {
     var (session, lookup) = try Self.searching()

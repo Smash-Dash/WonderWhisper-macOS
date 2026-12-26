@@ -10,6 +10,8 @@ import Testing
 struct CommandPanelRenderTests {
   private static let outputDirectory = ProcessInfo.processInfo.environment["WW_RENDER_DIR"]
 
+  /// Drawn with a window title that does not fit beside the drafts.
+  private static let narrowTitle = "narrow-title"
   private static let first = """
     Hi Priya,
 
@@ -110,6 +112,50 @@ struct CommandPanelRenderTests {
       ),
       ticket: severalTicket
     ))
+    var severalRefused = several
+    let refusedTicket = try CommandSessionTests.say("make it one line", in: &severalRefused)
+    severalRefused.refuseAnswer(.brokenLock([kept, "Hi Lena,"], asked: []), ticket: refusedTicket)
+
+    // Paper artboard "Command Mode · switch drafts, recent sessions", left, and its neighbours.
+    let marta = "Hi Marta,\n\nThe tiling looks fantastic, thank you. 3 things to fix from this "
+      + "morning's walkthrough:\n\n"
+    let faults = [
+      "The worktop should be slate, not charcoal.",
+      "The extractor fan needs venting outside, as quoted.",
+      "The plumber missed Tuesday, so we lost a day."
+    ]
+    let list = marta + faults.enumerated().map { "\($0.offset + 1). \($0.element)" }
+      .joined(separator: "\n")
+    var last = try CommandSessionTests.written(
+      marta + faults.joined(separator: " "), said: "tell marta what to fix",
+      selection: "tiling ok. worktop colour wrong, fan not vented, plumber no show tuesday"
+    )
+    for (words, draft) in [
+      ("Make the 3 things a numbered list", list),
+      ("Ask for the date by Friday, leave the rest alone",
+       list + "\n\nCould you send me a date for all 3 by Friday?")
+    ] {
+      let ticket = try CommandSessionTests.say(words, in: &last)
+      CommandSessionTests.answer(draft, ticket: ticket, in: &last)
+    }
+    var middle = last
+    middle.undo()
+    var firstDraft = middle
+    firstDraft.undo()
+    var original = firstDraft
+    original.undo()
+    var fromOlder = middle
+    let olderTicket = try CommandSessionTests.say("Say please and thank you", in: &fromOlder)
+    var olderWriting = fromOlder
+    olderWriting.receivePartial(list + "\n\nThank", ticket: olderTicket)
+    CommandSessionTests.answer(
+      list + "\n\nPlease let me know when, and thank you.", ticket: olderTicket, in: &fromOlder
+    )
+    // With nothing selected at the start there is no step before the first draft.
+    var firstOfAll = changed
+    firstOfAll.undo()
+    var olderListening = middle
+    check(olderListening.beginTurn())
 
     // Paper frame "Locked words and lookup" with its source, and the states of a search.
     let address = "[look up: address of Orchard Cineleisure]"
@@ -138,6 +184,24 @@ struct CommandPanelRenderTests {
     var read = ready
     for kind in CommandReference.Kind.allCases { read.add(CommandReference(kind: kind, text: "x")) }
 
+    // The same search while the user looks at the other draft, and back at the filled one.
+    var searchingSecond = try CommandSessionTests.written(
+      "Hi Lena,\n\nLet’s meet before the film on Saturday.\n\nSam"
+    )
+    let secondTicket = try CommandSessionTests.say("Insert the address", in: &searchingSecond)
+    let secondSearch = try need(searchingSecond.beginLookup(for: secondTicket))
+    CommandSessionTests.answer(meeting, ticket: secondTicket, in: &searchingSecond)
+    var searchingElsewhere = searchingSecond
+    searchingElsewhere.undo()
+    var filledAway = searchingElsewhere
+    let cinema = try need(CommandSource(
+      address: "https://www.example.com/contact", title: "Orchard Cineleisure"
+    ))
+    filledAway.finishLookup(.found(try need(CommandFact(
+      "8 Grange Road, Singapore 239695", sources: [cinema], cue: CommandSpokenCue("")
+    ))), id: secondSearch.id)
+    filledAway.redo()
+
     let long = (1...30).map { "\($0). A line of the list that is long enough to be read." }
     return [
       ("01-listening", CommandSession(), spoken),
@@ -163,13 +227,26 @@ struct CommandPanelRenderTests {
       ("21-rest-kept-draft", outside, ""),
       ("22-several-locked", several, ""),
       ("23-locked-listening", lockedTalking, "make it a bit"),
-      ("24-looking-up", searching, ""),
-      ("25-source", sourced, ""),
-      ("26-sources-and-context", crowded, ""),
-      ("27-nothing-found", missing, ""),
-      ("28-search-failed", broken, ""),
-      ("29-context", read, ""),
-      ("31-look-it-up", gap, "")
+      ("24-locks-kept-draft", severalRefused, ""),
+      ("25-draft-middle", middle, ""),
+      ("26-draft-first", firstDraft, ""),
+      ("27-draft-last", last, ""),
+      ("28-draft-original", original, ""),
+      ("29-draft-from-an-older-one", fromOlder, ""),
+      ("30-draft-\(narrowTitle)", middle, ""),
+      ("31-draft-listening", olderListening, "make it a bit"),
+      ("32-draft-writing", olderWriting, ""),
+      ("33-draft-first-of-all", firstOfAll, ""),
+      ("34-looking-up", searching, ""),
+      ("35-source", sourced, ""),
+      ("36-sources-and-context", crowded, ""),
+      ("37-nothing-found", missing, ""),
+      ("38-search-failed", broken, ""),
+      ("39-context", read, ""),
+      ("41-look-it-up", gap, ""),
+      ("42-looking-up-second-draft", searchingSecond, ""),
+      ("43-looking-up-another-on-screen", searchingElsewhere, ""),
+      ("44-filled-while-away", filledAway, "")
     ]
   }
 
@@ -189,9 +266,12 @@ struct CommandPanelRenderTests {
         let host = NSHostingView(rootView: CommandPanelView(
           content: CommandPanelContent(
             session: session, liveText: liveText, shortcut: "Right ⌥",
-            offersLookup: name == "31-look-it-up"
+            offersLookup: name == "41-look-it-up"
           ),
-          icon: icon, appName: "Mail", windowTitle: "Re: Rollout plan", maximumHeight: 480,
+          icon: icon, appName: "Mail", windowTitle: name.hasSuffix(Self.narrowTitle)
+            ? "Re: Kitchen refit, tiling, worktop and extractor fan: what is left for next week"
+            : "Re: Rollout plan",
+          maximumHeight: 480,
           onAction: { _ in }, onEdit: { _ in }, onUnlock: { _ in }
         )
         .padding(40)
@@ -245,7 +325,7 @@ struct CommandPanelRenderTests {
       window.close()
       let suffix = scheme == .dark ? "dark" : "light"
       try rep.representation(using: .png, properties: [:])?
-        .write(to: directory.appendingPathComponent("30-settings-\(suffix).png"))
+        .write(to: directory.appendingPathComponent("40-settings-\(suffix).png"))
     }
   }
 }

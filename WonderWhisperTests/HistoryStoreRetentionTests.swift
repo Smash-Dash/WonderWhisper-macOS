@@ -58,6 +58,8 @@ struct HistoryStoreRetentionTests {
       llmSeconds: nil, totalSeconds: nil
     )
     try await waitUntil { history.entries.first?.output == "New." && fixture.count("entries") == 3 }
+    // Each entry's file goes first, then its media.
+    try await waitUntil { fixture.count("audio") <= 2 && fixture.count("images") <= 2 }
 
     let kept = [history.entries[0].id] + fixture.written.suffix(2).reversed().map(\.id)
     #expect(history.entries.map(\.id) == kept)

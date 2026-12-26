@@ -116,21 +116,30 @@ struct DictationControllerSessionTests {
     if let url = recorder.recordingURL { try? FileManager.default.removeItem(at: url) }
   }
 
-  @Test func cancelDuringTheTailStopsAtOnceAndInsertsNothing() async {
+  @Test func cancelDuringTheTailStopsAtOnceAndInsertsNothing() async throws {
     let recorder = FakeRecorder(samples: speech())
     let transcriber = FakeTranscriber()
     let inserter = FakeInserter()
     let controller = await makeController(
-      recorder: recorder, transcriber: transcriber, inserter: inserter, tail: 1.0
+      recorder: recorder, transcriber: transcriber, inserter: inserter, tail: 30
     )
     await controller.toggle(userPrompt: "")
-    let started = DictationClock.now()
     let stop = Task { await controller.finish(userPrompt: "") }
-    try? await Task.sleep(nanoseconds: 100_000_000)
+    // Enter the real fixed wait before cancelling. The long tail is a backstop, never a budget.
+    for _ in 0..<1_000 {
+      if await controller.releaseTailTask != nil { break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    let tail = try #require(await controller.releaseTailTask)
+    #expect(!tail.isCancelled)
+    #expect(recorder.stopCount == 0)
     await controller.cancel()
+    #expect(tail.isCancelled, "cancel must interrupt the in-flight wait before returning")
+    #expect(recorder.stopCount == 1)
+    if !tail.isCancelled { tail.cancel() } // Unwind even when the assertion fails.
+    if case .success = await tail.result { Issue.record("The tail ran to completion") }
     await stop.value
 
-    #expect(DictationClock.now() - started < 0.8, "cancel must not wait out the tail")
     #expect(await transcriber.calls == 0)
     #expect(inserter.inserted.isEmpty)
     #expect(await controller.currentState() == .idle)

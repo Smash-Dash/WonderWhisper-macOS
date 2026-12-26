@@ -14,8 +14,18 @@ struct StorageIdentityPinTests {
   }
 
   /// The UserDefaults domain and the TCC grants follow the built app's bundle identifier.
-  @Test func hostAppIsBuiltUnderTheShippingBundleIdentifier() {
-    #expect(Bundle.main.bundleIdentifier == "com.danekapoor.hermeswhisper")
+  @Test func hostAppIsBuiltUnderTheShippingBundleIdentifier() throws {
+    // When QA must run under a separate identity, pin both products. The host adds only the
+    // QA prefix to the inherited identifier. Inspect the ordinary build without launching it.
+    if let path = ProcessInfo.processInfo.environment["WW_TEST_SHIPPING_APP"] {
+      #expect(Bundle.main.bundleIdentifier == "org.qa.com.danekapoor.hermeswhisper")
+      let shipping = try #require(Bundle(path: path))
+      let executable = try #require(shipping.executablePath)
+      #expect(FileManager.default.isExecutableFile(atPath: executable))
+      #expect(shipping.bundleIdentifier == "com.danekapoor.hermeswhisper")
+    } else {
+      #expect(Bundle.main.bundleIdentifier == "com.danekapoor.hermeswhisper")
+    }
   }
 
   /// Outside tests and QA builds the Keychain service is the bundle identifier; under tests it

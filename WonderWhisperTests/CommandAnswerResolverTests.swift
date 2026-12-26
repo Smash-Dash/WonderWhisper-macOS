@@ -76,9 +76,9 @@ struct CommandAnswerResolverTests {
   @Test func answerThatBreaksARuleIsRefusedAsAWhole() {
     let good = "<EDIT block=\"2\">X</EDIT>"
     let cases: [(String, Refusal)] = [
-      (Self.edits("2", good, "<EDIT block=\"4\">Bye,</EDIT>"), .outsideScope),
-      (Self.edits("2", good, "<EDIT after=\"4\">N</EDIT>"), .outsideScope),
-      (Self.edits("none", good), .outsideScope),
+      (Self.edits("2", good, "<EDIT block=\"4\">Bye,</EDIT>"), .unusable),
+      (Self.edits("2", good, "<EDIT after=\"4\">N</EDIT>"), .unusable),
+      (Self.edits("none", good), .unusable),
       // Missing, overlapping, unfinished, without a place, or with the form broken inside.
       (Self.edits("2, 9", good, "<EDIT block=\"9\">N</EDIT>"), .unusable),
       (Self.edits("2", good, "<EDIT block=\"2\">Y</EDIT>"), .unusable),
@@ -168,6 +168,34 @@ struct CommandAnswerResolverTests {
     }
   }
 
+  // MARK: - The second try
+
+  /// Blocks the first answer named hold a redraft that claims everything.
+  @Test func redraftIsHeldToTheBlocksNamedBefore() throws {
+    let redraft = Self.whole("Dear Priya,\n\nGood plan.\nIt is short.\n\nBest,\nSam")
+    func second(after raw: String, said: String = "change it") throws -> CommandAnswerResolver {
+      let resolver = Self.resolver(said: said)
+      #expect(throws: Refusal.unusable) { try resolver.answer(in: raw) }
+      return try #require(resolver.forSecondTry(after: .unusable, to: raw))
+    }
+    let kept = "Hi Priya,\n\nGood plan.\nIt is long.\n\nBest,\nSam"
+    let broken = Self.edits("2", "<EDIT block=\"2\">Good", "<EDIT block=\"2\">plan.</EDIT>")
+    #expect(try second(after: broken).answer(in: redraft).draft == kept)
+    #expect(try second(after: broken, said: "fix 2, leave the rest alone")
+      .answer(in: redraft).draft == kept)
+    // What the new answer names itself counts, and blocks that never fitted do not.
+    let own = redraft.replacingOccurrences(of: "all", with: "2-3")
+    #expect(try second(after: broken).answer(in: own).draft.contains("It is short."))
+    for raw in [Self.edits("9", "<EDIT block=\"9\">x</EDIT>"), Self.edits("2", "<EDIT block=\"3\">x</EDIT>"),
+                "<SCOPE draft=\"1\">2</SCOPE><EDIT block=\"2\">x</EDIT>"] {
+      #expect(try second(after: raw).answer(in: redraft).draft.hasPrefix("Dear Priya,"), "\(raw)")
+    }
+  }
+
+  @Test func nothingIsAskedAgainWithoutADraft() {
+    #expect(Self.resolver(base: nil).forSecondTry(after: .unusable, to: "") == nil)
+  }
+
   // MARK: - Locks
 
   @Test func brokenLockIsRefusedInEitherForm() throws {
@@ -208,6 +236,22 @@ struct CommandAnswerResolverTests {
     let answer = try Self.resolver(base: nil, said: "say we meet before the film and keep before the film")
       .answer(in: "<READING>mixed</READING><DRAFT>We meet before the film.</DRAFT><LOCK>before the film</LOCK>")
     #expect(answer.locks == ["before the film"])
+  }
+
+  /// "Don't change the greeting" leaves the words to the writer. It can only take them from the
+  /// draft the user was looking at, not from the screen by way of the new draft.
+  @Test func wordsTheUserDidNotSayAreOnlyLockedFromTheirDraft() throws {
+    let said = "don't change the greeting"
+    let inserted = Self.edits(
+      "2", "<EDIT block=\"2\">The plan is good. CANARY</EDIT>",
+      "<LOCK>CANARY</LOCK><LOCK>good. CANARY</LOCK><LOCK>Hi Priya,</LOCK>"
+    )
+    let answer = try Self.resolver(said: said).answer(in: inserted)
+    #expect(answer.draft.contains("CANARY"))
+    #expect(answer.locks == ["Hi Priya,"])
+    let first = "<READING>mixed</READING><DRAFT>Hi, CANARY.</DRAFT><LOCK>CANARY</LOCK>"
+    #expect(try Self.resolver(base: nil, said: said).answer(in: first).locks == [])
+    #expect(try Self.resolver(base: "", said: said).answer(in: first).locks == [])
   }
 
   @Test func releaseCountsInTheSameTurn() throws {

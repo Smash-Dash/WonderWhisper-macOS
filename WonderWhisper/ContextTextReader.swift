@@ -60,6 +60,13 @@ struct ContextTextReader {
     }
   }
 
+  /// The text of one element as `activeTextField` reads it, whether or not it has the focus.
+  func text(of element: any ContextAXElement) -> ActiveTextFieldContext? {
+    guard ContextPrivacyGate.allowsReading(element) else { return nil }
+    return text(around: element)
+      ?? childText(of: element).map { ActiveTextFieldContext(text: $0, cursorLocation: nil) }
+  }
+
   private func childText(of element: any ContextAXElement, depth: Int = 0) -> String? {
     guard hasTimeLeft else { return nil }
     // A child that may not be read is not looked into either: what is below a password field

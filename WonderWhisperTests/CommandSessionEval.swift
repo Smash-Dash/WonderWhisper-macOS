@@ -18,7 +18,7 @@ enum CommandSessionEval {
 
   enum Step: Sendable {
     case says(String, [Check])
-    case undoes
+    case goesBack
     case types(@Sendable (String) -> String)
   }
 
@@ -74,7 +74,7 @@ enum CommandSessionEval {
     var results: [Turn] = []
     for step in script.steps {
       switch step {
-      case .undoes: session.undo()
+      case .goesBack: session.undo()
       case .types(let change): session.edit(change(session.draft ?? ""))
       case .says(let words, let checks):
         if session.state != .listening { _ = session.beginTurn() }
@@ -155,9 +155,11 @@ enum CommandSessionEval {
       case .edits:
         do {
           answer = try resolver.answer(in: raw)
-        } catch CommandAnswerResolver.Refusal.brokenLock(let phrases, _) {
-          answer = try resolver.answer(
-            in: try await ask(messages + CommandPrompt.correction(of: raw, broken: phrases))
+        } catch let refusal as CommandAnswerResolver.Refusal {
+          guard let second = resolver.forSecondTry(after: refusal, to: raw),
+                session.writeAgain(ticket: ticket) else { throw refusal }
+          answer = try second.answer(
+            in: try await ask(CommandPrompt.correcting(raw, refused: refusal, in: messages))
           )
         }
       }

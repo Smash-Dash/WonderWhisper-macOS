@@ -34,6 +34,11 @@ struct CommandPlace: @unchecked Sendable {
   let field: Field
   let selection: Selection
 
+  var element: (any ContextAXElement)? {
+    if case .element(let element) = field { return element }
+    return nil
+  }
+
   func isSameWindow(as other: CommandPlace) -> Bool {
     isFrontmost && other.isFrontmost && processIdentifier == other.processIdentifier
       && windowNumber == other.windowNumber && hasSameTitle(as: other)

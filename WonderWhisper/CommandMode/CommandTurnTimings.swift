@@ -13,7 +13,7 @@ struct CommandTurnTimings: Equatable, Sendable {
   var ready: TimeInterval?
   /// Whether the answer was edits to blocks and not a whole text.
   var isEdit = false
-  /// Whether it had to be asked for a second time, for a broken lock.
+  /// Whether the first answer was refused and it was asked for a second time.
   var isSecondTry = false
 
   func logLine(outcome: String) -> String {

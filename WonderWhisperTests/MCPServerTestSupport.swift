@@ -206,29 +206,6 @@ enum MCPRawHTTP {
     return Data(text.utf8) + Data(body.utf8)
   }
 
-  /// A port nothing is listening on right now.
-  static func freePort() -> Int {
-    let fd = socket(AF_INET, SOCK_STREAM, 0)
-    defer { close(fd) }
-    var address = sockaddr_in()
-    address.sin_family = sa_family_t(AF_INET)
-    address.sin_port = 0
-    inet_pton(AF_INET, "127.0.0.1", &address.sin_addr)
-    _ = withUnsafePointer(to: &address) {
-      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-        bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-      }
-    }
-    var bound = sockaddr_in()
-    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-    _ = withUnsafeMutablePointer(to: &bound) {
-      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-        getsockname(fd, $0, &length)
-      }
-    }
-    return Int(UInt16(bigEndian: bound.sin_port))
-  }
-
   /// A listening socket that holds a port, to test "port in use".
   static func occupy(port: Int) -> Int32? {
     let fd = socket(AF_INET, SOCK_STREAM, 0)

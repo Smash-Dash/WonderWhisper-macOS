@@ -26,6 +26,11 @@ final class ScreenContextService {
         reader(for: target).activeTextField()
     }
 
+    /// The text of `field` in `target`, whether or not it still has the focus.
+    func text(of field: any ContextAXElement, in target: ContextTarget) -> ActiveTextFieldContext? {
+        reader(for: target).text(of: field)
+    }
+
     func selectedText(in target: ContextTarget) -> String? {
         // Try Accessibility APIs first (fast, non-destructive)
         let ax = reader(for: target).selection()
@@ -44,12 +49,11 @@ final class ScreenContextService {
         }
     }
 
-    /// Whether an app that tells nothing of its fields has something selected: whether its own
-    /// Copy menu item copies anything. The text is only looked at, never kept. No keys are sent,
-    /// because nobody knows what has the focus there: a remote desktop can pass Command-C on as
-    /// Control-C. False also when there is no such menu item.
-    func copiesSomething(in target: ContextTarget) -> Bool {
-        guard !target.isOwnApp else { return false }
+    /// Whether something is selected in an app that does not say: whether its own Copy menu item
+    /// copies anything. What it copies is not looked at. No keys are sent, because nobody knows
+    /// what has the focus there: a remote desktop can pass Command-C on as Control-C.
+    func probeSelection(in target: ContextTarget) -> SelectionCopyFallback.Answer {
+        guard !target.isOwnApp else { return .unknown }
         let isInFront = {
             NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier
         }
@@ -58,10 +62,10 @@ final class ScreenContextService {
                 findCopyItem: {
                     FrontmostAppMenu.findPress(in: target.processIdentifier, where: Self.isCopyItem)
                 },
-                sendCommandC: nil,
+                sendCommandC: {},
                 isCancelled: { !isInFront() },
                 isAllowed: { [privacyGate] in !privacyGate.isSecureInputOn() }
-            ).run() != nil
+            ).probe()
         }
     }
 

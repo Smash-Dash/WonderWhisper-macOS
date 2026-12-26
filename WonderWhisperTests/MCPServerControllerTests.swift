@@ -48,20 +48,20 @@ struct MCPServerControllerTests {
   @Test func offByDefaultAndNothingListensWhenOff() async throws {
     let (defaults, suite) = try makeDefaults()
     defer { UserDefaults().removePersistentDomain(forName: suite) }
-    let port = MCPRawHTTP.freePort()
-    defaults.set(port, forKey: MCPServerController.DefaultsKey.port)
     let store = try MCPTestMeetingStore()
     let controller = MCPServerController(defaults: defaults, tokenStore: MCPInMemoryTokenStore(),
                                          meetingsDirectory: { store.meetingsDirectory },
-                                         funnel: .disabled)
+                                         funnel: .disabled, useEphemeralPort: true)
     defer { controller.shutdown() }
     controller.startIfEnabled()
     #expect(controller.isEnabled == false)
     #expect(controller.status == .stopped)
-    #expect(!MCPRawHTTP.canConnect(port: port))
+    #expect(controller.token == nil)
 
     controller.setEnabled(true)
-    try await waitForStatus(controller) { $0 == .running(port: port) }
+    try await waitForStatus(controller) { $0 == .running(port: controller.port) }
+    let port = controller.port
+    try #require(port > 0)
     #expect(MCPRawHTTP.canConnect(port: port))
     #expect(defaults.bool(forKey: MCPServerController.DefaultsKey.enabled))
 
@@ -71,20 +71,24 @@ struct MCPServerControllerTests {
       try await Task.sleep(nanoseconds: 20_000_000)
     }
     #expect(!MCPRawHTTP.canConnect(port: port))
+    // Probe launch-while-off on the actual assigned port. Connecting to zero proves nothing.
+    controller.startIfEnabled()
+    #expect(controller.status == .stopped)
+    #expect(!MCPRawHTTP.canConnect(port: port))
   }
 
   @Test func tokenLivesInTheStoreOnlyAndRegenerateInvalidatesTheOldOne() async throws {
     let (defaults, suite) = try makeDefaults()
     defer { UserDefaults().removePersistentDomain(forName: suite) }
-    let port = MCPRawHTTP.freePort()
-    defaults.set(port, forKey: MCPServerController.DefaultsKey.port)
     let tokens = MCPInMemoryTokenStore()
     let controller = MCPServerController(defaults: defaults, tokenStore: tokens,
                                          meetingsDirectory: { FileManager.default
-                                           .temporaryDirectory }, funnel: .disabled)
+                                           .temporaryDirectory }, funnel: .disabled, useEphemeralPort: true)
     defer { controller.shutdown() }
     controller.setEnabled(true)
-    try await waitForStatus(controller) { $0 == .running(port: port) }
+    try await waitForStatus(controller) { $0 == .running(port: controller.port) }
+    let port = controller.port
+    try #require(port > 0)
     let first = try #require(controller.token)
     #expect(tokens.load() == .found(first))
 

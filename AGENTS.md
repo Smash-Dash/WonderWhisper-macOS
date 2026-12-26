@@ -179,8 +179,11 @@ bundle named by `qa.insertion.targetBundle`; all of this is compiled out of Rele
 
 ### Command Mode Sessions
 Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/spec.md`).
-- `CommandSession` is a pure value with the turns, drafts, undo and states. Change what is allowed
+- `CommandSession` is a pure value with the turns, drafts and states. Change what is allowed
   there, with a test in `CommandSessionTests`; `CommandModeController` only carries it out.
+- No draft is ever removed. `versions` only grows, each version knows its `base`, and `cursor` says
+  which one is on screen. Ask `line(of:)` whether one draft was made from another; a higher number
+  does not mean that. Moving the cursor must change nothing else (`CommandDraftStepTests`).
 - A Command turn is recorded and transcribed like a dictation, then `finishTranscriptionOnly` hands
   its transcript to the session (`DictationViewModel+CommandMode.swift`). It never reaches the
   cleanup or paste of a dictation.
@@ -195,20 +198,35 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   user's own words, in English, as a second check: a lock, a release and "leave the rest alone"
   count only when they were said. Never decide any of the three from the answer or context alone.
 - Locks belong to the session (`CommandSession.lockedPhrases`), are compared byte for byte and
-  checked in every finished answer. A broken one is the only thing that sends a second request
-  by itself. Spelling rules never touch locked words.
+  checked in every finished answer. Spelling rules never touch locked words.
+- A turn sends one request. A refused answer, whatever the reason, may cost one more by itself
+  (`CommandSession.writeAgain`), never a third.
 - `CommandPasteGuard` compares the place frozen at key-down with the place now. The last reading of
   the place is the last thing before the insertion: read nothing after it. When it cannot tell,
-  it refuses. Titles are compared without unread counts (`CommandPlace.withoutUnread`). `insertCommandDraft` is called once per Return and never retried.
+  it refuses. Titles are compared without unread counts (`CommandPlace.withoutUnread`).
+  `insertCommandDraft` is called once per Return and never retried. The text is looked for in the
+  element that was checked, never in whatever has the focus by then.
+- `CommandKeyHold` keeps typed keys from every app between Return and the text being in the field
+  (`CommandHeldKeys` has the rules, tested without a keyboard). Whoever holds must let go on every
+  path, and before the panel takes the keyboard again; the hold also ends by itself. Events posted
+  while the tap is on pass through it: switch it off before keys are sent on from anywhere else
+  than its callback, or they change their order. Its tap comes after those of the shortcuts, which
+  have to see every key once and when it is typed. Nothing is pasted once `mayPaste` is false. Never
+  put a kept key together anew: macOS drops its release. Its times depend on each other
+  (`theLatestPasteIsInBeforeTheKeysGoOn`).
+- What arrives late for a recording names it with `CommandModeController.Turn`, never with a turn
+  number alone: every session counts its turns from 1.
 - An app that tells nothing through Accessibility is asked to (`AppAccessibilitySwitch`), for as long
   as `CommandExposure` lasts: one per opening of a session, ended when it is pasted, closed or
-  cancelled and at quit. New browsers go in `AppAccessibilitySwitch.browsers`. Never set
+  cancelled and at quit. A place is read only once earlier ends are through. New browsers go in `AppAccessibilitySwitch.browsers`. Never set
   `AXEnhancedUserInterface` anywhere else, and never turn it off when it was on before.
 - A web lookup (issue #226) is a second request, only for a turn whose own words ask for a fact.
   `CommandLookupQuery` is the only source of its words and takes nothing but what the user said:
   never pass it a draft, context or anything else. `CommandFact` is the only way of a result into a
   draft, through `CommandGap.filling` and the block edits. `CommandSession` says which search is
-  current; the controller cancels every other one.
+  current; the controller cancels every other one. A search belongs to a version and its
+  descendants (`line(of:)`), never to `cursor`: only `isSearching` is about the search itself, all
+  the panel asks is about the draft on screen.
 - Context besides the field is a `CommandReference`: `CommandSurroundings` reads it during the first
   turn (`CommandWindowTextReader`, or `CommandBeeperReader`) and is never waited for;
   `CommandNotesReader` runs when a turn asks for notes. New sources belong there: escaped, listed in
@@ -312,6 +330,11 @@ view-model tests write.
 resolves to the test-only service `com.danekapoor.hermeswhisper.tests`, never the shipping or
 legacy service (`KeychainIsolationTests`). Render and snapshot tests make no network calls: the
 model browser and the OpenRouter voice model list skip their fetch under the test runner.
+
+For a test host that must have a separate bundle ID, build the ordinary app from the same
+revision without launching it, set `TEST_RUNNER_WW_TEST_SHIPPING_APP` to that .app path and use
+`PRODUCT_BUNDLE_IDENTIFIER = org.qa.$(inherited)` in the test build's override xcconfig.
+`StorageIdentityPinTests` checks both products. Normal runs still pin the host directly.
 
 Hands-on QA runs a Debug build re-signed with a different bundle identifier
 (`AppConfig.isQABuild`): its own defaults domain, Keychain service and storage under `$WW_QA_ROOT`,
@@ -671,7 +694,7 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   "Excluded apps".
 - 2026-12-26 (#225) Command Mode edits only the lines a request is about: the writer names them and
   the app copies the rest byte for byte or refuses the answer. "Don't change …" keeps words until
-  the user lets them go, by voice or in the panel. New `CommandDraftBlocks`, `CommandEdit`,
+  the user lets them go, by voice or in the panel. A refused answer is asked for once more. New `CommandDraftBlocks`, `CommandEdit`,
   `CommandLock`, `CommandSpokenCue`, `CommandAnswerResolver` and `Scripts/eval-command-mode.sh`.
 - 2026-12-26 (#224) Command Mode is a session: a panel with the draft, changed by voice or by hand,
   pasted only on Return and only where it started. New `WonderWhisper/CommandMode/`. The old
@@ -679,6 +702,9 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   Command" is in the menu bar menu. Pasting through the menu bar, dictations included, no longer
   takes "Undo Paste" for Paste (`InsertionService.isPasteItem`). The Command page has no "Selected
   text" switch any more: a session always reads the selection.
+- 2026-12-26 (#231) MCP quit warns if discovery is still pending at the deadline. Controller
+  tests bind port zero, click suites queue first layouts, and timing tests coordinate on the
+  release task, held transcript samples and admitted connections.
 - 2026-12-26 (#223) Command Mode has its own model settings: Settings → Models has a Dictation and
   a Command section, each with Model, Routing priority and Reasoning, and Command also has
   Timeout. New keys `command.llm.{model,reasoning,routing,timeout}`; the model stays on each Mac

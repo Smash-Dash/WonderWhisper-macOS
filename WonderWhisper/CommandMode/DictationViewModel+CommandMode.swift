@@ -20,9 +20,11 @@ extension DictationViewModel {
       askToExpose: {
         AppAccessibilitySwitch.live($0.processIdentifier).turnOn(bundleID: $0.bundleID)
       },
-      copiesSomething: { screen.copiesSomething(in: $0) },
+      probeSelection: { screen.probeSelection(in: $0) },
       selectedText: { screen.selectedText(in: $0) },
       fieldText: { screen.activeTextField(in: $0) },
+      text: { screen.text(of: $0, in: $1) },
+      holdKeys: { CommandKeyHold.begin() },
       windowText: {
         CommandWindowTextReader().read(
           LiveContextAXElement(processIdentifier: $0.processIdentifier),
@@ -48,6 +50,8 @@ extension DictationViewModel {
         )
       },
       write: { try await writer.write($0, settings: $1, onText: $2) },
+      prepareInsertion: { await recording.prepareCommandDraft(for: $0.bundleID) },
+      discardInsertion: { await recording.discardCommandDraft() },
       insert: { await recording.insertCommandDraft($0, target: $1) },
       save: { record in Task { await history.append(record) } },
       discard: { try? FileManager.default.removeItem(at: $0) },

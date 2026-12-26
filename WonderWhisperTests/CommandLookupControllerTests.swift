@@ -130,7 +130,7 @@ struct CommandLookupControllerTests {
     #expect(fixture.controller.session?.state == .closed)
   }
 
-  @Test func undoTheNextTurnAndTheOtherReadingEndTheRequest() async {
+  @Test func theNextTurnTheOtherReadingAndTypingOverTheGapEndTheRequest() async {
     let turned = await Self.searching()
     turned.world.answer("Shorter.", reading: "instruction")
     await turned.say("shorter")
@@ -150,6 +150,55 @@ struct CommandLookupControllerTests {
     typed.controller.edit("We meet at mine.")
     await typed.wait("the request to end") { typed.world.abandonedSearches == 1 }
     #expect(typed.controller.session?.draft == "We meet at mine.")
+  }
+
+  /// Looking at another draft leaves the request running; its result waits in the draft it is for.
+  @Test func anotherDraftOnScreenDoesNotEndTheRequest() async throws {
+    let fixture = CommandModeFixture()
+    fixture.world.answer("One.")
+    await fixture.say("one")
+    await fixture.reach(.ready)
+    fixture.world.holdsSearch = true
+    fixture.world.find(.found(try CommandLookupSessionTests.fact()))
+    fixture.world.answer(raw: "<SCOPE>all</SCOPE>" + Self.answer())
+    await fixture.say(Self.request)
+    await fixture.reach(.ready)
+    await fixture.wait("search") { fixture.world.searches.count == 1 }
+    fixture.controller.undo()
+    #expect(fixture.controller.session?.draft == "One.")
+    try await Task.sleep(nanoseconds: 100_000_000)
+    #expect(fixture.world.abandonedSearches == 0)
+    fixture.world.holdsSearch = false
+    await fixture.wait("fact") { fixture.controller.session?.isSearching == false }
+    #expect(fixture.controller.session?.draft == "One.")
+    fixture.controller.redo()
+    #expect(fixture.controller.session?.draft == "We meet at 8 Grange Road.")
+    #expect(fixture.world.searches.count == 1)
+  }
+
+  /// The other draft is pasted, or Escape pressed there: then nobody waits for the search.
+  @Test func pastingOrClosingFromAnotherDraftEndsTheRequest() async {
+    for pastes in [true, false] {
+      let fixture = CommandModeFixture()
+      fixture.world.answer("One.")
+      await fixture.say("one")
+      await fixture.reach(.ready)
+      fixture.world.holdsSearch = true
+      fixture.world.answer(raw: "<SCOPE>all</SCOPE>" + Self.answer())
+      await fixture.say(Self.request)
+      await fixture.reach(.ready)
+      await fixture.wait("search") { fixture.world.searches.count == 1 }
+      fixture.controller.undo()
+      if pastes {
+        fixture.controller.paste()
+        await fixture.reach(.pasted(confirmed: true))
+      } else {
+        fixture.controller.escape()
+        #expect(fixture.controller.session?.state == .closed)
+      }
+      await fixture.wait("the request to end") { fixture.world.abandonedSearches == 1 }
+      #expect(fixture.world.inserted == (pastes ? ["One."] : []))
+    }
   }
 
   @Test func aFailedSearchSaysSoAndKeepsTheGap() async {

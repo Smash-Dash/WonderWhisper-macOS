@@ -12,7 +12,11 @@ final class CommandModeFixture {
   final class Panel: CommandPanelPresenting {
     private(set) var log: [String] = []
     func show() { log.append("show") }
-    func takeKeyboard() { log.append("key") }
+    var onKeyboard: () -> Void = {}
+    func takeKeyboard() {
+      log.append("key")
+      onKeyboard()
+    }
     func releaseKeyboard() { log.append("release") }
     func hide() { log.append("hide") }
   }
@@ -34,7 +38,7 @@ final class CommandModeFixture {
     private var _canExpose = true
     private var _exposesWhileAsked = false
     private var _isAsked = false
-    private var _copiesSomething = false
+    private var _probed = SelectionCopyFallback.Answer.nothing
     private var _duringFieldRead: (@Sendable () -> Void)?
     private var _duringCopy: (@Sendable () -> Void)?
     private var _windowText: String?
@@ -44,6 +48,14 @@ final class CommandModeFixture {
     private var _searches: [String] = []
     private var _abandonedSearches = 0
     private var _holdsSearch = false
+    private var _duringInsertion: (@Sendable () -> Void)?
+    private var _copies = 0
+    private var _appName = "Slack"
+    private var _takingBack: TimeInterval = 0
+    /// Nil while keys go straight to the app.
+    private var _heldKeys: [@Sendable () -> Void]?
+    private var _events: [String] = []
+    private var _keysAreSafe = true
 
     let field = ScriptedAXElement()
     let app: ScriptedAXElement
@@ -53,6 +65,10 @@ final class CommandModeFixture {
       field.setText("Hello there", caret: 5)
     }
 
+    var appName: String {
+      get { lock.withLock { _appName } }
+      set { lock.withLock { _appName = newValue } }
+    }
     var title: String {
       get { lock.withLock { _title } }
       set { lock.withLock { _title = newValue } }
@@ -98,13 +114,21 @@ final class CommandModeFixture {
         guard _canExpose else { return .unsupported }
         guard _exposesWhileAsked else { return .asked(undo: nil) }
         _isAsked = true
-        return .asked { self.lock.withLock { self._isAsked = false } }
+        return .asked {
+          Thread.sleep(forTimeInterval: self.takingBack)
+          self.lock.withLock { self._isAsked = false }
+        }
       }
     }
-    /// Whether the Copy menu item of an app that tells nothing copies something.
-    var copiesSomething: Bool {
-      get { lock.withLock { _copiesSomething } }
-      set { lock.withLock { _copiesSomething = newValue } }
+    /// How long the app takes to be told that it is no longer asked.
+    var takingBack: TimeInterval {
+      get { lock.withLock { _takingBack } }
+      set { lock.withLock { _takingBack = newValue } }
+    }
+    /// What the Copy menu item says of an app that does not tell of its selection.
+    var probed: SelectionCopyFallback.Answer {
+      get { lock.withLock { _probed } }
+      set { lock.withLock { _probed = newValue } }
     }
     /// What the user does, once, while the field's text is read.
     var duringFieldRead: (@Sendable () -> Void)? {
@@ -116,12 +140,30 @@ final class CommandModeFixture {
       get { lock.withLock { _duringCopy } }
       set { lock.withLock { _duringCopy = newValue } }
     }
-    func readsField() {
+    /// What the user does, once, after the last look at the place and before the text is in.
+    var duringInsertion: (@Sendable () -> Void)? {
+      get { lock.withLock { _duringInsertion } }
+      set { lock.withLock { _duringInsertion = newValue } }
+    }
+    func fieldText() -> ActiveTextFieldContext? {
+      reading.withLock { reader.activeTextField() }
+    }
+    func text(of field: any ContextAXElement) -> ActiveTextFieldContext? {
       let act = duringFieldRead
       duringFieldRead = nil
       act?()
+      return reading.withLock { reader.text(of: field) }
     }
+    private var reader: ContextTextReader {
+      ContextTextReader(
+        application: app, windowNumber: ScriptedAXElement.ordinaryWindow,
+        gate: ContextPrivacyGate(isSecureInputOn: { false })
+      )
+    }
+    /// How often the selection was read with a copy.
+    var copies: Int { lock.withLock { _copies } }
     func readsCopy() -> String? {
+      lock.withLock { _copies += 1 }
       let act = duringCopy
       duringCopy = nil
       act?()
@@ -187,12 +229,51 @@ final class CommandModeFixture {
       }
     }
 
+    /// Like Command-V: the text goes to whatever has the focus when it arrives.
     func insert(_ text: String) -> DictationPasteMethod? {
+      let method = method
+      guard let method, method.issuedPaste else { return method }
+      let act = duringInsertion
+      duringInsertion = nil
+      act?()
       lock.withLock {
-        guard let _method, _method.issuedPaste else { return self._method }
         _inserted.append(text)
-        return _method
+        _events.append("insert")
       }
+      guard landsInField else { return method }
+      reading.withLock { (app.focus.element as? ScriptedAXElement)?.type(text) }
+      return method
+    }
+
+    /// False once the keys could go on before the text is in.
+    var keysAreSafe: Bool {
+      get { lock.withLock { _keysAreSafe } }
+      set { lock.withLock { _keysAreSafe = newValue } }
+    }
+    /// Holding keys and handing them over, the insertion, and the panel taking the keyboard.
+    var events: [String] { lock.withLock { _events } }
+    func note(_ event: String) { lock.withLock { _events.append(event) } }
+    /// A key typed into whatever has the keyboard: kept while keys are held.
+    func press(_ effect: @escaping @Sendable () -> Void) {
+      let isHeld = lock.withLock { () -> Bool in
+        _heldKeys?.append(effect)
+        return _heldKeys != nil
+      }
+      if !isHeld { effect() }
+    }
+    func holdKeys() {
+      lock.withLock {
+        _heldKeys = []
+        _events.append("hold")
+      }
+    }
+    func handOverKeys() {
+      let keys = lock.withLock { () -> [@Sendable () -> Void]? in
+        defer { _heldKeys = nil }
+        if _heldKeys != nil { _events.append("release") }
+        return _heldKeys
+      }
+      keys?.forEach { $0() }
     }
 
     /// One at a time: unlike a real app, a scripted element cannot be read from two threads.
@@ -239,27 +320,30 @@ final class CommandModeFixture {
 
   init(noticeTime: TimeInterval = 4) {
     let world = world
-    let target = ContextTarget(
-      processIdentifier: 501, appName: "Slack", bundleID: "test.slack",
-      window: ScreenContextWindowKey(
-        processIdentifier: 501, windowNumber: ScriptedAXElement.ordinaryWindow, title: nil,
-        bounds: .zero
-      ),
-      sessionEpoch: 0
-    )
+    let target = {
+      ContextTarget(
+        processIdentifier: 501, appName: world.appName, bundleID: "test.slack",
+        window: ScreenContextWindowKey(
+          processIdentifier: 501, windowNumber: ScriptedAXElement.ordinaryWindow, title: nil,
+          bounds: .zero
+        ),
+        sessionEpoch: 0
+      )
+    }
     controller = CommandModeController(
       services: CommandModeServices(
-        target: { target },
+        target: target,
         place: { world.place(of: $0) },
         askToExpose: { _ in world.askToExpose() },
-        copiesSomething: { _ in world.copiesSomething },
+        probeSelection: { _ in world.probed },
         selectedText: { _ in world.readsCopy() },
-        fieldText: { _ in
-          world.readsField()
-          guard world.landsInField, let text = world.inserted.last else {
-            return ActiveTextFieldContext(text: "Hello there", cursorLocation: 5)
-          }
-          return ActiveTextFieldContext(text: "Hello" + text, cursorLocation: nil)
+        fieldText: { _ in world.fieldText() },
+        text: { field, _ in world.text(of: field) },
+        holdKeys: {
+          world.holdKeys()
+          return CommandKeysHeld(
+            mayPaste: { world.keysAreSafe }, handOver: { world.handOverKeys() }
+          )
         },
         windowText: { _ in world.readWindow() },
         messages: { [weak self] _ in self?.chat },
@@ -276,6 +360,8 @@ final class CommandModeFixture {
           while world.holdsWriter { try await Task.sleep(nanoseconds: 20_000_000) }
           return try answer.get()
         },
+        prepareInsertion: { _ in },
+        discardInsertion: {},
         insert: { text, _ in world.insert(text) },
         save: { [weak self] in self?.saved.append($0) },
         discard: { [weak self] in self?.discarded.append($0) },
@@ -288,6 +374,7 @@ final class CommandModeFixture {
       focusSettle: 0, readBackLimit: 0.2, exposureLimit: 0.2, noticeTime: noticeTime
     )
     controller.panel = panel
+    panel.onKeyboard = { world.note("keyboard") }
   }
 
   static func recording(of transcript: String) -> URL {
@@ -313,6 +400,12 @@ final class CommandModeFixture {
     if slowly { await controller.readingSurroundings?.value }
     controller.recordingStopped(keyUp: DictationClock.now())
     await controller.receive(Self.result(words), turn: controller.currentTurn)
+  }
+
+  /// Opens the last session again and waits until its app has told the place.
+  func reopen() async {
+    controller.reopen()
+    await wait("the place") { self.controller.session?.canPaste == true }
   }
 
   func reach(
@@ -438,6 +531,29 @@ struct CommandModeControllerTests {
     #expect(fixture.saved.first?.selectedText == "there\n")
   }
 
+  /// In the place it came from, with the same look at that place as for a draft.
+  @Test func theOriginalIsPastedWhereItWasSelectedAndNowhereElse() async {
+    for isElsewhere in [false, true] {
+      let fixture = CommandModeFixture()
+      fixture.world.field.setText("Hello there\nBye", caret: 6, selected: 6)
+      fixture.world.answer("you", reading: "instruction")
+      await fixture.say("say you instead")
+      await fixture.reach(.ready)
+      fixture.controller.undo()
+      if isElsewhere { fixture.world.field.setText("Hello there\nBye", caret: 0, selected: 5) }
+      fixture.controller.paste()
+      if isElsewhere {
+        await fixture.wait("refusal") {
+          fixture.controller.session?.placeMismatch == .selectionChanged
+        }
+        #expect(fixture.world.inserted.isEmpty)
+      } else {
+        await fixture.reach(.pasted(confirmed: true))
+        #expect(fixture.world.inserted == ["there\n"])
+      }
+    }
+  }
+
   @Test func selectionOnlyACopyReadsIsCheckedWithACopy() async {
     let fixture = CommandModeFixture()
     fixture.world.field.attributes[kAXSelectedTextRangeAttribute] = nil
@@ -492,6 +608,43 @@ struct CommandModeControllerTests {
     #expect(fixture.saved.map(\.transcript) == ["long words"])
     #expect(fixture.saved.first?.recording != nil)
     #expect(fixture.world.requests.isEmpty)
+  }
+
+  /// Both sessions are in their first turn.
+  @Test func whatComesLateForAClosedSessionLeavesTheNextOneAlone() async {
+    let fixture = CommandModeFixture()
+    _ = fixture.controller.beginTurn()
+    fixture.controller.recordingStarted()
+    fixture.controller.recordingStopped(keyUp: DictationClock.now())
+    let turn = fixture.controller.currentTurn
+    fixture.controller.close()
+    fixture.world.appName = "Mail"
+    #expect(fixture.controller.beginTurn() == .first)
+    fixture.controller.transcriptionFailed(turn: turn, isInHistory: false)
+    #expect(fixture.controller.session?.state == .listening)
+    fixture.controller.recordingStarted()
+    fixture.controller.recordingStopped(keyUp: DictationClock.now())
+    await fixture.controller.receive(CommandModeFixture.result("long words"), turn: turn)
+    #expect(fixture.controller.session?.state == .transcribing)
+    #expect(fixture.world.requests.isEmpty)
+    // Kept as what it was: words for the first app.
+    #expect(fixture.saved.map(\.transcript) == ["long words"])
+    #expect(fixture.saved.first?.target?.appName == "Slack")
+    fixture.controller.transcriptionFailed(
+      turn: fixture.controller.currentTurn, isInHistory: false
+    )
+    #expect(fixture.controller.session?.state == .failed(.transcription(isInHistory: false)))
+  }
+
+  @Test func recorderThatStartsAfterEscapeReadsNothing() async throws {
+    let fixture = CommandModeFixture()
+    fixture.world.field.attributes[kAXSelectedTextRangeAttribute] = nil
+    #expect(fixture.controller.beginTurn() == .first)
+    fixture.controller.cancelTurn()
+    fixture.controller.recordingStarted()
+    try await Task.sleep(nanoseconds: 200_000_000)
+    // The copy would go through the clipboard.
+    #expect(fixture.world.copies == 0)
   }
 
   @Test func failedWriterKeepsTheWordsAndRetryWrites() async {
@@ -607,27 +760,75 @@ struct CommandModeControllerTests {
     #expect(fixture.world.requests.count == 3)
   }
 
-  /// Nothing but a broken lock costs a second request.
-  @Test func otherRefusalsAskNothingByThemselves() async {
+  @Test func editThatCannotBeUsedBecomesOneFullRedraft() async {
+    let fixture = await Self.locked()
+    fixture.world.answer(raw: Self.edit(9, "x"))
+    // The redraft changed the locked line too: that one is put back.
+    fixture.world.answer("Hello Priya,\n\nWe meet at 6.\n\nSam", reading: "instruction")
+    await fixture.say("say hello")
+    await fixture.reach(.ready)
+    let requests = fixture.world.requests
+    #expect(requests.count == 4)
+    #expect(Array(requests[3].prefix(requests[2].count)) == requests[2])
+    #expect(requests[3].last?.text.contains(CommandPrompt.wholeTextHint) == true)
+    #expect(fixture.controller.session?.draft == "Hello Priya,\n\nWe meet before the film.\n\nSam")
+    #expect(fixture.controller.session?.lockedPhrases == ["before the film"])
+  }
+
+  @Test func redraftThatBreaksALockKeepsTheDraftWithoutAThirdRequest() async {
+    let fixture = await Self.locked()
+    fixture.world.answer(raw: Self.edit(9, "x"))
+    // One line for three: the locked one cannot be put back.
+    fixture.world.answer("Hello Priya, see you at 6. Sam", reading: "instruction")
+    await fixture.say("say hello")
+    await fixture.reach(.failed(.lock(["before the film"])))
+    #expect(fixture.world.requests.count == 4)
+    #expect(fixture.controller.session?.draft == Self.mail)
+    // "Try again" is one more request, which says what went wrong, and no more by itself.
+    #expect(fixture.controller.session?.canRetry == true)
+    fixture.world.answer(raw: Self.edit(2, "We meet at 6."))
+    fixture.controller.retry()
+    await fixture.wait("last request") { fixture.world.requests.count == 5 }
+    await fixture.reach(.failed(.lock(["before the film"])))
+    #expect(fixture.world.requests.count == 5)
+    #expect(fixture.world.requests[4].last?.text.contains("changed the <LOCKED_PHRASES>") == true)
+    #expect(fixture.controller.session?.draft == Self.mail)
+  }
+
+  @Test func twoAnswersThatCannotBeUsedKeepTheDraft() async {
     let fixture = CommandModeFixture()
     fixture.world.answer(Self.mail)
     await fixture.say("write to priya")
     await fixture.reach(.ready)
-    fixture.world.answer(raw: Self.edit(9, "x"))
+    for _ in 1...2 { fixture.world.answer(raw: Self.edit(9, "x")) }
     await fixture.say("fix the last line")
     await fixture.reach(.failed(.writing))
-    #expect(fixture.world.requests.count == 2)
-    // "Try again" asks for the whole text.
+    #expect(fixture.world.requests.count == 3)
+    #expect(fixture.controller.session?.draft == Self.mail)
     fixture.world.answer(Self.mail, reading: "instruction")
     fixture.controller.retry()
     await fixture.reach(.ready)
-    #expect(fixture.world.requests[2].last?.text.contains(CommandPrompt.wholeTextHint) == true)
+    #expect(fixture.world.requests[3].last?.text.contains(CommandPrompt.wholeTextHint) == true)
+    #expect(fixture.world.requests.count == 4)
 
-    fixture.world.answer("All new.", reading: "instruction")
+    for _ in 1...2 { fixture.world.answer("All new.", reading: "instruction") }
     await fixture.say("fix the last line and don't touch the rest")
     await fixture.reach(.failed(.outsideScope))
-    #expect(fixture.world.requests.count == 4)
+    #expect(fixture.world.requests.count == 6)
+    #expect(fixture.world.requests[5].last?.text.contains("wants the rest left alone") == true)
     #expect(fixture.controller.session?.draft == Self.mail)
+  }
+
+  @Test func anOrdinaryTurnIsOneRequest() async {
+    let fixture = await Self.locked()
+    fixture.world.answer(raw: Self.edit(3, "Samuel"))
+    await fixture.say("write my whole name")
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 3)
+    fixture.world.answer(Self.mail, reading: "instruction")
+    await fixture.say("go back to the old one")
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 4)
   }
 
   @Test func secondAnswerThatCannotBeUsedIsStillAboutTheLock() async {
@@ -636,11 +837,10 @@ struct CommandModeControllerTests {
     fixture.world.answer(raw: Self.edit(9, "x"))
     await fixture.say("shorter")
     await fixture.reach(.failed(.lock(["before the film"])))
-    fixture.world.answer(raw: Self.edit(2, "We meet at 6."))
     fixture.world.failNextAnswer()
     fixture.controller.retry()
     await fixture.reach(.failed(.writing))
-    #expect(fixture.world.requests.count == 6)
+    #expect(fixture.world.requests.count == 5)
     #expect(fixture.controller.session?.draft == Self.mail)
   }
 
@@ -783,6 +983,54 @@ struct CommandModeControllerTests {
     await fixture.reach(.pasted(confirmed: true))
   }
 
+  /// Safari cannot be asked. The first question for its focus finds nothing and wakes it.
+  @Test func appThatWakesOnTheFirstReadIsReadAgain() async {
+    let fixture = CommandModeFixture()
+    fixture.world.canExpose = false
+    fixture.world.silentReads = 1
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    #expect(fixture.world.placeReads == 2)
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+  }
+
+  /// Not in time: the paste is refused, but the panel does not say that the user moved.
+  @Test func appThatWakesTooLateIsRefusedWithoutBlamingTheUser() async {
+    let fixture = CommandModeFixture()
+    fixture.world.canExpose = false
+    fixture.world.silentReads = .max
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    fixture.world.silentReads = 0
+    fixture.controller.paste()
+    await fixture.wait("refusal") {
+      fixture.controller.session?.placeMismatch == .unknownPlace
+    }
+    #expect(fixture.world.inserted.isEmpty)
+  }
+
+  /// Nothing is left to wake then, so Return must not have to wait for it.
+  @Test func reopeningWaitsOnlyForAnAppThatCanBeAsked() async {
+    for canBeAsked in [false, true] {
+      let fixture = CommandModeFixture()
+      fixture.world.canExpose = canBeAsked
+      fixture.world.silentReads = .max
+      fixture.world.answer("Hi team.")
+      await fixture.say("hi team")
+      await fixture.reach(.ready)
+      fixture.controller.close()
+      let (reads, requests) = (fixture.world.placeReads, fixture.world.exposureRequests)
+
+      await fixture.reopen()
+      #expect(fixture.world.exposureRequests == requests + 1)
+      let rereads = fixture.world.placeReads - reads - 1
+      #expect(canBeAsked ? rereads > 0 : rereads == 0)
+    }
+  }
+
   @Test func onlyAnAppThatExposesNothingIsAskedTo() async {
     let telling = CommandModeFixture()
     telling.world.answer("Hi team.")
@@ -797,7 +1045,8 @@ struct CommandModeControllerTests {
     #expect(silent.world.exposureRequests == 1)
     // Its window and title are all there is to go by, as #224 allows.
     silent.controller.paste()
-    await silent.reach(.pasted(confirmed: true))
+    // And nothing tells where the text went.
+    await silent.reach(.pasted(confirmed: false))
 
     let unable = CommandModeFixture()
     unable.world.silentReads = .max
@@ -805,9 +1054,9 @@ struct CommandModeControllerTests {
     unable.world.answer("Hi team.")
     await unable.say("hi team")
     await unable.reach(.ready)
-    // Not waited for.
+    // Read again in case that woke it, but only for a moment.
     #expect(unable.world.exposureRequests == 1)
-    #expect(unable.world.placeReads == 1)
+    #expect((2...26).contains(unable.world.placeReads))
   }
 
   @Test func browserIsAskedOnlyWhileASessionIsOpen() async {
@@ -827,12 +1076,113 @@ struct CommandModeControllerTests {
     fixture.controller.close()
     await fixture.wait("the end after closing") { !fixture.world.isAsked }
 
-    fixture.controller.reopen()
-    await fixture.wait("the request after opening again") { fixture.world.isAsked }
+    await fixture.reopen()
+    #expect(fixture.world.isAsked)
     fixture.controller.paste()
     await fixture.reach(.pasted(confirmed: true))
     await fixture.wait("the end after the paste") { !fixture.world.isAsked }
     #expect(fixture.world.exposureRequests == 2)
+  }
+
+  /// Chrome is told nothing while the session before is still being taken back, so what it tells
+  /// then is about to end.
+  @Test func nextSessionAsksABrowserThatIsStillBeingPutBack() async {
+    let fixture = CommandModeFixture()
+    fixture.world.exposesWhileAsked = true
+    fixture.world.answer("Hi team.")
+    fixture.world.answer("Hi all.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    fixture.world.takingBack = 0.3
+    fixture.controller.close()
+    await fixture.say("hi all")
+    await fixture.reach(.ready)
+    #expect(fixture.world.exposureRequests == 2)
+    #expect(fixture.world.isAsked)
+    fixture.controller.close()
+    fixture.controller.reopen()
+    await fixture.wait("the request after opening again") {
+      fixture.world.exposureRequests == 3 && fixture.world.isAsked
+    }
+    await fixture.wait("the place") { fixture.controller.session?.canPaste == true }
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+  }
+
+  /// Keys can only be held for a moment, and the app may take seconds to tell the place.
+  @Test func returnDoesNothingWhileAReopenedSessionWaitsForThePlace() async throws {
+    let fixture = CommandModeFixture()
+    fixture.world.exposesWhileAsked = true
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+    await fixture.wait("the end after the paste") { !fixture.world.isAsked }
+
+    let other = ScriptedAXElement()
+    other.setText("", caret: 0)
+    fixture.world.takingBack = 0.3
+    fixture.controller.reopen()
+    fixture.controller.close()
+    fixture.controller.reopen()
+    let events = fixture.world.events
+    fixture.controller.paste()
+    // A Tab typed right after it.
+    fixture.world.press { fixture.world.app.focus = (.success, other) }
+    #expect(fixture.world.events == events)
+    #expect(fixture.controller.isPresented && fixture.controller.session?.state == .ready)
+    let content = try #require(fixture.controller.session.map {
+      CommandPanelContent(session: $0, liveText: "", shortcut: "")
+    })
+    #expect(content.button?.title == CommandPanelCopy.pasteHere)
+    #expect(content.button?.isEnabled == false)
+
+    await fixture.wait("the place") { fixture.controller.session?.canPaste == true }
+    #expect(fixture.world.inserted.count == 1)
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+    #expect(other.document == "Hi team.")
+  }
+
+  /// The keys had to go on, so they could have moved the focus.
+  @Test func nothingIsPastedOnceTheKeysHaveGoneOn() async {
+    let fixture = CommandModeFixture()
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    fixture.world.duringFieldRead = { fixture.world.keysAreSafe = false }
+    fixture.controller.paste()
+    await fixture.wait("reason") {
+      fixture.controller.session?.pasteProblem == CommandPanelCopy.notSent
+    }
+    #expect(fixture.world.inserted.isEmpty)
+    #expect(fixture.controller.isPresented && fixture.controller.session?.state == .ready)
+    fixture.world.keysAreSafe = true
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+  }
+
+  @Test func lateNewsOfAnOldTurnLeavesTheTimingsOfTheNextAlone() async {
+    let fixture = CommandModeFixture()
+    fixture.world.answer("One.")
+    await fixture.say("one")
+    await fixture.reach(.ready)
+    func record() -> CommandModeController.Turn {
+      _ = fixture.controller.beginTurn()
+      fixture.controller.recordingStarted()
+      fixture.controller.recordingStopped(keyUp: DictationClock.now())
+      return fixture.controller.currentTurn
+    }
+    let second = record()
+    fixture.controller.close()
+    fixture.controller.reopen()
+    _ = record()
+    fixture.controller.transcriptionFailed(turn: second, isInHistory: false)
+    #expect(fixture.controller.timings != nil)
+    await fixture.controller.receive(CommandModeFixture.result("late"), turn: second)
+    #expect(fixture.controller.timings?.transcript == nil)
+    #expect(fixture.controller.session?.state == .transcribing)
   }
 
   @Test func cancelledFirstTurnTakesTheRequestBack() async {
@@ -844,11 +1194,15 @@ struct CommandModeControllerTests {
     await fixture.wait("the end") { !fixture.world.isAsked }
   }
 
-  @Test func selectionInAnAppThatTellsNothingIsNotReplacedUnseen() async {
+  /// Selected, or no way to tell, such as an app without a Copy menu item.
+  @Test(arguments: [SelectionCopyFallback.Answer.something, .unknown])
+  func selectionInAnAppThatTellsNothingIsNotReplacedUnseen(
+    probed: SelectionCopyFallback.Answer
+  ) async {
     let fixture = CommandModeFixture()
     fixture.world.silentReads = .max
     fixture.world.canExpose = false
-    fixture.world.copiesSomething = true
+    fixture.world.probed = probed
     fixture.world.answer("Hi team.")
     await fixture.say("hi team")
     await fixture.reach(.ready)
@@ -859,8 +1213,83 @@ struct CommandModeControllerTests {
     #expect(fixture.world.inserted.isEmpty)
     // The user knows now, and says so.
     fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: false))
+    #expect(fixture.world.inserted == ["Hi team."])
+  }
+
+  /// The field is known, but whether text is selected in it is not.
+  @Test(arguments: [
+    (.something, .selectionChanged), (.unknown, .unknownPlace), (.nothing, nil)
+  ] as [(SelectionCopyFallback.Answer, CommandPlaceMismatch?)])
+  func selectionThatAFieldDoesNotTellOfIsNotReplacedUnseen(
+    probed: SelectionCopyFallback.Answer, mismatch: CommandPlaceMismatch?
+  ) async {
+    let fixture = CommandModeFixture()
+    fixture.world.field.attributes[kAXSelectedTextRangeAttribute] = nil
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    fixture.world.probed = probed
+    fixture.controller.paste()
+    if let mismatch {
+      await fixture.wait("refusal") { fixture.controller.session?.placeMismatch == mismatch }
+      #expect(fixture.world.inserted.isEmpty)
+      fixture.controller.paste()
+    }
     await fixture.reach(.pasted(confirmed: true))
     #expect(fixture.world.inserted == ["Hi team."])
+  }
+
+  // MARK: - Keys typed after Return
+
+  /// Tab right after Return: the text goes into the field that was checked, and Tab after it.
+  @Test func keysTypedAfterReturnReachTheAppAfterTheText() async {
+    let fixture = CommandModeFixture()
+    let world = fixture.world
+    let other = ScriptedAXElement()
+    other.setText("", caret: 0)
+    world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    world.duringInsertion = {
+      world.press { world.app.focus = (.success, other) }
+      world.press { other.type("x") }
+    }
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+    #expect(world.field.document == "HelloHi team. there")
+    #expect(other.document == "x")
+    #expect(world.events.suffix(3) == ["hold", "insert", "release"])
+  }
+
+  @Test func keysAreHandedOverBeforeThePanelTakesTheKeyboardAgain() async {
+    let fixture = CommandModeFixture()
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    fixture.world.title = "random"
+    fixture.controller.paste()
+    await fixture.wait("refusal") { fixture.controller.session?.placeMismatch == .otherTitle }
+    #expect(fixture.world.events.suffix(3) == ["hold", "release", "keyboard"])
+    fixture.world.method = .notTrusted
+    fixture.controller.paste()
+    await fixture.wait("reason") { fixture.controller.session?.pasteProblem != nil }
+    #expect(fixture.world.events.suffix(3) == ["hold", "release", "keyboard"])
+  }
+
+  /// A page can move the focus itself, which nothing here can stop.
+  @Test func textThatArrivesInAnotherFieldIsNotConfirmed() async {
+    let fixture = CommandModeFixture()
+    let world = fixture.world
+    let other = ScriptedAXElement()
+    other.setText("", caret: 0)
+    world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    world.duringInsertion = { world.app.focus = (.success, other) }
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: false))
+    #expect(other.document == "Hi team.")
   }
 
   @Test func reopenedSessionIsNotClosedByTheNoticeOfThePasteBefore() async throws {
@@ -895,7 +1324,7 @@ struct CommandModeControllerTests {
     // The same text again is the same entry, closed or pasted.
     fixture.controller.reopen()
     fixture.controller.close()
-    fixture.controller.reopen()
+    await fixture.reopen()
     fixture.controller.paste()
     await fixture.reach(.pasted(confirmed: true))
     fixture.controller.close()
@@ -907,6 +1336,52 @@ struct CommandModeControllerTests {
     #expect(fixture.saved.map(\.output) == ["Hi team.", "Hi all."])
     #expect(fixture.saved.last?.recording == nil)
     #expect(fixture.discarded.isEmpty)
+  }
+
+  @Test func closingAtTheOriginalOrAnEmptiedDraftKeepsTheNewestDraft() async {
+    for isEmptied in [false, true] {
+      let fixture = CommandModeFixture()
+      fixture.world.field.setText("Hello there\nBye", caret: 6, selected: 6)
+      for draft in ["you", "you all"] { fixture.world.answer(draft, reading: "instruction") }
+      for words in ["say you instead", "say all"] {
+        await fixture.say(words)
+        await fixture.reach(.ready)
+      }
+      if isEmptied {
+        fixture.controller.edit("")
+      } else {
+        for _ in 1...2 { fixture.controller.undo() }
+        #expect(fixture.controller.session?.draft == "there")
+      }
+      fixture.controller.close()
+      #expect(fixture.saved.map(\.output) == ["you all\n"])
+      // The draft on screen, when it has text.
+      fixture.controller.reopen()
+      fixture.controller.undo()
+      if !isEmptied { fixture.controller.redo() }
+      if isEmptied { fixture.controller.undo() }
+      #expect(fixture.controller.session?.draft == "you")
+      fixture.controller.close()
+      #expect(fixture.saved.map(\.output) == ["you all\n", "you\n"])
+    }
+  }
+
+  /// A draft and then the old text were pasted: closing at the Original adds no third entry.
+  @Test func draftThatIsInHistoryIsNotAddedAgain() async {
+    let fixture = CommandModeFixture()
+    fixture.world.field.setText("Hello there", caret: 6, selected: 5)
+    fixture.world.answer("you", reading: "instruction")
+    await fixture.say("say you instead")
+    await fixture.reach(.ready)
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+    await fixture.reopen()
+    fixture.controller.undo()
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+    await fixture.reopen()
+    fixture.controller.close()
+    #expect(fixture.saved.map(\.output) == ["you", "there"])
   }
 
   @Test func recordingsOfASessionWithSeveralTurnsAreDeleted() async {

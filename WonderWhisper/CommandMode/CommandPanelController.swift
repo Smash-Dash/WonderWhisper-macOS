@@ -17,7 +17,9 @@ final class CommandPanelController: CommandPanelPresenting {
   private let orderFront: (NSPanel) -> Void
   /// Gives the panel the keyboard. Tests never take it.
   private let makeKey: (NSPanel) -> Void
-  let window: CommandPanelWindow
+  /// Has VoiceOver say something.
+  private let announce: @MainActor (String, NSPanel) -> Void
+  let window = CommandPanelWindow()
   private var clickMonitor: Any?
   private var announced: CommandSession.State?
   private var shownSession: Int?
@@ -26,16 +28,18 @@ final class CommandPanelController: CommandPanelPresenting {
   init(
     commandMode: CommandModeController, shortcut: @escaping () -> String,
     level: AnyPublisher<Float, Never>, heard: AnyPublisher<String, Never>,
-    window: CommandPanelWindow = CommandPanelWindow(),
     orderFront: @escaping (NSPanel) -> Void = { $0.orderFrontRegardless() },
-    makeKey: @escaping (NSPanel) -> Void = { $0.makeKey() }
+    makeKey: @escaping (NSPanel) -> Void = { $0.makeKey() },
+    announce: @escaping @MainActor (String, NSPanel) -> Void = {
+      CommandPanelController.announce($0, in: $1)
+    }
   ) {
     self.commandMode = commandMode
     self.shortcut = shortcut
     self.level = level
-    self.window = window
     self.orderFront = orderFront
     self.makeKey = makeKey
+    self.announce = announce
     window.onAction = { [weak self] in self?.perform($0) }
     commandMode.panel = self
     heard.sink { [weak commandMode] in commandMode?.hear($0) }.store(in: &cancellables)
@@ -90,12 +94,28 @@ final class CommandPanelController: CommandPanelPresenting {
     switch action {
     case .paste: commandMode.paste()
     case .escape: commandMode.escape()
-    case .undo: commandMode.undo()
-    case .redo: commandMode.redo()
+    case .undo: step(commandMode.undo)
+    case .redo: step(commandMode.redo)
     case .copy: commandMode.copy()
     case .retry: commandMode.retry()
     case .flipReading: commandMode.flipReading()
     }
+  }
+
+  /// Shows another draft and says which one it is.
+  private func step(_ show: () -> Void) {
+    let before = commandMode.session?.currentVersion?.id
+    show()
+    guard let session = commandMode.session, session.currentVersion?.id != before,
+          let badge = CommandPanelContent.badge(for: session) else { return }
+    announce(badge, window)
+  }
+
+  static func announce(_ message: String, in window: NSPanel) {
+    NSAccessibility.post(
+      element: window, notification: .announcementRequested,
+      userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue]
+    )
   }
 
   // MARK: - Following the session
@@ -121,25 +141,21 @@ final class CommandPanelController: CommandPanelPresenting {
       message = CommandPanelCopy.transcriptionFailed(isInHistory: isInHistory)
     default: return
     }
-    announce(message)
+    announce(message, window)
   }
 
+  /// Says how the search ended, unless another draft is on screen: that one has not changed.
   private func lookupChanged(_ lookup: CommandLookup.State?) {
-    guard commandMode.session?.state == .ready else { return }
+    guard let session = commandMode.session, session.state == .ready else { return }
     switch lookup {
-    case .found: announce("Draft ready")
-    case .notFound: announce(CommandPanelCopy.lookupNotFound)
-    case .failed: announce(CommandPanelCopy.lookupFailed)
-    case .searching: announce(CommandPanelCopy.lookingUp)
-    case .stopped, nil: break
+    case .found where session.currentVersion?.isFilled == true: announce("Draft ready", window)
+    case .notFound where session.unfilledLookup == .notFound:
+      announce(CommandPanelCopy.lookupNotFound, window)
+    case .failed where session.unfilledLookup == .failed:
+      announce(CommandPanelCopy.lookupFailed, window)
+    case .searching where session.isLookingUp: announce(CommandPanelCopy.lookingUp, window)
+    default: break
     }
-  }
-
-  private func announce(_ message: String) {
-    NSAccessibility.post(
-      element: window, notification: .announcementRequested,
-      userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue]
-    )
   }
 
   private func focusText() {

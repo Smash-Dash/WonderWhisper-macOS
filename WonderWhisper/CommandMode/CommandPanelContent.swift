@@ -4,7 +4,9 @@ import Foundation
 enum CommandPanelAction: String, CaseIterable, Sendable {
   case paste
   case escape
+  /// Shows the draft before the one on screen.
   case undo
+  /// Shows the draft after it.
   case redo
   case copy
   case retry
@@ -61,12 +63,23 @@ struct CommandPanelContent: Equatable {
     var title: String
   }
 
+  /// The controls that show another draft.
+  struct Stepper: Equatable {
+    var hasPrevious: Bool
+    var hasNext: Bool
+    /// Says where the first control leads.
+    var previousTitle = CommandPanelCopy.previousDraft
+  }
+
   struct Button: Equatable {
     var title: String
     var isEnabled: Bool
   }
 
+  /// Which draft is on screen.
   var badge: String?
+  /// The two controls beside `badge`; nil while there is nowhere to go.
+  var stepper: Stepper?
   var text: Text
   var locks: [Lock] = []
   /// The pages behind looked-up facts in the draft.
@@ -95,11 +108,17 @@ struct CommandPanelContent: Equatable {
       action: nil, cap: shortcut,
       title: draft == nil ? CommandPanelCopy.talk : CommandPanelCopy.change
     )
-    let undo = Key(action: .undo, cap: "⌘Z", title: CommandPanelCopy.undo)
+    let copy = Key(action: .copy, cap: "⌘C", title: CommandPanelCopy.copy)
     let close = Key(action: .escape, cap: "Esc", title: CommandPanelCopy.close)
 
-    badge = session.draftNumber.map(CommandPanelCopy.draft)
-      ?? (session.currentVersion == nil ? nil : CommandPanelCopy.original)
+    badge = Self.badge(for: session)
+    if session.versions.count > 1 {
+      stepper = Stepper(
+        hasPrevious: session.canUndo, hasNext: session.canRedo,
+        previousTitle: session.hasSelection && session.draftNumber == 1
+          ? CommandPanelCopy.showOriginal : CommandPanelCopy.previousDraft
+      )
+    }
     if let draft {
       text = .draft(
         draft,
@@ -145,15 +164,15 @@ struct CommandPanelContent: Equatable {
         status = CommandPanelCopy.lookingUp
         keys = [talkAgain, Key(action: .escape, cap: "Esc", title: CommandPanelCopy.stop)]
       } else if session.placeMismatch != nil, session.state == .ready {
-        keys = [Key(action: .copy, cap: "⌘C", title: CommandPanelCopy.copy), close]
+        keys = [copy, close]
       } else if session.canRetry || session.canLookUpAgain {
         keys = [Key(action: .retry, cap: "⌘R", title: CommandPanelCopy.tryAgain), close]
       } else if offersLookup {
         keys = [Key(action: .retry, cap: "⌘R", title: CommandPanelCopy.lookItUp), close]
       } else {
-        keys = [talkAgain] + (session.canUndo ? [undo] : []) + [close]
+        keys = [talkAgain] + (draft?.isEmpty == false ? [copy] : []) + [close]
       }
-      if session.canPaste || session.state == .ready {
+      if session.hasPaste || session.state == .ready {
         let title = session.pastesAsSpoken ? CommandPanelCopy.pasteAsSpoken : CommandPanelCopy.paste
         button = Button(
           title: session.placeMismatch == nil ? title : CommandPanelCopy.pasteHere,
@@ -164,11 +183,20 @@ struct CommandPanelContent: Equatable {
     case .pasted:
       if let draft { text = .draft(draft, changed: [], isEditable: false) }
       notices = [Notice(title: CommandPanelCopy.unconfirmed, tone: .attention)]
-      keys = [Key(action: .copy, cap: "⌘C", title: CommandPanelCopy.copy), close]
+      keys = [copy, close]
 
     case .closed:
       break
     }
+  }
+
+  /// The name of the draft on screen; nil without one.
+  static func badge(for session: CommandSession) -> String? {
+    if let number = session.draftNumber {
+      return CommandPanelCopy.draft(number, of: session.draftCount)
+    }
+    guard session.currentVersion != nil else { return nil }
+    return session.draftCount == 0 ? CommandPanelCopy.selection : CommandPanelCopy.original
   }
 
   private static func ranges(of phrases: [String], in draft: String) -> [NSRange] {
@@ -231,12 +259,7 @@ struct CommandPanelContent: Equatable {
     default: break
     }
     if offersLookup { return CommandPanelCopy.lookupOffered }
-    guard session.draft?.contains(CommandAnswerParser.gapStart) == true,
-          session.exchanges.contains(where: {
-            $0.answer?.lookup != nil
-              || $0.answer?.draft.contains(CommandAnswerParser.gapStart) == true
-          }) else { return nil }
-    return CommandPanelCopy.lookup
+    return session.hasWrittenGap ? CommandPanelCopy.lookup : nil
   }
 }
 

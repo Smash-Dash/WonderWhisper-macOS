@@ -25,7 +25,8 @@ struct CommandSpokenCue: Sendable {
     return claimed.count == 1 || isSeveral ? claimed : []
   }
 
-  private func names(_ phrase: String) -> Bool {
+  /// Whether `phrase` was said.
+  func names(_ phrase: String) -> Bool {
     let phrase = Self.plain(phrase)
     return phrase != " " && words.contains(phrase)
   }

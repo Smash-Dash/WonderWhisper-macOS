@@ -250,7 +250,22 @@ struct CommandLookupClientTests {
         "address", settings: CommandWriterTests.settings(), endpoint: url, timeLimit: 0.5
       )
     }
+  }
+
+  /// Ordered by what the server has seen: on a busy machine a request can take seconds to arrive.
+  @Test func aSearchNobodyWaitsForIsHungUp() async throws {
+    let server = try Server([.stream([.stall])])
+    defer { server.stop() }
+    let url = try await server.start()
+    let search = Task {
+      try await Self.client().search(
+        "address", settings: CommandWriterTests.settings(), endpoint: url, timeLimit: 600
+      )
+    }
+    #expect(await server.wait { $0.requests.count == 1 })
+    search.cancel()
     #expect(await server.wait { $0.abandonedRequests == [0] })
+    await #expect(throws: (any Error).self) { try await search.value }
   }
 
   @Test func onlyAFactWithAPageTheSearchReportsIsFound() throws {

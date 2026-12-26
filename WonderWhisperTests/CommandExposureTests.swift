@@ -40,78 +40,88 @@ struct CommandExposureTests {
     var set: [Bool] { calls.withLock { $0 } }
   }
 
-  /// Runs everything that is queued.
-  private func settle() { _ = CommandExposure().hasEnded }
+  private let line = CommandExposure.Line()
 
   /// Chrome does it and answers that it is not implemented.
   @Test(arguments: [AXError.notImplemented, .success, .cannotComplete])
   func chromeIsAskedOnceAndPutBack(answer: AXError) {
     let app = App(answer: answer)
-    let exposure = CommandExposure()
+    let exposure = CommandExposure(line: line)
     #expect(exposure.ask { app.turnOn("com.google.Chrome") })
     #expect(app.set == [true])
     exposure.end()
     exposure.end()
-    settle()
+    line.settle()
     #expect(app.set == [true, false])
   }
 
   @Test func whatSomebodyElseTurnedOnIsNeverTurnedOff() {
     let app = App(isOn: true)
-    let exposure = CommandExposure()
+    let exposure = CommandExposure(line: line)
     #expect(exposure.ask { app.turnOn("com.google.Chrome") })
     exposure.end()
-    settle()
+    line.settle()
     #expect(app.set.isEmpty)
   }
 
   @Test func voiceOverStartedMeanwhileKeepsIt() {
     let app = App()
-    let exposure = CommandExposure()
+    let exposure = CommandExposure(line: line)
     #expect(exposure.ask { app.turnOn("com.microsoft.edgemac") })
     app.isVoiceOverOn.withLock { $0 = true }
     exposure.end()
-    settle()
+    line.settle()
     #expect(app.set == [true])
   }
 
   @Test func otherAppsAreNotTreatedLikeAScreenReader() {
     for bundleID in ["com.example.editor", "com.google.Chrome.app.abc", nil] {
       let app = App()
-      #expect(!CommandExposure().ask { app.turnOn(bundleID) })
+      #expect(!CommandExposure(line: line).ask { app.turnOn(bundleID) })
       #expect(app.set.isEmpty)
     }
     let electron = App(knowsManual: true)
-    let exposure = CommandExposure()
+    let exposure = CommandExposure(line: line)
     #expect(exposure.ask { electron.turnOn("com.google.Chrome") })
     exposure.end()
-    settle()
+    line.settle()
     #expect(electron.set.isEmpty)
     // A browser that refuses is not waited for.
     let refusing = App(answer: .attributeUnsupported, obeys: false)
-    #expect(!CommandExposure().ask { refusing.turnOn("com.google.Chrome") })
+    #expect(!CommandExposure(line: line).ask { refusing.turnOn("com.google.Chrome") })
     // One that does not even say whether it is on is left alone.
     let mute = App(isOn: nil)
-    #expect(!CommandExposure().ask { mute.turnOn("com.google.Chrome") })
+    #expect(!CommandExposure(line: line).ask { mute.turnOn("com.google.Chrome") })
     #expect(mute.set.isEmpty)
   }
 
   @Test func aRequestThatComesAfterTheEndIsNotMade() {
     let app = App()
-    let exposure = CommandExposure()
+    let exposure = CommandExposure(line: line)
     exposure.end()
     #expect(!exposure.ask { app.turnOn("com.google.Chrome") })
     #expect(app.set.isEmpty)
   }
 
+  @Test func nothingIsAskedOnceTheAppQuits() {
+    let app = App()
+    let open = CommandExposure(line: line)
+    #expect(open.ask { app.turnOn("com.google.Chrome") })
+    line.endAllForQuit()
+    #expect(app.set == [true, false])
+    // Its session was still reading the place.
+    #expect(!CommandExposure(line: line).ask { app.turnOn("com.google.Chrome") })
+    #expect(app.set == [true, false])
+  }
+
   @Test func theNextSessionIsNotUndoneByTheOneBefore() {
     let app = App()
-    let first = CommandExposure()
-    let second = CommandExposure()
+    let first = CommandExposure(line: line)
+    let second = CommandExposure(line: line)
     #expect(first.ask { app.turnOn("com.google.Chrome") })
     first.end()
     #expect(second.ask { app.turnOn("com.google.Chrome") })
-    settle()
+    line.settle()
     #expect(app.set == [true, false, true])
     second.end()
   }

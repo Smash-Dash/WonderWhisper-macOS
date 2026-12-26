@@ -47,7 +47,9 @@ enum CommandPrompt {
     - Change only what was asked. Everything else stays exactly the same, character for character.
     - The newest <LOCKED_PHRASES> are words the user protected: keep every one of them exactly. \
     Preferences the user stated earlier in the session hold for the whole session.
-    - A change the user undid was not wanted. Do not make it again.
+    - Drafts are numbered in the order they were made; draft 0 is the text the user selected. The \
+    user can go back to an earlier draft and go on from there. Then work from the <CURRENT_DRAFT> \
+    you are given, and bring nothing back that is only in other drafts unless the turn asks for it.
     - <READ_AS> is the user's own choice of how to read the turn. Follow it.
     - Apply spoken formatting (new line, new paragraph, numbered list). Never write those words out.
     - If the user asks you to insert a public fact you were not given, do not guess. Leave a gap \
@@ -125,15 +127,29 @@ enum CommandPrompt {
     )
   }
 
-  /// What follows an answer that changed locked words, to ask for it once more.
-  static func correction(of answer: String, broken: [String]) -> [Message] {
-    [
-      Message(role: .assistant, text: answer),
-      Message(role: .user, text: """
+  /// `messages` once more, with the refused answer and what was wrong with it after them.
+  static func correcting(
+    _ answer: String, refused refusal: CommandAnswerResolver.Refusal, in messages: [Message]
+  ) -> [Message] {
+    let correction: String
+    switch refusal {
+    case .brokenLock(let phrases, _):
+      correction = """
         That answer changed words the user protected:
-        \(block("LOCKED_PHRASES", broken.joined(separator: "\n")))
+        \(block("LOCKED_PHRASES", phrases.joined(separator: "\n")))
         Answer the turn again in the same form, with these words exactly as they are.
-        """)
+        """
+    case .outsideScope: correction = "That answer changed too much. " + onlyEditsHint
+    case .unusable:
+      correction = "That answer could not be used. " + wholeTextHint
+        + " Say in <SCOPE> which blocks the turn is about, and keep all others exactly."
+    }
+    guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      // Some gateways refuse an empty message.
+      return messages + [Message(role: .user, text: correction)]
+    }
+    return messages + [
+      Message(role: .assistant, text: answer), Message(role: .user, text: correction)
     ]
   }
 
@@ -159,6 +175,11 @@ enum CommandPrompt {
 
   /// Asks for the whole text where edits would do.
   static let wholeTextHint = "Answer with the whole text in <DRAFT> this time, without <EDIT>."
+  private static let onlyEditsHint =
+    "The user wants the rest left alone. List only the blocks this is about in <SCOPE> and "
+      + "answer with <EDIT>."
+  private static let keepWordsHint =
+    "Your last answer changed the <LOCKED_PHRASES>. Keep them exactly this time."
 
   private static let omittedDraft = "[Earlier draft left out.]"
   private static let omittedWords = "[Earlier words left out.]"
@@ -258,12 +279,14 @@ enum CommandPrompt {
     var parts: [String] = []
     switch exchange.change {
     case .none: break
-    case .undone: parts.append("The user undid your last change.")
+    case .wentBack: parts.append("The user went back to \(earlier(exchange)).")
+    case .wentBackAndEdited:
+      parts.append("The user went back to an earlier draft and edited it by hand.")
     case .edited: parts.append("The user edited the draft by hand.")
     case .filled: parts.append("The gap you left was filled in from the web.")
     case .reread:
       let turn = exchange.spoken.count == 1 ? "this turn" : "the last of these turns"
-      parts.append("The user wants \(turn) read the other way, from the draft before it.")
+      parts.append("The user wants \(turn) read the other way, from the draft it was about.")
     }
     if let start = exchange.start {
       let number = exchange.draftNumber.map { " draft=\"\($0)\"" } ?? ""
@@ -281,14 +304,15 @@ enum CommandPrompt {
     if let readAs = exchange.readAs { parts.append("<READ_AS>\(readAs.rawValue)</READ_AS>") }
     switch exchange.hint {
     case .wholeText: parts.append(wholeTextHint)
-    case .onlyEdits:
-      parts.append(
-        "The user wants the rest left alone. List only the blocks this is about in <SCOPE> and "
-          + "answer with <EDIT>."
-      )
+    case .onlyEdits: parts.append(onlyEditsHint)
+    case .keepWords: if !exchange.locks.isEmpty { parts.append(keepWordsHint) }
     case nil: break
     }
     return parts
+  }
+
+  private static func earlier(_ exchange: CommandExchange) -> String {
+    exchange.draftNumber == 0 ? "the text they selected" : "an earlier draft"
   }
 
   private static func render(

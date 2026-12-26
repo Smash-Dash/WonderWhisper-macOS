@@ -4,13 +4,26 @@ import Foundation
 enum CommandPanelCopy {
   static let listening = "Listening"
   static let transcribing = "Transcribing"
-  static let original = "Selected text"
-  static func draft(_ number: Int) -> String { "Draft \(number)" }
+
+  // Drafts
+  /// The selected text, before anything was written.
+  static let selection = "Selected text"
+  /// The same, as the step before Draft 1.
+  static let original = "Original"
+  static func draft(_ number: Int, of count: Int) -> String {
+    count == 1 ? "Draft \(number)" : "Draft \(number) of \(count)"
+  }
+  /// Read out for the two controls beside the number, and shown when the pointer rests on them.
+  static let previousDraft = "Previous draft"
+  /// The first of them on Draft 1, when text was selected.
+  static let showOriginal = "Show original"
+  static let nextDraft = "Next draft"
+  static let previousDraftHint = "Press Command and left bracket"
+  static let nextDraftHint = "Press Command and right bracket"
 
   // Keys
   static let change = "Change"
   static let talk = "Talk"
-  static let undo = "Undo"
   static let copy = "Copy"
   static let tryAgain = "Try again"
   static let cancel = "Cancel"
@@ -79,11 +92,10 @@ enum CommandPanelCopy {
   static let writerFailed = "Couldn’t write a draft. Try again."
   static func keptWordsWouldChange(_ words: [String]) -> String {
     words.count == 1
-      ? "Your draft hasn’t changed. That would have altered “\(short(words[0]))”."
-      : "Your draft hasn’t changed. That would have altered words you’re keeping."
+      ? "Your draft hasn’t changed. That would have changed “\(short(words[0]))”."
+      : "Your draft hasn’t changed. That would have changed kept words."
   }
-  static let restWouldChange =
-    "Your draft hasn’t changed. That would have altered other parts of it."
+  static let restWouldChange = "Your draft hasn’t changed. That would have changed other parts."
   static let stopped = "Stopped. Try again when you’re ready."
   static func transcriptionFailed(isInHistory: Bool) -> String {
     isInHistory

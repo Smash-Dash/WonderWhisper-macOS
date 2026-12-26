@@ -125,7 +125,7 @@ struct CommandSessionLockTests {
     Self.answer("One 2.", releases: ["two"], ticket: ticket, in: &session)
     #expect(session.lockedPhrases.isEmpty)
     session.undo()
-    // The change is undone. What was said about the lock is not.
+    // Back at the draft before the change. What was said about the lock holds there too.
     #expect(session.draft == "One two.")
     #expect(session.lockedPhrases.isEmpty)
     ticket = try Base.say("lock two again", in: &session)
@@ -133,7 +133,7 @@ struct CommandSessionLockTests {
     #expect(session.lockedPhrases == ["two"])
   }
 
-  @Test func undoKeepsTheLockUnlessItWasAllTheTurnDid() throws {
+  @Test func aLockHoldsInEveryDraftUnlessItWasAllTheTurnDid() throws {
     var changed = try Self.locked("Just two.")
     changed.undo()
     #expect(changed.draft == "One two.")
@@ -224,6 +224,26 @@ struct CommandSessionLockTests {
     #expect(session.exchanges.last?.hint == nil)
   }
 
+  @Test func aTurnIsAskedForAgainOnceWithoutTheUser() throws {
+    var session = try Base.written("One two.")
+    var ticket = try Base.say("shorter", in: &session)
+    session.receivePartial("One", ticket: ticket)
+    var allowed = [session.writeAgain(ticket: ticket)]
+    #expect(session.state == .writing)
+    #expect(session.partial == "One")
+    allowed.append(session.writeAgain(ticket: ticket))
+    session.refuseAnswer(.unusable, ticket: ticket)
+    let old = ticket
+    ticket = try need(session.retry())
+    allowed.append(session.writeAgain(ticket: ticket))
+    Self.answer("One.", ticket: ticket, in: &session)
+    ticket = try Base.say("longer", in: &session)
+    allowed.append(session.writeAgain(ticket: old))
+    allowed.append(session.writeAgain(ticket: ticket))
+    // The first time, the second, after "Try again", for an old turn, for the next one.
+    #expect(allowed == [true, false, false, false, true])
+  }
+
   @Test func lateRefusalChangesNothing() throws {
     var session = try Base.written("One two.")
     let old = try Base.say("shorter", in: &session)
@@ -242,5 +262,7 @@ struct CommandSessionLockTests {
     #expect(session.lockedPhrases == ["two"])
     session.undo()
     #expect(session.state == .ready)
+    session.redo()
+    #expect(session.state == .failed(.writing) && session.canRetry)
   }
 }
