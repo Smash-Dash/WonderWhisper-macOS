@@ -119,11 +119,16 @@ struct CommandMemory: Codable, Equatable, Sendable {
     }
   }
 
-  mutating func apply(_ change: Change, at now: Date, calendar: Calendar) {
+  /// Return whether the request itself changed anything, independent of automatic expiry.
+  @discardableResult
+  mutating func apply(_ change: Change, at now: Date, calendar: Calendar) -> Bool {
     expire(at: now, calendar: calendar)
+    let before = self
     switch change {
     case let .say(preference, scope, id):
-      guard !preference.topic.isEmpty, !preference.statement.isEmpty, scope != .app("") else { return }
+      guard !preference.topic.isEmpty, !preference.statement.isEmpty, scope != .app("") else {
+        return false
+      }
       // An app instruction can override a wider one without changing other apps.
       records.removeAll {
         $0.scope == scope && $0.preference.sameTopic(as: preference)
@@ -144,16 +149,19 @@ struct CommandMemory: Codable, Equatable, Sendable {
         records[i].lastUsed = max(now, records[i].lastUsed ?? records[i].created)
       }
     case let .pin(id, pinned):
-      guard let i = records.firstIndex(where: { $0.id == id }) else { return }
+      guard let i = records.firstIndex(where: { $0.id == id }), records[i].pinned != pinned else {
+        return false
+      }
       records[i].pinned = pinned
       records[i].changed = max(records[i].changed, now)
       expire(at: now, calendar: calendar)
     case .delete(let id):
-      guard let record = records.first(where: { $0.id == id }) else { return }
+      guard let record = records.first(where: { $0.id == id }) else { return false }
       let key = record.preference.fingerprint
       forgotten.insert(key)
       records.removeAll { $0.preference.fingerprint == key }
     }
+    return self != before
   }
 
   mutating func expire(at now: Date, calendar: Calendar) {

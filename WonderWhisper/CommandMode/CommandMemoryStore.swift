@@ -25,13 +25,17 @@ final class CommandMemoryStore {
               calendar: Calendar = .current) -> Task<Void, Error> {
     enqueue {
       var next = self.memory
-      next.apply(change, at: date, calendar: calendar)
+      let applied = next.apply(change, at: date, calendar: calendar)
+      guard applied || next != self.memory else { return }
       try await self.commit(next)
-      if case .say = change {
-        self.previous = self.memory
-      } else {
-        self.previous = nil
+      if applied {
+        if case .say = change {
+          self.previous = self.memory
+        } else {
+          self.previous = nil
+        }
       }
+      self.previous?.expire(at: date, calendar: calendar)
       self.memory = next
     }
   }

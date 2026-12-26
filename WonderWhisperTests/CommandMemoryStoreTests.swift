@@ -40,6 +40,39 @@ struct CommandMemoryStoreTests {
     #expect(store.memory == undone.memory)
   }
 
+  @Test func ignoredRequestsLeaveTheLastInstructionUndoable() async throws {
+    defer { try? files.removeItem(at: root) }
+    let store = await CommandMemoryStore(supportRoot: root)
+    let correction = Memory.UserCorrection(preference: phrase, words: "Change the spelling")
+    let paste = Memory.PastedCorrection(sessionID: UUID(), bundleID: app, correction: correction)
+    try await store.submit(.learn(paste)).value
+    let before = store.memory
+    let invalid = Memory.Preference(.style, topic: "length", statement: " ")
+    let ignored: [Memory.Change] = [.used([]), .learn(paste), .say(invalid, .everywhere)]
+    for request in ignored {
+      try await store.submit(.say(other, .app(app))).value
+      let saved = store.memory
+      try await store.submit(request).value
+      #expect(store.memory == saved)
+      try await store.undo().value
+      #expect(store.memory == before)
+    }
+  }
+
+  @Test func expiryAloneDoesNotReplaceUndo() async throws {
+    defer { try? files.removeItem(at: root) }
+    let store = await CommandMemoryStore(supportRoot: root)
+    let calendar = Calendar(identifier: .gregorian)
+    let start = Date(timeIntervalSince1970: 1_735_689_600)
+    let limit = try #require(calendar.date(byAdding: .day, value: 90, to: start))
+    try await store.submit(.say(phrase, .everywhere), at: start, calendar: calendar).value
+    try await store.submit(.say(other, .everywhere), at: limit - 1, calendar: calendar).value
+    try await store.submit(.say(other, .app("")), at: limit, calendar: calendar).value
+    try await store.undo().value
+    #expect(store.memory.records.map(\.preference) == [phrase])
+    #expect(store.memory.records.first?.status == .dormant)
+  }
+
   @Test func dormantOnOpeningWithoutAnotherWrite() async throws {
     defer { try? files.removeItem(at: root) }
     let start = Date(timeIntervalSince1970: 1_735_689_600)
