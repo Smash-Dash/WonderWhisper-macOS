@@ -65,6 +65,9 @@ extension DictationViewModel {
     if has("llm.openrouter.routing") {
       update(\.openrouterRouting, defaults.string(forKey: "llm.openrouter.routing") ?? "auto")
     }
+    if !keys.isDisjoint(with: CommandLLMPreferences.Key.all) {
+      update(\.commandLLMPreferences, CommandLLMPreferences(defaults: defaults))
+    }
     if has("llm.temperature") { update(\.llmTemperature, double("llm.temperature", 0.2)) }
 
     // Transcription

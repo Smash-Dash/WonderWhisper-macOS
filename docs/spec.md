@@ -115,9 +115,22 @@ engine menu). Issue #23.
   refuses the field is asked again without it and remembered on this Mac.
 - With provider routing on "Auto" (the default), dictation cleanup asks OpenRouter for the
   provider with the lowest latency for transcripts up to 150 words and the highest throughput
-  above. "Latency" and "Throughput" are sent as chosen. Other requests on "Auto" send no
-  preference.
+  above. "Latency" and "Throughput" are sent as chosen. Commands on "Auto" always ask for the
+  lowest latency. Other requests on "Auto" send no preference.
 - No output-length cap is sent.
+
+### Command Mode model
+
+- Command Mode has its own model, routing priority, reasoning and timeout, in the Command section
+  of Settings → Models. Changing them never changes dictation, and the reverse.
+- Until the user chooses, it uses `moonshotai/kimi-k3.2-flash` on OpenRouter with reasoning low,
+  routing on Auto and a 10 second timeout. Auto asks for the provider with the lowest latency.
+- When dictation runs on a Vercel or local model, it uses dictation's model and timeout until the
+  user chooses a Command model, even with an OpenRouter key saved. The picker then says "Same as
+  Dictation".
+- Kimi K3.2 Flash always reasons, so Low and Medium are the only levels offered for it.
+- Reprocess and Compare Models run a command with the Command settings and a dictation with the
+  dictation settings.
 
 ### Spoken formatting commands
 

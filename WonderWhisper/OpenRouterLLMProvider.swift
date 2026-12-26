@@ -50,7 +50,7 @@ final class OpenRouterLLMProvider {
     }
 
     /// One chat request, ready to send.
-    private struct PreparedRequest {
+    struct PreparedRequest {
         let endpoint: URL
         let body: OpenRouterHTTPClient.ChatRequest
         let isLocal: Bool
@@ -62,7 +62,7 @@ final class OpenRouterLLMProvider {
     /// `stripsThinkBlocks`: dictation cleanup, whose answer loses a reasoning model's leaked
     /// leading `<think>` blocks. `dictation`: a live dictation's cleanup, whose transcript
     /// length decides the routing (`dictationRouting`).
-    private func prepare(
+    func prepare(
         text: String,
         userPrompt: String,
         settings: LLMSettings,
