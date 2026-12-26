@@ -1114,6 +1114,37 @@ struct MCPPublicAccessControllerTests {
     #expect(controller.publicAccess == .off)
   }
 
+  @Test func aQuitCancelledBeforeRouteConfirmationStillRequiresAWarning() async throws {
+    let fake = FakeTailscale()
+    let (controller, cleanUp) = try makeController(fake: fake)
+    defer { cleanUp() }
+    await start(controller)
+    controller.turnOnPublicAccess()
+    await controller.waitForPublicAccessWork()
+    try #require(controller.hasRunningFunnel)
+
+    // Turn Off owns an outstanding route check. Its stop stays held even after the quit's
+    // separate stop of the same process is cancelled. This puts the quit at confirmNoRoute
+    // already cancelled, just as when the main actor first runs it after the deadline.
+    fake.holdStops()
+    let safety = Task {
+      try await Task.sleep(for: .seconds(20))
+      fake.releaseStops()
+    }
+    defer { safety.cancel(); fake.releaseStops() }
+    controller.turnOffPublicAccess()
+    await waitUntil { fake.stopRequests > 0 }
+    try #require(fake.stopRequests == 1)
+    let quitting = try #require(controller.beginQuitShutdown(limit: 0))
+    #expect(await quitting.value == false)
+    #expect(fake.stopsHeld)
+    fake.releaseStops()
+    controller.quitWasCancelled()
+    await controller.waitForPublicAccessWork()
+    #expect(controller.publicAccess == .off)
+    #expect(!controller.hasRunningFunnel)
+  }
+
   @Test func aQuitNeverWaitsPastItsLimit() async throws {
     let fake = FakeTailscale()
     let (controller, cleanUp) = try makeController(fake: fake)

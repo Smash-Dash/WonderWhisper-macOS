@@ -527,7 +527,7 @@ final class MCPServerController: ObservableObject {
     let ending = sessions.close()
     let port = self.port
     let routes = self.routes
-    guard !ending.isEmpty || routes.isBusy || routes.mayHaveAnyRoute
+    guard !ending.isEmpty || !routes.isClear
             || !retiringServers.isEmpty else { return nil }
     let finished = MCPOnceFlag()
     let work = Task { @MainActor [weak self] in
@@ -551,8 +551,9 @@ final class MCPServerController: ObservableObject {
           try? await Task.sleep(nanoseconds: 50_000_000)
         }
       }
-      // Only a shutdown that finished (route discovery included) and left no route may quit.
-      return finished.isSet && !routes.mayHaveAnyRoute
+      // If the deadline cancelled work before confirmNoRoute began, the task can finish
+      // while discovery is still pending. Leave that uncertainty to the usual quit warning.
+      return finished.isSet && routes.isClear
     }
   }
 
@@ -818,7 +819,7 @@ final class MCPFunnelRouteTracker: @unchecked Sendable {
   var isBusy: Bool { lock.withLock { operations > 0 } }
 
   func mayHaveRoute(to port: Int) -> Bool { lock.withLock { suspected.contains(port) } }
-  var mayHaveAnyRoute: Bool { lock.withLock { !suspected.isEmpty } }
+  var isClear: Bool { lock.withLock { operations == 0 && suspected.isEmpty } }
 
   func beginOperation() { lock.withLock { operations += 1 } }
   func endOperation() { lock.withLock { operations = max(0, operations - 1) } }
