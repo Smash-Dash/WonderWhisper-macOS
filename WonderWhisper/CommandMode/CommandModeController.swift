@@ -37,7 +37,7 @@ final class CommandModeController {
     var hasContext = false
     var writing: Task<Void, Never>?
     var record = CommandHistoryRecord(transcript: "", output: "")
-    /// What its last entry in History holds.
+    /// What its entries in History hold.
     var saved: [(transcript: String, output: String)] = []
     var timings: CommandTurnTimings?
     var pastedNotice: Task<Void, Never>?
