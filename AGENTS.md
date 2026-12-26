@@ -261,6 +261,11 @@ resolves to the test-only service `com.danekapoor.hermeswhisper.tests`, never th
 legacy service (`KeychainIsolationTests`). Render and snapshot tests make no network calls: the
 model browser and the OpenRouter voice model list skip their fetch under the test runner.
 
+For a test host that must have a separate bundle ID, build the ordinary app from the same
+revision without launching it, set `TEST_RUNNER_WW_TEST_SHIPPING_APP` to that .app path and use
+`PRODUCT_BUNDLE_IDENTIFIER = org.qa.$(inherited)` in the test build's override xcconfig.
+`StorageIdentityPinTests` checks both products. Normal runs still pin the host directly.
+
 Hands-on QA runs a Debug build re-signed with a different bundle identifier
 (`AppConfig.isQABuild`): its own defaults domain, Keychain service and storage under `$WW_QA_ROOT`,
 including every FluidAudio model (Parakeet, Bark Clean, CTC, diarizer) and the Qwen cache. A QA
