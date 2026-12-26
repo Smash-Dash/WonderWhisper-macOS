@@ -34,6 +34,11 @@ final class CommandModeController {
     /// The same for a session that was opened again, whose place is not read again.
     var exposing: Task<Void, Never>?
     var reading: Task<Reading, Never>?
+    /// Whether the user keeps this app out of what the writer may know.
+    var isExcluded = false
+    var surroundings: CommandSurroundings?
+    var notes: Task<String, Never>?
+    var search: Search?
     var selection: String?
     var context = CommandContext()
     var hasContext = false
@@ -45,7 +50,18 @@ final class CommandModeController {
     var pastedNotice: Task<Void, Never>?
   }
 
-  private(set) var session: CommandSession?
+  /// A web lookup under way.
+  private struct Search {
+    let lookup: Int
+    let words: String
+    var task: Task<Void, Never>?
+    /// What it found while the draft it is for was still being written.
+    var outcome: CommandLookupOutcome?
+  }
+
+  private(set) var session: CommandSession? {
+    didSet { cancelSearchNobodyWaitsFor() }
+  }
   /// Counts the sessions since launch, so that the panel can tell a new one.
   @ObservationIgnored private(set) var sessionNumber = 0
   /// Whether the panel is on screen.
@@ -82,6 +98,8 @@ final class CommandModeController {
   }
 
   var target: ContextTarget? { run.target }
+  /// Whether the app of this session may be read for more than its selection.
+  var mayReadContext: Bool { !run.isExcluded }
   var canReopen: Bool { session?.canReopen == true }
   /// Whether a session is listening, so that the panel stands in for the recording bar.
   var isListening: Bool { session?.state == .listening }
@@ -104,6 +122,7 @@ final class CommandModeController {
     run.exposure.end()
     let run = Run()
     run.target = target
+    run.isExcluded = services.preferences().excludes(target.bundleID)
     run.record.target = target
     run.place = exposedPlace(of: target, during: run.exposure)
     self.run = run
@@ -145,7 +164,9 @@ final class CommandModeController {
     let run = run
     guard run.reading == nil, let target = run.target, let place = run.place else { return }
     let selectedText = services.selectedText
-    let fieldText = services.preferences().readsFieldText ? services.fieldText : { _ in nil }
+    let preferences = services.preferences()
+    let fieldText = preferences.readsFieldText && !run.isExcluded
+      ? services.fieldText : { _ in nil }
     run.reading = Task.detached(priority: .userInitiated) {
       let place = await place.value
       var selection: String?
@@ -157,6 +178,13 @@ final class CommandModeController {
       if selection?.contains(where: { !$0.isWhitespace }) != true { selection = nil }
       let field = selection == nil && !Task.isCancelled ? fieldText(target) : nil
       return Reading(place: place, selection: selection, field: field)
+    }
+    if preferences.readsScreen, !run.isExcluded {
+      let reading = run.reading
+      run.surroundings = CommandSurroundings(
+        of: target, in: { await reading?.value.place }, chat: services.messages(target),
+        windowText: services.windowText
+      )
     }
     Task {
       let reading = await run.reading?.value
@@ -187,6 +215,7 @@ final class CommandModeController {
     guard open.state == .closed else { return }
     run.exposure.end()
     run.reading?.cancel()
+    run.surroundings?.cancel()
     dismiss()
   }
 
@@ -203,6 +232,9 @@ final class CommandModeController {
     run.timings?.transcript = DictationClock.now()
     let hasWords = result.transcript.rangeOfCharacter(from: .alphanumerics) != nil
     let reading = await run.reading?.value
+    // A recording without words leaves it for the next one.
+    let surroundings = hasWords ? run.surroundings?.take() : nil
+    let notes = hasWords ? await readNotes(for: result.transcript, turn: turn, run: run) : nil
     guard run === self.run, var open = session, open.currentTurn == turn,
           open.state == .transcribing else {
       // Closed or cancelled meanwhile. The session is not brought back, but the words are kept.
@@ -228,15 +260,24 @@ final class CommandModeController {
       if let selection = reading?.selection {
         open.setSelection(selection.trimmingCharacters(in: .whitespacesAndNewlines))
       }
-      run.context = CommandContext(
-        appName: run.target?.appName, fieldText: reading?.field?.text,
-        fieldCursor: reading?.field?.cursorLocation, screenTerms: result.screenContext,
-        clipboardText: result.clipboardText, vocabulary: services.preferences().vocabulary
-      )
+      run.context = CommandContext(vocabulary: services.preferences().vocabulary)
+      if !run.isExcluded {
+        run.context.appName = run.target?.appName
+        // A password field, or no word of what has the focus: nothing around it is passed on.
+        if case .element? = reading?.place.field {
+          run.context.fieldText = reading?.field?.text
+          run.context.fieldCursor = reading?.field?.cursorLocation
+          run.context.screenTerms = result.screenContext
+          run.context.clipboardText = result.clipboardText
+        }
+      }
       run.record.selectedText = reading?.selection
-      run.record.fieldText = reading?.field?.text
-      run.record.screenTerms = result.screenContext
+      run.record.fieldText = run.context.fieldText
+      run.record.screenTerms = run.context.screenTerms
     }
+    if let surroundings { open.add(surroundings) }
+    run.surroundings = nil
+    if let notes { open.add(CommandReference(kind: .notes, text: notes, turn: turn)) }
     // History can transcribe an entry again from its recording, which then has to hold every
     // word of it. With a second turn neither recording does.
     if open.turns.isEmpty {
@@ -254,6 +295,17 @@ final class CommandModeController {
     if let ticket { write(ticket) }
   }
 
+  /// What the user's notes hold for a turn that asks for them; nil for every other turn.
+  private func readNotes(for transcript: String, turn: Int, run: Run) async -> String? {
+    guard run === self.run, session?.currentTurn == turn, session?.state == .transcribing,
+          CommandSpokenCue(transcript).asksForNotes, let reader = services.notes() else {
+      return nil
+    }
+    let task = Task { await reader.read(for: transcript) }
+    run.notes = task
+    return await task.value
+  }
+
   // MARK: - Writing
 
   private func write(_ ticket: CommandTicket) {
@@ -261,11 +313,16 @@ final class CommandModeController {
     let run = run
     let preferences = services.preferences()
     let settings = services.writerSettings()
-    let messages = CommandPrompt.messages(
-      context: run.context, customRules: preferences.customRules,
-      americanSpelling: preferences.usesAmericanSpelling, exchanges: open.exchanges
-    )
-    run.record.messages = messages
+    func messages(_ references: [CommandReference]) -> [CommandPrompt.Message] {
+      CommandPrompt.messages(
+        context: run.context, customRules: preferences.customRules,
+        americanSpelling: preferences.usesAmericanSpelling, references: references,
+        exchanges: open.exchanges
+      )
+    }
+    let request = messages(open.references)
+    // Other people's messages and the user's notes are not copied into History.
+    run.record.messages = open.references.isEmpty ? request : messages([])
     run.record.writerModel = settings.model
     let resolver = CommandAnswerResolver(exchange, spellingRules: preferences.spellingRules)
     let started = DictationClock.now()
@@ -273,11 +330,12 @@ final class CommandModeController {
     run.writing = Task {
       do {
         let answer = try await answer(
-          to: messages, settings: settings, resolver: resolver, ticket: ticket, run: run
+          to: request, settings: settings, resolver: resolver, ticket: ticket, run: run
         )
         guard run === self.run, session?.receiveAnswer(answer, ticket: ticket) == true else {
           return
         }
+        settleSearch()
         run.record.writerSeconds =
           (run.record.writerSeconds ?? 0) + DictationClock.now() - started
         if case .edits = answer.form { run.timings?.isEdit = true }
@@ -337,12 +395,14 @@ final class CommandModeController {
     let raw = try await services.write(messages, settings) { text in
       guard latest.replace(with: text) else { return }
       Task { @MainActor [weak self] in
-        guard let self, run === self.run, let text = latest.take(),
-              let partial = resolver.partial(of: text) else { return }
+        guard let self, run === self.run, let text = latest.take() else { return }
+        self.lookUp(whatIsMissingIn: text, resolver: resolver, ticket: ticket)
+        guard let partial = resolver.partial(of: text) else { return }
         self.show(partial, ticket: ticket)
       }
     }
     try Task.checkCancellation()
+    if run === self.run { lookUp(whatIsMissingIn: raw, resolver: resolver, ticket: ticket) }
     return raw
   }
 
@@ -353,14 +413,97 @@ final class CommandModeController {
     }
   }
 
+  // MARK: - Looking up a fact
+
+  /// Starts the search an answer needs, as soon as it has said so. One per answer.
+  private func lookUp(
+    whatIsMissingIn raw: String, resolver: CommandAnswerResolver, ticket: CommandTicket
+  ) {
+    guard let open = session, open.lookup == nil, let exchange = open.exchanges.last,
+          let wanted = resolver.lookupRequest(in: raw), canSearch,
+          let words = CommandLookupQuery.words(
+            wanted: wanted, asking: exchange.spoken.map(\.transcript),
+            said: open.turns.map(\.transcript)
+          ), let lookup = session?.beginLookup(for: ticket) else { return }
+    search(for: words, lookup: lookup)
+  }
+
+  private var canSearch: Bool {
+    services.preferences().looksUpFacts
+      && CommandLookupClient.isAvailable(for: services.writerSettings())
+  }
+
+  private func search(for words: String, lookup: CommandLookup) {
+    let run = run
+    let lookUp = services.lookUp
+    let settings = services.writerSettings()
+    let started = DictationClock.now()
+    run.search = Search(lookup: lookup.id, words: words)
+    run.search?.task = Task {
+      let outcome: CommandLookupOutcome
+      do {
+        outcome = try await lookUp(words, settings)
+      } catch {
+        guard !Task.isCancelled else { return }
+        AppLog.dictation.error(
+          "Command lookup failed: \(SpeechEngineLog.describe(error), privacy: .public)"
+        )
+        outcome = .failed
+      }
+      let line = Self.logLine(outcome, seconds: DictationClock.now() - started)
+      AppLog.dictation.log("\(line, privacy: .public)")
+      guard !Task.isCancelled, run === self.run, run.search?.lookup == lookup.id else { return }
+      run.search?.outcome = outcome
+      settleSearch()
+    }
+  }
+
+  /// Puts what was found into the draft, once both are there.
+  private func settleSearch() {
+    guard let search = run.search, let outcome = search.outcome, session?.state != .writing else {
+      return
+    }
+    session?.finishLookup(outcome, id: search.lookup)
+  }
+
+  /// Undo, a new request, Escape and closing end the lookup in the session; its request ends here.
+  private func cancelSearchNobodyWaitsFor() {
+    guard let search = run.search, let task = search.task,
+          session?.isLookingUp != true || session?.lookup?.id != search.lookup else { return }
+    run.search?.task = nil
+    task.cancel()
+  }
+
+  /// Numbers only, like the line of a turn.
+  static func logLine(_ outcome: CommandLookupOutcome, seconds: TimeInterval) -> String {
+    let name: String
+    switch outcome {
+    case .found: name = "found"
+    case .notFound: name = "notFound"
+    case .failed: name = "failed"
+    }
+    return "[CommandLookup] outcome=\(name) ms=\(Int((seconds * 1_000).rounded()))"
+  }
+
+  /// Opens the page a fact in the draft is from. Only a click does this.
+  func openSource(_ source: CommandSource) {
+    guard session?.sources.contains(source) == true else { return }
+    services.openPage(source.url)
+  }
+
   // MARK: - Keys and controls of the panel
 
   func undo() { session?.undo() }
   func redo() { session?.redo() }
   func edit(_ text: String) { session?.edit(text) }
   func unlock(_ phrase: String) { session?.unlock(phrase) }
+  func removeReference(_ kind: CommandReference.Kind) { session?.removeReference(kind) }
 
   func retry() {
+    if let words = run.search?.words, canSearch, let lookup = session?.retryLookup() {
+      search(for: words, lookup: lookup)
+      return
+    }
     guard let ticket = session?.retry() else { return }
     write(ticket)
   }
@@ -376,7 +519,7 @@ final class CommandModeController {
     services.copy(text)
   }
 
-  /// Escape: ends the recording or stops the writer, otherwise closes.
+  /// Escape: ends the recording, or stops the writer or the search, otherwise closes.
   func escape() {
     switch session?.state {
     case .listening: cancelRecording()
@@ -384,6 +527,7 @@ final class CommandModeController {
       run.writing?.cancel()
       session?.stopWriting()
       logTimings("stopped")
+    case .ready where session?.isLookingUp == true: session?.stopLookup()
     default: close()
     }
   }
@@ -391,6 +535,8 @@ final class CommandModeController {
   func close() {
     guard let open = session, open.state != .pasting else { return }
     run.writing?.cancel()
+    run.surroundings?.cancel()
+    run.notes?.cancel()
     run.pastedNotice?.cancel()
     // The session can be opened again, but not once the app has quit.
     if !open.isPasted {

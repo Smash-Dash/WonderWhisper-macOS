@@ -9,6 +9,9 @@ extension DictationViewModel {
     let writer = CommandWriter { keyAlias in
       OpenRouterHTTPClient(apiKeyProvider: { KeychainService().getSecret(forKey: keyAlias) })
     }
+    let lookup = CommandLookupClient { keyAlias in
+      OpenRouterHTTPClient(apiKeyProvider: { KeychainService().getSecret(forKey: keyAlias) })
+    }
     let recording: DictationController = controller
     let history = history
     let commandMode = CommandModeController(services: CommandModeServices(
@@ -20,6 +23,30 @@ extension DictationViewModel {
       copiesSomething: { screen.copiesSomething(in: $0) },
       selectedText: { screen.selectedText(in: $0) },
       fieldText: { screen.activeTextField(in: $0) },
+      windowText: {
+        CommandWindowTextReader().read(
+          LiveContextAXElement(processIdentifier: $0.processIdentifier),
+          in: $0.window?.windowNumber
+        )
+      },
+      messages: { [weak self] target in
+        guard target.bundleID == CommandBeeperReader.bundleID, let beeper = self?.beeper,
+              beeper.isEnabled else { return nil }
+        return .live(baseURL: beeper.baseURLString)
+      },
+      notes: {
+        guard MeetingAskPreferences.searchNotes(),
+              let vault = MeetingObsidianPreferences.vaultRootPath() else { return nil }
+        return CommandNotesReader(vaultPath: vault)
+      },
+      lookUp: { try await lookup.search($0, settings: $1) },
+      openPage: { page in
+        // By its address the page could open in another app that claims it.
+        guard let browser = NSWorkspace.shared.urlForApplication(toOpen: page) else { return }
+        NSWorkspace.shared.open(
+          [page], withApplicationAt: browser, configuration: NSWorkspace.OpenConfiguration()
+        )
+      },
       write: { try await writer.write($0, settings: $1, onText: $2) },
       insert: { await recording.insertCommandDraft($0, target: $1) },
       save: { record in Task { await history.append(record) } },
@@ -56,6 +83,9 @@ extension DictationViewModel {
       vocabulary: vocabCustom,
       spellingRules: vocabSpelling,
       readsFieldText: simpleCommand.enableActiveTextField,
+      readsScreen: simpleCommand.enableScreenContext,
+      looksUpFacts: commandContextPreferences.looksUpFacts,
+      excludedApps: commandContextPreferences.excludedApps,
       usesAmericanSpelling: Locale.current.region == .unitedStates
     )
   }
@@ -88,13 +118,15 @@ extension DictationViewModel {
 
 extension DictationConfiguration {
   /// The recording of a Command turn. The session reads the selection and the field itself, once;
-  /// later turns read nothing at all.
-  func forCommandTurn(_ start: CommandModeController.TurnStart) -> DictationConfiguration {
+  /// later turns read nothing at all, and neither does any turn in an app the user excluded.
+  func forCommandTurn(
+    _ start: CommandModeController.TurnStart, mayReadContext: Bool = true
+  ) -> DictationConfiguration {
     var configuration = self
     configuration.selectedTextEnabled = false
     configuration.activeTextFieldEnabled = false
     configuration.llmEnabled = true
-    if start == .next {
+    if start == .next || !mayReadContext {
       configuration.screenContextEnabled = false
       configuration.clipboardContextEnabled = false
     }

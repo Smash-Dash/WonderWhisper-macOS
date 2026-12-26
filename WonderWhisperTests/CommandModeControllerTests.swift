@@ -37,6 +37,13 @@ final class CommandModeFixture {
     private var _copiesSomething = false
     private var _duringFieldRead: (@Sendable () -> Void)?
     private var _duringCopy: (@Sendable () -> Void)?
+    private var _windowText: String?
+    private var _windowReads = 0
+    private var _holdsWindowText = false
+    private var _findings: [Result<CommandLookupOutcome, Error>] = []
+    private var _searches: [String] = []
+    private var _abandonedSearches = 0
+    private var _holdsSearch = false
 
     let field = ScriptedAXElement()
     let app: ScriptedAXElement
@@ -120,6 +127,46 @@ final class CommandModeFixture {
       act?()
       return copied
     }
+    /// The text around the field, and whether reading it takes longer than the turn.
+    var windowText: String? {
+      get { lock.withLock { _windowText } }
+      set { lock.withLock { _windowText = newValue } }
+    }
+    var holdsWindowText: Bool {
+      get { lock.withLock { _holdsWindowText } }
+      set { lock.withLock { _holdsWindowText = newValue } }
+    }
+    var windowReads: Int { lock.withLock { _windowReads } }
+    func readWindow() -> CommandWindowTextReader.Report {
+      lock.withLock { _windowReads += 1 }
+      while holdsWindowText, !Task.isCancelled { usleep(10_000) }
+      return CommandWindowTextReader.Report(text: windowText)
+    }
+    /// What the web says, one result for each search.
+    func find(_ outcome: CommandLookupOutcome) {
+      lock.withLock { _findings.append(.success(outcome)) }
+    }
+    func failNextSearch() { lock.withLock { _findings.append(.failure(URLError(.timedOut))) } }
+    var holdsSearch: Bool {
+      get { lock.withLock { _holdsSearch } }
+      set { lock.withLock { _holdsSearch = newValue } }
+    }
+    /// The words of every search, as they would leave the Mac.
+    var searches: [String] { lock.withLock { _searches } }
+    var abandonedSearches: Int { lock.withLock { _abandonedSearches } }
+    func search(_ words: String) async throws -> CommandLookupOutcome {
+      let finding = lock.withLock { () -> Result<CommandLookupOutcome, Error> in
+        _searches.append(words)
+        return _findings.isEmpty ? .success(.notFound) : _findings.removeFirst()
+      }
+      do {
+        while holdsSearch { try await Task.sleep(nanoseconds: 10_000_000) }
+      } catch {
+        lock.withLock { _abandonedSearches += 1 }
+        throw error
+      }
+      return try finding.get()
+    }
     var inserted: [String] { lock.withLock { _inserted } }
     var requests: [[CommandPrompt.Message]] { lock.withLock { _requests } }
     var placeReads: Int { lock.withLock { _placeReads } }
@@ -180,7 +227,14 @@ final class CommandModeFixture {
   private(set) var saved: [CommandHistoryRecord] = []
   private(set) var discarded: [URL] = []
   private(set) var clipboard: String?
+  private(set) var opened: [URL] = []
   var preferences = CommandPreferences()
+  var writerSettings = CommandWriterTests.settings()
+  /// The connected messaging app and the user's notes, when a test has them.
+  var chat: CommandBeeperReader?
+  var notes: CommandNotesReader?
+  /// The real request in place of the scripted result.
+  var lookupClient: (@Sendable (String, CommandLLMSettings) async throws -> CommandLookupOutcome)?
   private(set) var controller: CommandModeController!
 
   init(noticeTime: TimeInterval = 4) {
@@ -207,6 +261,15 @@ final class CommandModeFixture {
           }
           return ActiveTextFieldContext(text: "Hello" + text, cursorLocation: nil)
         },
+        windowText: { _ in world.readWindow() },
+        messages: { [weak self] _ in self?.chat },
+        notes: { [weak self] in self?.notes },
+        lookUp: { [weak self] words, settings in
+          let outcome = try await world.search(words)
+          guard let client = await self?.lookupClient else { return outcome }
+          return try await client(words, settings)
+        },
+        openPage: { [weak self] in self?.opened.append($0) },
         write: { messages, _, onText in
           let answer = world.nextAnswer(for: messages)
           if let text = try? answer.get() { onText(String(text.dropLast(9))) }
@@ -217,7 +280,9 @@ final class CommandModeFixture {
         save: { [weak self] in self?.saved.append($0) },
         discard: { [weak self] in self?.discarded.append($0) },
         copy: { [weak self] in self?.clipboard = $0 },
-        writerSettings: { CommandWriterTests.settings() },
+        writerSettings: { [weak self] in
+          self?.writerSettings ?? CommandWriterTests.settings()
+        },
         preferences: { [weak self] in self?.preferences ?? CommandPreferences() }
       ),
       focusSettle: 0, readBackLimit: 0.2, exposureLimit: 0.2, noticeTime: noticeTime
@@ -238,12 +303,14 @@ final class CommandModeFixture {
   }
 
   /// One whole spoken turn, up to the writer's request.
-  func say(_ words: String) async {
+  /// `seconds` is how long the user speaks, for what is read meanwhile.
+  func say(_ words: String, for seconds: TimeInterval = 0) async {
     guard controller.beginTurn() != nil else {
       Issue.record("The turn could not start")
       return
     }
     controller.recordingStarted()
+    if seconds > 0 { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
     controller.recordingStopped(keyUp: DictationClock.now())
     await controller.receive(Self.result(words), turn: controller.currentTurn)
   }

@@ -42,6 +42,12 @@ struct CommandPanelContent: Equatable {
     static func controlID(_ index: Int) -> String { "command.panel.unlock.\(index)" }
   }
 
+  /// Something read for the draft, which the user can take out.
+  struct Reference: Equatable {
+    var kind: CommandReference.Kind
+    var isRemovable: Bool
+  }
+
   struct Quote: Equatable {
     var words: String
     /// The other way to read them; nil when they cannot be read again now.
@@ -63,6 +69,9 @@ struct CommandPanelContent: Equatable {
   var badge: String?
   var text: Text
   var locks: [Lock] = []
+  /// The pages behind looked-up facts in the draft.
+  var sources: [CommandSource] = []
+  var references: [Reference] = []
   var quote: Quote?
   var notices: [Notice] = []
   /// What is happening, when that is all the footer says.
@@ -70,6 +79,11 @@ struct CommandPanelContent: Equatable {
   var isListening = false
   var keys: [Key] = []
   var button: Button?
+
+  var hasPills: Bool { !(locks.isEmpty && sources.isEmpty && references.isEmpty) }
+
+  /// Identifies the control that opens a source, by its place in the row.
+  static func sourceControlID(_ index: Int) -> String { "command.panel.source.\(index)" }
 
   /// Whether a notice is all there is to show.
   var hasNoText: Bool { text == .spoken("") && !notices.isEmpty }
@@ -97,6 +111,11 @@ struct CommandPanelContent: Equatable {
       text = .spoken(session.unansweredText ?? liveText)
     }
 
+    sources = session.sources
+    // Notes that were looked through without a match were not used.
+    references = session.references.filter { !$0.text.isEmpty }
+      .map { Reference(kind: $0.kind, isRemovable: session.canRemoveReferences) }
+
     switch session.state {
     case .listening:
       if draft != nil, !liveText.isEmpty { quote = Quote(words: liveText) }
@@ -114,15 +133,19 @@ struct CommandPanelContent: Equatable {
       if let partial = session.partial { text = .arriving(partial, line: session.partialLine) }
       quote = draft == nil && session.partial == nil
         ? nil : session.exchanges.last?.spoken.last.map { Quote(words: $0.transcript) }
+      if session.isLookingUp { status = CommandPanelCopy.lookingUp }
       keys = [Key(action: .escape, cap: "Esc", title: CommandPanelCopy.stop)]
       button = Button(title: CommandPanelCopy.paste, isEnabled: false)
 
     case .ready, .failed, .pasting:
       quote = Self.quote(for: session)
       notices = Self.notices(for: session)
-      if session.placeMismatch != nil, session.state == .ready {
+      if session.state == .ready, session.isLookingUp {
+        status = CommandPanelCopy.lookingUp
+        keys = [talkAgain, Key(action: .escape, cap: "Esc", title: CommandPanelCopy.stop)]
+      } else if session.placeMismatch != nil, session.state == .ready {
         keys = [Key(action: .copy, cap: "⌘C", title: CommandPanelCopy.copy), close]
-      } else if session.canRetry {
+      } else if session.canRetry || session.canLookUpAgain {
         keys = [Key(action: .retry, cap: "⌘R", title: CommandPanelCopy.tryAgain), close]
       } else {
         keys = [talkAgain] + (session.canUndo ? [undo] : []) + [close]
@@ -190,11 +213,23 @@ struct CommandPanelContent: Equatable {
         tone: .attention
       ))
     }
-    if notices.isEmpty, session.draft?.contains(CommandAnswerParser.gapStart) == true,
-       session.exchanges.contains(where: { $0.answer?.lookup != nil }) {
-      notices.append(Notice(title: CommandPanelCopy.lookup, tone: .attention))
+    if notices.isEmpty, let notice = gapNotice(for: session) {
+      notices.append(Notice(title: notice, tone: .attention))
     }
     return notices
+  }
+
+  /// What to do about a detail that is missing, unless it is being looked up.
+  private static func gapNotice(for session: CommandSession) -> String? {
+    guard !session.isLookingUp else { return nil }
+    switch session.unfilledLookup {
+    case .notFound: return CommandPanelCopy.lookupNotFound
+    case .failed: return CommandPanelCopy.lookupFailed
+    default: break
+    }
+    guard session.draft?.contains(CommandAnswerParser.gapStart) == true,
+          session.exchanges.contains(where: { $0.answer?.lookup != nil }) else { return nil }
+    return CommandPanelCopy.lookup
   }
 }
 

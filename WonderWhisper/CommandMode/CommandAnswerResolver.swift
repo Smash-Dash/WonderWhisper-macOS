@@ -35,6 +35,8 @@ struct CommandAnswerResolver: Sendable {
   private let locks: [String]
   private let cue: CommandSpokenCue
   private let readAs: CommandReading?
+  /// Whether this turn can need a search at all. Asked with every piece of an answer.
+  private let mayLookUp: Bool
   /// The request asked for the whole text because edits had failed: locked blocks are put back.
   private let restoresLocked: Bool
   private let spellingRules: String
@@ -46,6 +48,7 @@ struct CommandAnswerResolver: Sendable {
     locks = exchange.locks
     cue = CommandSpokenCue(exchange.spoken.map(\.transcript).joined(separator: "\n"))
     readAs = exchange.readAs
+    mayLookUp = exchange.readAs != .content && cue.asksForLookup
     restoresLocked = exchange.hint == .wholeText
     self.spellingRules = spellingRules
   }
@@ -66,6 +69,17 @@ struct CommandAnswerResolver: Sendable {
     if parts.isLastEditOpen, edits.last?.text.isEmpty == true { edits.removeLast() }
     guard !edits.isEmpty, let applied = try? apply(edits, of: parts) else { return nil }
     return Partial(text: applied.text, line: applied.line)
+  }
+
+  /// What the answer needs looked up, as soon as it has said so. The writer reads the screen, so
+  /// its word is not enough: the user must have asked for a fact in this very turn.
+  func lookupRequest(in raw: String) -> String? {
+    guard mayLookUp else { return nil }
+    let hasGap = raw.contains(CommandAnswerParser.gapStart)
+    guard hasGap || raw.range(of: "</LOOKUP>", options: .caseInsensitive) != nil else { return nil }
+    if let lookup = CommandAnswerParser.parts(of: raw).lookup { return lookup }
+    return partial(of: raw).flatMap { CommandGap.new(in: $0.text, since: base) }
+      .map(CommandGap.request)
   }
 
   // MARK: - The finished answer

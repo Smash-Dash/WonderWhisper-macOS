@@ -11,9 +11,9 @@ import Testing
 /// (`CommandModeFixture`).
 ///
 /// Exercised: Paste, Paste here, Paste as spoken, Esc (cancel, stop, close), Undo, Copy, Try
-/// again and Use as text, each by click and by key; × on kept words by click; typing, Shift-Return and Redo by key. Not
-/// exercised here: that the panel takes the keyboard from the app behind it, which needs a real
-/// one.
+/// again and Use as text, each by click and by key; × on kept words and on what was read, and
+/// the sources, by click; typing, Shift-Return and Redo by key. Not exercised here: that the panel
+/// takes the keyboard from the app behind it, which needs a real one, and that the browser opens.
 @MainActor
 @Suite(.serialized)
 struct CommandPanelClickTests {
@@ -78,7 +78,11 @@ struct CommandPanelClickTests {
       )
     }
 
-    private func click(control: String, sourceLocation: SourceLocation) async throws {
+    func has(control: String) -> Bool { anchor(control) != nil }
+
+    func click(
+      control: String, sourceLocation: SourceLocation = #_sourceLocation
+    ) async throws {
       await settle()
       let anchor = try #require(
         anchor(control), "No control for \(control)", sourceLocation: sourceLocation
@@ -285,6 +289,125 @@ struct CommandPanelClickTests {
     try await stage.click(lock: 0)
     #expect(stage.session?.lockedPhrases.count == 9)
     stage.fixture.controller.cancelTurn()
+  }
+
+  private static func lookupAnswer() -> String {
+    CommandLookupControllerTests.answer("the address", around: "We meet at %.")
+  }
+
+  @Test func whatWasReadIsTakenOutByClick() async throws {
+    let stage = Stage()
+    defer { stage.close() }
+    let (reader, end) = try CommandNotesReaderTests.reader(["Berlin": "Berlin is on 4 May."])
+    defer { end() }
+    stage.fixture.notes = reader
+    stage.fixture.world.windowText = "Priya: when is it?"
+    stage.fixture.world.answer("On 4 May.")
+    _ = stage.fixture.controller.beginTurn()
+    stage.fixture.controller.recordingStarted()
+    await stage.settle()
+    stage.fixture.controller.recordingStopped(keyUp: DictationClock.now())
+    await stage.fixture.controller.receive(
+      CommandModeFixture.result("use my notes to say when Berlin is"),
+      turn: stage.fixture.controller.currentTurn
+    )
+    await stage.fixture.reach(.ready)
+    #expect(stage.session?.references.map(\.kind) == [.windowText, .notes])
+    for kind in [CommandReference.Kind.windowText, .notes] {
+      try await stage.click(control: kind.controlID)
+      #expect(stage.session?.references.contains { $0.kind == kind } == false)
+      #expect(!stage.has(control: kind.controlID))
+    }
+    #expect(stage.session?.draft == "On 4 May.")
+    #expect(stage.fixture.world.requests.count == 1)
+  }
+
+  @Test func theChatIsTakenOutByClick() async throws {
+    let stage = Stage()
+    defer { stage.close() }
+    stage.fixture.world.title = "Tamsin - Beeper"
+    stage.fixture.chat = CommandBeeperReaderTests.reader(
+      chats: [.init(id: "c", title: "Tamsin")]
+    ) { _ in [CommandBeeperReaderTests.message("Seven?", at: 1)] }
+    stage.fixture.world.answer("Yes.")
+    _ = stage.fixture.controller.beginTurn()
+    stage.fixture.controller.recordingStarted()
+    await stage.settle()
+    stage.fixture.controller.recordingStopped(keyUp: DictationClock.now())
+    await stage.fixture.controller.receive(
+      CommandModeFixture.result("yes"), turn: stage.fixture.controller.currentTurn
+    )
+    await stage.fixture.reach(.ready)
+    try await stage.click(control: CommandReference.Kind.messages.controlID)
+    #expect(stage.session?.references.isEmpty == true)
+  }
+
+  @Test func sourcesOpenByClickOnly() async throws {
+    let one = Stage()
+    defer { one.close() }
+    one.fixture.world.find(.found(try CommandLookupSessionTests.fact()))
+    one.fixture.world.answer(raw: Self.lookupAnswer())
+    await one.fixture.say("insert the address")
+    await one.fixture.wait("fact") { one.session?.sources.count == 1 }
+    #expect(one.fixture.opened.isEmpty)
+    try await one.click(control: CommandPanelContent.sourceControlID(0))
+    #expect(one.fixture.opened.map(\.absoluteString) == ["https://example.com/contact"])
+
+    let two = Stage()
+    defer { two.close() }
+    let pages = ["https://example.com/a", "https://example.org/b"].compactMap {
+      CommandSource(address: $0, title: "Page")
+    }
+    let fact = try #require(CommandFact("8 Road", sources: pages, cue: CommandSpokenCue("")))
+    two.fixture.world.find(.found(fact))
+    two.fixture.world.answer(raw: Self.lookupAnswer())
+    await two.fixture.say("insert the address")
+    await two.fixture.wait("fact") { two.session?.sources.count == 2 }
+    try await two.click(control: CommandPanelContent.sourceControlID(1))
+    try await two.click(control: CommandPanelContent.sourceControlID(0))
+    #expect(two.fixture.opened.map(\.absoluteString)
+      == ["https://example.org/b", "https://example.com/a"])
+    #expect(two.session?.state == .ready)
+  }
+
+  /// While a fact is looked up the draft can be typed in, Return waits, and Escape and ⌘R go to the
+  /// search.
+  @Test func theSearchIsStoppedAndTriedAgainAndTypingGoesOn() async throws {
+    let stage = Stage()
+    defer { stage.close() }
+    stage.fixture.world.holdsSearch = true
+    stage.fixture.world.answer(raw: Self.lookupAnswer())
+    await stage.fixture.say("insert the address")
+    await stage.fixture.reach(.ready)
+    await stage.settle()
+    stage.press(kVK_Return)
+    try await stage.click(.paste)
+    #expect(stage.session?.state == .ready)
+    #expect(stage.fixture.world.inserted.isEmpty)
+    try await stage.click(.escape)
+    #expect(stage.session?.lookup?.state == .stopped)
+    #expect(stage.window.isVisible)
+    try await stage.click(.retry)
+    #expect(stage.session?.isLookingUp == true)
+    stage.press(kVK_Escape)
+    #expect(stage.session?.lookup?.state == .stopped)
+
+    stage.fixture.world.find(.found(try CommandLookupSessionTests.fact()))
+    stage.press(kVK_ANSI_R, "r", .command)
+    await stage.settle()
+    let text = try #require(stage.textView)
+    #expect(text.isEditable)
+    check(stage.window.makeFirstResponder(text))
+    text.setSelectedRange(NSRange(location: 2, length: 0))
+    stage.press(kVK_ANSI_X, "x")
+    stage.fixture.world.holdsSearch = false
+    await stage.fixture.wait("fact") { stage.session?.draft == "Wex meet at 8 Grange Road." }
+    await stage.settle()
+    #expect(text.string == "Wex meet at 8 Grange Road.")
+    #expect(text.selectedRange() == NSRange(location: 3, length: 0))
+    stage.press(kVK_Return)
+    await stage.fixture.reach(.pasted(confirmed: true))
+    #expect(stage.fixture.world.inserted == ["Wex meet at 8 Grange Road."])
   }
 
   @Test func draftKeptForItsLockIsTriedAgainAfterLettingGo() async throws {

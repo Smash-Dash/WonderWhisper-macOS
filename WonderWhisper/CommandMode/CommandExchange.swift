@@ -56,6 +56,8 @@ struct CommandVersion: Equatable, Sendable, Identifiable {
   let id: Int
   var text: String
   let origin: Origin
+  /// Whether a looked-up fact has taken the place of a gap in it.
+  var isFilled = false
 }
 
 /// One request to the writer and its answer, as later requests repeat it.
@@ -67,6 +69,8 @@ struct CommandExchange: Equatable, Sendable {
     /// The user went back to an earlier version: the last answer was rejected.
     case undone
     case edited
+    /// A gap the last answer left was filled in with what a search found.
+    case filled
     /// The same words again, because the user said they were read the wrong way.
     case reread
   }

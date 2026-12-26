@@ -33,6 +33,11 @@ struct SimplePromptEditorView: View {
     SettingsPage {
       shortcutSection
       captureSection
+      if kind == .command {
+        CommandContextSettings(preferences: Binding(
+          get: { vm.commandContextPreferences }, set: { vm.commandContextPreferences = $0 }
+        ))
+      }
       promptSection
     }
     .sheet(item: $templateDraft) { draft in
@@ -92,8 +97,11 @@ struct SimplePromptEditorView: View {
     Section {
       SettingsToggleRow(
         "Screen context",
-        subtitle: "Key terms from the active window.",
-        info: "Reads the active window on this Mac (OCR) and sends key terms to the model.",
+        subtitle: kind == .dictation
+          ? "Key terms from the active window." : CommandPanelCopy.screenContextDetail,
+        info: kind == .dictation
+          ? "Reads the active window on this Mac (OCR) and sends key terms to the model."
+          : CommandPanelCopy.screenContextInfo,
         isOn: Binding(
           get: { settings.enableScreenContext },
           set: { vm.setSimpleScreenContext($0, for: kind) }

@@ -53,8 +53,11 @@ final class CommandPanelController: CommandPanelPresenting {
         },
         onAction: { [weak self] in self?.perform($0) },
         onUnlock: { [weak commandMode] in commandMode?.unlock($0) },
+        onRemoveReference: { [weak commandMode] in commandMode?.removeReference($0) },
+        onOpenSource: { [weak commandMode] in commandMode?.openSource($0) },
         onHeight: { [weak self] in self?.fit(height: $0) },
-        onState: { [weak self] in self?.stateChanged($0) }
+        onState: { [weak self] in self?.stateChanged($0) },
+        onLookup: { [weak self] in self?.lookupChanged($0) }
       ))
       host.sizingOptions = []
       window.contentView = host
@@ -108,6 +111,7 @@ final class CommandPanelController: CommandPanelPresenting {
     announced = state
     let message: String
     switch state {
+    case .ready where commandMode.session?.isLookingUp == true: message = CommandPanelCopy.lookingUp
     case .ready: message = "Draft ready"
     case .failed(.writing): message = CommandPanelCopy.writerFailed
     case .failed(.lock(let phrases)): message = CommandPanelCopy.keptWordsWouldChange(phrases)
@@ -117,6 +121,20 @@ final class CommandPanelController: CommandPanelPresenting {
       message = CommandPanelCopy.transcriptionFailed(isInHistory: isInHistory)
     default: return
     }
+    announce(message)
+  }
+
+  private func lookupChanged(_ lookup: CommandLookup.State?) {
+    guard commandMode.session?.state == .ready else { return }
+    switch lookup {
+    case .found: announce("Draft ready")
+    case .notFound: announce(CommandPanelCopy.lookupNotFound)
+    case .failed: announce(CommandPanelCopy.lookupFailed)
+    case .searching, .stopped, nil: break
+    }
+  }
+
+  private func announce(_ message: String) {
     NSAccessibility.post(
       element: window, notification: .announcementRequested,
       userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue]
@@ -200,8 +218,11 @@ struct CommandPanelRoot: View {
   let icon: NSImage?
   let onAction: (CommandPanelAction) -> Void
   let onUnlock: (String) -> Void
+  let onRemoveReference: (CommandReference.Kind) -> Void
+  let onOpenSource: (CommandSource) -> Void
   let onHeight: (CGFloat) -> Void
   let onState: (CommandSession.State) -> Void
+  let onLookup: (CommandLookup.State?) -> Void
 
   var body: some View {
     VStack(spacing: 0) {
@@ -217,11 +238,14 @@ struct CommandPanelRoot: View {
           level: level,
           onAction: onAction,
           onEdit: { commandMode.edit($0) },
-          onUnlock: onUnlock
+          onUnlock: onUnlock,
+          onRemoveReference: onRemoveReference,
+          onOpenSource: onOpenSource
         )
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
         .onChange(of: session.state, initial: true) { _, state in onState(state) }
         .onChange(of: session.placeMismatch) { onState(session.state) }
+        .onChange(of: session.lookup?.state) { _, lookup in onLookup(lookup) }
       }
       Spacer(minLength: 0)
     }

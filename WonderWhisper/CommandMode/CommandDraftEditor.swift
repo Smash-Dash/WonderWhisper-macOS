@@ -71,7 +71,9 @@ struct CommandDraftEditor: NSViewRepresentable {
       kept = ranges
       isEditable = editable
     }
-    let isNew = textView.string != shown
+    let old = textView.string
+    let isNew = old != shown
+    let caret = textView.selectedRange()
     if isNew { textView.string = shown }
     textView.isEditable = isEditable
     textView.isSelectable = !isArriving
@@ -82,8 +84,10 @@ struct CommandDraftEditor: NSViewRepresentable {
     textView.changedLines = changed
     textView.setAccessibilityLabel(isEditable ? "Draft, editable" : "Draft")
     if isNew {
-      let end = NSRange(location: (shown as NSString).length, length: 0)
-      if isEditable { textView.setSelectedRange(end) }
+      if isEditable {
+        // A fact can fill its gap while the user is typing somewhere else in the draft.
+        textView.setSelectedRange(Self.caret(caret, from: old, to: shown))
+      }
       if let arriving {
         textView.scrollRangeToVisible(NSRange(location: NSMaxRange(arriving), length: 0))
       }
@@ -100,6 +104,27 @@ struct CommandDraftEditor: NSViewRepresentable {
     layout.ensureLayout(for: container)
     let height = max(Self.lineHeight, layout.usedRect(for: container).height.rounded(.up))
     return CGSize(width: width, height: min(height, maximumHeight))
+  }
+
+  /// Where the cursor of `old` belongs in `new`: beside the same words when all that changed is a
+  /// gap that was filled in, otherwise at the end.
+  static func caret(_ range: NSRange, from old: String, to new: String) -> NSRange {
+    let (old, new) = (old as NSString, new as NSString)
+    let end = NSRange(location: new.length, length: 0)
+    guard NSMaxRange(range) < old.length else { return end }
+    let shared = min(old.length, new.length)
+    var start = 0
+    while start < shared, old.character(at: start) == new.character(at: start) { start += 1 }
+    var tail = 0
+    while tail < shared - start,
+          old.character(at: old.length - 1 - tail) == new.character(at: new.length - 1 - tail) {
+      tail += 1
+    }
+    let replaced = old.substring(with: NSRange(location: start, length: old.length - tail - start))
+    guard replaced.hasPrefix(CommandAnswerParser.gapStart) else { return end }
+    if NSMaxRange(range) <= start { return range }
+    guard range.location >= old.length - tail else { return end }
+    return NSRange(location: range.location + new.length - old.length, length: range.length)
   }
 
   /// The line with this number, counted by "\n"; the last one for nil.

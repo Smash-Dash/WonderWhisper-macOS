@@ -111,6 +111,33 @@ struct CommandPanelRenderTests {
       ticket: severalTicket
     ))
 
+    // Paper frame "Locked words and lookup" with its source, and the states of a search.
+    let address = "[look up: address of Orchard Cineleisure]"
+    let meeting = "Hi Lena,\n\nLet’s meet before the film on Saturday, at \(address).\n\nSam"
+    var (searching, search) = try CommandLookupSessionTests.searching(meeting, locks: [kept])
+    searching.add(CommandReference(kind: .windowText, text: "Lena: where?"))
+    var missing = searching
+    missing.finishLookup(.notFound, id: search.id)
+    var broken = searching
+    broken.finishLookup(.failed, id: search.id)
+    func found(_ pages: [(String, String)]) throws -> CommandSession {
+      let sources = pages.compactMap { CommandSource(address: $0.0, title: $0.1) }
+      let fact = try need(CommandFact(
+        "8 Grange Road, Singapore 239695", sources: sources, cue: CommandSpokenCue("")
+      ))
+      var session = searching
+      session.finishLookup(.found(fact), id: search.id)
+      return session
+    }
+    let sourced = try found([("https://www.example.com/contact", "Orchard Cineleisure")])
+    var crowded = try found([
+      ("https://example.com/a", "A"), ("https://example.org/b", "B"), ("https://example.net/c", "C")
+    ])
+    crowded.add(CommandReference(kind: .messages, text: "Lena: where?"))
+    crowded.add(CommandReference(kind: .notes, text: "Lena likes films.", turn: 1))
+    var read = ready
+    for kind in CommandReference.Kind.allCases { read.add(CommandReference(kind: kind, text: "x")) }
+
     let long = (1...30).map { "\($0). A line of the list that is long enough to be read." }
     return [
       ("01-listening", CommandSession(), spoken),
@@ -135,7 +162,13 @@ struct CommandPanelRenderTests {
       ("20-lock-kept-draft", refused, ""),
       ("21-rest-kept-draft", outside, ""),
       ("22-several-locked", several, ""),
-      ("23-locked-listening", lockedTalking, "make it a bit")
+      ("23-locked-listening", lockedTalking, "make it a bit"),
+      ("24-looking-up", searching, ""),
+      ("25-source", sourced, ""),
+      ("26-sources-and-context", crowded, ""),
+      ("27-nothing-found", missing, ""),
+      ("28-search-failed", broken, ""),
+      ("29-context", read, "")
     ]
   }
 
@@ -178,6 +211,39 @@ struct CommandPanelRenderTests {
         try rep.representation(using: .png, properties: [:])?
           .write(to: directory.appendingPathComponent("\(name)-\(suffix).png"))
       }
+    }
+  }
+
+  /// The settings for lookups and excluded apps.
+  @Test(.enabled(if: outputDirectory != nil))
+  func renderCommandContextSettings() async throws {
+    let directory = URL(fileURLWithPath: try #require(Self.outputDirectory))
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    var preferences = CommandContextPreferences()
+    preferences.exclude("com.apple.Notes")
+    preferences.exclude("com.example.bank")
+    for scheme in [ColorScheme.dark, .light] {
+      let window = NSWindow(
+        contentRect: NSRect(x: -20_000, y: -20_000, width: 700, height: 400),
+        styleMask: .borderless, backing: .buffered, defer: false
+      )
+      window.isReleasedWhenClosed = false
+      window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+      let host = NSHostingView(rootView: SettingsPage {
+        CommandContextSettings(preferences: .constant(preferences), chooseApp: { nil })
+      }
+      .background(Color(nsColor: .windowBackgroundColor))
+      .preferredColorScheme(scheme))
+      window.contentView = host
+      window.orderFrontRegardless()
+      window.alphaValue = 0.01
+      try await Task.sleep(nanoseconds: 700_000_000)
+      let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+      host.cacheDisplay(in: host.bounds, to: rep)
+      window.close()
+      let suffix = scheme == .dark ? "dark" : "light"
+      try rep.representation(using: .png, properties: [:])?
+        .write(to: directory.appendingPathComponent("30-settings-\(suffix).png"))
     }
   }
 }
