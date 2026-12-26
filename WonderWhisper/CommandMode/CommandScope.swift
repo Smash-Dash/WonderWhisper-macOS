@@ -49,6 +49,26 @@ enum CommandScope: Equatable, Sendable {
     }
   }
 
+  /// Whether it names every one of `count` blocks, whichever way it says so.
+  func coversAll(of count: Int) -> Bool { (1...max(1, count)).allSatisfy(allows(block:)) }
+
+  /// What both allow in a draft of `count` blocks.
+  func narrowed(to other: CommandScope, blocks count: Int) -> CommandScope {
+    guard count > 0 else { return .nothing }
+    var ranges: [ClosedRange<Int>] = []
+    for block in 1...count where allows(block: block) && other.allows(block: block) {
+      if let last = ranges.last, last.upperBound == block - 1 {
+        ranges[ranges.count - 1] = last.lowerBound...block
+      } else {
+        ranges.append(block...block)
+      }
+    }
+    let blocks = CommandScope.blocks(ranges)
+    return .blocks(ranges, after: (0...count).filter {
+      allows(after: $0) && other.allows(after: $0) && !blocks.allows(after: $0)
+    })
+  }
+
   /// The way the writer writes it.
   var text: String {
     guard case .blocks(let ranges, let after) = self else { return "all" }

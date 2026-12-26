@@ -49,6 +49,23 @@ struct CommandLockTests {
     ] { #expect(!asks(said), "\(said)") }
   }
 
+  @Test func theRestStaysUntilALaterTurnSaysOtherwise() {
+    let first = "change paragraph 2 and leave the rest alone"
+    for later in ["never mind, rewrite the whole thing", "Never mind.", "no, forget that",
+                  "make all of it shorter", "start over", "rewrite everything", "make the entire email formal",
+                  "don't worry, okay, translate the whole text"] {
+      #expect(!CommandSpokenCue(turns: [first, later]).protectsTheRest, "\(later)")
+    }
+    for later in ["make it a question", "shorter", "but don't rewrite the whole thing", "not the whole text",
+                  "say never mind the weather", "rewrite the whole paragraph", "change everything in it",
+                  "say it will not be the whole text"] {
+      #expect(CommandSpokenCue(turns: [first, later]).protectsTheRest, "\(later)")
+    }
+    // The last word counts, also within one turn.
+    #expect(CommandSpokenCue(turns: ["rewrite the whole thing", first]).protectsTheRest)
+    #expect(CommandSpokenCue("rewrite the whole text of 2 but leave the rest alone").protectsTheRest)
+  }
+
   @Test func onlyTheUsersOwnWordsLetGo() {
     for said in ["you can change it now", "Okay, you may change that.", "unlock before the film",
                  "you don't need to keep that any more"] {

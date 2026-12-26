@@ -5,8 +5,21 @@ import Foundation
 /// bear it out. English only: in other languages nothing is locked by voice.
 struct CommandSpokenCue: Sendable {
   private let words: String
+  /// Whether the user said in so many words that everything else stays, and has not taken it back.
+  let protectsTheRest: Bool
 
-  init(_ transcript: String) { words = Self.plain(transcript) }
+  init(_ transcript: String) { self.init(turns: [transcript]) }
+
+  /// What was said in `turns`, answered together, in order. Protection of the rest lasts until a
+  /// later turn speaks of the whole text or takes back what was said before it.
+  init(turns: [String]) {
+    let turns = turns.map(Self.plain)
+    words = Self.plain(turns.joined())
+    protectsTheRest = turns.reduce(false) { isProtected, turn in
+      if Self.matches(turn, Self.theRest) { return true }
+      return isProtected && !Self.liftsProtection(turn)
+    }
+  }
 
   /// Whether the turn asks to keep `phrase`. Words with other uses, such as "keep it short", only
   /// count when the phrase was said as well.
@@ -34,9 +47,15 @@ struct CommandSpokenCue: Sendable {
   /// Whether the turn says that locked words may change.
   var allowsChange: Bool { Self.releasing.contains(where: words.contains) }
 
-  /// Whether the turn says in so many words that everything else stays.
-  var protectsTheRest: Bool {
-    words.range(of: Self.theRest, options: .regularExpression) != nil
+  /// Whether the turn could ask to keep words at all, whichever they are.
+  var mayAskToKeep: Bool { (Self.keeping + Self.maybeKeeping).contains(where: words.contains) }
+
+  private static func liftsProtection(_ turn: String) -> Bool {
+    matches(turn, takingBack) || (matches(turn, theWhole) && !matches(turn, notTheWhole))
+  }
+
+  private static func matches(_ words: String, _ pattern: String) -> Bool {
+    words.range(of: pattern, options: .regularExpression) != nil
   }
 
   private static let keeping = [
@@ -74,6 +93,23 @@ struct CommandSpokenCue: Sendable {
     #" only (?:change|touch|edit) "# + notAllOfIt,
     #" (?:change|touch|edit) only "# + notAllOfIt
   ].joined(separator: "|")
+
+  /// Only at the start of a turn: "never mind the weather" can be text.
+  private static let takingBack =
+    "^ (?:(?:oh|ok|okay|no|actually|well|wait|sorry|hm|hmm|um|uh) )*"
+      + "(?:never ?mind|(?:forget|scratch|cancel|ignore|strike) (?:it|that|this|what i said)) "
+
+  private static let theWhole = [
+    " (?:whole|entire|full|complete) (?:thing|text|draft|message|mail|email|note|letter|post|"
+      + "answer|reply|document) ",
+    " (?:all of (?:it|this)|it all|from scratch|start over|start again) ",
+    " (?:change|make|rewrite|redo|replace|rephrase|reword|shorten|translate) everything "
+      + "(?!else |in |about |from |after |before )"
+  ].joined(separator: "|")
+
+  /// "Don't rewrite the whole thing."
+  private static let notTheWhole =
+    " (?:dont|not|never|without) (?:[^ ]+ ){0,2}(?:whole|entire|full|complete|all|everything) "
 
   /// "Only change the tone" is about the whole text.
   private static let notAllOfIt = #"(?!(?:the |its |my )?(?:tone|style|voice|language|spellings?|"#
