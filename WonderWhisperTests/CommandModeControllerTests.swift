@@ -142,7 +142,7 @@ final class CommandModeFixture {
         write: { messages, _, onText in
           let answer = world.nextAnswer(for: messages)
           if let text = try? answer.get() { onText(String(text.dropLast(9))) }
-          while world.holdsWriter { try await Task.sleep(nanoseconds: 5_000_000) }
+          while world.holdsWriter { try await Task.sleep(nanoseconds: 20_000_000) }
           return try answer.get()
         },
         insert: { text, _ in world.insert(text) },
@@ -188,7 +188,7 @@ final class CommandModeFixture {
     until condition: () -> Bool
   ) async {
     let deadline = Date().addingTimeInterval(20)
-    while !condition(), Date() < deadline { try? await Task.sleep(nanoseconds: 5_000_000) }
+    while !condition(), Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
     #expect(
       condition(), "Never reached: \(what), at \(String(describing: controller.session?.state))",
       sourceLocation: sourceLocation
@@ -196,7 +196,9 @@ final class CommandModeFixture {
   }
 }
 
+/// One at a time: together they would keep the main thread busy for the timing tests of others.
 @MainActor
+@Suite(.serialized)
 struct CommandModeControllerTests {
   @Test func aTurnIsWrittenAndPastedOnceIntoTheSamePlace() async {
     let fixture = CommandModeFixture()

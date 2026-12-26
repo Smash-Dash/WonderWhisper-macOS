@@ -138,8 +138,6 @@ final class CommandModeController {
     }
   }
 
-  func recordingFailedToStart() { cancelTurn() }
-
   func hear(_ text: String) {
     if isListening { liveText = text }
   }
