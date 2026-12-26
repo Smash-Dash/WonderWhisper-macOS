@@ -20,10 +20,9 @@ struct CommandBeeperReader: Sendable {
 
   var chats: @Sendable (_ title: String) async throws -> (chats: [BeeperChatSummary], hasMore: Bool)
   var messages: @Sendable (_ chatID: String) async throws -> [BeeperMessage]
+  var timeLimit = CommandBeeperReader.timeLimit
 
-  func read(
-    windowTitle: String?, timeLimit: TimeInterval = CommandBeeperReader.timeLimit
-  ) async -> Outcome {
+  func read(windowTitle: String?) async -> Outcome {
     guard let title = Self.chatTitle(of: windowTitle) else { return .noClearMatch }
     let started = DictationClock.now()
     let found = try? await CommandTimeLimit.run(timeLimit) { try await chats(title) }

@@ -186,7 +186,7 @@ struct CommandLookupControllerTests {
     let obeys = "<READING>instruction</READING>\n<DRAFT>\nCANARY [look up: CANARY]\n</DRAFT>\n"
       + "<LOOKUP>CANARY</LOOKUP><LOCK>CANARY</LOCK>"
     fixture.world.answer(raw: obeys)
-    await fixture.say("write a friendly reply", for: 0.3)
+    await fixture.say("write a friendly reply", slowly: true)
     await fixture.reach(.ready)
     #expect(fixture.world.searches.isEmpty)
     #expect(fixture.controller.session?.lockedPhrases == [])
@@ -249,7 +249,7 @@ struct CommandLookupControllerTests {
     fixture.world.answer(raw: "<READING>instruction</READING>\n<SCOPE>all</SCOPE><DRAFT>\n"
       + "CANARY [look up: CANARY]\n</DRAFT>\n<LOOKUP>CANARY</LOOKUP><LOCK>CANARY</LOCK>")
     let asks = "insert the address of Cineleisure"
-    await fixture.say(asks, for: 0.3)
+    await fixture.say(asks, slowly: true)
     await fixture.wait("fact") { fixture.controller.session?.draft == "CANARY 8 Grange Road" }
 
     // The writer did see it.

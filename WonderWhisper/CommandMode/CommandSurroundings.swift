@@ -6,7 +6,7 @@ final class CommandSurroundings: @unchecked Sendable {
   private let lock = NSLock()
   private var reference: CommandReference?
   private var isOver = false
-  private var reading: Task<Void, Never>?
+  private(set) var reading: Task<Void, Never>?
 
   /// `place` is awaited, not read: the selection and the field come first.
   init(

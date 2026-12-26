@@ -303,14 +303,14 @@ final class CommandModeFixture {
   }
 
   /// One whole spoken turn, up to the writer's request.
-  /// `seconds` is how long the user speaks, for what is read meanwhile.
-  func say(_ words: String, for seconds: TimeInterval = 0) async {
+  /// `slowly`: the user speaks until everything around the field was read.
+  func say(_ words: String, slowly: Bool = false) async {
     guard controller.beginTurn() != nil else {
       Issue.record("The turn could not start")
       return
     }
     controller.recordingStarted()
-    if seconds > 0 { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+    if slowly { await controller.readingSurroundings?.value }
     controller.recordingStopped(keyUp: DictationClock.now())
     await controller.receive(Self.result(words), turn: controller.currentTurn)
   }

@@ -19,7 +19,8 @@ struct CommandBeeperReaderTests {
     chats: [BeeperChatSummary], hasMore: Bool = false,
     messages: @escaping @Sendable (String) async throws -> [BeeperMessage]
   ) -> CommandBeeperReader {
-    CommandBeeperReader(chats: { _ in (chats, hasMore) }, messages: messages)
+    // The full suite can keep every background thread busy for longer than the real limit.
+    CommandBeeperReader(chats: { _ in (chats, hasMore) }, messages: messages, timeLimit: 600)
   }
 
   @Test func windowTitlesNameTheChat() {
@@ -73,13 +74,14 @@ struct CommandBeeperReaderTests {
   }
 
   @Test func aSlowBeeperIsNotWaitedFor() async {
-    let slow = Self.reader(chats: [.init(id: "c1", title: "Tamsin")]) { _ in
-      try await Task.sleep(nanoseconds: 60_000_000_000)
-      return []
+    var slow = Self.reader(chats: []) { _ in [] }
+    slow.chats = { _ in
+      try await Task.sleep(nanoseconds: 3_600_000_000_000)
+      return ([], false)
     }
-    let started = DictationClock.now()
-    #expect(await slow.read(windowTitle: "Tamsin", timeLimit: 0.2) == .nothing)
-    #expect(DictationClock.now() - started < 10)
+    slow.timeLimit = 0.2
+    // That it returns is the proof: the answer is an hour away.
+    #expect(await slow.read(windowTitle: "Tamsin") == .noClearMatch)
   }
 }
 
@@ -98,7 +100,7 @@ struct CommandNotesReaderTests {
 
   static func reader(_ notes: [String: String]) throws -> (reader: CommandNotesReader, end: () -> Void) {
     let vault = try vault(notes)
-    return (CommandNotesReader(vaultPath: vault.path), vault.end)
+    return (CommandNotesReader(vaultPath: vault.path, timeLimit: 600), vault.end)
   }
 
   @Test func theNotesThatGoWithTheTurnAreFound() async throws {
@@ -182,8 +184,7 @@ struct CommandSurroundingsTests {
     fixture.world.answer("Yes.")
     guard fixture.controller.beginTurn() != nil else { return }
     fixture.controller.recordingStarted()
-    await fixture.wait("the read") { fixture.world.windowReads == 1 }
-    try? await Task.sleep(nanoseconds: 100_000_000)
+    await fixture.controller.readingSurroundings?.value
     fixture.controller.recordingStopped(keyUp: DictationClock.now())
     await fixture.controller.receive(
       CommandModeFixture.result("yes"), turn: fixture.controller.currentTurn
@@ -208,12 +209,18 @@ struct CommandSurroundingsTests {
     fixture.world.windowText = "CANARY"
     fixture.world.holdsWindowText = true
     fixture.world.answer("Yes.")
-    let started = DictationClock.now()
-    await fixture.say("yes")
+    guard fixture.controller.beginTurn() != nil else { return }
+    fixture.controller.recordingStarted()
+    let reading = fixture.controller.readingSurroundings
+    await fixture.wait("the read") { fixture.world.windowReads == 1 }
+    fixture.controller.recordingStopped(keyUp: DictationClock.now())
+    // The read is held until after the draft, so a turn that waited for it would never get there.
+    await fixture.controller.receive(
+      CommandModeFixture.result("yes"), turn: fixture.controller.currentTurn
+    )
     await fixture.reach(.ready)
-    #expect(DictationClock.now() - started < 10)
     fixture.world.holdsWindowText = false
-    try? await Task.sleep(nanoseconds: 100_000_000)
+    await reading?.value
     #expect(fixture.controller.session?.references.isEmpty == true)
     #expect(!Self.sent(fixture).contains("CANARY"))
   }
@@ -222,7 +229,7 @@ struct CommandSurroundingsTests {
     fixture.world.answer("Yes.")
     guard fixture.controller.beginTurn() != nil else { return }
     fixture.controller.recordingStarted()
-    try? await Task.sleep(nanoseconds: 300_000_000)
+    await fixture.controller.readingSurroundings?.value
     fixture.controller.recordingStopped(keyUp: DictationClock.now())
     var result = CommandModeFixture.result("yes")
     result.screenContext = "CANARY-terms"

@@ -6,6 +6,7 @@ struct CommandNotesReader: Sendable {
   static let timeLimit: TimeInterval = 1.5
 
   let vaultPath: String
+  var timeLimit = CommandNotesReader.timeLimit
   var limits = MeetingAskVault.Limits(
     maxFiles: 5_000, maxFileBytes: 500_000, maxTotalBytes: 40_000_000, maxResults: 3,
     excerptCharacters: 1_500
@@ -19,9 +20,7 @@ struct CommandNotesReader: Sendable {
   ]
 
   /// Empty when nothing matches or it takes too long: the writer then knows there is nothing.
-  func read(
-    for turn: String, timeLimit: TimeInterval = CommandNotesReader.timeLimit
-  ) async -> String {
+  func read(for turn: String) async -> String {
     let question = MeetingAskVault.terms(in: turn).filter { !Self.asking.contains($0) }
       .joined(separator: " ")
     let excerpts = try? await CommandTimeLimit.run(timeLimit) {

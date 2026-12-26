@@ -98,6 +98,8 @@ final class CommandModeController {
   }
 
   var target: ContextTarget? { run.target }
+  /// What is read around the field while the first turn is spoken. No turn waits for it; tests do.
+  var readingSurroundings: Task<Void, Never>? { run.surroundings?.reading }
   /// Whether the app of this session may be read for more than its selection.
   var mayReadContext: Bool { !run.isExcluded }
   var canReopen: Bool { session?.canReopen == true }
