@@ -8,6 +8,8 @@ struct CommandTurnTimings: Equatable, Sendable {
   /// The panel left Listening.
   var panel: TimeInterval?
   var transcript: TimeInterval?
+  /// The request went to the writer.
+  var request: TimeInterval?
   /// The first words of the draft were shown.
   var firstText: TimeInterval?
   var ready: TimeInterval?
@@ -17,8 +19,8 @@ struct CommandTurnTimings: Equatable, Sendable {
   var isSecondTry = false
 
   func logLine(outcome: String) -> String {
-    let fields = [("panelMs", panel), ("transcriptMs", transcript), ("firstTextMs", firstText),
-                  ("readyMs", ready)].map { name, time in
+    let fields = [("panelMs", panel), ("transcriptMs", transcript), ("requestMs", request),
+                  ("firstTextMs", firstText), ("readyMs", ready)].map { name, time in
       "\(name)=" + (time.map { "\(Int((($0 - keyUp) * 1_000).rounded()))" } ?? "-")
     }
     let form = ready == nil ? "-" : isEdit ? "edits" : "whole"

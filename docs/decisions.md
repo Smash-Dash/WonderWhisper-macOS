@@ -3,6 +3,22 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-27: Command Mode uses memory and earlier sessions (issue #227)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| Memories are chosen once a session, from what is loaded | Choose for each turn; wait for the file | The start of the messages stays the same, so the model's cache works, and no turn waits. |
+| "Always …" is recognised in the user's words, and the answer to the same turn says whether they were text | A request of its own; the model's word alone | It costs no time, text on the screen can save nothing, and dictated sentences are not saved. |
+| What is saved are the user's own words | The model's wording of them | The user reads back what they said, and Undo needs no explaining. |
+| A memory asked for is used everywhere unless the words name the app | In this app only | "Always sign off with Sam" says nothing of an app. The panel says where it is used, with Undo. |
+| The learning request leaves out removed words that came from elsewhere, and all of them for a session from an earlier day | Send the edit as it is | A removed word can be from the dictation or the screen, and the page promises that neither is sent. |
+| A mixed turn is no evidence for learning | Send it whole | Its words are partly text. |
+| The topic is found in the preference from a fixed list | Take the model's topic | A topic decides which memory is replaced and which examples count together. |
+| Sessions are files of their own beside the History entry | Put them into the entry; a store of their own | Entries are synced and read at launch, and would grow. A store of its own would need rules for deleting that have to match those of History. |
+| A session leaves with any of its entries that the user deletes | Only with the last one | The words of that entry are in the session. |
+| An earlier session is only pasted with "Paste here" | Look for its old window | The old place can look the same and be another conversation. |
+| An earlier draft needs words such as "like the one I sent" | Any mention of a sent message | "Did you get the email I sent yesterday?" is text to write. |
+
 ## 2026-12-27: The Memory page (issue #227)
 
 | Choice | Rejected | Why |

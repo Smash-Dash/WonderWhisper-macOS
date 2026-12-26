@@ -105,6 +105,10 @@ enum DesignTokens {
       /// A step to another draft where there is none.
       static let disabledSymbol = dynamic(light: 0xB8B8BD, dark: 0x55555A)
       static let buttonSymbol = dynamic(light: 0xA1A1A6, dark: 0x6E6E73)
+      /// The list of earlier sessions, over the panel.
+      static let listSurface = dynamic(light: 0xFFFFFF, dark: 0x232326)
+      static let listBorder = dynamic(light: 0xD1D1D6, dark: 0x3D3D41)
+      static let listSelection = dynamic(light: 0xE8E8EA, dark: 0x36363A)
       static let attention = dynamic(light: 0xB25000, dark: 0xFF9F0A)
       static let failure = dynamic(light: 0xD70015, dark: 0xFF453A)
     }

@@ -239,7 +239,17 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
 - Tests: `CommandModeFixture` scripts the app, writer and insertion. `CommandPanelClickTests` drives
   the real panel far off screen; `CommandPanelRenderTests` draws every state with
   `TEST_RUNNER_WW_RENDER_DIR`.
-- One `[CommandTiming]` log line per turn has key-up to panel, transcript, first text and ready, in
+- `CommandSession.Kept` is what is stored of a session. `CommandSessionArchive` keeps one file per
+  session beside its newest History entry, on History's own queue. Whatever removes an entry has to
+  remove its session too (`HistorySyncLocal.delete`, `HistoryStore.enforceMaxEntries`), and a file
+  whose entry is gone is never shown. Keep out of it what was read for the writer and the memories.
+  A change of `Kept` or of a type in it needs a new `CommandStoredSession.currentVersion` or fields
+  that old files decode without.
+- A session opened from the list has no place of its own (`CommandPlaceMismatch.earlierSession`): it
+  is only pasted with "Paste here", and nothing is read for it.
+- `CommandEarlierDraft` finds a pasted draft for a turn that asks for one like it. A turn gets one
+  extra at most: the notes, an earlier draft or a web search (`CommandSpokenCue`).
+- One `[CommandTiming]` log line per turn has key-up to panel, transcript, request, first text and ready, in
   milliseconds, whether it was answered with edits, and how many requests it took. A lookup adds
   `[CommandLookup]` and a read of the window `[CommandWindowText]`, numbers only as well. Never log
   what was said, written, read or searched for.
@@ -253,13 +263,23 @@ What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.
   `CommandMemoryLibrary.shared` holds the app's one store: `await open()` from anywhere gives it,
   `store` is nil until the first open has finished. It opens 5 seconds after launch, or sooner when
   somebody asks. Never create a second store and never wait for it on the way to a recording.
-- The learning step has to read `CommandMemoryLearning.isOn()` before each request and again before
-  it saves a result. The page promises what that request holds (`CommandMemoryCopy.learningOn`,
-  `learningInfo`): only the changes the user asked for or typed, never the rest of the draft, the
-  first dictation or the screen. Change the text and the request together.
+- `CommandMemoryUse` is memory as one session uses it: which memories go with a request (chosen once
+  a session, from what is loaded, never waited for), what the user asked to have remembered, Undo.
+  In a request memories are escaped text. Nothing in them may decide a lock, a scope or a search.
+- `CommandMemoryRequest` finds "always", "never" and "remember" in the user's own words. Only words
+  the user said are saved, and only from a turn that was read as an instruction or, in a mixed turn,
+  where the writer marked them. The topic comes from the list in `CommandMemoryTopic`.
+- `CommandMemoryLearner` is the learning step after a paste. Nothing waits for it. It looks at the
+  switch, the times it was turned off and `CommandMemoryStore.removals` before the request and again
+  right before each save. `CommandLearning` decides what the request holds, and the page promises it
+  (`CommandMemoryCopy.learningOn`, `learningInfo`): only the changes the user asked for or typed,
+  never the rest of the draft, the first dictation or the screen. Change the text and the request
+  together, with a canary in `CommandMemoryUseTests`. The promotion rules stay in `CommandMemory`.
 - `CommandMemoryPageModel` turns every `ChangeResult` and load status into a notice or banner with
   a way on. All wording is in `CommandMemoryCopy`.
-- Tests: `CommandMemoryFixture` writes made-up memories to a scratch folder, `CommandMemoryStage`
+- Tests: `CommandUseFixture` runs sessions with a real store and real session files in a scratch
+  folder. `CommandMemorySpeedTests` writes what it all costs to `TEST_RUNNER_WW_MEASURE=/path`.
+  `CommandMemoryFixture` writes made-up memories to a scratch folder, `CommandMemoryStage`
   drives the page off screen; `MenuCatcher` and `PopoverCatcher` keep menus and popovers from
   opening. `CommandMemoryPageRenderTests` draws every state with `TEST_RUNNER_WW_RENDER_DIR`.
 

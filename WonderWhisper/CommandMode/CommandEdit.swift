@@ -1,8 +1,8 @@
 import Foundation
 
 /// One change the writer makes to the draft.
-struct CommandEdit: Equatable, Sendable {
-  enum Place: Equatable, Sendable {
+struct CommandEdit: Codable, Equatable, Sendable {
+  enum Place: Codable, Equatable, Sendable {
     case replacing(ClosedRange<Int>)
     /// New text after this block; 0 is before the first.
     case after(Int)
@@ -27,7 +27,7 @@ enum CommandEditError: Error, Equatable {
 }
 
 /// Which blocks a request may change, as the writer states it before it writes anything.
-enum CommandScope: Equatable, Sendable {
+enum CommandScope: Codable, Equatable, Sendable {
   case all
   /// `after`: blocks that new text may follow, which are not to be changed themselves.
   case blocks([ClosedRange<Int>], after: [Int] = [])

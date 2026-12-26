@@ -67,7 +67,9 @@ struct CommandPanelContentTests {
       let content = Self.content(session)
       #expect(content.notices.map(\.title) == [CommandPanelCopy.mismatch(mismatch)])
       #expect(content.notices.first?.detail == CommandPanelCopy.choosePlace)
-      #expect(content.keys.map(\.title) == ["Copy", "Close"])
+      // An earlier session was opened to go on with it.
+      let goOn = mismatch == .earlierSession ? ["Change"] : []
+      #expect(content.keys.map(\.title) == goOn + ["Copy", "Close"])
       #expect(content.button == .init(title: "Paste here", isEnabled: true))
     }
   }

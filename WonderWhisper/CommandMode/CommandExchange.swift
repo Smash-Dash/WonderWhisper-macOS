@@ -1,7 +1,7 @@
 import Foundation
 
 /// How one spoken turn was read.
-enum CommandReading: String, Equatable, Sendable, CaseIterable {
+enum CommandReading: String, Codable, Equatable, Sendable, CaseIterable {
   /// Words to write up.
   case content
   /// A request about the draft.
@@ -14,7 +14,7 @@ enum CommandReading: String, Equatable, Sendable, CaseIterable {
 }
 
 /// One thing the user said, as transcribed.
-struct CommandTurn: Equatable, Sendable, Identifiable {
+struct CommandTurn: Codable, Equatable, Sendable, Identifiable {
   let id: Int
   let transcript: String
   /// Whether a finished answer has taken it into account.
@@ -22,9 +22,9 @@ struct CommandTurn: Equatable, Sendable, Identifiable {
 }
 
 /// The writer's finished answer to a request, as `CommandAnswerResolver` let it through.
-struct CommandAnswer: Equatable, Sendable {
+struct CommandAnswer: Codable, Equatable, Sendable {
   /// How it was written, which later requests repeat.
-  enum Form: Equatable, Sendable {
+  enum Form: Codable, Equatable, Sendable {
     case whole
     case edits([CommandEdit], scope: CommandScope)
   }
@@ -40,12 +40,17 @@ struct CommandAnswer: Equatable, Sendable {
   var locks: [String] = []
   /// Locked words this turn said may change.
   var releases: [String] = []
+  /// What this turn asked to have remembered for other sessions.
+  var remembers: CommandMemoryRequest?
+
+  /// Without `remembers`: it is saved once, when the answer arrives.
+  private enum CodingKeys: CodingKey { case reading, draft, lookup, form, locks, releases }
 }
 
 /// One state of the text. Versions are never removed, and never changed once another one follows
 /// them, except that a looked-up fact takes the place of its gap in each that has it.
-struct CommandVersion: Equatable, Sendable, Identifiable {
-  enum Origin: Equatable, Sendable {
+struct CommandVersion: Codable, Equatable, Sendable, Identifiable {
+  enum Origin: Codable, Equatable, Sendable {
     /// The text that was selected when the session started.
     case selection
     /// The writer's answer to a turn, written from the version `base` (nil: from nothing).
@@ -89,10 +94,10 @@ struct CommandVersion: Equatable, Sendable, Identifiable {
 }
 
 /// One request to the writer and its answer, as later requests repeat it.
-struct CommandExchange: Equatable, Sendable {
+struct CommandExchange: Codable, Equatable, Sendable {
   /// What happened to the draft between the last answer and this request. The writer is told, so
   /// that it never brings back what the user removed.
-  enum DraftChange: Equatable, Sendable {
+  enum DraftChange: String, Codable, Equatable, Sendable {
     case none
     /// The user went back to an earlier version and goes on from there.
     case wentBack
@@ -106,7 +111,7 @@ struct CommandExchange: Equatable, Sendable {
   }
 
   /// What the writer is told when its answer before this one was refused.
-  enum Hint: Equatable, Sendable {
+  enum Hint: String, Codable, Equatable, Sendable {
     /// Its edits could not be used.
     case wholeText
     /// It changed more than the user allowed.

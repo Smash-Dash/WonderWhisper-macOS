@@ -19,18 +19,20 @@ import Testing
 @Suite(.serialized)
 struct CommandPanelClickTests {
   @MainActor
-  private final class Announcements {
+  final class Announcements {
     var said: [String] = []
   }
 
   @MainActor
-  private final class Stage {
-    let fixture = CommandModeFixture()
+  final class Stage {
+    let fixture: CommandModeFixture
     let panel: CommandPanelController
     var cancelled = 0
     private let announcements: Announcements
 
-    init() {
+    init(_ given: CommandModeFixture? = nil) {
+      let fixture = given ?? CommandModeFixture()
+      self.fixture = fixture
       let announcements = Announcements()
       self.announcements = announcements
       panel = CommandPanelController(
@@ -154,7 +156,7 @@ struct CommandPanelClickTests {
       await settle()
     }
 
-    private func anchor(_ control: String) -> NSView? {
+    func anchor(_ control: String) -> NSView? {
       find(HitTestAnchor.AnchorView.self).first { $0.accessibilityIdentifier() == control }
     }
 

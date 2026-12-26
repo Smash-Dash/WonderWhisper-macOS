@@ -62,6 +62,7 @@ enum CommandPanelCopy {
     case .windowText: return "Window text"
     case .messages: return "Messages"
     case .notes: return "Notes"
+    case .earlierDraft: return "Earlier draft"
     }
   }
   /// Read out for the control that takes it out of the next request.
@@ -70,7 +71,47 @@ enum CommandPanelCopy {
     case .windowText: return "Stop using the window text"
     case .messages: return "Stop using the messages"
     case .notes: return "Stop using your notes"
+    case .earlierDraft: return "Stop using the earlier draft"
     }
+  }
+
+  // Memory
+  static func memories(_ count: Int) -> String { count == 1 ? "1 memory" : "\(count) memories" }
+  static let showMemories = "Show the memories used for this draft"
+  static let hideMemories = "Hide the memories"
+  static let stopMemories = "Stop using memories in this session"
+  static func memory(_ notice: CommandMemoryUse.Notice) -> String {
+    switch notice {
+    case .saved(let statement, let app):
+      let place = app.map { "for \($0)" } ?? "for all apps"
+      return "Saved \(place): \(CommandMemoryCopy.quoted(CommandMemoryCopy.short(statement)))"
+    case .undone: return "Removed from memory."
+    case .cannotUndo: return CommandMemoryCopy.cannotUndo
+    case .notSaved: return "Couldn’t save that to memory. You can add it on the Memory page."
+    case .full: return CommandMemoryCopy.full
+    case .unavailable: return "Couldn’t open your memories, so Command Mode isn’t using them."
+    }
+  }
+  static let undoMemory = "Undo"
+
+  // Earlier sessions
+  static let recent = "Recent"
+  static let showRecent = "Earlier sessions"
+  static let noRecent = "No earlier sessions yet."
+  static let recentGone = "That session is no longer in History."
+  static func drafts(_ count: Int) -> String {
+    count == 0 ? "No drafts" : count == 1 ? "1 draft" : "\(count) drafts"
+  }
+  /// "10:42" today, then "Yesterday", then "12 Dec".
+  static func time(_ date: Date, now: Date, calendar: Calendar) -> String {
+    if calendar.isDate(date, inSameDayAs: now) {
+      return date.formatted(Date.FormatStyle(
+        locale: Locale(identifier: "en_GB"), calendar: calendar, timeZone: calendar.timeZone
+      ).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+    }
+    if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+       calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
+    return CommandMemoryCopy.shortDate(date, calendar: calendar)
   }
 
   // Settings
@@ -129,6 +170,7 @@ enum CommandPanelCopy {
     case .unknownPlace: return "Can’t tell where the text would go"
     case .alreadyPasted: return "This was pasted already"
     case .pasteAttempted: return "A paste was already attempted"
+    case .earlierSession: return "This is from an earlier session"
     }
   }
 }

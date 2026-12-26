@@ -43,7 +43,7 @@ struct CommandSpokenCue: Sendable {
   /// Asking for the user's own notes is not that, and neither is a detail of the user or of some
   /// person, such as "my address": that is on no page, and no search starts for it by itself.
   var asksForLookup: Bool {
-    guard !asksForNotes else { return false }
+    guard !asksForNotes, !asksForEarlierDraft else { return false }
     let asked = words.replacingOccurrences(
       of: Self.privateFact, with: "\(Self.privateMark) ", options: .regularExpression
     )
@@ -52,6 +52,12 @@ struct CommandSpokenCue: Sendable {
 
   /// Whether the turn asks to use the user's notes.
   var asksForNotes: Bool { words.range(of: Self.notes, options: .regularExpression) != nil }
+
+  /// Whether the turn asks for a text like one the user pasted before. A turn gets one such extra,
+  /// so asking for the notes comes first, and neither starts a search of the web by itself.
+  var asksForEarlierDraft: Bool {
+    !asksForNotes && CommandEarlierDraft.isAsked(for: words)
+  }
 
   /// Whether a link is what was asked for. Without it a fact that holds one is not used.
   var asksForLink: Bool { words.range(of: Self.link, options: .regularExpression) != nil }

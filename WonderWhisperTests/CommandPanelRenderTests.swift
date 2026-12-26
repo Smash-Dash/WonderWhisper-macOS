@@ -33,7 +33,7 @@ struct CommandPanelRenderTests {
     Sam
     """
 
-  private static func states() throws -> [(String, CommandSession, String)] {
+  static func states() throws -> [(String, CommandSession, String)] {
     let spoken = "hi priya thanks for the plan um the second phase looks right to me but the "
       + "budget is missing the training costs we agreed in march"
     var writing = CommandSession()

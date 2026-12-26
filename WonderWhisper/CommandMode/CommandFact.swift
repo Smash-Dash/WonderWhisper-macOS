@@ -1,7 +1,7 @@
 import Foundation
 
 /// A page a looked-up fact is from.
-struct CommandSource: Equatable, Sendable {
+struct CommandSource: Codable, Equatable, Sendable {
   let url: URL
   let host: String
   var title: String?
@@ -22,7 +22,7 @@ struct CommandSource: Equatable, Sendable {
 
 /// A fact from the web and where it is from. A search result is untrusted text, so this holds one
 /// plain line or it does not come about: no tags, no gap, no link nobody asked for.
-struct CommandFact: Equatable, Sendable {
+struct CommandFact: Codable, Equatable, Sendable {
   static let characterLimit = 300
 
   let text: String

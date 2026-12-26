@@ -11,6 +11,8 @@ struct CommandPanelView: View {
   private typealias Colors = DesignTokens.Palette.CommandPanel
 
   let content: CommandPanelContent
+  /// The list of earlier sessions, when there is one.
+  var recent: CommandRecentSessions?
   let icon: NSImage?
   let appName: String
   let windowTitle: String?
@@ -22,6 +24,8 @@ struct CommandPanelView: View {
   let onUnlock: (String) -> Void
   var onRemoveReference: (CommandReference.Kind) -> Void = { _ in }
   var onOpenSource: (CommandSource) -> Void = { _ in }
+  var onOpenRecent: (UUID) -> Void = { _ in }
+  @State private var listHeight: CGFloat = 0
 
   var body: some View {
     VStack(spacing: 0) {
@@ -31,19 +35,43 @@ struct CommandPanelView: View {
           CommandDraftEditor(text: content.text, maximumHeight: textHeight, onEdit: onEdit)
         }
         if content.hasPills { pillRow }
+        if let memories = content.memories, memories.isListOpen {
+          CommandMemoryList(statements: memories.statements)
+        }
         if let quote = content.quote { row { quoteRow(quote) } }
         if content.hasNoText {
           notices
         } else if !content.notices.isEmpty {
           row { notices }
         }
+        if let notice = content.memoryNotice { row { memoryNotice(notice) } }
       }
       .padding(EdgeInsets(top: 4, leading: 20, bottom: 18, trailing: 20))
+      // The list lies over the draft; a short panel makes room for it.
+      .frame(
+        minHeight: isListOpen ? CommandRecentList.top + listHeight + 12 - Self.headerHeight : nil,
+        alignment: .top
+      )
       footer
     }
     .frame(width: Self.width)
     .fixedSize(horizontal: false, vertical: true)
     .background(Colors.surface)
+    .overlay(alignment: .topTrailing) {
+      if isListOpen, let recent {
+        ZStack(alignment: .topTrailing) {
+          // A click beside the list closes it and does nothing else.
+          Color.clear.contentShape(Rectangle()).onTapGesture { recent.close() }
+            .accessibilityHidden(true)
+          CommandRecentList(
+            recent: recent, maximumHeight: maximumHeight - CommandRecentList.top - 12,
+            onOpen: onOpenRecent
+          )
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
+          .padding(EdgeInsets(top: CommandRecentList.top, leading: 0, bottom: 0, trailing: 16))
+        }
+      }
+    }
     .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.panel, style: .continuous))
     .overlay {
       RoundedRectangle(cornerRadius: DesignTokens.Radius.panel, style: .continuous)
@@ -56,9 +84,14 @@ struct CommandPanelView: View {
   private var textHeight: CGFloat {
     // The rows below the text are about this tall each.
     let rows = (content.hasPills ? 36 : 0) + (content.quote == nil ? 0 : 45)
-      + CGFloat(content.notices.count) * 50
+      + CGFloat(content.notices.count) * 50 + (content.memoryNotice == nil ? 0 : 45)
+      + (content.memories?.isListOpen == true
+        ? min(CGFloat(content.memories?.statements.count ?? 0) * 36, CommandMemoryList.maximumHeight)
+          + 12 : 0)
     return max(69, maximumHeight - Self.headerHeight - Self.footerHeight - 22 - rows)
   }
+
+  private var isListOpen: Bool { recent?.isOpen == true }
 
   private var header: some View {
     HStack(spacing: 8) {
@@ -74,6 +107,15 @@ struct CommandPanelView: View {
           .foregroundStyle(Colors.secondaryText)
       }
       Spacer(minLength: 8)
+      if let canShow = content.canShowRecent {
+        CommandClockButton(isOpen: isListOpen, isEnabled: canShow || isListOpen) {
+          onAction(.recent)
+        }
+        // 10 beside the first step, which the row's own gap is part of.
+        .padding(.trailing, content.badge == nil ? 0 : 2)
+        // Over the area that closes the list.
+        .zIndex(1)
+      }
       if let badge = content.badge {
         if let stepper = content.stepper {
           self.stepper(stepper, badge: badge)
@@ -166,6 +208,7 @@ struct CommandPanelView: View {
 
   private var pills: some View {
     HStack(spacing: 8) {
+      if let memories = content.memories { memoryPill(memories) }
       ForEach(Array(content.locks.enumerated()), id: \.offset) { index, lock in
         pill(
           CommandPanelCopy.kept(lock.phrase), removes: CommandPanelCopy.unlock(lock.phrase),
@@ -202,6 +245,57 @@ struct CommandPanelView: View {
       .accessibilityIdentifier(controlID)
       .hitTestAnchor(controlID)
     }
+  }
+
+  /// How many memories the draft was written with. A click lists them.
+  private func memoryPill(_ memories: CommandPanelContent.Memories) -> some View {
+    let title = memories.isListOpen ? CommandPanelCopy.hideMemories : CommandPanelCopy.showMemories
+    return pill {
+      Button { onAction(.memories) } label: {
+        HStack(spacing: 5) {
+          Text(CommandPanelCopy.memories(memories.statements.count)).lineLimit(1)
+          CommandChevron()
+            .stroke(Colors.secondaryText, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            .frame(width: 8, height: 12)
+            .rotationEffect(.degrees(memories.isListOpen ? 90 : -90))
+            .scaleEffect(0.7)
+        }
+        .padding(.leading, 10)
+        .frame(height: 24)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .focusable(false)
+      .help("\(title) (⌘I)")
+      .accessibilityLabel(CommandPanelCopy.memories(memories.statements.count))
+      .accessibilityHint(title)
+      .accessibilityIdentifier(CommandPanelAction.memories.controlID)
+      .hitTestAnchor(CommandPanelAction.memories.controlID)
+      Button { onAction(.stopMemories) } label: {
+        Text("×").frame(width: 24, height: 24).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .focusable(false)
+      .disabled(!memories.isRemovable)
+      .help("\(CommandPanelCopy.stopMemories) (⇧⌘I)")
+      .accessibilityLabel(CommandPanelCopy.stopMemories)
+      .accessibilityIdentifier(CommandPanelAction.stopMemories.controlID)
+      .hitTestAnchor(CommandPanelAction.stopMemories.controlID)
+    }
+  }
+
+  private func memoryNotice(_ notice: CommandPanelContent.MemoryNotice) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 12) {
+      Text(notice.text)
+        .font(DesignTokens.Typography.body)
+        .foregroundStyle(notice.isProblem ? Colors.attention : Colors.spokenText)
+        .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 0)
+      if notice.canUndo {
+        control(.undoMemory, cap: "⌘U", title: CommandPanelCopy.undoMemory)
+      }
+    }
+    .frame(minHeight: 20)
   }
 
   /// Where a looked-up fact is from. A click opens the page; nothing else does.

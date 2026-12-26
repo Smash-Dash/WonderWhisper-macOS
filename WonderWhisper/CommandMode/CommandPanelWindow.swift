@@ -5,6 +5,8 @@ import Carbon.HIToolbox
 /// it stays the active one, and it handles the session's keys before the text in it does.
 final class CommandPanelWindow: NSPanel {
   var onAction: ((CommandPanelAction) -> Void)?
+  /// Takes the plain keys while a list is open over the draft; false when none is.
+  var onListKey: ((CommandPanelListKey?) -> Bool)?
   /// Off only in tests: a click would otherwise take the keyboard from whoever uses that Mac.
   var takesKeyboard = true
 
@@ -41,6 +43,12 @@ final class CommandPanelWindow: NSPanel {
 
   private func handle(_ event: NSEvent) -> Bool {
     let textView = firstResponder as? NSTextView
+    if event.modifierFlags.isDisjoint(with: [.command]) {
+      let key = CommandPanelListKey(event)
+      // A held Return would open a session that nobody has looked at.
+      if key == .open, event.isARepeat, onListKey?(nil) == true { return true }
+      if onListKey?(key) == true { return true }
+    }
     // Return and Escape belong to an input method while it is composing a word.
     guard textView?.hasMarkedText() != true,
           let press = CommandPanelKeyPress(event) else { return false }
@@ -60,6 +68,28 @@ final class CommandPanelWindow: NSPanel {
     case .paste: textView?.pasteAsPlainText(nil)
     }
     return true
+  }
+}
+
+/// A key for the list of earlier sessions.
+enum CommandPanelListKey: Equatable {
+  case previous
+  case next
+  case first
+  case last
+  case open
+  case close
+
+  init?(_ event: NSEvent) {
+    switch Int(event.keyCode) {
+    case kVK_UpArrow: self = .previous
+    case kVK_DownArrow: self = .next
+    case kVK_Home, kVK_PageUp: self = .first
+    case kVK_End, kVK_PageDown: self = .last
+    case kVK_Return, kVK_ANSI_KeypadEnter: self = .open
+    case kVK_Escape: self = .close
+    default: return nil
+    }
   }
 }
 
@@ -86,6 +116,10 @@ enum CommandPanelKeyPress: Equatable {
       case ("z", [.command, .shift]), ("]", [.command]): self = .action(.redo)
       case ("c", [.command]): self = .action(.copy)
       case ("r", [.command]): self = .action(.retry)
+      case ("y", [.command]): self = .action(.recent)
+      case ("i", [.command]): self = .action(.memories)
+      case ("i", [.command, .shift]): self = .action(.stopMemories)
+      case ("u", [.command]): self = .action(.undoMemory)
       case ("a", [.command]): self = .selectAll
       case ("x", [.command]): self = .cut
       case ("v", [.command]): self = .paste

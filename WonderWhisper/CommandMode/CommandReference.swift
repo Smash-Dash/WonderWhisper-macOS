@@ -10,13 +10,16 @@ struct CommandReference: Equatable, Sendable {
     case messages
     /// Excerpts of the user's notes, read because a turn asked for them.
     case notes
+    /// A draft the user pasted in another session, because a turn asked for one like it.
+    case earlierDraft
 
     /// Identifies the control that takes it out, for VoiceOver and the off-screen click tests.
     var controlID: String { "command.panel.context.\(rawValue)" }
   }
 
   let kind: Kind
-  /// Empty when the user asked for notes and none matched, which the writer is told.
+  /// Empty when the user asked for notes or an earlier draft and none matched, which the writer is
+  /// told.
   let text: String
   /// The turn that asked for it; nil for what was read when the session started.
   var turn: Int?

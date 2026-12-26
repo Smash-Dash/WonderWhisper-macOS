@@ -318,7 +318,10 @@ final class CommandModeFixture {
   var lookupClient: (@Sendable (String, CommandLLMSettings) async throws -> CommandLookupOutcome)?
   private(set) var controller: CommandModeController!
 
-  init(noticeTime: TimeInterval = 4) {
+  init(
+    noticeTime: TimeInterval = 4, memory: CommandMemoryUse? = nil,
+    sessions: CommandSessionArchive? = nil
+  ) {
     let world = world
     let target = {
       ContextTarget(
@@ -363,13 +366,19 @@ final class CommandModeFixture {
         prepareInsertion: { _ in },
         discardInsertion: {},
         insert: { text, _ in world.insert(text) },
-        save: { [weak self] in self?.saved.append($0) },
+        save: { [weak self] record in
+          self?.saved.append(record)
+          // Like the app: an entry in History, and the session beside it.
+          guard let sessions, let session = record.session else { return }
+          sessions.save(session, entry: CommandUseFixture.entry(in: sessions))
+        },
         discard: { [weak self] in self?.discarded.append($0) },
         copy: { [weak self] in self?.clipboard = $0 },
         writerSettings: { [weak self] in
           self?.writerSettings ?? CommandWriterTests.settings()
         },
-        preferences: { [weak self] in self?.preferences ?? CommandPreferences() }
+        preferences: { [weak self] in self?.preferences ?? CommandPreferences() },
+        memory: memory, sessions: sessions
       ),
       focusSettle: 0, readBackLimit: 0.2, exposureLimit: 0.2, noticeTime: noticeTime
     )
@@ -1426,7 +1435,7 @@ struct CommandModeControllerTests {
     timings.panel = 10.0204
     timings.transcript = 10.9
     #expect(timings.logLine(outcome: "ready") == "[CommandTiming] turn=2 outcome=ready "
-      + "panelMs=20 transcriptMs=900 firstTextMs=- readyMs=- form=- tries=1")
+      + "panelMs=20 transcriptMs=900 requestMs=- firstTextMs=- readyMs=- form=- tries=1")
     timings.ready = 11.5
     timings.isEdit = true
     timings.isSecondTry = true

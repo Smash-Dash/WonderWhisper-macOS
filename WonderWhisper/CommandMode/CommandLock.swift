@@ -1,7 +1,7 @@
 import Foundation
 
 /// Words the user asked to keep, for the whole session.
-struct CommandLock: Equatable, Sendable {
+struct CommandLock: Codable, Equatable, Sendable {
   let phrase: String
   /// The turn that asked for it.
   let turn: Int

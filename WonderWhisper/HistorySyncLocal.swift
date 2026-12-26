@@ -72,8 +72,11 @@ struct HistorySyncLocal: RecordSyncLocal {
     } catch {
       return .removalFailed
     }
+    // A Command session goes with its entry, and all of its drafts with it.
+    let isSessionGone = CommandSessionFiles(historyDirectory: historyDirectory)
+      .remove(withEntry: id) { try operations.remove($0, trash) }
     guard let entry else { return .partialMediaCleanup }
-    var result = HistoryMutationResult.success
+    var result = isSessionGone ? HistoryMutationResult.success : .partialMediaCleanup
     for (folder, name) in [("audio", entry.audioFilename), ("images", entry.screenImageFilename)] {
       guard let name else { continue }
       guard let url = HistoryStore.mediaURL(

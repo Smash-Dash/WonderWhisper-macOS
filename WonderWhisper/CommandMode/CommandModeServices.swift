@@ -50,6 +50,10 @@ struct CommandModeServices {
   var copy: (String) -> Void
   var writerSettings: () -> CommandLLMSettings
   var preferences: () -> CommandPreferences
+  /// What Command Mode remembers. Without it a session has no memory.
+  var memory: CommandMemoryUse?
+  /// The sessions kept with History. Without it nothing is kept or listed.
+  var sessions: CommandSessionArchive?
 }
 
 /// The user's settings that a session reads.
@@ -88,6 +92,8 @@ struct CommandHistoryRecord {
   var transcriptionSeconds: Double?
   var writerSeconds: Double?
   var captureOutcome: HistoryCaptureOutcome?
+  /// All its drafts, kept for as long as the entry.
+  var session: CommandStoredSession?
 }
 
 /// The window a session is shown in.

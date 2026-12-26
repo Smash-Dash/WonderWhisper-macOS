@@ -21,6 +21,8 @@ enum CommandAnswerParser {
     var hasUnreadableScope = false
     var locks: [Lock] = []
     var unlocks: [String] = []
+    /// The words of the turn that ask to be remembered.
+    var remembers: [String] = []
     var lookup: String?
     /// Text without any tag, from a model that left the form out.
     var plainText: String?
@@ -41,7 +43,7 @@ enum CommandAnswerParser {
     let isClosed: Bool
   }
 
-  private static let names = ["READING", "SCOPE", "DRAFT", "EDIT", "LOCK", "UNLOCK", "LOOKUP"]
+  private static let names = ["READING", "SCOPE", "DRAFT", "EDIT", "LOCK", "UNLOCK", "LOOKUP", "REMEMBER"]
   private static let opening = try? NSRegularExpression(
     pattern: "<(" + names.joined(separator: "|") + ")"
       + #"((?:\s+[a-z]+\s*=\s*(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>/]+))*)\s*(/?)>"#,
@@ -96,6 +98,9 @@ enum CommandAnswerParser {
     case "UNLOCK":
       let words = cleaned(element.content)
       if !words.isEmpty { parts.unlocks.append(words) }
+    case "REMEMBER":
+      let words = cleaned(element.content)
+      if !words.isEmpty { parts.remembers.append(words) }
     case "LOOKUP":
       let lookup = cleaned(element.content)
       if parts.lookup == nil, !lookup.isEmpty { parts.lookup = lookup }

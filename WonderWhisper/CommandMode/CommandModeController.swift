@@ -46,6 +46,16 @@ final class CommandModeController {
     var saved: [(transcript: String, output: String)] = []
     var timings: CommandTurnTimings?
     var pastedNotice: Task<Void, Never>?
+    /// Names the session on disk and in what is learnt from it, also on another day.
+    var sessionID = UUID()
+    /// Everything that was read for it, so that none of it is told to the learning step.
+    var read: [String] = []
+    var pasted: CommandStoredSession.Pasted?
+    var learntVersions = 0
+    /// What is on disk of it.
+    var stored: CommandStoredSession?
+    /// Opened from the list: its app and window are not there, only what was kept.
+    var isFromEarlier = false
   }
 
   /// A web lookup under way.
@@ -74,6 +84,10 @@ final class CommandModeController {
   private(set) var windowTitle: String?
   /// The words as they are heard, from engines that have a preview.
   private(set) var liveText = ""
+  /// The list of earlier sessions.
+  let recent: CommandRecentSessions
+  /// What Command Mode remembers, as this session uses it.
+  var memory: CommandMemoryUse? { services.memory }
 
   /// Ends the recording under way; it then calls `cancelTurn`.
   @ObservationIgnored var cancelRecording: () -> Void = {}
@@ -105,6 +119,7 @@ final class CommandModeController {
     wakeLimit: TimeInterval = 0.2, noticeTime: TimeInterval = 4
   ) {
     self.services = services
+    recent = CommandRecentSessions(archive: services.sessions)
     self.focusSettle = focusSettle
     self.readBackLimit = readBackLimit
     self.exposureLimit = exposureLimit
@@ -135,6 +150,8 @@ final class CommandModeController {
       run.writing?.cancel()
       session = open
       liveText = ""
+      recent.close()
+      memory?.beginTurn()
       present()
       return .next
     }
@@ -147,6 +164,8 @@ final class CommandModeController {
     run.record.target = target
     run.place = exposedPlace(of: target, during: run.exposure, wakeLimit: wakeLimit)
     self.run = run
+    recent.close()
+    memory?.beginSession()
     session = CommandSession()
     sessionNumber += 1
     windowTitle = target.window?.title
@@ -263,6 +282,7 @@ final class CommandModeController {
     // A recording without words leaves it for the next one.
     let surroundings = hasWords ? run.surroundings?.take() : nil
     let notes = hasWords ? await readNotes(for: result.transcript, turn: turn) : nil
+    let earlier = hasWords ? await findEarlierDraft(for: result.transcript, turn: turn) : nil
     guard run === self.run, var open = session, open.currentTurn == turn.number,
           open.state == .transcribing else {
       // Closed or cancelled meanwhile. The session is not brought back, but the words are kept.
@@ -302,10 +322,18 @@ final class CommandModeController {
       run.record.selectedText = reading?.selection
       run.record.fieldText = run.context.fieldText
       run.record.screenTerms = run.context.screenTerms
+      run.read += [
+        run.selection, run.context.fieldText, run.context.screenTerms, run.context.clipboardText,
+        windowTitle
+      ].compactMap { $0 }
     }
     if let surroundings { open.add(surroundings) }
     run.surroundings = nil
     if let notes { open.add(CommandReference(kind: .notes, text: notes, turn: turn.number)) }
+    if let earlier {
+      open.add(CommandReference(kind: .earlierDraft, text: earlier, turn: turn.number))
+    }
+    run.read += open.references.map(\.text)
     // History can transcribe an entry again from its recording, which then has to hold every
     // word of it. With a second turn neither recording does.
     if open.turns.isEmpty {
@@ -334,6 +362,15 @@ final class CommandModeController {
     return await task.value
   }
 
+  /// The pasted draft a turn asks for one like; nil for every other turn.
+  private func findEarlierDraft(for transcript: String, turn: Turn) async -> String? {
+    guard turn.run === run, session?.currentTurn == turn.number, session?.state == .transcribing,
+          CommandSpokenCue(transcript).asksForEarlierDraft, let sessions = services.sessions else {
+      return nil
+    }
+    return await sessions.earlierDraft(for: transcript, preferences: services.preferences())
+  }
+
   // MARK: - Writing
 
   /// The user can exclude the app while its session goes on. What was read of it before is not
@@ -356,18 +393,25 @@ final class CommandModeController {
     let run = run
     let preferences = services.preferences()
     let settings = services.writerSettings()
-    func messages(_ references: [CommandReference]) -> [CommandPrompt.Message] {
+    func messages(
+      _ references: [CommandReference], _ memories: [String]
+    ) -> [CommandPrompt.Message] {
       CommandPrompt.messages(
         context: run.context, customRules: preferences.customRules,
-        americanSpelling: preferences.usesAmericanSpelling, references: references,
-        exchanges: open.exchanges
+        americanSpelling: preferences.usesAmericanSpelling, memories: memories,
+        references: references, exchanges: open.exchanges
       )
     }
-    let request = messages(open.references)
-    // Other people's messages and the user's notes are not copied into History.
-    run.record.messages = open.references.isEmpty ? request : messages([])
+    let memories = memory?.memories(for: run.target?.bundleID).map(\.statement) ?? []
+    let request = messages(open.references, memories)
+    // Other people's messages and the user's notes are not copied into History, and neither is a
+    // memory: deleting everything has to leave none behind.
+    run.record.messages = open.references.isEmpty && memories.isEmpty ? request : messages([], [])
     run.record.writerModel = settings.model
-    let resolver = CommandAnswerResolver(exchange, spellingRules: preferences.spellingRules)
+    let resolver = CommandAnswerResolver(
+      exchange, spellingRules: preferences.spellingRules, appName: run.target?.appName
+    )
+    run.timings?.request = DictationClock.now()
     let started = DictationClock.now()
     run.writing?.cancel()
     run.writing = Task {
@@ -379,6 +423,10 @@ final class CommandModeController {
           return
         }
         settleSearch()
+        memory?.markUsed()
+        if let request = answer.remembers {
+          memory?.remember(request, turn: ticket.turn, target: run.target)
+        }
         run.record.writerSeconds =
           (run.record.writerSeconds ?? 0) + DictationClock.now() - started
         if case .edits = answer.form { run.timings?.isEdit = true }
@@ -574,6 +622,8 @@ final class CommandModeController {
 
   func flipReading() {
     guard let ticket = session?.flipReading() else { return }
+    // Words that were text after all asked for nothing. Read as a request, they ask again.
+    memory?.reread(turn: ticket.turn)
     write(ticket)
   }
 
@@ -598,6 +648,7 @@ final class CommandModeController {
 
   func close() {
     guard let open = session, open.state != .pasting else { return }
+    recent.close()
     run.writing?.cancel()
     run.surroundings?.cancel()
     run.notes?.cancel()
@@ -606,6 +657,7 @@ final class CommandModeController {
     if !open.isPasted {
       save(open.writtenDraft.map { Self.text($0, replacing: run.selection) } ?? "")
     }
+    keepSession()
     session?.close()
     run.exposure.end()
     dismiss()
@@ -616,7 +668,7 @@ final class CommandModeController {
     guard session?.reopen() == true else { return }
     dropContextOfExcludedApp()
     run.pastedNotice?.cancel()
-    if let target = run.target {
+    if !run.isFromEarlier, let target = run.target {
       let exposure = CommandExposure()
       run.exposure = exposure
       // The first session has woken what the reading alone can wake.
@@ -632,6 +684,61 @@ final class CommandModeController {
     panel?.takeKeyboard()
   }
 
+  /// Whether the list of earlier sessions can be opened now: not while something is under way.
+  var canShowRecent: Bool {
+    switch session?.state {
+    case .ready, .failed, .pasted: return recent.isAvailable && isPresented
+    default: return false
+    }
+  }
+
+  /// Whether the session on screen was opened from the list.
+  var isFromEarlier: Bool { run.isFromEarlier }
+
+  /// No later request has the memories. The ones already sent are part of the draft.
+  func stopMemories() {
+    if session?.canRemoveReferences == true { memory?.stopUsing() }
+  }
+
+  func toggleRecent() {
+    guard !recent.isOpen else { return recent.close() }
+    guard canShowRecent else { return }
+    // The panel stays for as long as somebody uses it.
+    run.pastedNotice?.cancel()
+    recent.open(without: run.sessionID)
+  }
+
+  /// Shows an earlier session in place of the one on screen, which is closed as by Escape.
+  func openRecent(_ id: UUID) async {
+    guard let stored = await recent.load(id), canShowRecent,
+          let earlier = CommandSession(kept: stored.session) else { return }
+    close()
+    let run = Run()
+    run.isFromEarlier = true
+    run.sessionID = stored.id
+    run.pasted = stored.pasted
+    run.learntVersions = stored.learntVersions
+    run.stored = stored
+    let target = ContextTarget(
+      processIdentifier: 0, appName: stored.appName, bundleID: stored.bundleID, window: nil,
+      sessionEpoch: 0
+    )
+    run.target = target
+    run.isExcluded = services.preferences().excludes(stored.bundleID)
+    run.record.target = target
+    self.run = run
+    memory?.beginSession()
+    session = earlier
+    sessionNumber += 1
+    windowTitle = nil
+    liveText = ""
+    present()
+    panel?.takeKeyboard()
+    // Closing it again without a change makes no second entry.
+    run.saved = [savedValues(earlier.writtenDraft ?? "")]
+      + (stored.pasted.map { [savedValues($0.text)] } ?? [])
+  }
+
   /// Something else needs the keyboard where the user is working, such as a dictation.
   func yieldKeyboard() {
     if isPresented { panel?.releaseKeyboard() }
@@ -641,6 +748,7 @@ final class CommandModeController {
 
   func paste() {
     guard let paste = session?.beginPaste() else { return }
+    recent.close()
     let run = run
     // What is typed from here on is meant for after the text.
     let keys = services.holdKeys()
@@ -656,8 +764,9 @@ final class CommandModeController {
       guard run === self.run else { return }
       session?.finishPaste(outcome)
       switch outcome {
-      case .confirmed: break
+      case .confirmed: learnFromPaste()
       case .unconfirmed:
+        learnFromPaste()
         present()
         run.pastedNotice = Task {
           try? await Task.sleep(nanoseconds: UInt64(noticeTime * 1_000_000_000))
@@ -673,7 +782,9 @@ final class CommandModeController {
   private func deliver(
     _ paste: CommandSession.Paste, run: Run, keys: CommandKeysHeld
   ) async -> CommandSession.PasteOutcome {
-    guard let start = await run.reading?.value.place,
+    // A session from an earlier day has no place of its own to go back to.
+    let start = await run.reading?.value.place
+    guard paste.here || start != nil,
           let target = paste.here ? services.target() : run.target else {
       return .refused(.unknownPlace)
     }
@@ -689,7 +800,7 @@ final class CommandModeController {
       let text = now.element.flatMap { fieldText($0, target) }
       return (place: now, copied: copied, text: text)
     }.value
-    let expected = paste.here ? now.place : start
+    let expected = paste.here ? now.place : start ?? now.place
     var mismatch = CommandPasteGuard.mismatch(
       from: expected, to: now.place, replacing: replaced, copiedSelection: now.copied
     )
@@ -736,6 +847,9 @@ final class CommandModeController {
       )
     }
     run.record.target = target
+    run.pasted = CommandStoredSession.Pasted(
+      text: text, date: Date(), appName: target.appName, bundleID: target.bundleID
+    )
     save(text)
     guard let field = now.place.element else {
       try? await Task.sleep(nanoseconds: UInt64(Self.blindKeyWait * 1_000_000_000))
@@ -813,14 +927,61 @@ final class CommandModeController {
   /// session is one entry; only a later change of its words or its text makes another.
   private func save(_ output: String) {
     var record = run.record
-    record.transcript = session?.turns.map(\.transcript).joined(separator: "\n") ?? ""
+    let values = savedValues(output)
+    record.transcript = values.transcript
     record.output = output
+    record.session = storedSession
     guard !(record.transcript.isEmpty && output.isEmpty),
-          !run.saved.contains(where: { $0 == (record.transcript, output) }) else { return }
-    run.saved.append((record.transcript, output))
+          !run.saved.contains(where: { $0 == values }) else { return }
+    run.saved.append(values)
+    run.stored = record.session
     services.save(record)
     // Its recording has moved into that entry.
     run.record.recording = nil
+  }
+
+  private func savedValues(_ output: String) -> (transcript: String, output: String) {
+    (session?.turns.map(\.transcript).joined(separator: "\n") ?? "", output)
+  }
+
+  /// The session with all its drafts, as it is kept beside its entry in History.
+  private var storedSession: CommandStoredSession? {
+    guard services.sessions != nil, let kept = session?.kept else { return nil }
+    return CommandStoredSession(
+      id: run.sessionID, date: Date(), appName: run.record.target?.appName,
+      bundleID: run.record.target?.bundleID, session: kept, pasted: run.pasted,
+      learntVersions: run.learntVersions
+    )
+  }
+
+  /// Brings what is kept up to date: there can be more drafts than when the entry was made, and
+  /// some that were learnt from. Only looking at a session changes nothing, also not its date.
+  private func keepSession() {
+    guard let stored = storedSession, let old = run.stored, !stored.isSame(as: old) else { return }
+    run.stored = stored
+    // In order with `CommandModeServices.save`, which starts a task as well.
+    Task { services.sessions?.update(stored) }
+  }
+
+  /// The learning step gets the changes of a pasted session, once each. Nothing waits for it. An
+  /// app the user excluded is left out of it, before the paste and after.
+  private func learnFromPaste() {
+    guard let session, let memory, let pasted = run.pasted, let app = pasted.bundleID else { return }
+    let preferences = services.preferences()
+    if !run.isExcluded, !preferences.excludes(app), !preferences.excludes(run.target?.bundleID) {
+      memory.learn(
+        from: CommandMemoryLearner.Paste(
+          sessionID: run.sessionID, bundleID: app, date: pasted.date,
+          source: CommandLearning.Source(
+            session: session, read: run.read, knowsWhatWasRead: !run.isFromEarlier,
+            learntVersions: run.learntVersions
+          )
+        ),
+        settings: services.writerSettings()
+      )
+    }
+    run.learntVersions = session.versions.count
+    keepSession()
   }
 
   private func discard(_ recording: URL?) {

@@ -12,6 +12,9 @@ final class CommandMemoryStore {
 
   private(set) var memory = CommandMemory()
   private(set) var loadStatus = LoadStatus.unavailable
+  /// Counts the deletions asked for, so that an answer the learning step asked for before one
+  /// saves nothing after it.
+  @ObservationIgnored private(set) var removals = 0
   private let files: CommandMemoryFiles
   @ObservationIgnored private var previous: (id: UUID, memory: CommandMemory)?
   @ObservationIgnored private var tail: Task<Void, Never>?
@@ -48,9 +51,13 @@ final class CommandMemoryStore {
   }
 
   /// Keep the change ID from an applied spoken instruction or page edit for Undo.
+  /// `onlyIf` is asked when it is this change's turn; the changes before it are saved by then.
   func submit(_ change: CommandMemory.Change, at date: Date = Date(),
-              calendar: Calendar = .current) -> Task<CommandMemory.ChangeResult, Error> {
-    enqueue {
+              calendar: Calendar = .current, onlyIf isWanted: @escaping @MainActor () -> Bool = { true }
+  ) -> Task<CommandMemory.ChangeResult, Error> {
+    if case .delete = change { removals += 1 }
+    return enqueue {
+      guard isWanted() else { return .unchanged }
       try self.requireAvailable()
       var next = self.memory
       let result = next.apply(change, at: date, calendar: calendar)
@@ -88,7 +95,8 @@ final class CommandMemoryStore {
   }
 
   func deleteEverything() -> Task<Void, Error> {
-    enqueue {
+    removals += 1
+    return enqueue {
       self.memory = CommandMemory()
       self.previous = nil
       self.loadStatus = .unavailable
