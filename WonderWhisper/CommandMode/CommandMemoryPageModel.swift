@@ -2,7 +2,8 @@ import Foundation
 import Observation
 
 /// The Memory page's state and actions. Every change goes through the shared store, and every
-/// result of one ends in a short notice with a way on.
+/// result of one ends in a short notice with a way on. Changes wait for each other, so none is
+/// dropped while another is being saved.
 @MainActor
 @Observable
 final class CommandMemoryPageModel {
@@ -28,13 +29,31 @@ final class CommandMemoryPageModel {
     var isProblem = false
   }
 
+  /// Where the keyboard goes next. Show also brings the row to the middle.
+  struct FocusRequest: Equatable {
+    let row: UUID
+    var isCentred = false
+    private let id = UUID()
+
+    init(row: UUID, isCentred: Bool = false) {
+      self.row = row
+      self.isCentred = isCentred
+    }
+  }
+
   private(set) var openRow: UUID?
   private(set) var editor: Editor?
   private(set) var confirmation: Confirmation?
+  /// The question was answered and its deletion isn’t finished.
+  private(set) var isConfirming = false
   private(set) var notice: Notice?
-  /// Where Show takes the list.
-  private(set) var scrollTarget: UUID?
-  private(set) var isWorking = false
+  private(set) var focusRequest: FocusRequest?
+  /// The row the keyboard was on last, to go back to when a form or a question closes.
+  @ObservationIgnored var lastFocusedRow: UUID?
+  /// What a memory became while its text was being edited, until the person saves or cancels.
+  private(set) var changedMeanwhile: Record?
+  private var pending = 0
+  var isWorking: Bool { pending > 0 }
   var draft = CommandMemoryDraft()
   var editedText = ""
   var learns: Bool {
@@ -44,6 +63,11 @@ final class CommandMemoryPageModel {
   let library: CommandMemoryLibrary
   let services: CommandMemoryPageServices
   @ObservationIgnored private let defaults: UserDefaults
+  @ObservationIgnored private var tail: Task<Void, Never>?
+  /// The memory as the person last saw it when they began or went on to edit it.
+  @ObservationIgnored private var editBase: Record?
+  /// The rows in their order when an editor or a question opened, to find a neighbour.
+  @ObservationIgnored private var rowOrder: [UUID] = []
 
   init(
     library: CommandMemoryLibrary? = nil, services: CommandMemoryPageServices? = nil,
@@ -89,7 +113,7 @@ final class CommandMemoryPageModel {
   }
 
   func canSave(_ id: UUID) -> Bool {
-    guard let record = record(id), !isWorking else { return false }
+    guard let record = record(id) else { return false }
     let value = edited(record)
     return value.isValid && value != record.preference
   }
@@ -99,13 +123,27 @@ final class CommandMemoryPageModel {
   }
 
   var canAdd: Bool {
-    !isWorking && isUsable && !draft.isEmpty && draft.problem(in: memory) == nil
-      && draft.preference.isValid
+    isUsable && !draft.isEmpty && draftProblem == nil && draft.preference.isValid
   }
 
-  /// The other memories that using this one again would replace.
-  func othersReplaced(byUsing record: Record) -> [Record] {
-    memory.recordsReplaced(by: record.preference, in: record.scope).filter { $0.id != record.id }
+  var draftProblem: CommandMemoryDraft.Problem? {
+    draft.problem(in: memory, at: services.now(), calendar: services.calendar())
+  }
+
+  /// What Add would do to the other memories, so the form can show it first.
+  var draftEffects: [CommandMemory.SideEffect] {
+    draft.isEmpty ? [] : memory.sideEffects(
+      ofSaying: draft.preference, in: draft.scope, at: services.now(),
+      calendar: services.calendar()
+    )
+  }
+
+  /// What using this memory again would do to the others.
+  func effects(ofUsing record: Record) -> [CommandMemory.SideEffect] {
+    memory.sideEffects(
+      ofSaying: record.preference, in: record.scope, id: record.id, at: services.now(),
+      calendar: services.calendar()
+    )
   }
 
   /// The apps a memory names: where it is used, where it was seen and where it is not used.
@@ -148,11 +186,13 @@ final class CommandMemoryPageModel {
   func open() async { await library.open() }
 
   func tryAgain() async {
-    guard let store = library.store else { return }
-    if store.loadStatus == .eraseFailed {
-      await deleteEverything()
-    } else {
-      _ = try? await store.reload().value
+    await inOrder { [self] in
+      guard let store = library.store, !isUsable else { return }
+      if store.loadStatus == .eraseFailed {
+        await deleteEverything()
+      } else {
+        _ = try? await store.reload(at: services.now(), calendar: services.calendar()).value
+      }
     }
   }
 
@@ -161,99 +201,250 @@ final class CommandMemoryPageModel {
   func toggle(_ id: UUID) { openRow = openRow == id ? nil : id }
 
   func startAdding() {
-    draft = CommandMemoryDraft()
+    clearEditor()
     editor = .add
   }
 
   func startEditing(_ id: UUID) {
     guard let record = record(id) else { return report(.init(text: CommandMemoryCopy.missing)) }
+    clearEditor()
+    rememberOrder()
+    editBase = record
     editedText = record.preference.statement
     editor = .edit(id)
   }
 
-  func closeEditor() { editor = nil }
+  /// Cancel, and the end of a change. The keyboard goes back to the row, or to its neighbour.
+  func closeEditor() {
+    let row: UUID? = switch editor {
+    case .edit(let id), .use(let id): id
+    case .add, nil: lastFocusedRow
+    }
+    clearEditor()
+    focus(row)
+  }
+
+  /// Nothing typed stays behind, least of all the text of a memory that was deleted.
+  private func clearEditor() {
+    editor = nil
+    editBase = nil
+    changedMeanwhile = nil
+    editedText = ""
+    draft = CommandMemoryDraft()
+  }
 
   func askToDelete(_ id: UUID) {
     guard let record = record(id) else { return report(.init(text: CommandMemoryCopy.missing)) }
+    rememberOrder()
     confirmation = .delete(record)
   }
 
   func askToDeleteEverything() { confirmation = .everything }
-  func cancelConfirmation() { confirmation = nil }
+
+  func cancelConfirmation() {
+    guard !isConfirming else { return }
+    closeConfirmation()
+  }
+
+  private func closeConfirmation() {
+    var row = lastFocusedRow
+    if case .delete(let record) = confirmation { row = record.id }
+    confirmation = nil
+    focus(row)
+  }
+
   func dismissNotice() { notice = nil }
 
   func show(_ id: UUID) {
+    guard record(id) != nil else { return report(.init(text: CommandMemoryCopy.missing)) }
     notice = nil
-    editor = nil
+    clearEditor()
     openRow = id
-    scrollTarget = id
+    focusRequest = FocusRequest(row: id, isCentred: true)
   }
 
-  func didScroll() { scrollTarget = nil }
+  private func rememberOrder() { rowOrder = groups.flatMap(\.records).map(\.id) }
+
+  /// The row, or if it is gone the one after it, or else the one before.
+  private func focus(_ id: UUID?) {
+    guard let id else { return }
+    var row: UUID? = id
+    if record(id) == nil {
+      let index = rowOrder.firstIndex(of: id) ?? 0
+      row = rowOrder.dropFirst(index).first { record($0) != nil }
+        ?? rowOrder.prefix(index).last { record($0) != nil }
+    }
+    focusRequest = row.map { FocusRequest(row: $0) }
+  }
+
+  /// A change can move the row that has the keyboard to another group, or undo it away.
+  private func followRow() {
+    if editor == nil { focus(lastFocusedRow) }
+  }
+
+  // MARK: - Changes made elsewhere
+
+  /// Undo, a reload or Command Mode itself can change or remove the memory that an editor or a
+  /// question is about. The page calls this when the memories change.
+  func reconcile() {
+    // An action that is still under way ends with this. While nothing can be read there is
+    // nothing to compare with, and what was typed waits for the memories to come back.
+    guard !isWorking, isUsable else { return }
+    if let openRow, record(openRow) == nil { self.openRow = nil }
+    if case .delete(let asked) = confirmation {
+      if let now = record(asked.id) {
+        if now != asked { confirmation = .delete(now) }
+      } else {
+        closeConfirmation()
+        report(.init(text: CommandMemoryCopy.missing))
+      }
+    }
+    switch editor {
+    case .edit(let id):
+      if record(id) == nil {
+        closeEditor()
+        report(.init(text: CommandMemoryCopy.missing))
+      } else {
+        noteChange(of: id)
+      }
+    case .use(let id):
+      guard let record = record(id) else {
+        closeEditor()
+        return report(.init(text: CommandMemoryCopy.missing))
+      }
+      if status(of: record) == .active { closeEditor() }
+    case .add, nil: break
+    }
+  }
+
+  /// True when the memory being edited is no longer the one the person saw. What they typed
+  /// stays, and the card shows what the memory is now, so that saving is their choice.
+  @discardableResult
+  private func noteChange(of id: UUID) -> Bool {
+    guard let now = record(id), let base = editBase,
+          now.preference != base.preference || now.scope != base.scope
+            || now.exceptedApp != base.exceptedApp else { return false }
+    let isUntouched = editedText == base.preference.statement
+    editBase = now
+    if isUntouched {
+      editedText = now.preference.statement
+      changedMeanwhile = nil
+    } else {
+      changedMeanwhile = now
+    }
+    return true
+  }
 
   // MARK: - Changes
 
   func add() async {
-    guard canAdd else { return }
-    if await submit(.say(draft.preference, draft.scope), done: CommandMemoryCopy.added) {
-      editor = nil
+    await inOrder { [self] in
+      guard editor == .add, canAdd else { return }
+      let (saved, id) = (draft, UUID())
+      guard await submit(.say(saved.preference, saved.scope, id: id),
+                         done: CommandMemoryCopy.added), draft == saved else { return }
+      clearEditor()
+      focus(id)
     }
   }
 
   func saveEdit() async {
-    guard case .edit(let id) = editor, canSave(id), let record = record(id) else { return }
-    let change = CommandMemory.Change.edit(
-      id, statement: edited(record).statement, scope: record.scope
-    )
-    if await submit(change, done: CommandMemoryCopy.changed) { editor = nil }
+    await inOrder { [self] in
+      guard case .edit(let id) = editor, !noteChange(of: id), canSave(id),
+            let record = record(id) else { return }
+      let text = editedText
+      let change = CommandMemory.Change.edit(
+        id, statement: edited(record).statement, scope: record.scope
+      )
+      guard await submit(change, done: CommandMemoryCopy.changed) else { return }
+      // Typed on while it was being saved: the field stays, over the text that is saved now.
+      if editedText == text { closeEditor() } else { editBase = self.record(id) }
+    }
   }
 
   /// Limits a memory to one app or uses it everywhere. The place it already has is no change.
   func use(_ id: UUID, in scope: CommandMemory.Scope) async {
-    guard let record = record(id) else { return report(.init(text: CommandMemoryCopy.missing)) }
-    guard record.scope != scope || record.exceptedApp != nil else { return }
-    await submit(.edit(id, statement: record.preference.statement, scope: scope),
-                 done: CommandMemoryCopy.changed)
+    await inOrder { [self] in
+      guard let record = record(id) else {
+        return report(missing)
+      }
+      guard record.scope != scope || record.exceptedApp != nil else { return }
+      let change = CommandMemory.Change.edit(
+        id, statement: record.preference.statement, scope: scope
+      )
+      if await submit(change, done: CommandMemoryCopy.changed) { followRow() }
+    }
   }
 
   /// "Use now" and "Use again". The store has no edit that only changes a status, so the memory
   /// is said again under its own ID. That keeps its pin and drops its examples until Undo.
   func useAsIs(_ id: UUID) async {
-    guard let record = record(id) else { return report(.init(text: CommandMemoryCopy.missing)) }
-    if editor != .use(id), !othersReplaced(byUsing: record).isEmpty {
-      editor = .use(id)
-      return
-    }
-    if await submit(.say(record.preference, record.scope, id: id), done: CommandMemoryCopy.inUse) {
-      editor = nil
+    await inOrder { [self] in
+      guard let record = record(id) else {
+        return report(missing)
+      }
+      // A second press, after the first one was saved.
+      guard status(of: record) != .active else { return }
+      if editor != .use(id), !effects(ofUsing: record).isEmpty {
+        clearEditor()
+        rememberOrder()
+        editor = .use(id)
+        return
+      }
+      guard await submit(
+        .say(record.preference, record.scope, id: id),
+        done: CommandMemoryCopy.usedAsIs(hadExamples: !record.evidence.isEmpty)
+      ) else { return }
+      if editor == .use(id) { closeEditor() } else { followRow() }
     }
   }
 
   func togglePin(_ id: UUID) async {
-    guard let record = record(id) else { return report(.init(text: CommandMemoryCopy.missing)) }
-    await submit(.pin(id, !record.pinned), done: nil)
+    await inOrder { [self] in
+      guard let record = record(id) else {
+        return report(missing)
+      }
+      await submit(.pin(id, !record.pinned), done: nil)
+    }
   }
 
+  /// The question stays, disabled, until its deletion is finished or has failed with a notice.
   func confirm() async {
-    guard let confirmation else { return }
-    self.confirmation = nil
-    switch confirmation {
-    case .delete(let record):
-      if await submit(.delete(record.id), done: CommandMemoryCopy.deleted) {
-        if openRow == record.id { openRow = nil }
-        if editor == .edit(record.id) || editor == .use(record.id) { editor = nil }
+    guard let asked = confirmation, !isConfirming else { return }
+    isConfirming = true
+    await inOrder { [self] in
+      defer { isConfirming = false }
+      switch asked {
+      case .delete(let shown):
+        if let now = record(shown.id), now.preference != shown.preference {
+          // Not the text that was agreed to: ask about this one.
+          confirmation = .delete(now)
+          return
+        }
+        if await submit(.delete(shown.id), done: CommandMemoryCopy.deleted) {
+          if openRow == shown.id { openRow = nil }
+          if editor == .edit(shown.id) || editor == .use(shown.id) { clearEditor() }
+        }
+        closeConfirmation()
+      case .everything:
+        await deleteEverything()
+        confirmation = nil
       }
-    case .everything:
-      await deleteEverything()
     }
   }
 
   func undo() async {
-    guard case .undo(let change) = notice?.action, let store = library.store else { return }
-    await working {
-      let result = try await store.undo(change).value
-      report(.init(text: result == .undone
-        ? CommandMemoryCopy.undone : CommandMemoryCopy.cannotUndo))
+    await inOrder { [self] in
+      guard case .undo(let change) = notice?.action, let store = library.store else { return }
+      rememberOrder()
+      do {
+        let result = try await store.undo(change).value
+        report(.init(text: result == .undone
+          ? CommandMemoryCopy.undone : CommandMemoryCopy.cannotUndo))
+        followRow()
+      } catch {
+        report(failure(error, retrying: .undo(change)))
+      }
     }
   }
 
@@ -266,14 +457,26 @@ final class CommandMemoryPageModel {
     }
   }
 
+  /// One action after the other, each judged by what is there when its turn comes.
+  private func inOrder(_ action: @escaping @MainActor () async -> Void) async {
+    let previous = tail
+    pending += 1
+    let task = Task {
+      await previous?.value
+      await action()
+      pending -= 1
+      reconcile()
+    }
+    tail = task
+    await task.value
+  }
+
   /// A failure shows in the store's status, which the page puts at its top.
   private func deleteEverything() async {
-    guard let store = library.store, !isWorking else { return }
-    isWorking = true
-    defer { isWorking = false }
+    guard let store = library.store else { return }
     openRow = nil
-    editor = nil
     notice = nil
+    clearEditor()
     do {
       try await store.deleteEverything().value
       report(.init(text: CommandMemoryCopy.deletedEverything))
@@ -285,39 +488,45 @@ final class CommandMemoryPageModel {
   @discardableResult
   private func submit(_ change: CommandMemory.Change, done: String?) async -> Bool {
     guard let store = library.store else { return false }
-    var isDone = false
-    await working {
+    do {
       let result = try await store.submit(
         change, at: services.now(), calendar: services.calendar()
       ).value
       switch result {
       case .applied(let id):
-        isDone = true
         notice = nil
         if let done {
           report(.init(text: done, action: change.canBeUndone ? .undo(id) : nil))
         }
+        return true
       case .unchanged: report(.init(text: CommandMemoryCopy.nothingChanged))
       case .invalid: report(.init(text: CommandMemoryCopy.invalid, isProblem: true))
       case .full: report(.init(text: CommandMemoryCopy.full, isProblem: true))
       case .missing: report(.init(text: CommandMemoryCopy.missing, isProblem: true))
       case .occupied: report(occupied(change))
       }
+    } catch {
+      report(failure(error))
     }
-    return isDone
+    return false
   }
 
-  private func working(_ action: () async throws -> Void) async {
-    guard !isWorking else { return }
-    isWorking = true
-    defer { isWorking = false }
-    do {
-      try await action()
-    } catch CocoaError.fileWriteFileExists {
-      report(.init(text: CommandMemoryCopy.changedElsewhere, isProblem: true))
-    } catch {
-      report(.init(text: CommandMemoryCopy.saveFailed, isProblem: true))
+  /// Until a change from elsewhere has been read there is nothing to find.
+  private var missing: Notice {
+    Notice(
+      text: status == .stale ? CommandMemoryCopy.changedElsewhere : CommandMemoryCopy.missing,
+      isProblem: true
+    )
+  }
+
+  /// After a change from elsewhere the store can undo nothing. After any other failure it still
+  /// can, so the button stays.
+  private func failure(_ error: Error, retrying action: Notice.Action? = nil) -> Notice {
+    // The library may have read the file again before the error arrives here.
+    if (error as? CocoaError)?.code == .fileWriteFileExists || status == .stale {
+      return Notice(text: CommandMemoryCopy.changedElsewhere, isProblem: true)
     }
+    return Notice(text: CommandMemoryCopy.saveFailed, action: action, isProblem: true)
   }
 
   /// Names the memory in the way, and Show goes to it.

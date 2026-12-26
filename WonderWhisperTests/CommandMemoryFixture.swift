@@ -25,6 +25,10 @@ final class CommandMemoryFixture {
   private(set) var reveals = 0
   /// What the save panel answers: true for saved, false for Cancel, nil for a failed write.
   var exportAnswer: Bool? = true
+  /// Holds the saves of this page's store, or makes them fail.
+  let gate = SaveGate()
+  /// Moves the page's clock. The store checks its file against the real one when it opens.
+  var daysAhead = 0
 
   init() throws {
     defaults = UserDefaults(suiteName: suite) ?? AppConfig.defaults
@@ -40,6 +44,7 @@ final class CommandMemoryFixture {
 
   var services: CommandMemoryPageServices {
     CommandMemoryPageServices(
+      now: { [weak self] in Self.day(-(self?.daysAhead ?? 0)).addingTimeInterval(60) },
       appName: { Self.names[$0] ?? $0 },
       openApps: { [Self.safari, Self.mail] },
       export: { [weak self] text in
@@ -52,9 +57,12 @@ final class CommandMemoryFixture {
   }
 
   func library() -> CommandMemoryLibrary {
-    let root = root
+    let (root, gate) = (root, gate)
     return CommandMemoryLibrary(
-      makeStore: { await CommandMemoryStore(supportRoot: root) }, pause: {}
+      makeStore: {
+        await CommandMemoryStore(supportRoot: root, beforeReplace: { try await gate.pass() })
+      },
+      pause: {}
     )
   }
 

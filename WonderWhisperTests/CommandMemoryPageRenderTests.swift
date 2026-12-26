@@ -7,11 +7,15 @@ import Testing
 /// `TEST_RUNNER_WW_RENDER_DIR=/path ...`
 /// `-only-testing:WonderWhisperTests/CommandMemoryPageRenderTests`.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .usesTextFields)
 struct CommandMemoryPageRenderTests {
   typealias Fixture = CommandMemoryFixture
   private static let directory = ProcessInfo.processInfo.environment["WW_RENDER_DIR"]
   private nonisolated static let window = CGSize(width: 880, height: 720)
+
+  /// The gate of the page that is being drawn.
+  private var gate: SaveGate? { Self.current?.gate }
+  private static var current: Fixture?
 
   private func render(
     _ name: String, _ records: [CommandMemory.Record] = [], size: CGSize = window,
@@ -22,7 +26,12 @@ struct CommandMemoryPageRenderTests {
     try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
     for scheme in [ColorScheme.dark, .light] {
       let fixture = try Fixture()
-      defer { fixture.remove() }
+      Self.current = fixture
+      defer {
+        fixture.gate.isClosed = false
+        Self.current = nil
+        fixture.remove()
+      }
       if let file { try Data(file.utf8).write(to: fixture.file) }
       let model = try await fixture.model(records)
       let stage = CommandMemoryStage(
@@ -96,6 +105,47 @@ struct CommandMemoryPageRenderTests {
     }
     try await render("19-damaged", file: "not JSON")
     try await render("20-unavailable", file: #"{"version":2}"#)
+  }
+
+  /// Changes that meet each other: one made elsewhere, one not finished and one that failed.
+  @Test(.enabled(if: directory != nil))
+  func changesThatMeet() async throws {
+    let records = try Fixture.filled()
+    try await render("35-changed-meanwhile", records) { model in
+      let id = Fixture.mailDates.id
+      model.startEditing(id)
+      model.editedText = "Write dates as 14 Dec"
+      _ = try? await model.library.store?.submit(
+        .edit(id, statement: "Write dates as 14/12", scope: .everywhere)
+      ).value
+    }
+    let formal = Fixture.said("Start with “Dear” and the surname", topic: "greeting",
+                              in: .app(Fixture.notes), days: 3)
+    try await render("36-add-changes-others", records + [formal]) { model in
+      model.startAdding()
+      model.draft = CommandMemoryDraft(
+        statement: "Start with “Hi” and the first name", kind: .style, topic: "greeting",
+        scope: .app(Fixture.notes)
+      )
+    }
+    try await render("37-deleting", records, looksActive: true) { model in
+      model.askToDelete(Fixture.mailDates.id)
+      gate?.isClosed = true
+      Task { await model.confirm() }
+    }
+    let suspended = try Fixture.suspended()
+    let other = Fixture.said("Use numbered lists", .format, topic: "lists",
+                             in: .app(Fixture.notes), days: 3)
+    try await render("38-nothing-left-to-replace", [suspended, other]) { model in
+      await model.useAsIs(suspended.id)
+      _ = try? await model.library.store?.submit(.delete(other.id)).value
+    }
+    try await render("39-undo-failed", records) { model in
+      await model.use(Fixture.mailDates.id, in: .everywhere)
+      gate?.failure = .fileWriteOutOfSpace
+      await model.undo()
+    }
+    try await render("40-saved-as-instruction", [suspended]) { await $0.useAsIs(suspended.id) }
   }
 
   @Test(.enabled(if: directory != nil))

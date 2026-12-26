@@ -606,8 +606,9 @@ and exception.
 After 90 unused calendar days, unpinned candidates and their evidence are removed and
 other unpinned records become dormant.
 An unpinned learnt row is removed 90 days after it was saved as dormant (`changed` holds that
-date), however long it was unused before. Somebody who comes back after half a year finds every
-row dormant and can pin or use several of them; the first save does not remove the others.
+date; ending an exception of a dormant row leaves it alone), however long it was unused before.
+Somebody who comes back after half a year finds every row dormant and can pin or use several of
+them; the first save does not remove the others.
 A clock jump or unpinning first saves dormancy so the row can be recovered by pinning or
 correcting the clock. The rows themselves need no migration. At capacity, an explicit
 instruction can evict the oldest unpinned candidate, then the oldest unpinned learnt row already

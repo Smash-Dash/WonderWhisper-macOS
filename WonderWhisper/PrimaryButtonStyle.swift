@@ -50,6 +50,8 @@ extension ButtonStyle where Self == OutlineButtonStyle {
 
 /// The filled red button that confirms a deletion.
 struct DestructiveButtonStyle: ButtonStyle {
+  @Environment(\.isEnabled) private var isEnabled
+
   func makeBody(configuration: Configuration) -> some View {
     let shape = RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
     return configuration.label
@@ -58,7 +60,7 @@ struct DestructiveButtonStyle: ButtonStyle {
       .padding(.horizontal, 10)
       .padding(.vertical, DesignTokens.Spacing.xxSmall)
       .background(DesignTokens.Palette.error, in: shape)
-      .opacity(configuration.isPressed ? 0.8 : 1)
+      .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
       .contentShape(shape)
   }
 }

@@ -127,6 +127,49 @@ struct CommandMemoryTests {
     #expect(memory.isValid)
   }
 
+  @Test func endingAnExceptionDoesNotKeepADormantDefaultLonger() throws {
+    var memory = Memory()
+    teach(&memory, brief, in: first)
+    teach(&memory, brief, in: second)
+    let id = try #require(memory.records.first?.id)
+    teach(&memory, long, in: first, dayNumber: 2)
+    let saved = start + 200 * day
+    memory.expire(at: saved, calendar: calendar())
+    let before = try #require(memory.records.first { $0.id == id })
+    #expect(before.status == .dormant && before.exceptedApp == first)
+    memory.apply(.say(brief, .app(first)), at: saved + 60 * day, calendar: calendar())
+    let after = try #require(memory.records.first { $0.id == id })
+    #expect(after.exceptedApp == nil)
+    #expect(after.removalDate(calendar: calendar()) == saved + 90 * day)
+  }
+
+  /// Whatever the preview leaves out must be exactly as it was after the change.
+  @Test func thePreviewNamesEveryMemoryThatChanges() throws {
+    var memory = Memory()
+    teach(&memory, brief, in: first)
+    let widening = memory.sideEffects(
+      ofSaying: brief, in: .app(second), at: start + 2 * day, calendar: calendar()
+    )
+    #expect(widening.map(\.kind) == [.usedEverywhere])
+    teach(&memory, brief, in: second)
+    teach(&memory, long, in: first, dayNumber: 2)
+    let now = start + 4 * day
+    #expect(memory.sideEffects(ofSaying: brief, in: .app(first), at: now, calendar: calendar())
+      .map(\.kind) == [.replaced, .usedAgain(in: first)]
+      || memory.sideEffects(ofSaying: brief, in: .app(first), at: now, calendar: calendar())
+      .map(\.kind) == [.usedAgain(in: first), .replaced])
+    for value in [brief, long] {
+      for scope in [Memory.Scope.everywhere, .app(first), .app(second)] {
+        let effects = memory.sideEffects(ofSaying: value, in: scope, at: now, calendar: calendar())
+        var after = memory
+        after.apply(.say(value, scope), at: now, calendar: calendar())
+        let untouched = memory.records.filter { row in !effects.contains { $0.id == row.id } }
+        #expect(untouched.allSatisfy(after.records.contains))
+        #expect(effects.allSatisfy { !after.records.contains($0.record) })
+      }
+    }
+  }
+
   @Test func exceptionsRequireAValidAppAndALearntDefault() throws {
     var memory = Memory()
     teach(&memory, brief, in: first)

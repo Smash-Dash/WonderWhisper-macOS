@@ -19,18 +19,15 @@ struct CommandMemoryDraft: Equatable {
 
   var isEmpty: Bool { statement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-  func problem(in memory: CommandMemory) -> Problem? {
+  /// A memory the page shows as not in use can be added again.
+  func problem(in memory: CommandMemory, at now: Date, calendar: Calendar) -> Problem? {
     let value = preference
     if value.statement.utf8.count > 512 { return .tooLong }
     if value.topic.utf8.count > 96 { return .topicTooLong }
     let isHere = memory.recordsReplaced(by: value, in: scope).contains {
-      $0.preference.matches(value) && $0.origin == .said && $0.status == .active
+      $0.preference.matches(value) && $0.origin == .said
+        && $0.pageStatus(at: now, calendar: calendar) == .active
     }
     return isHere ? .alreadyHere : nil
-  }
-
-  /// What Add would replace, so the form can show it first.
-  func replaced(in memory: CommandMemory) -> [CommandMemory.Record] {
-    isEmpty ? [] : memory.recordsReplaced(by: preference, in: scope)
   }
 }

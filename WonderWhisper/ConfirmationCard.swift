@@ -10,6 +10,8 @@ struct ConfirmationCard: View {
   let title: String
   let message: String
   let confirmTitle: String
+  /// Confirmed and not finished: the question stays, and neither button does anything.
+  var isWorking = false
   let onCancel: () -> Void
   let onConfirm: () -> Void
 
@@ -36,6 +38,7 @@ struct ConfirmationCard: View {
           .help("\(confirmTitle) (⌘⌫)")
           .hitTestAnchor(Self.confirmID)
       }
+      .disabled(isWorking)
       .padding(.top, DesignTokens.Spacing.xSmall)
     }
     .fixedSize(horizontal: false, vertical: true)

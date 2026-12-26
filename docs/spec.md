@@ -231,9 +231,15 @@ what is learnt, suspended and removed are in `datamodel.md`.
 - Every memory is on one page, where it applies: Everywhere, one app, or Still learning. One that
   is not in use stays visible and says why. An open row shows the words it was learnt from.
 - The user can add, edit, pin and delete a memory and choose where it is used. Adding, or using one
-  again, first shows what it would replace. Undo is offered after adding, editing and "Use again".
-- A deleted memory is not learnt again; the user can still add it. Delete Everything also removes
-  the examples and leaves History alone. Both ask first, and Return does not confirm.
+  again, first shows every other memory it would replace or change, such as one that becomes a
+  default. Undo is offered after adding, editing and "Use again", and stays if it fails.
+- A deleted memory is not learnt again in the same wording for the same type; other wording can be,
+  and the user can still add it. Delete Everything also removes the examples and the list of deleted
+  wordings, and leaves History alone. Both ask first, Return does not confirm, and the question
+  stays until the deletion is done.
+- A memory that changes elsewhere while its text is being edited is shown beside what was typed;
+  saving over it is the user's choice.
+- While the store cannot be used the page shows why and no memories, and keeps what was typed.
 - "Learn from my changes" is on until the user turns it off, on each Mac by itself. Off, nothing is
   sent after a paste and saved memories are still used. The page says what the request holds.
 - A file that cannot be read is never overwritten: a damaged one is set aside, a newer one is left

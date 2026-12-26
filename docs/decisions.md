@@ -11,6 +11,9 @@ in [spec.md](spec.md).
 | "Use now" and "Use again" say the memory again under its own ID | A new store change that only sets the status | The store stays as reviewed. The memory keeps its pin and can be undone; it loses its examples, because it is now something the user asked for. |
 | The question before a deletion is a card in the page, and Return does nothing | A system alert | It is the Paper design, and an alert confirms with Return. |
 | A topic is optional when a memory is added; without one it is about its own text | Require it | Most people have no topic in mind. The form still shows what a chosen topic would replace. |
+| Changes from the page wait for each other | Ignore a press while another change is saved | A confirmed deletion must never be lost, and the store saves in order anyway. |
+| The preview applies the change to a copy and compares | List the rows with the same topic and place | Adding can also turn a memory learnt in one app into a default, or end an exception. |
+| No memories are shown while the store cannot be used | Show them without their controls | The banner says that none is used, and nothing done to them could be saved. |
 | The learning switch stays on each Mac | Sync it | Memories are not synced either, and turning off a request must not depend on iCloud. |
 
 ## 2026-12-26: Command Mode sessions (issue #224)

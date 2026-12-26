@@ -17,9 +17,18 @@ struct CommandMemoryEditCard: View {
         )
         .hitTestAnchor(ControlID.editField)
         CommandMemoryEditorButtons(
-          title: Copy.save, isEnabled: model.canSave(record.id),
+          title: model.changedMeanwhile == nil ? Copy.save : Copy.replace,
+          isEnabled: model.canSave(record.id),
           onCancel: { model.closeEditor() }, onSave: save
         )
+      }
+      if let changed = model.changedMeanwhile {
+        CommandMemoryHint(text: Copy.changedMeanwhile, isProblem: true)
+        CommandMemoryQuote(
+          text: changed.preference.statement,
+          detail: Copy.place(of: changed, appName: model.services.appName)
+        )
+        .font(.system(size: 13))
       }
       if model.isTooLong(record.id) {
         CommandMemoryHint(text: Copy.tooLong, isProblem: true)
@@ -33,21 +42,25 @@ struct CommandMemoryEditCard: View {
   private func save() { Task { await model.saveEdit() } }
 }
 
-/// Before a memory is used again: what it would replace.
+/// Before a memory is used again: what that would do to others.
 struct CommandMemoryReplaceCard: View {
   let model: CommandMemoryPageModel
   let record: CommandMemory.Record
 
   var body: some View {
+    let effects = model.effects(ofUsing: record)
+    let use = model.status(of: record) == .candidate
+      ? CommandMemoryCopy.useNow : CommandMemoryCopy.useAgain
     VStack(alignment: .leading, spacing: DesignTokens.Spacing.small) {
       Text(record.preference.statement)
         .font(.system(size: 14))
         .fixedSize(horizontal: false, vertical: true)
-      CommandMemoryReplaced(model: model, records: model.othersReplaced(byUsing: record))
+      CommandMemoryEffects(model: model, effects: effects)
       HStack {
         Spacer(minLength: 0)
         CommandMemoryEditorButtons(
-          title: CommandMemoryCopy.replace, isEnabled: !model.isWorking,
+          title: effects.contains { $0.kind == .replaced } ? CommandMemoryCopy.replace : use,
+          isEnabled: true,
           onCancel: { model.closeEditor() },
           onSave: { Task { await model.useAsIs(record.id) } }
         )
@@ -66,8 +79,8 @@ struct CommandMemoryAddForm: View {
   @Bindable var model: CommandMemoryPageModel
 
   var body: some View {
-    let replaced = model.draft.replaced(in: model.memory)
-    let problem = model.draft.problem(in: model.memory)
+    let effects = model.draftEffects
+    let problem = model.draftProblem
     VStack(alignment: .leading, spacing: DesignTokens.Spacing.small) {
       CommandMemoryField(
         label: Copy.statement, prompt: Copy.statementPrompt, text: $model.draft.statement,
@@ -93,12 +106,13 @@ struct CommandMemoryAddForm: View {
       case .topicTooLong: CommandMemoryHint(text: Copy.topicTooLong, isProblem: true)
       case .alreadyHere: CommandMemoryHint(text: Copy.alreadyHere)
       case nil:
-        if !replaced.isEmpty { CommandMemoryReplaced(model: model, records: replaced) }
+        CommandMemoryEffects(model: model, effects: effects)
       }
       HStack {
         Spacer(minLength: 0)
         CommandMemoryEditorButtons(
-          title: replaced.isEmpty || problem != nil ? Copy.add : Copy.replace,
+          title: problem == nil && effects.contains { $0.kind == .replaced }
+            ? Copy.replace : Copy.add,
           isEnabled: model.canAdd, onCancel: { model.closeEditor() }, onSave: add
         )
       }
@@ -119,9 +133,12 @@ struct CommandMemoryAddForm: View {
   }
 
   private var placePicker: some View {
-    Picker(Copy.place, selection: $model.draft.scope) {
+    var apps = model.knownApps()
+    // The app that was chosen can be closed, or lose its last memory, while the form is open.
+    if case .app(let id) = model.draft.scope, !apps.contains(id) { apps.append(id) }
+    return Picker(Copy.place, selection: $model.draft.scope) {
       Text(Copy.everywhere).tag(CommandMemory.Scope.everywhere)
-      ForEach(model.knownApps(), id: \.self) { id in
+      ForEach(apps, id: \.self) { id in
         Text(Copy.onlyIn(model.services.appName(id))).tag(CommandMemory.Scope.app(id))
       }
     }
@@ -159,32 +176,58 @@ struct CommandMemoryAddForm: View {
   }
 }
 
-/// The memories that would go, each with its place in use.
-private struct CommandMemoryReplaced: View {
+/// What a change does to other memories: those that would go, then those that would change.
+private struct CommandMemoryEffects: View {
+  private typealias Copy = CommandMemoryCopy
+
   let model: CommandMemoryPageModel
-  let records: [CommandMemory.Record]
+  let effects: [CommandMemory.SideEffect]
 
   var body: some View {
+    let replaced = effects.filter { $0.kind == .replaced }
+    let changed = effects.filter { $0.kind != .replaced }
+    if !effects.isEmpty {
+      VStack(alignment: .leading, spacing: DesignTokens.Spacing.small) {
+        if !replaced.isEmpty { list(Copy.replaces(replaced.count), replaced) }
+        if !changed.isEmpty { list(Copy.alsoChanges, changed) }
+      }
+      .font(.system(size: 13))
+      .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
+  private func list(_ title: String, _ effects: [CommandMemory.SideEffect]) -> some View {
     VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxSmall) {
-      Text(CommandMemoryCopy.replaces(records.count))
-        .foregroundStyle(.secondary)
-      ForEach(records) { record in
-        VStack(alignment: .leading, spacing: 2) {
-          Text(record.preference.statement)
-            .lineLimit(3)
-          Text(model.subtitle(of: record))
-            .font(.system(size: 12))
-            .foregroundStyle(.secondary)
-        }
-        .padding(.leading, DesignTokens.Spacing.small)
-        .overlay(alignment: .leading) {
-          Capsule().fill(DesignTokens.Palette.outline).frame(width: 2)
-        }
-        .accessibilityElement(children: .combine)
+      Text(title).foregroundStyle(.secondary)
+      ForEach(effects) { effect in
+        CommandMemoryQuote(
+          text: effect.record.preference.statement,
+          detail: Copy.detail(of: effect, appName: model.services.appName)
+            ?? model.subtitle(of: effect.record)
+        )
       }
     }
-    .font(.system(size: 13))
-    .fixedSize(horizontal: false, vertical: true)
+  }
+}
+
+/// Another memory inside a card: its text and one muted line, beside a bar.
+private struct CommandMemoryQuote: View {
+  let text: String
+  let detail: String
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(text)
+        .lineLimit(3)
+      Text(detail)
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+    }
+    .padding(.leading, DesignTokens.Spacing.small)
+    .overlay(alignment: .leading) {
+      Capsule().fill(DesignTokens.Palette.outline).frame(width: 2)
+    }
+    .accessibilityElement(children: .combine)
   }
 }
 

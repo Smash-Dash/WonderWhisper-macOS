@@ -5,20 +5,20 @@ import Testing
 
 /// The Memory page without a mouse, off screen (see `CommandMemoryStage`).
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .usesTextFields)
 struct CommandMemoryPageKeyboardTests {
   typealias ID = CommandMemoryPage.ControlID
   typealias Copy = CommandMemoryCopy
   typealias Fixture = CommandMemoryFixture
 
   private func withStage(
-    _ records: [CommandMemory.Record],
+    _ records: [CommandMemory.Record], size: CGSize = CGSize(width: 880, height: 1_100),
     _ body: (CommandMemoryStage, CommandMemoryPageModel) async throws -> Void
   ) async throws {
     let fixture = try Fixture()
     defer { fixture.remove() }
     let model = try await fixture.model(records)
-    let stage = CommandMemoryStage(model)
+    let stage = CommandMemoryStage(model, size: size)
     defer { stage.close() }
     await stage.settle()
     try await body(stage, model)
@@ -55,8 +55,11 @@ struct CommandMemoryPageKeyboardTests {
       await stage.settle()
       await stage.press(.delete)
       #expect(model.confirmation == .delete(record))
-      await stage.press(.returnKey)
+      for key in [CommandMemoryStage.Key.returnKey, .space, .down, .character("e")] {
+        await stage.press(key)
+      }
       #expect(model.confirmation == .delete(record) && model.record(record.id) != nil)
+      #expect(model.openRow == record.id && model.editor == nil, "no key reaches the row behind")
       await stage.press(.escape)
       #expect(model.confirmation == nil)
       model.askToDelete(record.id)
@@ -116,6 +119,62 @@ struct CommandMemoryPageKeyboardTests {
         await stage.press(.escape)
         #expect(model.editor == nil)
       }
+    }
+  }
+
+  @Test func theKeyboardGoesBackToTheRowOrItsNeighbour() async throws {
+    let (first, second) = (Fixture.signOff, Fixture.mailDates)
+    let last = Fixture.said("Use short words", topic: "words", in: .app(Fixture.safari))
+    try await withStage([first, second, last]) { stage, model in
+      /// Return opens the row that has the keyboard, and closes it again.
+      @MainActor func expectKeyboard(on id: UUID, _ after: String) async {
+        await stage.press(.returnKey)
+        #expect(model.openRow == id, "after \(after)")
+        if model.openRow != nil { await stage.press(.returnKey) }
+      }
+      // By mouse, so no row has had the keyboard before.
+      try await stage.choose(Copy.edit, in: ID.row(.menu, second.id))
+      try await stage.click(ID.cancel)
+      await expectKeyboard(on: second.id, "Cancel in an editor")
+      try await stage.choose(Copy.edit, in: ID.row(.menu, first.id))
+      try await stage.type("Always sign off with “Best”", into: ID.editField)
+      try await stage.click(ID.save)
+      await stage.until("saved") { model.editor == nil }
+      await expectKeyboard(on: first.id, "Save")
+      try await stage.choose(Copy.deleteMenu, in: ID.row(.menu, second.id))
+      try await stage.click(ConfirmationCard.cancelID)
+      await expectKeyboard(on: second.id, "Cancel in a question")
+
+      model.askToDelete(second.id)
+      await stage.settle()
+      await stage.press(.delete, .command)
+      await stage.until("deleted") { model.confirmation == nil }
+      await expectKeyboard(on: last.id, "deleting the row before it")
+      model.askToDelete(last.id)
+      await stage.settle()
+      try await stage.click(ConfirmationCard.confirmID)
+      await stage.until("deleted") { model.confirmation == nil }
+      await expectKeyboard(on: first.id, "deleting the last row")
+
+      try await stage.click(ID.add)
+      try await stage.click(ID.cancel)
+      await expectKeyboard(on: first.id, "Cancel in the Add form")
+    }
+  }
+
+  @Test func theArrowsGoOnPastTheEdgeOfTheWindow() async throws {
+    let height = CGSize(width: 880, height: 420)
+    try await withStage(try Fixture.many(), size: height) { stage, model in
+      let rows = model.groups.flatMap(\.records).map(\.id)
+      model.show(rows[0])
+      await stage.settle()
+      await stage.press(.returnKey)
+      for step in 1...12 {
+        await stage.press(.down)
+        #expect(model.lastFocusedRow == rows[step], "step \(step)")
+      }
+      await stage.press(.returnKey)
+      #expect(model.openRow == rows[12])
     }
   }
 

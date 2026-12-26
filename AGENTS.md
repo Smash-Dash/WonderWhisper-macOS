@@ -228,10 +228,16 @@ What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.
   `learningInfo`): only the changes the user asked for or typed, never the rest of the draft, the
   first dictation or the screen. Change the text and the request together.
 - `CommandMemoryPageModel` turns every `ChangeResult` and load status into a notice or banner with
-  a way on. All wording is in `CommandMemoryCopy`.
+  a way on. All wording is in `CommandMemoryCopy`. Actions go through `inOrder`: each waits for the
+  one before it and looks again at what is there, so none is dropped while another is being saved.
+  `reconcile()` handles a memory that changed or went while an editor or a question is about it;
+  what the user typed is never lost to it and never overwrites it unseen.
+- `CommandMemory.sideEffects` applies a change to a copy to show what it does to other memories.
 - Tests: `CommandMemoryFixture` writes made-up memories to a scratch folder, `CommandMemoryStage`
-  drives the page off screen; `MenuCatcher` and `PopoverCatcher` keep menus and popovers from
-  opening. `CommandMemoryPageRenderTests` draws every state with `TEST_RUNNER_WW_RENDER_DIR`.
+  drives the page off screen, `SaveGate` holds a save or makes it fail; `MenuCatcher` and
+  `PopoverCatcher` keep menus and popovers from opening. Suites that focus a SwiftUI text field
+  carry `.usesTextFields`, which gives them one turn at a time: windows share one field editor.
+  `CommandMemoryPageRenderTests` draws every state with `TEST_RUNNER_WW_RENDER_DIR`.
 
 ### MCP Server
 A read-only MCP server for meetings (`MCP*.swift`, guide in `docs/mcp.md`), off by default,

@@ -305,7 +305,8 @@ struct CommandMemory: Codable, Equatable, Sendable {
     guard case .app(let app) = scope else { return }
     for i in records.indices where records[i].exceptedApp == app && records[i].preference.matches(preference) {
       records[i].exceptedApp = nil
-      records[i].changed = now
+      // A dormant row's time to go counts from when it was saved as dormant.
+      if records[i].status != .dormant { records[i].changed = now }
     }
   }
 

@@ -6,7 +6,7 @@ import Testing
 /// Every control of the Memory page, used off screen by mouse (see `CommandMemoryStage`).
 /// Memories are made up and live in a scratch folder.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .usesTextFields)
 struct CommandMemoryPageClickTests {
   typealias ID = CommandMemoryPage.ControlID
   typealias Copy = CommandMemoryCopy
@@ -133,12 +133,12 @@ struct CommandMemoryPageClickTests {
     }
   }
 
-  @Test func deleteAsksFirstAndSaysItWillNotBeLearntAgain() async throws {
+  @Test func deleteAsksFirstAndSaysWhatWillNotBeLearntAgain() async throws {
     let record = try Fixture.greeting()
     try await withStage([record, Fixture.signOff]) { stage, model, _ in
       try await stage.choose(Copy.deleteMenu, in: ID.row(.menu, record.id))
       #expect(model.confirmation == .delete(record))
-      #expect(Copy.deleteMessage("x").contains("won’t learn it again"))
+      #expect(Copy.deleteMessage("x").contains("won’t learn the same wording again"))
 
       // Nothing under the question takes a click while it is there.
       let row = try stage.frame(ID.row(.open, Fixture.signOff.id))
@@ -161,7 +161,7 @@ struct CommandMemoryPageClickTests {
         == [Copy.useNow, "-", Copy.deleteMenu])
       try await stage.click(ID.row(.use, first.id))
       await stage.until("in use") { model.record(first.id)?.status == .active }
-      #expect(model.notice?.text == Copy.inUse)
+      #expect(model.notice?.text == Copy.usedAsIs(hadExamples: true))
       try await stage.click(ID.undo)
       await stage.until("learning again") { model.record(first.id) == first }
 
@@ -177,7 +177,7 @@ struct CommandMemoryPageClickTests {
     try await withStage([record]) { stage, model, _ in
       try await stage.click(ID.row(.use, record.id))
       await stage.until("in use") { model.record(record.id)?.status == .active }
-      #expect(model.notice?.text == Copy.inUse)
+      #expect(model.notice?.text == Copy.usedAsIs(hadExamples: true))
     }
   }
 
@@ -242,9 +242,9 @@ struct CommandMemoryPageClickTests {
     try await withStage([Fixture.signOff]) { stage, model, _ in
       try await stage.click(ID.add)
       try await stage.type("Always sign off with “Best”", into: ID.statement)
-      #expect(model.draft.replaced(in: model.memory).isEmpty)
+      #expect(model.draftEffects.isEmpty)
       try await stage.choose("sign-off", in: ID.knownTopics)
-      #expect(model.draft.replaced(in: model.memory).map(\.id) == [Fixture.signOff.id])
+      #expect(model.draftEffects.map(\.id) == [Fixture.signOff.id])
       try await stage.click(ID.cancel)
       #expect(model.editor == nil && model.memory.records.map(\.id) == [Fixture.signOff.id])
     }

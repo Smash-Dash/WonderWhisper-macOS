@@ -10,33 +10,36 @@ enum CommandMemoryCopy {
   static let subtitle = "Your writing preferences are stored on this Mac. "
     + "Command Mode uses the ones that fit your request."
   static let learn = "Learn from my changes"
-  static let learningOn = "After you paste, only the changes you made go to your Command Mode "
-    + "model, which looks for preferences. Turn this off to stop that."
-  static let learningOff = "Learning is off, so nothing is sent after a paste. "
+  static let learningOn = "After you paste, Command Mode sends only the changes you asked "
+    + "for or typed to your model to learn your preferences. Turn this off to stop sending them."
+  static let learningOff = "Learning is off. Your changes aren’t sent for learning. "
     + "Command Mode still uses your memories."
   static let learningTopic = "learning"
-  static let learningInfo = "The request holds the changes you asked for or typed. It doesn’t hold "
-    + "the rest of the draft, what you first dictated or anything read from your screen.\n\n"
-    + "Each memory keeps the words it was learnt from, on this Mac. When a memory fits what "
-    + "you’re writing, it’s sent with your request."
+  static let learningInfo = "Command Mode sends only the changes you asked for or typed. It "
+    + "leaves out the rest of the draft, your first dictation and anything read from your screen."
+    + "\n\nExamples are kept on this Mac. When a memory fits your request, Command Mode sends "
+    + "the memory to your model."
 
   // Actions
   static let add = "Add"
   static let addHelp = "Add a memory"
-  static let pageMenu = "More for Memory"
+  static let pageMenu = "More memory options"
   static let export = "Export as Markdown…"
   static let deleteEverythingMenu = "Delete Everything…"
   static let edit = "Edit"
   static let useEverywhere = "Use Everywhere"
   static func onlyIn(_ app: String) -> String { "Only in \(app)" }
-  static let onlyInAnother = "Only in Another App"
-  static let noOtherApps = "Open the app first"
+  static let onlyInAnother = "Only in Another App…"
+  static let noOtherApps = "Open another app to see it here"
   static let delete = "Delete"
   static let deleteMenu = "Delete…"
   static let pin = "Pin"
   static let unpin = "Unpin"
   static let useNow = "Use now"
   static let useAgain = "Use again"
+  static func useHint(hasExamples: Bool) -> String {
+    "Saves this as your instruction" + (hasExamples ? " and removes its examples." : ".")
+  }
   static let save = "Save"
   static let cancel = "Cancel"
   static let replace = "Replace"
@@ -66,16 +69,38 @@ enum CommandMemoryCopy {
   static let kind = "Type"
   static let topic = "Topic"
   static let topicPrompt = "Optional, such as sign-off"
-  static let topicInfo = "A new memory replaces one with the same type and topic in the same place."
-  static let knownTopics = "Topics you have"
+  static let topicInfo = "A new memory replaces any with the same type and topic for the same app, "
+    + "or for Everywhere."
+  static let knownTopics = "Existing topics"
   static let place = "Use"
   static let alreadyHere = "You already have this memory."
-  static func editUsesAgain(in app: String) -> String { "Saving also uses this in \(app) again." }
+  static func editUsesAgain(in app: String) -> String {
+    "Saving will turn this memory back on in \(app)."
+  }
   static let tooLong = "This is too long. Please shorten it."
   static let topicTooLong = "The topic is too long. Please shorten it."
   static func replaces(_ count: Int) -> String {
     count == 1 ? "This replaces:" : "This replaces \(count) memories:"
   }
+
+  static let alsoChanges = "This also changes:"
+  static func detail(of effect: CommandMemory.SideEffect, appName: (String) -> String) -> String? {
+    switch effect.kind {
+    case .replaced: return nil
+    case .usedEverywhere:
+      guard case .app(let id) = effect.record.scope else { return nil }
+      return "Will be used everywhere, not only in \(appName(id))"
+    case .usedAgain(let id): return "Will be used in \(appName(id)) again"
+    }
+  }
+
+  // Edit
+  static let changedMeanwhile = "This memory changed while you were editing. It’s now:"
+  static func place(of record: Record, appName: (String) -> String) -> String {
+    if case .app(let id) = record.scope { return onlyIn(appName(id)) }
+    return record.exceptedApp.map { exceptIn(appName($0)) } ?? everywhere
+  }
+  private static func exceptIn(_ app: String) -> String { "Everywhere except \(app)" }
 
   static func name(of kind: CommandMemory.Kind) -> String {
     switch kind {
@@ -90,53 +115,57 @@ enum CommandMemoryCopy {
   // Confirmations
   static let deleteTitle = "Delete this memory?"
   static func deleteMessage(_ statement: String) -> String {
-    "This deletes \(quoted(short(statement))) and its examples. Command Mode won’t learn it again. "
-      + "You can still add it yourself. You can’t undo this."
+    "This deletes \(quoted(short(statement))) and its examples. Command Mode won’t learn the same "
+      + "wording again for this type of memory. You can still add it yourself. You can’t undo this."
   }
   static let deleteEverythingTitle = "Delete everything Command Mode remembers?"
-  static let deleteEverythingMessage = "This deletes all memories and the examples they were "
-    + "learnt from. Your History stays. You can’t undo this."
+  static let deleteEverythingMessage = "This deletes all memories and their examples. "
+    + "Command Mode can learn previously deleted preferences again. Your History stays. "
+    + "You can’t undo this."
   static let deleteEverything = "Delete Everything"
 
   // Notices
   static let added = "Added."
   static let changed = "Changed."
-  static let inUse = "Command Mode uses this now."
-  static let deleted = "Deleted. Command Mode won’t learn it again."
-  static let deletedEverything = "Everything is deleted."
+  static func usedAsIs(hadExamples: Bool) -> String {
+    "Saved as your instruction." + (hadExamples ? " Examples removed." : "")
+  }
+  static let deleted = "Deleted. Different wording can still be learnt."
+  static let deletedEverything = "All memories deleted."
   static let undone = "Undone."
-  static let cannotUndo = "This can’t be undone any more."
+  static let cannotUndo = "You can no longer undo this."
   static let exported = "Exported."
   static let exportFailed = "Couldn’t save the file. Try another folder."
-  static let nothingChanged = "Nothing changed. This was up to date."
+  static let nothingChanged = "No changes were needed."
   static let invalid = "Couldn’t save this text. Shorten it, then try again."
   static let full = "Memory is full. Delete a memory you don’t need, then try again."
   static let missing = "This memory is no longer here."
   static let saveFailed = "Couldn’t save that. Check that your Mac has free space, then try again."
-  static let changedElsewhere = "Memory was changed somewhere else, so this wasn’t saved. "
-    + "Check the list, then try again."
+  static let changedElsewhere = "Your memories changed elsewhere. Check the list and try again."
   static func occupied(by statement: String?, in place: String?) -> String {
     let what = statement.map { quoted(short($0)) } ?? "Another memory"
-    return "\(what) already covers this \(place.map { "in \($0)" } ?? "everywhere"). "
+    return "\(what) already covers this topic \(place.map { "in \($0)" } ?? "everywhere"). "
       + "Change or delete it first."
   }
 
   // Store status
-  static let setAside = "Your saved memories were damaged and couldn’t be read. "
-    + "They were set aside, and new ones are saved as usual."
+  static let setAside = "Command Mode couldn’t read your saved memories. "
+    + "It kept the original file and can save new memories."
   static let unavailable = "Couldn’t open your memories, so Command Mode isn’t using them. "
     + "Nothing was deleted. A newer version of WonderWhisper may have saved them."
-  static let stale = "Memory was changed somewhere else. Reading it again."
+  static let stale = "Your memories changed elsewhere. Reloading them now."
   static let eraseFailed = "Couldn’t delete everything. Some memories may still be on this Mac. "
     + "Command Mode isn’t using them."
 
   // Rows
   /// Read by VoiceOver before the muted line.
   static let pinnedPrefix = "Pinned. "
-  static let showsDetails = "Shows what this was learnt from"
+  static let showsDetails = "Shows memory details"
   static let hidesDetails = "Hides the details"
   static let noExamples = "No examples are kept for this memory."
-  static func more(_ statement: String) -> String { "More for \(short(statement))" }
+  static func more(_ statement: String) -> String {
+    "More options for \(quoted(short(statement)))"
+  }
   static func earlier(_ count: Int) -> String {
     count == 1 ? "and 1 earlier example" : "and \(count) earlier examples"
   }
@@ -153,14 +182,14 @@ enum CommandMemoryCopy {
       return "Seen in \(count) pasted \(drafts)\(apps(of: record, appName))"
     case .suspended:
       if case .app(let id) = record.scope {
-        return "Not in use: you later asked for something else in \(appName(id))"
+        return "Not in use. You asked for something different in \(appName(id))."
       }
-      return "Not in use: you later asked for something else in two apps"
+      return "Not in use. You asked for something different in two apps."
     case .dormant:
-      return "Not in use: unused for 90 days"
+      return "Not used for at least 90 days"
     case .active:
       var parts: [String] = []
-      if let app = record.exceptedApp { parts.append("Everywhere except \(appName(app))") }
+      if let app = record.exceptedApp { parts.append(exceptIn(appName(app))) }
       let source = source(of: record, now: now, calendar: calendar, appName: appName)
       parts.append(parts.isEmpty ? source : source.prefix(1).lowercased() + source.dropFirst())
       if let used = record.lastUsed {
@@ -219,7 +248,7 @@ enum CommandMemoryCopy {
 
   /// When a memory that is not in use goes, for the open row.
   static func removal(_ date: Date, now: Date, calendar: Calendar) -> String {
-    "This will be deleted after \(longDate(date, now: now, calendar: calendar)) "
+    "This may be deleted from \(longDate(date, now: now, calendar: calendar)) "
       + "unless you use or pin it."
   }
 
@@ -241,7 +270,8 @@ enum CommandMemoryCopy {
 
   /// In double quotes, with those inside the text as single ones.
   static func quoted(_ text: String) -> String {
-    let inner = text.replacingOccurrences(of: "“", with: "‘").replacingOccurrences(of: "”", with: "’")
+    let inner = text.replacingOccurrences(of: "“", with: "‘")
+      .replacingOccurrences(of: "”", with: "’")
     return "“\(inner)”"
   }
 
