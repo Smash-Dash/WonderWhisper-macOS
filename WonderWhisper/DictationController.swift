@@ -1548,13 +1548,21 @@ actor DictationController {
         prompt?.id == SimplePromptKind.dictation.promptID
     }
 
-    func reprocess(entry: HistoryEntry, userPrompt: String) async {
+    /// `configuration`: the settings of the entry's own kind, applied in the same step that
+    /// claims the controller.
+    func reprocess(
+        entry: HistoryEntry, userPrompt: String, configuration: DictationConfiguration? = nil
+    ) async {
         guard !isSessionActive, let history, !Task.isCancelled else { return }
         // Timeline Retry acknowledges a completed failure. Return to idle and reserve
         // synchronously, so no start can slip between the reset and the new operation.
         if case .error = state { state = .idle }
         guard state == .idle else { return }
-        applyDeferredConfigurationIfIdle()
+        if let configuration {
+            apply(configuration)
+        } else {
+            applyDeferredConfigurationIfIdle()
+        }
         let id = UUID()
         reprocessID = id
         var terminal: State = .idle

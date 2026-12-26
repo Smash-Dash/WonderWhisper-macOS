@@ -186,6 +186,18 @@ struct UIRenderSnapshotTests {
         name: "compare-results-\(label)"
       )
     }
+    var commandEntry = entry
+    commandEntry.promptID = SimplePromptKind.command.promptID
+    try await render(
+      mainWindow(page: .comparison, meetings: meetings) {
+        ModelComparisonView(
+          vm: vm, source: .constant(ModelComparisonSource(entry: commandEntry)), backTitle: "Today"
+        )
+      },
+      size: CGSize(width: 1100, height: 720),
+      to: directory,
+      name: "compare-command"
+    )
   }
 
   /// The main window around a page that `ContentView` opens from its own state (a meeting, or

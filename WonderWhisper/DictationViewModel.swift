@@ -301,6 +301,24 @@ final class DictationViewModel {
     }() {
         didSet { persistAndUpdate(openrouterReasoning.rawValue, forKey: "llm.openrouter.reasoning") }
     }
+    /// Command Mode's own model choices. Requests use the resolved `commandLLMSettings`.
+    var commandLLMPreferences = CommandLLMPreferences(defaults: AppConfig.defaults) {
+        didSet {
+            guard commandLLMPreferences != oldValue, !isApplyingSyncedSettings else { return }
+            commandLLMPreferences.save(to: AppConfig.defaults, changedFrom: oldValue)
+            updateProviders()
+        }
+    }
+    /// The settings Command Mode sends its requests with now.
+    var commandLLMSettings: CommandLLMSettings { resolvedCommandLLM(commandLLMPreferences) }
+
+    func resolvedCommandLLM(_ preferences: CommandLLMPreferences) -> CommandLLMSettings {
+        CommandLLMSettings.resolve(
+            preferences,
+            dictationModel: simpleSelectedModel,
+            dictationTimeout: transcriptionTimeoutSeconds
+        )
+    }
     var llmTemperature: Double = AppConfig.defaults.object(forKey: "llm.temperature") as? Double ?? 0.2 {
         didSet {
             AppConfig.defaults.set(llmTemperature, forKey: "llm.temperature")
@@ -1555,7 +1573,17 @@ final class DictationViewModel {
 
     // MARK: - Prompt management
 
+    private func isCommand(_ prompt: PromptConfiguration?) -> Bool {
+        prompt?.id == SimplePromptKind.command.promptID
+    }
+
+    /// The configured timeout, as a request for `prompt` uses it.
+    func resolvedLLMTimeout(for prompt: PromptConfiguration?) -> TimeInterval {
+        isCommand(prompt) ? commandLLMSettings.timeout : max(5, min(120, transcriptionTimeoutSeconds))
+    }
+
     func resolvedOpenRouterRouting(for prompt: PromptConfiguration?) -> String {
+        if isCommand(prompt) { return commandLLMSettings.routing }
         if let override = prompt?.openrouterRoutingOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
             return override
         }
@@ -1563,7 +1591,8 @@ final class DictationViewModel {
     }
 
     func resolvedOpenRouterReasoning(for prompt: PromptConfiguration?) -> OpenRouterReasoningMode {
-        Self.resolvedOpenRouterReasoning(global: openrouterReasoning, prompt: prompt)
+        if isCommand(prompt) { return commandLLMSettings.reasoning }
+        return Self.resolvedOpenRouterReasoning(global: openrouterReasoning, prompt: prompt)
     }
 
     /// A prompt's own reasoning level wins as it is. Without one, the dictation prompt turns
@@ -1808,21 +1837,19 @@ final class DictationViewModel {
         }
     }
     
-    func setActiveOpenRouterModel(id: String) {
-        simpleSelectedModel = id
-    }
-
+    /// `kind` picks the prompt, routing and timeout, so a command is compared as a command.
     func compareRawTextAcrossModels(_ rawText: String,
+                                    kind: SimplePromptKind = .dictation,
                                     models: [FavoriteOpenRouterModel],
                                     reasoningByModel: [String: OpenRouterReasoningMode],
                                     runConcurrently: Bool) async -> [ModelComparisonResult] {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !models.isEmpty else { return [] }
 
-        let prompt = prompts.first(where: { $0.id == SimplePromptKind.dictation.promptID })
+        let prompt = prompts.first(where: { $0.id == kind.promptID })
         let systemTemplate = prompt?.systemPrompt
             ?? SimplePromptComposer.systemPrompt(
-                settings: SimpleModeDefaults.effectiveSettings(simpleDictationSettings, for: .dictation)
+                settings: SimpleModeDefaults.effectiveSettings(simpleSettings(for: kind), for: kind)
             )
         let renderedSystem = systemTemplate
         let userMessage = PromptBuilder.buildUserMessage(
@@ -1834,7 +1861,7 @@ final class DictationViewModel {
             customVocabulary: vocabCustom
         )
         let comparisonPrompt = prompt?.userPrompt ?? userPrompt
-        let timeout = max(5, min(120, transcriptionTimeoutSeconds))
+        let timeout = resolvedLLMTimeout(for: prompt)
         let temperature = llmTemperature
         let spellingRules = vocabSpelling
         let routing = resolvedOpenRouterRouting(for: prompt)
@@ -2052,7 +2079,8 @@ final class DictationViewModel {
             SimplePromptComposer.configuration(
                 for: .command,
                 settings: command,
-                llmModel: simpleSelectedModel,
+                // For the record only: requests read `commandLLMSettings` when they are built.
+                llmModel: commandLLMSettings.model,
                 voiceModel: voiceModel
             )
         ]
@@ -2465,7 +2493,7 @@ final class DictationViewModel {
 
     /// Resolves everything a dictation with `prompt` needs, synchronously, so a hotkey start can
     /// hand it to the controller before any async work.
-    private func makeConfiguration(
+    func makeConfiguration(
         using prompt: PromptConfiguration?,
         systemPromptOverride: String? = nil
     ) -> DictationConfiguration {
@@ -2567,7 +2595,7 @@ final class DictationViewModel {
         // is streamed, and the timeout is the longest it may stay silent: before the first
         // token and between chunks (`OpenRouterLLMProvider.streamDeadlines`). Requests that
         // are not streamed (a local model server, reprocessing) keep it as their timeout.
-        let llmTimeout = max(5, min(120, transcriptionTimeoutSeconds))
+        let llmTimeout = resolvedLLMTimeout(for: prompt)
         let routingForActivePrompt = resolvedOpenRouterRouting(for: prompt)
         let reasoningForActivePrompt = resolvedOpenRouterReasoning(for: prompt)
         let llmProviderToApply = OpenRouterLLMProvider(
@@ -2600,14 +2628,28 @@ final class DictationViewModel {
         )
     }
 
-    // Reprocess a saved history entry with current settings
     var isDictationBusy: Bool {
         isRecording || ["Transcribing", "Processing", "Inserting"].contains(status)
     }
 
+    func reprocessPrompt(for entry: HistoryEntry) -> PromptConfiguration? {
+        let kind: SimplePromptKind = entry.kind == .command ? .command : .dictation
+        return prompts.prompt(withID: kind.promptID)
+    }
+
+    /// Runs a saved entry again with the current settings of its own kind, whichever prompt is
+    /// selected.
     func reprocessHistoryEntry(_ entry: HistoryEntry) async {
         await waitForLatestProviderUpdate()
-        await controller.reprocess(entry: entry, userPrompt: userPrompt)
+        let prompt = reprocessPrompt(for: entry)
+        await controller.reprocess(
+            entry: entry,
+            userPrompt: prompt?.userPrompt ?? userPrompt,
+            // Without the override the instructions would be the selected prompt's.
+            configuration: makeConfiguration(using: prompt, systemPromptOverride: prompt?.systemPrompt)
+        )
+        // Back to the selected prompt's configuration.
+        updateProviders()
     }
 
     // Paste the last transcription output (LLM if present; else raw transcript)
@@ -2926,6 +2968,7 @@ private extension DictationViewModel {
     }
 
     func resolvedLLMModel(for prompt: PromptConfiguration?) -> String {
+        if isCommand(prompt) { return commandLLMSettings.model }
         if let override = prompt?.llmModelOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
             return override
         }

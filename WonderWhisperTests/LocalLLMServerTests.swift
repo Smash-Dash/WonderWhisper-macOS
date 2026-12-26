@@ -11,7 +11,7 @@ struct LocalLLMServerTests {
   private func reply(_ text: String) -> Data { Data(text.utf8) }
 
   /// Starts a fake server, points the local base URL at it, and restores the default after.
-  private func withServer(
+  func withServer(
     _ responses: [(status: Int, body: Data)],
     _ body: (LocalWireServer, URL) async throws -> Void
   ) async throws {

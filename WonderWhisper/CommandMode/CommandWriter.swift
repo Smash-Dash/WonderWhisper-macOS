@@ -1,34 +1,16 @@
 import Foundation
 
-/// The model a Command turn is written with, with every setting resolved.
-struct CommandWriterSettings: Equatable {
-  var model = "moonshotai/kimi-k3.2-flash"
-  var reasoning = OpenRouterReasoningMode.low
-  /// `latency`, `throughput` or `auto`.
-  var routing = "auto"
-  /// The longest silence before the first word and between two pieces of the answer. The answer
-  /// itself may take as long as it keeps arriving.
-  var timeout: TimeInterval = 20
-}
-
-/// Where a session gets its settings for the next request.
-protocol CommandWriterSettingsProviding {
-  func commandWriterSettings() -> CommandWriterSettings
-}
-
-struct DefaultCommandWriterSettings: CommandWriterSettingsProviding {
-  func commandWriterSettings() -> CommandWriterSettings { CommandWriterSettings() }
-}
-
 /// Sends one turn's request and streams its answer. One request per turn: nothing is hedged and
-/// nothing is sent again without the user asking.
+/// nothing is sent again without the user asking. `CommandLLMSettings.timeout` is the longest
+/// silence before the first word and between two pieces of the answer; the answer itself may take
+/// as long as it keeps arriving.
 struct CommandWriter {
   let client: @Sendable (_ keyAlias: String) -> OpenRouterHTTPClient
 
   /// The raw answer once the model has finished it. `onText` gets everything received so far,
   /// each time more arrives. A partial answer is never returned.
   func write(
-    _ messages: [CommandPrompt.Message], settings: CommandWriterSettings, endpoint: URL? = nil,
+    _ messages: [CommandPrompt.Message], settings: CommandLLMSettings, endpoint: URL? = nil,
     onText: @escaping @Sendable (String) -> Void
   ) async throws -> String {
     let route = AppConfig.llmRoute(for: settings.model)

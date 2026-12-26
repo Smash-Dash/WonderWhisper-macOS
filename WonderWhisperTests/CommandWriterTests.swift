@@ -12,6 +12,18 @@ struct CommandWriterTests {
     CommandPrompt.Message(role: .user, text: "turn")
   ]
 
+  /// What an untouched installation resolves to.
+  static func settings(timeout: TimeInterval = 10) -> CommandLLMSettings {
+    let resolved = CommandLLMSettings.resolve(
+      CommandLLMPreferences(), dictationModel: "", dictationTimeout: 10
+    )
+    // Shorter than a user can choose, to keep the tests short.
+    return CommandLLMSettings(
+      model: resolved.model, reasoning: resolved.reasoning, routing: resolved.routing,
+      timeout: timeout, followsDictation: resolved.followsDictation
+    )
+  }
+
   private static func write(
     _ steps: [Server.Step], timeout: TimeInterval = 60,
     onText: @escaping @Sendable (String) -> Void = { _ in }
@@ -24,11 +36,9 @@ struct CommandWriterTests {
         session: URLSession(configuration: .ephemeral)
       )
     }
-    var settings = CommandWriterSettings()
-    settings.timeout = timeout
     do {
       let answer = try await writer.write(
-        messages, settings: settings, endpoint: url, onText: onText
+        messages, settings: Self.settings(timeout: timeout), endpoint: url, onText: onText
       )
       return (.success(answer), server)
     } catch {
@@ -51,6 +61,7 @@ struct CommandWriterTests {
     )
     #expect(body["model"] as? String == "moonshotai/kimi-k3.2-flash")
     #expect(body["stream"] as? Bool == true)
+    #expect((body["provider"] as? [String: Any])?["sort"] as? String == "latency")
     #expect((body["reasoning"] as? [String: Any])?["effort"] as? String == "low")
     #expect((body["messages"] as? [[String: Any]])?.compactMap { $0["role"] as? String }
       == ["system", "user"])

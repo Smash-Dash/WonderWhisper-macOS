@@ -121,7 +121,7 @@ public struct LLMSettings {
     }
 }
 
-public enum OpenRouterReasoningMode: String, CaseIterable, Codable, Hashable {
+public enum OpenRouterReasoningMode: String, CaseIterable, Codable, Hashable, Sendable {
     case omit
     case off
     case minimal

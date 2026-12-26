@@ -166,7 +166,7 @@ final class CommandModeFixture {
         save: { [weak self] in self?.saved.append($0) },
         discard: { [weak self] in self?.discarded.append($0) },
         copy: { [weak self] in self?.clipboard = $0 },
-        writerSettings: { CommandWriterSettings() },
+        writerSettings: { CommandWriterTests.settings() },
         preferences: { [weak self] in self?.preferences ?? CommandPreferences() }
       ),
       focusSettle: 0, readBackLimit: 0.2, exposureLimit: 0.2, noticeTime: noticeTime

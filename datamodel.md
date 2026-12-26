@@ -645,6 +645,10 @@ Qwen3-ASR 0.6B weights are not stored under Application Support. speech-swift ca
 | `llm.systemPrompt` | String | Last-selected system prompt text |
 | `llm.userMessage` | String | Last-selected user prompt text |
 | `llm.openrouter.routing` | String | OpenRouter routing priority (auto/latency/throughput). `auto` sorts by speed for dictation cleanup and sends no preference otherwise |
+| `command.llm.model` | String | Command Mode's model, `vercel:` or `local:` prefix included. Absent: `moonshotai/kimi-k3.2-flash`, or dictation's model when that is a Vercel or local model. Per Mac, not synced |
+| `command.llm.reasoning` | String | Command Mode's reasoning level (an `OpenRouterReasoningMode`; absent: `low`). Kimi K3.2 Flash takes `low` and `medium`; anything else is sent to it as `low` |
+| `command.llm.routing` | String | Command Mode's OpenRouter routing priority (auto/latency/throughput; absent: `auto`, which sends `latency`) |
+| `command.llm.timeout` | Double | Command Mode's LLM timeout in seconds, 5 to 120. Absent: 10, or dictation's while Command follows dictation's model |
 | `llm.reasoningOff.rejectedModels` | [String] | Per Mac, not synced. `host\|model` of up to 32 models that refused `reasoning.effort = "none"`; their requests leave the field out (`ChatReasoningSupport`) |
 | `screenContext.enabled` | Bool | Screen context capture enabled |
 | `screenContext.captureMode` | String | Capture mode (image/text) |
@@ -731,7 +735,7 @@ When iCloud settings sync is on, the keys listed in `SettingsSyncRegistry.synced
 `~/Library/Mobile Documents/com~apple~CloudDocs/WonderWhisper/settings.json` (iCloud Drive →
 WonderWhisper), including the bool `parakeet.vocabularyBoosting.enabled`. Added models, prompt
 templates and the prompts in use sync; which model each Mac has selected (`simple.model.selected`,
-`llm.model`, `simple.voice.engine`, `transcription.model`, `transcription.openrouter.model`,
+`llm.model`, `command.llm.model`, `simple.voice.engine`, `transcription.model`, `transcription.openrouter.model`,
 `parakeet.version`, `meeting.transcription.engine`, `meeting.notes.model`, `meeting.context.model`)
 stays on each Mac. Keychain values are never read. Format (`SettingsSyncDocument`, schema 3;
 `lastWriteAt` is display-only, integer milliseconds since 1970):
@@ -945,6 +949,9 @@ struct AppConfig {
 
 ### Changelog
 
+- **v1.39 (December 26, 2026)**: Added Command Mode's own LLM keys, `command.llm.model` (per Mac,
+  not synced), `command.llm.reasoning`, `command.llm.routing` and `command.llm.timeout` (synced).
+  All are absent until the user chooses; nothing is migrated and dictation's keys are unchanged.
 - **v1.38 (December 10, 2026)**: Added `llm.reasoningOff.rejectedModels` (per Mac, not synced).
   `llm.openrouter.reasoning = omit` now means reasoning off for the Dictation prompt and
   `llm.openrouter.routing = auto` means speed-sorted routing for dictation cleanup; stored values

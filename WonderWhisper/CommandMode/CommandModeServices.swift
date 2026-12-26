@@ -15,7 +15,7 @@ struct CommandModeServices {
   var selectedText: @Sendable (ContextTarget) -> String?
   var fieldText: @Sendable (ContextTarget) -> ActiveTextFieldContext?
   var write: @Sendable (
-    _ messages: [CommandPrompt.Message], _ settings: CommandWriterSettings,
+    _ messages: [CommandPrompt.Message], _ settings: CommandLLMSettings,
     _ onText: @escaping @Sendable (String) -> Void
   ) async throws -> String
   /// Nil when the paste could not start because something else is being recorded or pasted.
@@ -24,7 +24,7 @@ struct CommandModeServices {
   /// Deletes a recording that no entry in History will keep.
   var discard: (URL) -> Void
   var copy: (String) -> Void
-  var writerSettings: () -> CommandWriterSettings
+  var writerSettings: () -> CommandLLMSettings
   var preferences: () -> CommandPreferences
 }
 

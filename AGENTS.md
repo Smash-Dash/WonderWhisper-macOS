@@ -528,6 +528,18 @@ builds that lack them; use `isOnOrAfter` / `isOnOrBefore` (`DateOrdering.swift`)
   or OpenRouter-only fields are sent, and local requests refuse redirects (`LocalLLMServer`;
   issue #94 in `docs/decisions.md`). Other providers (Groq Chat, Cerebras, etc.) are not part of
   the shipping build, so any new integration must be justified and added here.
+- Command Mode has its own model, reasoning, routing and timeout (issue #223), on the same
+  gateways. `CommandLLMPreferences` holds what the user chose (`command.llm.*`, absent until
+  chosen) and `CommandLLMSettings.resolve` turns it into what is sent; read
+  `DictationViewModel.commandLLMSettings`, never the keys. Defaults: `moonshotai/kimi-k3.2-flash`,
+  reasoning low, routing auto (sent as `latency`), 10 s. While no Command model is chosen and
+  dictation runs on a `vercel:` or `local:` model, commands use dictation's model and timeout,
+  even with an OpenRouter key saved: text never moves to another provider unasked.
+  OpenRouter lists reasoning as mandatory for Kimi K3.2 Flash, low as its lowest level and its
+  maximum as the default, so the resolver never returns "omit" or a level below low for it
+  (`reasoningLevels(for:)`). Dictation never reads `command.llm.*` and Command never reads
+  `llm.openrouter.*`; keep it that way (`CommandLLMSettingsTests` compares the encoded requests).
+  Reprocess and Compare Models use the settings of the entry's own kind.
 
 ## Build, Test, and Development Commands
 **Single check:** run `Scripts/check.sh` before every push. It runs a grep-based secret scan of tracked files, the Python script tests, the Debug build, the full test suite with the standard flags below and the Periphery dead-code check, prints a pass/fail summary with test counts, and exits non-zero on any failure. Derived data goes to `build/check` (override with `WW_CHECK_DERIVED_DATA`); `WW_CHECK_CI=1` builds without a signing identity and skips package macro validation, for CI runners. CI (`.github/workflows/check.yml`, Xcode 27.2 on the Blacksmith `blacksmith-6vcpu-macos-27` runner; pull requests from forks are skipped so they never use the paid runner) runs the same script on every pull request; it is advisory, not a required check. The individual commands below are for narrower runs.
@@ -628,8 +640,14 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   pasted only on Return and only where it started. New `WonderWhisper/CommandMode/`. The old
   four-message memory (`ConversationHistoryStore`) is gone; its files stay unread. "Reopen Last
   Command" is in the menu bar menu. Pasting through the menu bar, dictations included, no longer
-  takes "Undo Paste" for Paste (`InsertionService.isPasteItem`). The Command page has no "Selected text" switch any more: a
-  session always reads the selection.
+  takes "Undo Paste" for Paste (`InsertionService.isPasteItem`). The Command page has no "Selected
+  text" switch any more: a session always reads the selection.
+- 2026-12-26 (#223) Command Mode has its own model settings: Settings → Models has a Dictation and
+  a Command section, each with Model, Routing priority and Reasoning, and Command also has
+  Timeout. New keys `command.llm.{model,reasoning,routing,timeout}`; the model stays on each Mac
+  and the other three sync. Dictation's keys and requests are unchanged. The model in use is now
+  chosen in those sections, so the favourites list no longer has "Use". Reprocess and Compare
+  Models run an entry with the settings of its own kind.
 - 2026-12-23 (#220) `Scripts/release.sh` now updates the Homebrew cask as its last step, through
   `Scripts/publish_homebrew_cask.sh`. The tap had stayed on 2026-07-27.1.
 - 2026-12-22 (#218) The app target's Release configuration sets `DEAD_CODE_STRIPPING = YES`, so the

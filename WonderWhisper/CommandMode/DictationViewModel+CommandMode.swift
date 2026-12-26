@@ -11,7 +11,6 @@ extension DictationViewModel {
     }
     let recording: DictationController = controller
     let history = history
-    let settings: any CommandWriterSettingsProviding = DefaultCommandWriterSettings()
     let commandMode = CommandModeController(services: CommandModeServices(
       target: { screen.keyDownTarget(sessionEpoch: 0) },
       place: { CommandPlaceReader.live.place(of: $0) },
@@ -26,7 +25,11 @@ extension DictationViewModel {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
       },
-      writerSettings: { settings.commandWriterSettings() },
+      writerSettings: { [weak self] in
+        self?.commandLLMSettings ?? CommandLLMSettings.resolve(
+          CommandLLMPreferences(), dictationModel: "", dictationTimeout: 0
+        )
+      },
       preferences: { [weak self] in self?.commandPreferences ?? CommandPreferences() }
     ))
     commandMode.cancelRecording = { [weak self] in self?.cancel() }
