@@ -191,8 +191,8 @@ final class CommandModeController {
   }
 
   /// `turn` is the one `currentTurn` named when its recording stopped.
-  func transcriptionFailed(turn: Int) {
-    session?.transcriptionFailed(turn: turn)
+  func transcriptionFailed(turn: Int, isInHistory: Bool) {
+    session?.transcriptionFailed(turn: turn, isInHistory: isInHistory)
     logTimings("transcriptionFailed")
   }
 

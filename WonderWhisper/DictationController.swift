@@ -1320,7 +1320,7 @@ actor DictationController {
     }
 
     /// `savesFailedRecording`: a recording that cannot be transcribed goes to History, where it
-    /// can be transcribed again.
+    /// can be transcribed again, and the error is an `UntranscribedRecordingError`.
     func finishTranscriptionOnly(
         activePrompt: PromptConfiguration? = nil,
         savesFailedRecording: Bool = false,
@@ -1409,8 +1409,9 @@ actor DictationController {
         } catch {
             AppLog.dictation.error("Transcription-only pipeline error: \(SpeechEngineLog.describe(error), privacy: .public)")
             stageTimings?.outcome = "error"
+            var historyEntry: UUID?
             if savesFailedRecording {
-                await history?.append(
+                historyEntry = await history?.append(
                     fileURL: recordingFileURL,
                     appName: app?.appName,
                     bundleID: screenContextEnabled ? app?.bundleID : nil,
@@ -1431,7 +1432,8 @@ actor DictationController {
                 )
             }
             await endSession(.error(error.localizedDescription))
-            throw error
+            guard savesFailedRecording else { throw error }
+            throw UntranscribedRecordingError(historyEntry: historyEntry)
         }
     }
 

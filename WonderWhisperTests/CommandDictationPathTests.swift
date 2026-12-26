@@ -47,13 +47,48 @@ struct CommandDictationPathTests {
     defer { harness.cleanUp() }
     harness.transcriber.setReply(nil)
     await harness.startRecording()
-    await #expect(throws: (any Error).self) {
+    let error = await #expect(throws: UntranscribedRecordingError.self) {
       try await harness.controller.finishTranscriptionOnly(savesFailedRecording: true)
     }
+    let saved = try #require(error?.historyEntry)
+    #expect(await harness.history?.hasRecording(ofSaved: saved) == true)
     let entry = try #require(await harness.newestHistoryEntry())
+    #expect(entry.id == saved)
     #expect(entry.captureOutcome == .transcriptionFailed)
     #expect(entry.audioFilename != nil)
     #expect(harness.inserter.inserted.isEmpty)
+  }
+
+  /// The panel must not send anyone to History for a recording that is not there.
+  @Test func recordingThatHistoryCannotKeepIsNotCalledSaved() async throws {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ww-command-history-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let recording = directory.appendingPathComponent("recording.wav")
+    try Data([1]).write(to: recording)
+    let defaults = try #require(UserDefaults(suiteName: "ww-command-\(UUID().uuidString)"))
+    let history = await MainActor.run {
+      HistoryStore(
+        directory: directory.appendingPathComponent("History"), defaults: defaults,
+        saveQueue: DispatchQueue(label: "ww-command-history")
+      )
+    }
+    func isSaved(_ file: URL?) async -> Bool {
+      let id = await history.append(
+        fileURL: file, appName: nil, bundleID: nil, transcript: "", output: "",
+        screenContext: nil, screenContextMethod: nil, screenImage: nil, selectedText: nil,
+        activeTextField: nil, transcriptionModel: nil, llmModel: nil, transcriptionSeconds: nil,
+        llmSeconds: nil, totalSeconds: nil
+      )
+      return await history.hasRecording(ofSaved: id)
+    }
+    #expect(await isSaved(nil) == false)
+    #expect(await isSaved(directory.appendingPathComponent("missing.wav")) == false)
+    #expect(await isSaved(recording))
+    try FileManager.default.removeItem(at: directory.appendingPathComponent("History"))
+    try Data([1]).write(to: recording)
+    #expect(await isSaved(recording) == false)
   }
 
   @Test func otherTranscriptionOnlyRecordingsStillSaveNothing() async throws {

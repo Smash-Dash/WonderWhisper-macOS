@@ -72,7 +72,7 @@ struct SimplePromptEditorView: View {
         "Shortcut",
         subtitle: kind == .dictation
           ? "Hold to dictate into the focused app."
-          : "Hold and speak to write or change text."
+          : "Hold to speak. Hold again to change your draft."
       ) {
         PillChip(settings.selection?.displayName ?? "None", systemImage: "keyboard") {
           SettingsRouter.shared.show(.shortcuts)

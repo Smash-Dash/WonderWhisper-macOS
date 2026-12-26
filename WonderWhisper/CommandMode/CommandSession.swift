@@ -5,8 +5,8 @@ import Foundation
 /// started for, and anything that is no longer current changes nothing.
 struct CommandSession: Equatable, Sendable {
   enum Failure: Equatable, Sendable {
-    /// The recording could not be transcribed. It is kept in History.
-    case transcription
+    /// The recording could not be transcribed. `isInHistory`: it can be tried again from there.
+    case transcription(isInHistory: Bool)
     /// Nothing was said.
     case noSpeech
     /// The writer failed. The words are kept.
@@ -202,9 +202,9 @@ struct CommandSession: Equatable, Sendable {
     return beginWriting(readAs: nil, change: draftChange)
   }
 
-  mutating func transcriptionFailed(turn: Int) {
+  mutating func transcriptionFailed(turn: Int, isInHistory: Bool) {
     guard turn == turnID, state == .listening || state == .transcribing else { return }
-    state = .failed(.transcription)
+    state = .failed(.transcription(isInHistory: isInHistory))
   }
 
   // MARK: - Writing
@@ -391,7 +391,9 @@ struct CommandSession: Equatable, Sendable {
   /// the user puts the cursor.
   mutating func reopen() -> Bool {
     guard canReopen, let restingState else { return false }
-    if isPasted { placeMismatch = .alreadyPasted }
+    if case .pasted(let confirmed) = state {
+      placeMismatch = confirmed ? .alreadyPasted : .pasteAttempted
+    }
     pasteProblem = nil
     state = restingState
     return true

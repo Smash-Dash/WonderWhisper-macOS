@@ -185,7 +185,7 @@ started, only when the user says so.
   title, focused field, password fields and, when it replaces one, the selection. If anything
   differs nothing is pasted; the panel says what changed and offers "Paste here" and Copy. An unread count or dot in the
   title does not count as a difference. A paste is sent once and never repeated. When the text
-  cannot be read back, the panel says it was sent but not confirmed.
+  cannot be read back, the panel says the paste could not be confirmed.
 - An app that tells nothing of its fields is asked to turn its Accessibility on, which takes it
   about 2 seconds. Electron apps keep it on until they quit. The Chromium browsers in
   `AppAccessibilitySwitch.browsers` have it on only while the panel is open, unless it was on

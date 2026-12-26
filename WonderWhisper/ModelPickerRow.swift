@@ -21,7 +21,7 @@ struct ModelPickerRow: View {
         }
       }
       if !favoriteModels.isEmpty {
-        Section("Favorite models") {
+        Section("Favourite models") {
           ForEach(favoriteModels) { model in
             Text(model.name).tag(model.id)
           }
@@ -30,7 +30,7 @@ struct ModelPickerRow: View {
     } label: {
       Text(title)
       if favoriteModels.isEmpty {
-        Text("Add favorite models in Settings → Models.")
+        Text("Add favourite models in Settings → Models.")
       }
     }
     .pickerStyle(.menu)

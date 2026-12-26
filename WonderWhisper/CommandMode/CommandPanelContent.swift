@@ -150,8 +150,10 @@ struct CommandPanelContent: Equatable {
     var notices: [Notice] = []
     if case .failed(let failure) = session.state {
       switch failure {
-      case .transcription:
-        notices.append(Notice(title: CommandPanelCopy.transcriptionFailed, tone: .failure))
+      case .transcription(let isInHistory):
+        notices.append(Notice(
+          title: CommandPanelCopy.transcriptionFailed(isInHistory: isInHistory), tone: .failure
+        ))
       case .noSpeech: notices.append(Notice(title: CommandPanelCopy.noSpeech, tone: .attention))
       case .writing: notices.append(Notice(title: CommandPanelCopy.writerFailed, tone: .failure))
       case .stopped: notices.append(Notice(title: CommandPanelCopy.stopped, tone: .attention))

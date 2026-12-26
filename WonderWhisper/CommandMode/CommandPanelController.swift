@@ -108,7 +108,8 @@ final class CommandPanelController: CommandPanelPresenting {
     case .ready: message = "Draft ready"
     case .failed(.writing): message = CommandPanelCopy.writerFailed
     case .failed(.noSpeech): message = CommandPanelCopy.noSpeech
-    case .failed(.transcription): message = CommandPanelCopy.transcriptionFailed
+    case .failed(.transcription(let isInHistory)):
+      message = CommandPanelCopy.transcriptionFailed(isInHistory: isInHistory)
     default: return
     }
     NSAccessibility.post(

@@ -78,7 +78,10 @@ extension DictationViewModel {
       if let result { await commandMode.receive(result, turn: turn) }
     } catch {
       transcribed()
-      commandMode.transcriptionFailed(turn: turn)
+      let entry = (error as? UntranscribedRecordingError)?.historyEntry
+      var isInHistory = false
+      if let entry { isInHistory = await history.hasRecording(ofSaved: entry) }
+      commandMode.transcriptionFailed(turn: turn, isInHistory: isInHistory)
     }
   }
 }

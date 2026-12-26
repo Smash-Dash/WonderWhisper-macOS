@@ -52,7 +52,7 @@ struct CommandPanelContentTests {
 
   @Test func contentReadingOffersInstructionAndHasNothingToUndo() throws {
     let content = Self.content(try CommandSessionTests.written())
-    #expect(content.quote?.flipTitle == "Use as instruction")
+    #expect(content.quote?.flipTitle == "Use as an instruction")
     #expect(content.keys.map(\.title) == ["Change", "Close"])
   }
 
@@ -98,6 +98,16 @@ struct CommandPanelContentTests {
     #expect(content.hasNoText)
     #expect(content.keys.map(\.title) == ["Talk", "Close"])
     #expect(content.notices.map(\.title) == [CommandPanelCopy.noSpeech])
+  }
+
+  @Test func lostRecordingSendsNobodyToHistory() {
+    func titles(isInHistory: Bool) -> [String] {
+      var session = CommandSession()
+      session.transcriptionFailed(turn: session.currentTurn, isInHistory: isInHistory)
+      return Self.content(session).notices.map(\.title)
+    }
+    #expect(titles(isInHistory: true) == ["Couldn’t transcribe that. Try again from History."])
+    #expect(titles(isInHistory: false) == ["Couldn’t transcribe that. Please speak again."])
   }
 
   @Test func gapIsSaidUntilItIsFilled() throws {

@@ -44,7 +44,9 @@ struct CommandPanelRenderTests {
     var silent = transcribing
     _ = silent.receiveTranscript("", turn: 1)
     var lost = transcribing
-    lost.transcriptionFailed(turn: 1)
+    lost.transcriptionFailed(turn: 1, isInHistory: true)
+    var unsaved = transcribing
+    unsaved.transcriptionFailed(turn: 1, isInHistory: false)
 
     let ready = try CommandSessionTests.written(first)
     var talking = ready
@@ -58,6 +60,11 @@ struct CommandPanelRenderTests {
     var sent = changed
     _ = sent.beginPaste()
     sent.finishPaste(.unconfirmed)
+    var again = sent
+    check(again.reopen())
+    var untrusted = changed
+    _ = untrusted.beginPaste()
+    untrusted.finishPaste(.notSent(CommandPanelCopy.notTrusted))
 
     var gap = CommandSession()
     let gapTicket = try need(gap.receiveTranscript("add their opening hours", turn: 1))
@@ -82,7 +89,10 @@ struct CommandPanelRenderTests {
       ("10-model-failed", failed, ""),
       ("11-no-speech", silent, ""),
       ("12-transcription-failed", lost, ""),
-      ("13-sent-not-confirmed", sent, "")
+      ("13-sent-not-confirmed", sent, ""),
+      ("14-transcription-failed-not-saved", unsaved, ""),
+      ("15-paste-not-allowed", untrusted, ""),
+      ("16-paste-attempted-reopened", again, "")
     ]
   }
 

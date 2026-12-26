@@ -14,4 +14,6 @@ enum CommandPlaceMismatch: String, Equatable, Sendable, CaseIterable {
   case unknownPlace
   /// This session was pasted before and has been opened again.
   case alreadyPasted
+  /// The same, but the paste before was never seen to arrive.
+  case pasteAttempted
 }
