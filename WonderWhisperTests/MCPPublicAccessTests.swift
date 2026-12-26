@@ -1100,7 +1100,10 @@ struct MCPPublicAccessControllerTests {
     // A status check that outlasts the quit's limit, however late the quit's timers fire.
     fake.holdStatus()
     defer { fake.releaseStatus() }
+    let previousCalls = fake.calls.count
     controller.refreshPublicAccess()
+    await waitUntil { fake.calls.count > previousCalls }
+    try #require(fake.calls.count > previousCalls, "route discovery never reached Tailscale")
     let quitting = try #require(controller.beginQuitShutdown(limit: 0.2))
     #expect(await quitting.value == false)
 
