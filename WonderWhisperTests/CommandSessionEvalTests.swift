@@ -42,6 +42,17 @@ struct CommandSessionEvalTests {
     #expect(turns.first?.firstText != nil && turns.first?.ready != nil)
   }
 
+  @Test func linesThatWereAddedOrSplitDifferentlyCountAsChanged() {
+    func passes(_ after: String, adding added: Int = 0) -> Bool {
+      Eval.Check.onlyLinesChange(2, adding: added).passes("A\r\nB\r\n\r\nC\r\nD", after, CommandSession())
+    }
+    #expect(passes("A\r\nX\r\n\r\nC\r\nD") && passes("A\r\n\r\nC\r\nD"))
+    #expect(!passes("A\r\nX\r\n\r\nC\r\nD\r\nNew"))
+    #expect(passes("A\r\nX\r\n\r\nC\r\nD\r\nNew", adding: 1))
+    #expect(!passes("A\r\nX\r\n\r\nC\r\n\r\nD") && !passes("A\nX\n\nC\nD"))
+    #expect(!passes("A\r\nX\r\n\r\nD"))
+  }
+
   @Test func scoresAWholeTextThatChangedMoreAsFailed() async throws {
     let raw = "<DRAFT>\nPicnic\nWe meet on Sunday at noon.\nBring a blanket\n</DRAFT>"
     let script = try Self.script("Windows line ends and emoji")

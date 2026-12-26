@@ -14,18 +14,28 @@ extension CommandSessionEval.Check {
     }
   }
 
-  /// Every line but these is still there, byte for byte and in the same order.
-  static func onlyLinesChange(_ numbers: Int...) -> Self {
+  /// Every line but these is still there, byte for byte and in the same order, with the same line
+  /// ends between them, and no more than `added` lines are new.
+  static func onlyLinesChange(_ numbers: Int..., adding added: Int = 0) -> Self {
     Self(name: "only lines \(numbers) change") { before, after, _ in
-      let kept = CommandDraftBlocks(before).blocks.enumerated()
-        .filter { !numbers.contains($0.offset + 1) }.map { Data($0.element.text.utf8) }
-      var rest = kept[...]
-      for block in CommandDraftBlocks(after).blocks where rest.first == Data(block.text.utf8) {
-        rest.removeFirst()
+      let old = CommandDraftBlocks(before).blocks, new = CommandDraftBlocks(after).blocks
+      let kept = old.indices.filter { !numbers.contains($0 + 1) }
+      var places: [Int] = []
+      for (index, block) in new.enumerated() where places.count < kept.count {
+        if Data(block.text.utf8) == Data(old[kept[places.count]].text.utf8) { places.append(index) }
       }
-      return rest.isEmpty
+      guard places.count == kept.count,
+            new.count - kept.count <= numbers.count + added else { return false }
+      let hasSameLineEnds = zip(kept, places).enumerated().allSatisfy { index, pair in
+        guard index + 1 < kept.count, kept[index + 1] == pair.0 + 1,
+              places[index + 1] == pair.1 + 1 else { return true }
+        return Data(old[pair.0].gap.utf8) == Data(new[pair.1].gap.utf8)
+      }
+      return hasSameLineEnds && lineEnds(after).isSubset(of: lineEnds(before))
     }
   }
+
+  private static func lineEnds(_ text: String) -> Set<Character> { Set(text.filter(\.isNewline)) }
 
   static func lineCount(_ count: Int) -> Self {
     Self(name: "has \(count) lines") { _, after, _ in
@@ -70,7 +80,7 @@ extension CommandSessionEval {
         .lacks("rain"), .onlyLinesChange(9), .lineCount(11)
       ]),
       .says("after the paragraph about parking add that bikes can stay in the yard", [
-        .has("bike"), .onlyLinesChange(), .lineCount(12)
+        .has("bike"), .onlyLinesChange(adding: 1), .lineCount(12)
       ])
     ]),
     Case(name: "numbered list", selection: numberedText, steps: [
