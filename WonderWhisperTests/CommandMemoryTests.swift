@@ -18,9 +18,11 @@ struct CommandMemoryTests {
     return value
   }
 
-  func correction(_ preference: Preference, in app: String, session: UUID = UUID()) -> Memory.Change {
-    .learn(.init(sessionID: session, bundleID: app,
-                 correction: .init(preference: preference, words: "Please change the length")))
+  func correction(_ preference: Preference, in app: String, session: UUID = UUID(),
+                  pastedAt: Date? = nil) -> Memory.Change {
+    let user = Memory.UserCorrection(preference: preference, words: "Please change the length")
+    return Memory.learningChanges(sessionID: session, bundleID: app, pasted: true,
+                                  inputs: [.correction(user)], pastedAt: pastedAt)[0]
   }
 
   func teach(_ memory: inout Memory, _ preference: Preference, in app: String, dayNumber: Int = 0) {
@@ -93,8 +95,13 @@ struct CommandMemoryTests {
     let now = start + day
     memory.apply(correction(brief, in: first), at: start, calendar: calendar())
     memory.apply(correction(long, in: first), at: start, calendar: calendar())
-    teach(&memory, brief, in: first)
-    #expect(memory.records.first { $0.preference == brief }?.status == .suspended)
+    memory.apply(correction(brief, in: first), at: start, calendar: calendar())
+    #expect(memory.records.map(\.status) == [.candidate])
+    #expect(memory.records.first?.evidence.count == 1)
+    memory.apply(correction(brief, in: first), at: now, calendar: calendar())
+    #expect(memory.records.first?.status == .candidate)
+    memory.apply(correction(brief, in: first), at: now, calendar: calendar())
+    #expect(memory.records.first?.status == .active)
     memory.apply(.say(long, .everywhere), at: now, calendar: calendar())
     teach(&memory, brief, in: second, dayNumber: 2)
     let selected = memory.selected(for: second, types: [.style], at: start + 4 * day, calendar: calendar())
@@ -208,8 +215,10 @@ extension CommandMemoryTests {
     var memory = Memory()
     memory.apply(correction(brief, in: ""), at: start, calendar: calendar())
     let empty = Memory.UserCorrection(preference: brief, words: "  \n")
-    memory.apply(.learn(.init(sessionID: UUID(), bundleID: first, correction: empty)),
-                 at: start, calendar: calendar())
+    for change in Memory.learningChanges(sessionID: UUID(), bundleID: first, pasted: true,
+                                         inputs: [.correction(empty)]) {
+      memory.apply(change, at: start, calendar: calendar())
+    }
     #expect(memory == Memory())
   }
 
@@ -223,6 +232,7 @@ extension CommandMemoryTests {
     let apps = [first, second, "test.third"]
     var date = start
     var deleted = Set<String>()
+    var existing = Set<UUID>()
     for _ in 0..<600 {
       date += Double(draw(5) - 1) * day
       let app = apps[draw(apps.count)]
@@ -236,6 +246,7 @@ extension CommandMemoryTests {
       case 1:
         guard let record else { continue }
         deleted.insert(record.preference.statement)
+        existing.formUnion(memory.records.map(\.id))
         change = .delete(record.id)
       case 2:
         guard let record else { continue }
@@ -258,7 +269,7 @@ extension CommandMemoryTests {
         #expect(match.kind == .format)
       }
       for item in memory.records where item.origin == .learnt {
-        #expect(!deleted.contains(item.preference.statement))
+        #expect(!deleted.contains(item.preference.statement) || existing.contains(item.id))
         let sessions = Set(item.evidence.map(\.sessionID))
         #expect(sessions.count == item.evidence.count)
         if item.status == .active {
@@ -266,6 +277,161 @@ extension CommandMemoryTests {
           #expect(Set(item.evidence.map { calendar().startOfDay(for: $0.date) }).count >= 2)
         }
       }
+    }
+  }
+}
+
+extension CommandMemoryTests {
+  @Test func forgottenCorrectionStillSuspendsItsOpposite() throws {
+    var memory = Memory()
+    memory.apply(.say(long, .app(first)), at: start, calendar: calendar())
+    let id = try #require(memory.records.first?.id)
+    memory.apply(.delete(id), at: start, calendar: calendar())
+    teach(&memory, brief, in: first)
+    memory.apply(correction(long, in: first), at: start + day, calendar: calendar())
+    #expect(memory.records.map(\.status) == [.suspended])
+    #expect(memory.records.first?.preference == brief)
+    #expect(!memory.markdown().contains(long.statement))
+  }
+
+  @Test func confirmingLocalExceptionDoesNotContradictTheDefault() {
+    var memory = Memory()
+    teach(&memory, long, in: "test.third")
+    teach(&memory, brief, in: first)
+    teach(&memory, brief, in: second)
+    memory.apply(correction(long, in: "test.third"), at: start + day * 2, calendar: calendar())
+    for app in [first, second, "test.third"] {
+      let matches = memory.selected(for: app, types: [.style], at: start + day * 2, calendar: calendar())
+      #expect(matches.map(\.statement) == [app == "test.third" ? long.statement : brief.statement])
+    }
+  }
+
+  @Test(arguments: [false, true])
+  func freshVotesCanRestoreAnActivePreference(suspended: Bool) {
+    var memory = Memory()
+    teach(&memory, brief, in: first)
+    if suspended {
+      memory.apply(correction(long, in: first), at: start + day, calendar: calendar())
+      var expired = memory
+      expired.expire(at: start + day * 92, calendar: calendar())
+      #expect(expired.records.map(\.status) == [.dormant])
+    } else {
+      memory.expire(at: start + day * 92, calendar: calendar())
+      #expect(memory.records.map(\.status) == [.dormant])
+    }
+    let base = start + day * (suspended ? 2 : 93)
+    for offset in [0.0, day] {
+      memory.apply(correction(brief, in: first), at: base + offset, calendar: calendar())
+      #expect(memory.records.first?.status == .candidate)
+    }
+    memory.apply(correction(brief, in: first), at: base + day, calendar: calendar())
+    #expect(memory.records.map(\.status) == [.active])
+    #expect(memory.records.first?.evidence.count == 3)
+  }
+
+  @Test func caseSpacingAndLateResultsDoNotLoseVotes() throws {
+    var memory = Memory()
+    let variant = Preference(.style, topic: " LENGTH ", statement: " KEEP   it Short ")
+    memory.apply(correction(brief, in: first), at: start, calendar: calendar())
+    let id = try #require(memory.records.first?.id)
+    memory.apply(.pin(id, true), at: start + day + 3, calendar: calendar())
+    memory.apply(correction(variant, in: first), at: start + day, calendar: calendar())
+    memory.apply(correction(brief, in: first, pastedAt: start + 1),
+                 at: start + day + 4, calendar: calendar())
+    #expect(memory.records.map(\.status) == [.active])
+    #expect(memory.records.first?.evidence.map(\.date) == [start, start + 1, start + day])
+    memory.apply(.pin(id, false), at: start + day + 6, calendar: calendar())
+    memory.apply(correction(long, in: first, pastedAt: start + day + 5),
+                 at: start + day + 7, calendar: calendar())
+    #expect(memory.records.first { $0.id == id }?.status == .suspended)
+  }
+
+  @Test func lateVoteCanSupplyTheSecondDayAtTheEvidenceLimit() {
+    var memory = Memory()
+    let now = start + day
+    for _ in 0..<32 {
+      memory.apply(correction(brief, in: first), at: now, calendar: calendar())
+    }
+    #expect(memory.records.first?.status == .candidate)
+    memory.apply(correction(brief, in: first, pastedAt: start), at: now, calendar: calendar())
+    #expect(memory.records.first?.status == .active)
+    #expect(memory.records.first?.evidence.count == 32)
+    #expect(memory.records.first?.evidence.first?.date == start)
+  }
+
+  @Test func correctedClockRestoresUnexpiredRecords() {
+    var memory = Memory()
+    teach(&memory, brief, in: first)
+    memory.expire(at: start + day * 150, calendar: calendar())
+    #expect(memory.records.first?.status == .dormant)
+    let now = start + day * 2
+    #expect(memory.selected(for: first, types: [.style], at: now, calendar: calendar()).count == 1)
+    memory.expire(at: now, calendar: calendar())
+    #expect(memory.records.first?.status == .active)
+    memory.apply(correction(long, in: first), at: now, calendar: calendar())
+    #expect(memory.records.first?.status == .suspended)
+  }
+
+  @Test func repeatKeepsPinAndDeleteTargetsOneApp() throws {
+    var memory = Memory()
+    for app in [first, second] {
+      memory.apply(.say(brief, .app(app)), at: start, calendar: calendar())
+    }
+    let id = try #require(memory.records.first?.id)
+    memory.apply(.pin(id, true), at: start, calendar: calendar())
+    memory.apply(.say(brief, .app(first)), at: start + day, calendar: calendar())
+    let repeated = try #require(memory.records.first { $0.scope == .app(first) })
+    #expect(repeated.pinned)
+    memory.apply(.delete(repeated.id), at: start + day, calendar: calendar())
+    #expect(memory.records.map(\.scope) == [.app(second)])
+  }
+
+  @Test(arguments: [false, true])
+  func mixedOriginsWidenInEitherOrder(sayFirst: Bool) {
+    var memory = Memory()
+    if !sayFirst { teach(&memory, brief, in: second) }
+    memory.apply(.say(brief, .app(first)), at: start + day, calendar: calendar())
+    if sayFirst { teach(&memory, brief, in: second, dayNumber: 1) }
+    #expect(memory.records.contains { $0.scope == .everywhere && $0.status == .active })
+    #expect(memory.isValid)
+  }
+
+  @Test func selectionHonoursOriginBeforeScopeAndRanksSaidFirst() {
+    var memory = Memory()
+    teach(&memory, brief, in: first)
+    let extra = Preference(.format, topic: "layout", statement: "Use bullets")
+    teach(&memory, extra, in: first)
+    memory.apply(.say(long, .everywhere), at: start + day, calendar: calendar())
+    let selected = memory.selected(for: first, types: [.format, .style],
+                                   at: start + day, calendar: calendar())
+    #expect(memory.records.filter { $0.status == .active }.count == 3)
+    #expect(selected.map(\.statement) == [long.statement, extra.statement])
+  }
+
+  @Test func boundedRecordsAndInvalidFiles() throws {
+    var memory = Memory()
+    for value in [Preference(.style, topic: String(repeating: "a", count: 97), statement: "short"),
+                  Preference(.style, topic: "a", statement: String(repeating: "b", count: 513))] {
+      let said = memory.apply(.say(value, .everywhere), at: start, calendar: calendar())
+      let learnt = memory.apply(correction(value, in: first), at: start, calendar: calendar())
+      #expect(!said)
+      #expect(!learnt)
+    }
+    for i in 0...256 {
+      let value = Preference(.format, topic: "row \(i)", statement: "item \(i)")
+      memory.apply(.say(value, .everywhere), at: start, calendar: calendar())
+    }
+    #expect(memory.records.count == 256)
+    #expect(memory.isValid)
+    let encoded = try JSONEncoder().encode(memory)
+    var json = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    let rows = try #require(json["records"] as? [[String: Any]])
+    var bad = rows[0]
+    bad["origin"] = "learnt"
+    for broken in [[bad], [rows[0], rows[0]], rows + [rows[0]]] {
+      json["records"] = broken
+      let data = try JSONSerialization.data(withJSONObject: json)
+      #expect(try !JSONDecoder().decode(Memory.self, from: data).isValid)
     }
   }
 }

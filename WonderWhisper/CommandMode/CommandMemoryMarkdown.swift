@@ -18,6 +18,7 @@ extension CommandMemory {
       lines += [
         "", "## \(preference.kind.rawValue)", "",
         literal(preference.statement), "",
+        literal("Topic: \(preference.topic)"),
         literal("Scope: \(place)"),
         literal("Origin: \(record.origin.rawValue), \(record.status.rawValue)"
           + (record.pinned ? ", pinned" : "")),

@@ -581,12 +581,47 @@ erDiagram
 
 ## Storage & Persistence
 
+### Command Mode memory (#227)
+
+`AppStoragePaths.appSupportRoot()/CommandMemory/memory.json` holds a local JSON object with
+`version` 1, `records` (up to 256) and `forgotten` (Base64 deletion fingerprints). Dates use
+Foundation reference seconds. Existing stores need no migration. Earlier apps ignore the folder.
+An unsupported newer version stays untouched and disables the store. Malformed files move to
+`unreadable-<uuid>.json`. A directory lock protects opening, writing and removal. Writers check
+the loaded file before replacing it with a synchronised `pending-<uuid>` file. The directory
+is private (0700) and files are 0600. A failed erase blocks further writes from that store.
+
+Each record has a UUID, a preference (kind, topic and statement), scope (one bundle ID or
+everywhere), origin (said or learnt), status (candidate, active, suspended or dormant), pin,
+creation and change dates, optional activation and last use, optional status before dormancy for clock
+corrections and evidence. Kinds are style, format, spelling, vocabulary and app habit. Topics
+and statements are limited to 96 and 512 UTF-8 bytes respectively. Each vote carries a session
+UUID, paste date, app bundle ID and up to 120 characters of the user's correction. Only pasted
+user corrections qualify. The learner keeps at most 32 votes per candidate and 64 combined.
+Three different sessions on two local dates in the last 30 calendar
+days activate an app preference. A contradiction resets candidate votes or suspends the
+effective learnt preference. Fresh votes can qualify again. After 90 unused calendar days,
+unpinned candidates and their evidence are removed and other unpinned records become dormant.
+An active preference in two apps widens the learnt row. An explicit app instruction stays
+local. An edit changes text and scope together, preserving the ID and pin. It makes the row
+explicit and keeps only evidence for the same statement and an app in the new scope. An
+active row for that topic already in the destination scope blocks the move.
+
+Deleting one ID preserves independent instructions. It removes recovery copies and blocks
+learning the same kind and statement across apps. The SHA-256 digest covers kind, a newline
+and the lowercased statement with spaces normalised and Unicode precomposed. Common statements
+remain guessable. An explicit instruction can still restore the preference. Delete Everything
+removes this directory including temporary files, recovery copies and fingerprints. Undo is
+in memory only. Neither History nor the user's own Markdown exports are affected.
+
 ### File System Layout
 
 QA Debug builds (see Overview) use the same layout under `$WW_QA_ROOT/Application Support/HermesWhisper/`.
 
 ```
 ~/Library/Application Support/HermesWhisper/
+├── CommandMemory/         # Local preferences, separate from History and sync
+│   └── memory.json        # CommandMemory schema 1
 ├── History/
 │   ├── entries/           # JSON files (HistoryEntry)
 │   │   ├── <uuid>.json
