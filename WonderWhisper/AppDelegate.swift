@@ -50,6 +50,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     settingsSync.start()
     // History and meeting sync is built only when on; Settings builds it when it is turned on.
     vm.startRecordSyncIfEnabled()
+    // Command Mode's memory, read from disk once the launch has settled.
+    CommandMemoryLibrary.shared.openAfterLaunch()
   }
 
   /// A running Funnel must end before the app (and its listener) goes away, or Tailscale

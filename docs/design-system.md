@@ -45,6 +45,7 @@ page.
 | Colour (dark / light) | `sidebarBackground` | #000000 / #F2F1F0 | Sidebar column (main window and Settings) |
 | | `windowBackground` | #0A0A0B / #FFFFFF | Page background, Settings forms included |
 | | `cardFill` | #121214 / #F5F5F5 | Cards and chips on the window |
+| | `raisedFill` | #1C1C1F / #FFFFFF | A text field on a card, a question or notice over a page |
 | | `separator` | #1F1F22 / #E5E5EA | The one hairline: card edges, row splits |
 | | `selection` | #1C1C1F / #E8E8EA | A selected row on the window or a card |
 | | `sidebarSelection` | #1C1C1E / #DEDDDB | A selected sidebar row |
@@ -56,6 +57,7 @@ page.
 | | `panelCardFill`, `panelSeparator` | system fills | Cards and hairlines on floating panels (material over other apps) |
 | | `CommandPanel.*` (`surface`, `border`, `hairline`, `secondaryText`, `spokenText`, `arrivingText`, `keycap`, `disabledText`, `disabledSymbol`, `buttonSymbol`, `attention`, `failure`) | paired values from Paper | The Command panel only, an opaque surface over other apps |
 | | `recording`, `error` | red | Live recording, failures |
+| | `onError` | #1D0503 | Text on a filled red button |
 | | `success` | green | Saved, enabled |
 | | `warning`, `experimental` | orange | Needs attention, experimental features |
 | Width | `settingsWindow` × `settingsWindowHeight` | 840 × 620 | Settings window, sidebar included |
@@ -86,6 +88,8 @@ grouped `Form` draws Settings cards; `CardSurface` draws them everywhere else.
 | `.neutralListSelection()` / `.neutralRowBackground(isSelected:)` | `NeutralSelection.swift` | Neutral selection for any selectable `List`: the list keeps native selection, rows draw the tone |
 | `PrimaryButtonStyle` (`.buttonStyle(.primary)`) | `PrimaryButtonStyle.swift` | The one filled action on a screen and the default button of a sheet |
 | `OutlineButtonStyle` (`.buttonStyle(.outline)`) | `PrimaryButtonStyle.swift` | A second labelled action beside the filled one (Reprocess beside Copy) |
+| `DestructiveButtonStyle` (`.buttonStyle(.destructive)`) | `PrimaryButtonStyle.swift` | The filled red button that confirms a deletion, in a `ConfirmationCard` only |
+| `ConfirmationCard` | `ConfirmationCard.swift` | A question over a page before something is deleted for good. Esc cancels, ⌘⌫ confirms, Return does nothing |
 | `MainHeader` | `MainHeader.swift` | The main window header: page title, search and More as icons, Start Meeting filled |
 | `TimelinePage` | `TimelinePage.swift` | Dictations, commands and meetings by day; one entry open at a time |
 | `MeetingDetailPage` | `MeetingDetailPage.swift` | One meeting: Back, title and facts, speakers and attendees, Notes / Transcript in the reading column |
@@ -94,6 +98,7 @@ grouped `Form` draws Settings cards; `CardSurface` draws them everywhere else.
 | `MeetingNoteChip` | `MeetingCompanionComponents.swift` | A note the live meeting panel drew on (context cards, Ask answers) |
 | `CommandPanelView` | `CommandMode/CommandPanelView.swift` | The Command panel: 560 wide, header 44, footer 52, keys as keycap and title, one filled action. Kept words: one row of 24 pt pills with a × between draft and quote; it scrolls sideways. The same row has the source of a looked-up fact (a click opens it) and what was read for the draft (a × takes it out). From two drafts on the header has "Draft 2 of 3" between two 24 pt chevrons, 2 pt apart; one that leads nowhere has no fill and `disabledSymbol` |
 | `CommandDraftEditor` | `CommandMode/CommandDraftEditor.swift` | Editable text 15/23 with a 2 pt bar beside changed paragraphs and a dotted line in `secondaryText` under kept words; grows, then scrolls |
+| `CommandMemoryPage` | `CommandMode/CommandMemoryPage.swift` | What Command Mode remembers: groups of rows over hairlines, one open at a time on a card |
 | `.meetingPanelSurface()` | `MeetingCompanionComponents.swift` | Material on the panel radius with a hairline, for the live meeting panel and toast |
 
 ## Layout
@@ -103,7 +108,7 @@ grouped `Form` draws Settings cards; `CardSurface` draws them everywhere else.
   title is the page title. `SettingsRouter.shared.show(_:)` selects a page.
 - **Main window:** no title bar band; the traffic lights sit over a 208 wide black sidebar.
   The sidebar holds the Timeline filters (All, Dictations, Commands, Meetings) with counts,
-  then "Set up" (Dictation, Command, Vocabulary), with Settings at the bottom and the update
+  then "Set up" (Dictation, Command, Vocabulary, Memory), with Settings at the bottom and the update
   control at that row's trailing end (a refresh icon, or a filled "Update" capsule when one is
   waiting). Each page has
   one `MainHeader` (52 tall, on the page surface, no divider), a top bar the page scrolls under
@@ -114,6 +119,13 @@ grouped `Form` draws Settings cards; `CardSurface` draws them everywhere else.
   entry is a card with Copy (filled), Reprocess (outline) and a menu for Compare Models,
   Prompt Details and Show Audio; the time opens and closes it. Dictation, Command and Vocabulary are
   `SettingsPage` forms.
+- **Memory:** the Timeline's 680 wide column with a 28 pt title. Beside the title are Add
+  (outline) and an `ellipsis` menu (Export, Delete Everything); below it what the page and learning
+  do, with the "Learn from my changes" switch. Rows are grouped: Everywhere, each app, Still
+  learning. A row has its text, one muted line, a pin and a menu; one that is not in use says why
+  and offers "Use again". It opens to the words it was learnt from. Adding and editing happen in
+  place on a card, and what a change would replace is shown before it is saved. A notice at the
+  bottom says what happened, with Undo where there is one.
 - **Pages opened from the Timeline** (a meeting; Compare Models from an entry) replace it and
   start with a Back link (⌘[) naming where it returns: "Meetings" or the day. They use the
   same column, a 28 pt title, one 12 pt facts line, the filled action and an
@@ -154,7 +166,7 @@ TEST_RUNNER_WW_RENDER_DIR=/path/to/out xcodebuild -project WonderWhisper.xcodepr
 beside the Settings window. `renderPromptDetails` renders each Prompt Details section for a made-up entry and the
 empty states for one with no prompt. `renderOverlays` and `LiveMeetingRenderTests` render the floating overlays
 and each live meeting tab at its default and minimum sizes, with made-up data and no overlay
-controller running.
+controller running. `CommandMemoryPageRenderTests` draws every state of the Memory page.
 
 `WW_RENDER_APPEARANCES=dark` (or `light`) limits the appearances. Every render draws a
 borderless window placed far off every display and reads its view directly; nothing is

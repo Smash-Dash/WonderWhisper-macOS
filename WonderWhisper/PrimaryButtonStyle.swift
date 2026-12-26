@@ -48,6 +48,25 @@ extension ButtonStyle where Self == OutlineButtonStyle {
   static var outline: OutlineButtonStyle { OutlineButtonStyle() }
 }
 
+/// The filled red button that confirms a deletion.
+struct DestructiveButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    let shape = RoundedRectangle(cornerRadius: DesignTokens.Radius.control, style: .continuous)
+    return configuration.label
+      .font(.body.weight(.semibold))
+      .foregroundStyle(DesignTokens.Palette.onError)
+      .padding(.horizontal, 10)
+      .padding(.vertical, DesignTokens.Spacing.xxSmall)
+      .background(DesignTokens.Palette.error, in: shape)
+      .opacity(configuration.isPressed ? 0.8 : 1)
+      .contentShape(shape)
+  }
+}
+
+extension ButtonStyle where Self == DestructiveButtonStyle {
+  static var destructive: DestructiveButtonStyle { DestructiveButtonStyle() }
+}
+
 #Preview {
   HStack {
     Button("Save") {}.buttonStyle(.primary)

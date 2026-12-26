@@ -3,6 +3,16 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-27: The Memory page (issue #227)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| One store for the app, opened 5 seconds after launch or when somebody first asks | Open it at launch; one store per user of it | Launch and the first dictation wait for nothing. A second store makes the first one stale at its next save. |
+| "Use now" and "Use again" say the memory again under its own ID | A new store change that only sets the status | The store stays as reviewed. The memory keeps its pin and can be undone; it loses its examples, because it is now something the user asked for. |
+| The question before a deletion is a card in the page, and Return does nothing | A system alert | It is the Paper design, and an alert confirms with Return. |
+| A topic is optional when a memory is added; without one it is about its own text | Require it | Most people have no topic in mind. The form still shows what a chosen topic would replace. |
+| The learning switch stays on each Mac | Sync it | Memories are not synced either, and turning off a request must not depend on iCloud. |
+
 ## 2026-12-26: Command Mode's web lookup and context (issue #226)
 
 | Choice | Rejected | Why |

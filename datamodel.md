@@ -499,7 +499,7 @@ erDiagram
     }
     
     SimpleSidebarItem {
-        String value "meetings, history, comparison, dictation, command, vocabulary, microphone, permissions, settings"
+        String value "history, dictations, commands, meetings, dictation, command, vocabulary, memory, comparison, recovery"
     }
     
     SimpleVoiceEngine {
@@ -570,12 +570,77 @@ erDiagram
 
 ## Storage & Persistence
 
+### Command Mode memory (#227)
+
+`AppStoragePaths.appSupportRoot()/CommandMemory/memory.json` holds a local JSON object with
+`version` 1, `records` (up to 256) and `forgotten` (Base64 deletion fingerprints). Dates use
+Foundation reference seconds. Existing stores need no migration. Earlier apps ignore the folder.
+A newer version stays untouched except on explicit erasure. Malformed files move to
+`unreadable-<uuid>.json`. A directory lock protects opening, writing and removal. Saves and
+erasure retry a busy lock up to 20 times at 25 ms intervals. After acquiring the lock, writers
+check the loaded file before replacing it with a synchronised `pending-<uuid>` file. The directory
+is private (0700) and files are 0600. A stale writer must reload before saving again. Explicit
+Delete Everything ignores the loaded revision and refuses a linked directory. After an erase
+failure the store stays empty and blocks writes and reload until a successful retry.
+Repeated erasure is safe.
+
+Each record has a UUID, a preference (kind, topic and statement), scope (one bundle ID or
+everywhere), origin (said or learnt), status (candidate, active, suspended or dormant), pin,
+creation and change dates, optional activation and last use, optional status before dormancy
+for clock corrections, optional `exceptedApp` and evidence. Kinds are style, format, spelling,
+vocabulary and app habit. Topics and statements are limited to 96 and 512 UTF-8 bytes
+respectively. Each vote carries a session
+UUID, paste date, app bundle ID and up to 120 characters of the user's correction. Only pasted
+user corrections qualify. Only the last correction for each kind and topic in a session
+counts. The learner keeps at most 32 votes per candidate and 64 combined.
+Three different sessions on two local dates in the last 30 calendar days activate an app
+preference. A contradiction resets candidate votes or suspends the effective app-specific
+learnt preference. It leaves spoken instructions alone.
+
+On a learnt Everywhere default, the first disagreement sets `exceptedApp` to that app's
+bundle ID. Selection and learning skip the default there. Markdown lists the exception.
+Repeated disagreements in that app stay local. A second distinct app disagreeing suspends
+the default everywhere and clears the exception. Only an active learnt default or its
+dormant copy can carry an exception. The original app can clear it by qualifying again for
+the same preference or by explicit instruction. Editing the default, moving it to one app
+or choosing Use Everywhere (including a merge) clears it too. Undo restores the prior scope
+and exception.
+
+After 90 unused calendar days, unpinned candidates and their evidence are removed and
+other unpinned records become dormant.
+An unpinned learnt row is removed 90 days after it was saved as dormant (`changed` holds that
+date), however long it was unused before. Somebody who comes back after half a year finds every
+row dormant and can pin or use several of them; the first save does not remove the others.
+A clock jump or unpinning first saves dormancy so the row can be recovered by pinning or
+correcting the clock. The rows themselves need no migration. At capacity, an explicit
+instruction can evict the oldest unpinned candidate, then the oldest unpinned learnt row already
+saved as dormant. Other rows are protected. Without an eligible slot the caller receives `full`.
+An active preference in two apps widens the learnt row unless its fingerprint was deleted.
+An explicit app instruction stays local. Add replaces rows matching the kind, normalised
+topic and exact scope. The page can preview them with `recordsReplaced(by:in:)`.
+An edit changes text and scope together, preserving the ID and pin. It makes the row
+explicit and keeps only evidence for the same statement and
+an app in the new scope. An active row for that topic already in the destination scope blocks
+a different statement.
+Moving a matching statement to Everywhere merges into the existing row, retaining its ID,
+either pin and supporting evidence. Pinning cannot revive a competing active row. Undo
+replays background votes, including a vote blocked by the instruction being undone.
+
+Deleting one ID preserves independent instructions. It removes recovery copies and blocks
+learning the same kind and statement across apps. The SHA-256 digest covers kind, a newline
+and the lowercased statement with spaces normalised and Unicode precomposed. Common statements
+remain guessable. An explicit instruction can still restore the preference. Delete Everything
+removes this directory including temporary files, recovery copies and fingerprints. Undo is
+in memory only. Neither History nor the user's own Markdown exports are affected.
+
 ### File System Layout
 
 QA Debug builds (see Overview) use the same layout under `$WW_QA_ROOT/Application Support/HermesWhisper/`.
 
 ```
 ~/Library/Application Support/HermesWhisper/
+├── CommandMemory/         # Local preferences, separate from History and sync
+│   └── memory.json        # CommandMemory schema 1
 ├── History/
 │   ├── entries/           # JSON files (HistoryEntry)
 │   │   ├── <uuid>.json
@@ -654,6 +719,7 @@ Qwen3-ASR 0.6B weights are not stored under Application Support. speech-swift ca
 | `command.llm.timeout` | Double | Command Mode's LLM timeout in seconds, 5 to 120. Absent: 10, or dictation's while Command follows dictation's model |
 | `command.lookup.enabled` | Bool | Command Mode may look up facts on the web (absent: on). Synced |
 | `command.context.excludedApps` | [String] | Bundle IDs of apps in which Command Mode reads selected text only (absent: none). Synced |
+| `command.memory.learning` | Bool | "Learn from my changes" on the Memory page (`CommandMemoryLearning`; absent: on). Off: no learning request is made after a Command Mode paste. Saved memories are still used. Per Mac, not synced |
 | `llm.reasoningOff.rejectedModels` | [String] | Per Mac, not synced. `host\|model` of up to 32 models that refused `reasoning.effort = "none"`; their requests leave the field out (`ChatReasoningSupport`) |
 | `screenContext.enabled` | Bool | Screen context capture enabled |
 | `screenContext.captureMode` | String | Capture mode (image/text) |
@@ -686,7 +752,7 @@ Qwen3-ASR 0.6B weights are not stored under Application Support. speech-swift ca
 | `simple.dictation.settings` | Data | Dictation prompt settings. On load, rules that exactly match an earlier default are upgraded once to the current default and saved; any other rules text is left as is |
 | `simple.command.settings` | Data | Command prompt settings |
 | `simple.dictation.promptTemplates` | Data | Custom dictation prompt templates |
-| `simple.sidebar.selection` | String | Selected sidebar item. Defaults to `history` (the All Timeline); `dictations`, `commands` and `meetings` are the other Timeline filters |
+| `simple.sidebar.selection` | String | Selected sidebar item. Defaults to `history` (the All Timeline); `dictations`, `commands` and `meetings` are the other Timeline filters. An older version reads `memory` (#227) as `history` |
 | `qa.meetings.forceFullRecovery` | Bool | Debug QA builds only (compiled out of Release): rebuild the whole meeting transcript from retained audio at Stop |
 | `qa.insertion.targetBundle` | String | Debug QA builds only (compiled out of Release): the only bundle id a QA build may paste into |
 | `qa.meetings.failSonioxAsyncRecovery` | Bool | Debug QA builds only (compiled out of Release): make Soniox async recovery fail so local recovery runs |
@@ -954,6 +1020,9 @@ struct AppConfig {
 
 ### Changelog
 
+- **v1.41 (December 27, 2026)**: Added `command.memory.learning` (per Mac, not synced; absent: on)
+  and the sidebar value `memory`. A dormant learnt memory is now removed 90 days after it was saved
+  as dormant instead of 180 days after its last use. No schema change.
 - **v1.40 (December 26, 2026)**: Added `command.lookup.enabled` and `command.context.excludedApps`
   (synced, absent until changed), and the in-memory `lookup` and `references` of a `CommandSession`.
 - **v1.39 (December 26, 2026)**: Added Command Mode's own LLM keys, `command.llm.model` (per Mac,

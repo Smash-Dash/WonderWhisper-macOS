@@ -310,6 +310,22 @@ started, only when the user says so.
 - Command Mode always uses its model, also with cleanup off, and never the cleanup rules of
   dictation. Its log line per turn has times only, no text.
 
+## Command Mode › Memory
+
+Paper page "Command Mode" (Memory page; Memory page, empty and menus). Issue #227. The rules for
+what is learnt, suspended and removed are in `datamodel.md`.
+
+- Every memory is on one page, where it applies: Everywhere, one app, or Still learning. One that
+  is not in use stays visible and says why. An open row shows the words it was learnt from.
+- The user can add, edit, pin and delete a memory and choose where it is used. Adding, or using one
+  again, first shows what it would replace. Undo is offered after adding, editing and "Use again".
+- A deleted memory is not learnt again; the user can still add it. Delete Everything also removes
+  the examples and leaves History alone. Both ask first, and Return does not confirm.
+- "Learn from my changes" is on until the user turns it off, on each Mac by itself. Off, nothing is
+  sent after a paste and saved memories are still used. The page says what the request holds.
+- A file that cannot be read is never overwritten: a damaged one is set aside, a newer one is left
+  alone, and one changed by another copy of the app is read again.
+
 ## Meetings › Live window › Ask
 
 No Paper frame: styled from the live window's existing components (issue #33).
