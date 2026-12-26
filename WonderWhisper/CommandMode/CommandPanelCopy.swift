@@ -31,11 +31,10 @@ enum CommandPanelCopy {
   static let writerFailed = "Couldn’t write a draft. Try again."
   static func keptWordsWouldChange(_ words: [String]) -> String {
     words.count == 1
-      ? "Your draft hasn’t changed. That would have altered “\(short(words[0]))”."
-      : "Your draft hasn’t changed. That would have altered words you’re keeping."
+      ? "Your draft hasn’t changed. That would have changed “\(short(words[0]))”."
+      : "Your draft hasn’t changed. That would have changed kept words."
   }
-  static let restWouldChange =
-    "Your draft hasn’t changed. That would have altered other parts of it."
+  static let restWouldChange = "Your draft hasn’t changed. That would have changed other parts."
   static let stopped = "Stopped. Try again when you’re ready."
   static func transcriptionFailed(isInHistory: Bool) -> String {
     isInHistory
