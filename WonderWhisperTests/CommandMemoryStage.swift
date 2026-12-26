@@ -205,6 +205,14 @@ final class CommandMemoryStage {
 
   // MARK: - Capture
 
+  /// One control as it is drawn now, to compare with itself later.
+  func image(of id: String) throws -> Data {
+    let area = host.convert(try frame(id), from: nil)
+    let rep = try #require(host.bitmapImageRepForCachingDisplay(in: area))
+    host.cacheDisplay(in: area, to: rep)
+    return try #require(rep.tiffRepresentation)
+  }
+
   func capture(to directory: String, name: String) throws {
     host.layoutSubtreeIfNeeded()
     let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))

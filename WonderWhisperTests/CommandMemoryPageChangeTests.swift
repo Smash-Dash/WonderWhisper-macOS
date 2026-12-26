@@ -38,8 +38,11 @@ struct CommandMemoryPageChangeTests {
     await until("the pin is being saved") { fixture.gate.holdsASave }
     model.askToDelete(Fixture.signOff.id)
     await stage.settle()
+    let red = try stage.image(of: ConfirmationCard.confirmID)
+    #expect(try stage.image(of: ConfirmationCard.confirmID) == red)
     try await stage.click(ConfirmationCard.confirmID)
     #expect(model.isConfirming && model.confirmation != nil, "the question stays until it is done")
+    #expect(try stage.image(of: ConfirmationCard.confirmID) != red, "and looks disabled")
     // Disabled: neither button nor key does anything more.
     try await stage.click(ConfirmationCard.cancelID)
     await stage.press(.escape)
@@ -88,19 +91,6 @@ struct CommandMemoryPageChangeTests {
     await confirm.value
     #expect(model.memory.records.isEmpty && model.confirmation == nil)
     #expect(model.notice?.text == Copy.deletedEverything)
-  }
-
-  @Test func aDisabledDeleteButtonLooksDisabled() throws {
-    func image(isWorking: Bool) throws -> Data {
-      let card = ConfirmationCard(
-        title: "Delete?", message: "Gone for good.", confirmTitle: "Delete", isWorking: isWorking,
-        onCancel: {}, onConfirm: {}
-      )
-      let renderer = ImageRenderer(content: Button("Delete") {}
-        .buttonStyle(.destructive).disabled(card.isWorking))
-      return try #require(renderer.nsImage?.tiffRepresentation)
-    }
-    #expect(try image(isWorking: true) != image(isWorking: false))
   }
 
   @Test func tryAgainIsOffWhileItReads() async throws {
