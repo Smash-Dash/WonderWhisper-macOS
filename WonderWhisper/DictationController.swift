@@ -81,6 +81,10 @@ actor DictationController {
         var transcriptionModel: String
         var transcriptionSeconds: Double
         var totalSeconds: Double
+        /// What was copied just before the recording, when clipboard context is on.
+        var clipboardText: String? = nil
+        /// Nothing was said into the microphone.
+        var isSilent = false
     }
     private(set) var state: State = .idle {
         didSet {
@@ -126,7 +130,6 @@ actor DictationController {
     private let inserter: DictationTextInserting
     private let screenContext: any DictationScreenContextProviding
     private let history: HistoryStore?
-    private let conversationHistoryStore: ConversationHistoryStore
     /// Holds `dictation.deterministicFormatting.enabled`; tests pass their own suite.
     private let formattingDefaults: UserDefaults
 
@@ -246,7 +249,6 @@ actor DictationController {
         self.clipboardMonitor = clipboardMonitor
         self.history = history
         self.fileFallbackTranscriber = fileFallbackTranscriber
-        self.conversationHistoryStore = ConversationHistoryStore()
         self.formattingDefaults = formattingDefaults
     }
 
@@ -881,55 +883,17 @@ actor DictationController {
                 let gatheredBeforePrompt = stageTimings?.contextGather ?? 0
                 stageTimings?.contextGather = gatheredBeforePrompt + (llmStart - promptStart)
                 do {
-                    // Handle conversation mode if enabled for this prompt
-                    if let prompt = currentPrompt, prompt.conversationModeEnabled {
-                        // Check if provider changed and clear history if so
-                        _ = await conversationHistoryStore.checkProviderChange(for: prompt.id, currentProvider: llmSettings.model, currentEndpoint: llmSettings.endpoint)
-
-                        // Build context with prior messages
-                        let contextMessages = await conversationHistoryStore.getContextMessages(for: prompt.id, count: prompt.conversationContextMessages)
-
-                        // Build full message list with conversation context
-                        var fullPrompt = userMsg
-                        if !contextMessages.isEmpty {
-                            let contextStr = contextMessages.map { msg in
-                                let roleLabel = msg.role.uppercased()
-                                return "\(roleLabel): \(msg.content)"
-                            }.joined(separator: "\n\n")
-                            fullPrompt = contextStr + "\n\nUSER: " + userMsg
-                        }
-
-                        // Send to LLM with full context
-                        let answer = await llm.processStreamed(
-                            text: fullPrompt, userPrompt: userPrompt, settings: llmSettings
-                        )
-                        noteCleanup(answer)
-                        output = try PromptBuilder.removingCursorMarker(from: answer.result.get())
-
-                        // Store both user and assistant messages
-                        await conversationHistoryStore.addMessages(to: prompt.id, messages: [
-                            PromptConversationMessage(role: "user", content: transcript),
-                            PromptConversationMessage(role: "assistant", content: output)
-                        ])
-
-                        // Update provider info
-                        await conversationHistoryStore.updateProvider(for: prompt.id, provider: llmSettings.model, endpoint: llmSettings.endpoint)
-
-                        AppLog.dictation.log("Conversation mode: stored \(contextMessages.count) context messages")
-                    } else {
-                        // Standard non-conversation mode
-                        let answer = await llm.processStreamed(
-                            text: userMsg, userPrompt: userPrompt, settings: llmSettings,
-                            dictation: Self.isDictationCleanup(currentPrompt)
-                                ? DictationCleanupRequest(transcript: transcript) : nil
-                        )
-                        noteCleanup(answer)
-                        output = try PromptBuilder.removingCursorMarker(from: answer.result.get())
-                        if Self.isDictationCleanup(currentPrompt), Self.isBlank(output),
-                           DeterministicDictationFormatter.format(transcript) != "" {
-                            stageTimings?.llmOutcome = .error
-                            output = transcript
-                        }
+                    let answer = await llm.processStreamed(
+                        text: userMsg, userPrompt: userPrompt, settings: llmSettings,
+                        dictation: Self.isDictationCleanup(currentPrompt)
+                            ? DictationCleanupRequest(transcript: transcript) : nil
+                    )
+                    noteCleanup(answer)
+                    output = try PromptBuilder.removingCursorMarker(from: answer.result.get())
+                    if Self.isDictationCleanup(currentPrompt), Self.isBlank(output),
+                       DeterministicDictationFormatter.format(transcript) != "" {
+                        stageTimings?.llmOutcome = .error
+                        output = transcript
                     }
 
                     llmDT = now() - llmStart
@@ -1355,8 +1319,11 @@ actor DictationController {
         await stopAndProcess(userPrompt: userPrompt, onCaptureStopped: onCaptureStopped)
     }
 
+    /// `savesFailedRecording`: a recording that cannot be transcribed goes to History, where it
+    /// can be transcribed again.
     func finishTranscriptionOnly(
         activePrompt: PromptConfiguration? = nil,
+        savesFailedRecording: Bool = false,
         trigger: DictationTriggerTimes? = nil,
         onCaptureStopped: (@Sendable () async -> Void)? = nil
     ) async throws -> TranscriptionOnlyResult? {
@@ -1415,6 +1382,7 @@ actor DictationController {
             transcript = applyVocabularyCorrections(to: transcript)
             let contextStart = now()
             stageTimings?.vocabulary = contextStart - vocabularyStart
+            let isSilent = stageTimings?.outcome == "silent"
             stageTimings?.outcome = "transcriptOnly"
 
             let textContext = takeTextContext()
@@ -1434,11 +1402,34 @@ actor DictationController {
                 activeTextField: activeTextFieldForHistory,
                 transcriptionModel: transcriberSettings.model,
                 transcriptionSeconds: transcribeDT,
-                totalSeconds: Date().timeIntervalSince(overallStart)
+                totalSeconds: Date().timeIntervalSince(overallStart),
+                clipboardText: clipboardSnapshotForSession,
+                isSilent: isSilent
             )
         } catch {
             AppLog.dictation.error("Transcription-only pipeline error: \(SpeechEngineLog.describe(error), privacy: .public)")
             stageTimings?.outcome = "error"
+            if savesFailedRecording {
+                await history?.append(
+                    fileURL: recordingFileURL,
+                    appName: app?.appName,
+                    bundleID: screenContextEnabled ? app?.bundleID : nil,
+                    transcript: "",
+                    output: "",
+                    screenContext: nil,
+                    screenContextMethod: nil,
+                    screenImage: nil,
+                    selectedText: nil,
+                    activeTextField: nil,
+                    transcriptionModel: transcriberSettings.model,
+                    llmModel: nil,
+                    transcriptionSeconds: nil,
+                    llmSeconds: nil,
+                    totalSeconds: nil,
+                    promptID: activePrompt?.id,
+                    captureOutcome: .transcriptionFailed
+                )
+            }
             await endSession(.error(error.localizedDescription))
             throw error
         }
@@ -1497,6 +1488,16 @@ actor DictationController {
         inserter.insert(text, targetProcessIdentifier: nil)
         state = .idle
         return true
+    }
+
+    /// Pastes a Command draft into `target` (nil: WonderWhisper itself), once
+    /// `CommandPasteGuard` has allowed it. Nil when a recording or a paste is in progress.
+    func insertCommandDraft(_ text: String, target: pid_t?) -> DictationPasteMethod? {
+        guard !isSessionActive else { return nil }
+        state = .inserting
+        let method = inserter.insert(text, targetProcessIdentifier: target)
+        state = .idle
+        return method
     }
 
     /// Paste Last: the dictation that just finished while History has not published it,
