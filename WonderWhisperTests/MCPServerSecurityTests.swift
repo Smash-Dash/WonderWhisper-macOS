@@ -299,15 +299,33 @@ struct MCPServerSecurityTests {
     var limits = MCPServerLimits.standard
     limits.maximumConnections = 2
     limits.headerTimeout = 3
-    let server = try await MCPTestServer(limits: limits)
-    let idle = (0..<2).compactMap { _ in MCPRawHTTP.connectSocket(port: server.port) }
-    defer { idle.forEach { close($0) } }
-    #expect(idle.count == 2)
-    try await Task.sleep(nanoseconds: 200_000_000)
+    // Hold two complete requests in the handler. Idle sockets could time out before the
+    // test resumed, and a successful connect alone says nothing about server admission.
+    let handler = HeldRequests()
+    defer { handler.gate.open() }
+    let server = try await MCPTestServer(limits: limits, handler: handler)
+    let clients = (0..<2).compactMap { _ in MCPRawHTTP.connectSocket(port: server.port) }
+    defer { clients.forEach { close($0) } }
+    try #require(clients.count == 2)
+    let request = MCPRawHTTP.request(
+      port: server.port,
+      headers: MCPTestServer.jsonHeaders + [("Authorization", "Bearer \(MCPTestServer.token)")],
+      body: MCPTestServer.initialize
+    )
+    for client in clients { try #require(MCPRawHTTP.sendAll(client, request)) }
+    for _ in 0..<1_000 where handler.gate.arrivalCount < 2 {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(handler.gate.arrivalCount == 2)
     let extra = try #require(MCPRawHTTP.connectSocket(port: server.port))
     defer { close(extra) }
-    // The server closes it without a reply.
+    // Closed without a reply, before either admitted client has given up its slot.
     #expect(await MCPRawHTTP.receiveAll(extra).isEmpty)
+    #expect(server.server.openConnectionCount == 2)
+    handler.gate.open()
+    for client in clients {
+      #expect(MCPRawHTTP.parse(await MCPRawHTTP.receiveAll(client))?.status == 200)
+    }
   }
 
   // MARK: - Port and threading
@@ -374,6 +392,15 @@ final class TestClock: @unchecked Sendable {
 
 final class StatusBox: @unchecked Sendable {
   var value: Int?
+}
+
+private struct HeldRequests: MCPRequestHandling {
+  let gate = DictationReplayHarness.Gate()
+
+  func handle(_ request: MCPHTTPRequest) async -> MCPHTTPResponse {
+    await gate.wait()
+    return .json(200, ["ok": true])
+  }
 }
 
 final class ThreadProbe: MCPRequestHandling, @unchecked Sendable {

@@ -104,12 +104,11 @@ struct MCPPublicAccessSettingsClickTests {
     -> (MCPServerController, () -> Void) {
     let suite = "WonderWhisperTests.MCPPublicUI.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
-    defaults.set(MCPRawHTTP.freePort(), forKey: MCPServerController.DefaultsKey.port)
     let store = try MCPTestMeetingStore()
     let controller = MCPServerController(defaults: defaults,
                                          tokenStore: MCPInMemoryTokenStore(),
                                          meetingsDirectory: { store.meetingsDirectory },
-                                         funnel: fake.funnel)
+                                         funnel: fake.funnel, useEphemeralPort: true)
     return (controller, {
       controller.shutdown()
       _ = store
@@ -152,9 +151,7 @@ private final class Stage {
     window.alphaValue = 0
     let host = NSHostingView(rootView: AnyView(view))
     host.frame = NSRect(origin: .zero, size: Self.size)
-    window.contentView = host
     self.host = host
-    window.orderFrontRegardless()
   }
 
   func close() {
@@ -163,9 +160,7 @@ private final class Stage {
   }
 
   func settle(seconds: Double = 0.4) async {
-    host.layoutSubtreeIfNeeded()
-    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-    host.layoutSubtreeIfNeeded()
+    await SyntheticClickGate.settle(window, host: host, seconds: seconds)
   }
 
   /// The anchor's centre in window coordinates, or nil when the control isn't shown.

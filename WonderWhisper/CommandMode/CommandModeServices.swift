@@ -10,16 +10,26 @@ struct CommandModeServices {
   var place: @Sendable (pid_t) -> CommandPlace
   /// Asks an app that tells nothing through Accessibility to turn it on.
   var askToExpose: @Sendable (ContextTarget) -> CommandExposure.Answer
-  /// Whether something is selected in an app that still tells nothing, found out with its Copy
-  /// menu item. False also when it has none.
-  var copiesSomething: @Sendable (ContextTarget) -> Bool
+  /// Whether something is selected in an app that does not tell of its selection, found out with
+  /// its Copy menu item.
+  var probeSelection: @Sendable (ContextTarget) -> SelectionCopyFallback.Answer
   /// The selected text, copied when the app does not tell it otherwise.
   var selectedText: @Sendable (ContextTarget) -> String?
   var fieldText: @Sendable (ContextTarget) -> ActiveTextFieldContext?
+  /// The text of one field, whether or not it still has the focus.
+  var text: @Sendable (_ field: any ContextAXElement, _ target: ContextTarget)
+    -> ActiveTextFieldContext?
+  /// Keeps typed keys from every app until they are handed over. Ends by itself soon after.
+  var holdKeys: () -> CommandKeysHeld
   var write: @Sendable (
     _ messages: [CommandPrompt.Message], _ settings: CommandLLMSettings,
     _ onText: @escaping @Sendable (String) -> Void
   ) async throws -> String
+  /// Does what an insertion can do ahead of it, so that less time is left between the last look
+  /// at the place and the paste.
+  var prepareInsertion: @Sendable (ContextTarget) async -> Void
+  /// Forgets that again when there is no insertion.
+  var discardInsertion: @Sendable () async -> Void
   /// Nil when the paste could not start because something else is being recorded or pasted.
   var insert: @Sendable (_ text: String, _ target: pid_t?) async -> DictationPasteMethod?
   var save: (CommandHistoryRecord) -> Void

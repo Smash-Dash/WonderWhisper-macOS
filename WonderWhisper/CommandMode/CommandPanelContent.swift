@@ -127,7 +127,7 @@ struct CommandPanelContent: Equatable {
       } else {
         keys = [talkAgain] + (session.canUndo ? [undo] : []) + [close]
       }
-      if session.canPaste || session.state == .ready {
+      if session.hasPaste || session.state == .ready {
         let title = session.pastesAsSpoken ? CommandPanelCopy.pasteAsSpoken : CommandPanelCopy.paste
         button = Button(
           title: session.placeMismatch == nil ? title : CommandPanelCopy.pasteHere,

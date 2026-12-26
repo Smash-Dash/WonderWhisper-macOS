@@ -17,7 +17,7 @@ final class CommandPanelController: CommandPanelPresenting {
   private let orderFront: (NSPanel) -> Void
   /// Gives the panel the keyboard. Tests never take it.
   private let makeKey: (NSPanel) -> Void
-  let window: CommandPanelWindow
+  let window = CommandPanelWindow()
   private var clickMonitor: Any?
   private var announced: CommandSession.State?
   private var shownSession: Int?
@@ -26,14 +26,12 @@ final class CommandPanelController: CommandPanelPresenting {
   init(
     commandMode: CommandModeController, shortcut: @escaping () -> String,
     level: AnyPublisher<Float, Never>, heard: AnyPublisher<String, Never>,
-    window: CommandPanelWindow = CommandPanelWindow(),
     orderFront: @escaping (NSPanel) -> Void = { $0.orderFrontRegardless() },
     makeKey: @escaping (NSPanel) -> Void = { $0.makeKey() }
   ) {
     self.commandMode = commandMode
     self.shortcut = shortcut
     self.level = level
-    self.window = window
     self.orderFront = orderFront
     self.makeKey = makeKey
     window.onAction = { [weak self] in self?.perform($0) }

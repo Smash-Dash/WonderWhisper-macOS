@@ -200,10 +200,20 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   (`CommandSession.writeAgain`), never a third.
 - `CommandPasteGuard` compares the place frozen at key-down with the place now. The last reading of
   the place is the last thing before the insertion: read nothing after it. When it cannot tell,
-  it refuses. Titles are compared without unread counts (`CommandPlace.withoutUnread`). `insertCommandDraft` is called once per Return and never retried.
+  it refuses. Titles are compared without unread counts (`CommandPlace.withoutUnread`).
+  `insertCommandDraft` is called once per Return and never retried. The text is looked for in the
+  element that was checked, never in whatever has the focus by then.
+- `CommandKeyHold` keeps typed keys from every app between Return and the text being in the field
+  (`CommandHeldKeys` has the rules, tested without a keyboard). Whoever holds must let go on every
+  path, and before the panel takes the keyboard again; the hold also ends by itself. Events posted
+  while the tap is on pass through it: switch it off before keys are sent on from anywhere else
+  than its callback, or they change their order. Its tap comes after those of the shortcuts, which
+  have to see every key once and when it is typed. Nothing is pasted once `mayPaste` is false.
+- What arrives late for a recording names it with `CommandModeController.Turn`, never with a turn
+  number alone: every session counts its turns from 1.
 - An app that tells nothing through Accessibility is asked to (`AppAccessibilitySwitch`), for as long
   as `CommandExposure` lasts: one per opening of a session, ended when it is pasted, closed or
-  cancelled and at quit. New browsers go in `AppAccessibilitySwitch.browsers`. Never set
+  cancelled and at quit. A place is read only once earlier ends are through. New browsers go in `AppAccessibilitySwitch.browsers`. Never set
   `AXEnhancedUserInterface` anywhere else, and never turn it off when it was on before.
 - Every recording has one owner: the History entry of a session with one turn, or nobody, and then
   `CommandModeController` deletes it.
@@ -303,6 +313,11 @@ view-model tests write.
 resolves to the test-only service `com.danekapoor.hermeswhisper.tests`, never the shipping or
 legacy service (`KeychainIsolationTests`). Render and snapshot tests make no network calls: the
 model browser and the OpenRouter voice model list skip their fetch under the test runner.
+
+For a test host that must have a separate bundle ID, build the ordinary app from the same
+revision without launching it, set `TEST_RUNNER_WW_TEST_SHIPPING_APP` to that .app path and use
+`PRODUCT_BUNDLE_IDENTIFIER = org.qa.$(inherited)` in the test build's override xcconfig.
+`StorageIdentityPinTests` checks both products. Normal runs still pin the host directly.
 
 Hands-on QA runs a Debug build re-signed with a different bundle identifier
 (`AppConfig.isQABuild`): its own defaults domain, Keychain service and storage under `$WW_QA_ROOT`,
@@ -666,6 +681,9 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   Command" is in the menu bar menu. Pasting through the menu bar, dictations included, no longer
   takes "Undo Paste" for Paste (`InsertionService.isPasteItem`). The Command page has no "Selected
   text" switch any more: a session always reads the selection.
+- 2026-12-26 (#231) MCP quit warns if discovery is still pending at the deadline. Controller
+  tests bind port zero, click suites queue first layouts, and timing tests coordinate on the
+  release task, held transcript samples and admitted connections.
 - 2026-12-26 (#223) Command Mode has its own model settings: Settings → Models has a Dictation and
   a Command section, each with Model, Routing priority and Reasoning, and Command also has
   Timeout. New keys `command.llm.{model,reasoning,routing,timeout}`; the model stays on each Mac

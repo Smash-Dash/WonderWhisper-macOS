@@ -60,6 +60,8 @@ struct CommandSession: Equatable, Sendable {
   private(set) var placeMismatch: CommandPlaceMismatch?
   /// Why the last paste was not sent, when there is something to say about it.
   private(set) var pasteProblem: String?
+  /// The session was opened again and the app does not tell its place yet.
+  var isWaitingForPlace = false
   /// Words the user asked to keep, also those let go again.
   private var locks: [CommandLock] = []
   /// Turns whose locks do not count: read as text after all, or undone when they did nothing else.
@@ -132,9 +134,11 @@ struct CommandSession: Equatable, Sendable {
   var lockedPhrases: [String] { draft.map { phrases(lockedIn: $0) } ?? [] }
   var canUnlock: Bool { isAtRest }
   var canEdit: Bool { isAtRest && cursor != nil }
-  var canPaste: Bool { isAtRest && pasteText != nil }
+  var canPaste: Bool { hasPaste && !isWaitingForPlace }
+  /// Whether there is something to paste, now or once the app has told where.
+  var hasPaste: Bool { isAtRest && pasteText != nil }
   /// Whether the next paste goes to a place the user still has to click.
-  var asksForPlace: Bool { canPaste && placeMismatch != nil }
+  var asksForPlace: Bool { hasPaste && placeMismatch != nil }
   /// Whether pasting now would paste the words as spoken, because no draft came of them.
   var pastesAsSpoken: Bool { pasteText != nil && writtenDraft == nil }
   var canReopen: Bool {
@@ -222,9 +226,12 @@ struct CommandSession: Equatable, Sendable {
     return beginWriting(readAs: nil, change: draftChange)
   }
 
-  mutating func transcriptionFailed(turn: Int, isInHistory: Bool) {
-    guard turn == turnID, state == .listening || state == .transcribing else { return }
+  /// False when that turn is no longer under way.
+  @discardableResult
+  mutating func transcriptionFailed(turn: Int, isInHistory: Bool) -> Bool {
+    guard turn == turnID, state == .listening || state == .transcribing else { return false }
     state = .failed(.transcription(isInHistory: isInHistory))
+    return true
   }
 
   // MARK: - Writing

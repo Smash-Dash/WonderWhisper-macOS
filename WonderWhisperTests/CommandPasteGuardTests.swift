@@ -190,6 +190,22 @@ struct CommandPasteGuardTests {
     #expect(isPasted("new line", before: 8, in: "new line", earlier: nil))
   }
 
+  @Test func pastedTextIsRecognisedInFrontOfWhatWasTypedAfterIt() {
+    let earlier = ActiveTextFieldContext(text: "new line, a", cursorLocation: 11)
+    func isPasted(_ text: String, before cursor: Int) -> Bool {
+      CommandPasteGuard.isPasted(
+        "new line", from: earlier, to: ActiveTextFieldContext(text: text, cursorLocation: cursor)
+      )
+    }
+    #expect(isPasted("new line, a new line ok", before: 23))
+    // Only typed, and the words were there before.
+    #expect(!isPasted("new line, a ok", before: 14))
+    // Nobody knows what a field that told nothing held before.
+    #expect(!CommandPasteGuard.isPasted(
+      "new line", from: nil, to: ActiveTextFieldContext(text: "a new line", cursorLocation: 10)
+    ))
+  }
+
   @Test func fieldThatIgnoredThePasteIsNotConfirmed() {
     let field = ActiveTextFieldContext(text: "a new line", cursorLocation: 10)
     #expect(!CommandPasteGuard.isPasted("new line", from: field, to: field))
@@ -197,6 +213,21 @@ struct CommandPasteGuardTests {
     // The same words over themselves only move the cursor.
     let selected = ActiveTextFieldContext(text: "a new line", cursorLocation: 2)
     #expect(CommandPasteGuard.isPasted("new line", from: selected, to: field))
+  }
+
+  /// The paste went elsewhere: the field lost the focus and stopped telling its cursor.
+  @Test func aCursorThatIsGoneIsNotAPaste() {
+    func isPasted(_ text: String, from earlier: String, cursor: Int, to field: String) -> Bool {
+      CommandPasteGuard.isPasted(
+        text, from: ActiveTextFieldContext(text: earlier, cursorLocation: cursor),
+        to: ActiveTextFieldContext(text: field, cursorLocation: nil)
+      )
+    }
+    #expect(!isPasted("world", from: "Hello world", cursor: 5, to: "Hello world"))
+    #expect(!isPasted("Done.", from: "Done.", cursor: 5, to: "Done."))
+    #expect(!isPasted("world", from: "Hello world", cursor: 5, to: "Hello, world"))
+    // It arrived, and the focus went on afterwards.
+    #expect(isPasted("new world", from: "Hello world", cursor: 5, to: "Hello new world world"))
   }
 
   /// Chat and mail apps change their title when something arrives.

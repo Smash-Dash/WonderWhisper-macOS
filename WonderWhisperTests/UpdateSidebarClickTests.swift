@@ -116,7 +116,7 @@ struct OffscreenControl {
   var centre: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
   /// Whether AppKit's hit test at the centre reaches the hosting view's tree.
   let hitLands: Bool
-  /// Whether the hit test returned an AppKit control (which gets `performClick`, not events).
+  /// Whether the hit test returned an AppKit control.
   let hitsAppKitControl: Bool
   /// The class the hit test returned, for failure messages.
   let hitClass: String
@@ -143,9 +143,7 @@ final class OffscreenClickStage {
       view.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     ))
     host.frame = NSRect(origin: .zero, size: size)
-    window.contentView = host
     self.host = host
-    window.orderFrontRegardless()
   }
 
   func close() {
@@ -154,9 +152,7 @@ final class OffscreenClickStage {
   }
 
   func settle(seconds: Double = 0.4) async {
-    host.layoutSubtreeIfNeeded()
-    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-    host.layoutSubtreeIfNeeded()
+    await SyntheticClickGate.settle(window, host: host, seconds: seconds)
   }
 
   /// The control marked with this anchor, or nil when it isn't shown.
@@ -173,16 +169,13 @@ final class OffscreenClickStage {
                         hitClass: hit.map { String(describing: type(of: $0)) } ?? "nil")
   }
 
-  /// Clicks a found control. Settings is a `.borderless` button, which SwiftUI draws as an
-  /// AppKit button: a synthetic mouse-down there would start AppKit's tracking loop, which waits
-  /// for a real mouse-up. So an AppKit button under the point is pressed with `performClick`, and
-  /// SwiftUI-drawn controls (the update control) get the synthetic events.
+  /// AppKit tracks the press inside mouseDown. Queue its matching up event first, as in
+  /// ModelsSettingsClickTests, so tracking has no reason to wait for input or animate a flash.
   func press(_ control: OffscreenControl) async {
     var view = hitView(at: control.centre)
     while let current = view, !(current is NSControl), current !== host { view = current.superview }
-    if let button = view as? NSButton {
-      button.performClick(nil)
-      await settle()
+    if view is NSButton {
+      await click(control.centre, tracksMouse: true)
     } else if view is NSControl {
       Issue.record("An AppKit \(control.hitClass) is under the control; not clicked")
     } else {
@@ -196,15 +189,21 @@ final class OffscreenClickStage {
   }
 
   /// A mouse-down and mouse-up at a window point, sent to this window only.
-  func click(_ point: CGPoint) async {
+  func click(_ point: CGPoint, tracksMouse: Bool = false) async {
     await SyntheticClickGate.run {
-      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-        guard let event = NSEvent.mouseEvent(
+      func event(_ type: NSEvent.EventType) -> NSEvent? {
+        NSEvent.mouseEvent(
           with: type, location: point, modifierFlags: [],
           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
           context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
-        ) else { continue }
-        window.sendEvent(event)
+        )
+      }
+      guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return }
+      if tracksMouse { NSApp.postEvent(up, atStart: true) }
+      window.sendEvent(down)
+      if !tracksMouse {
+        await settle(seconds: 0.15)
+        window.sendEvent(up)
         await settle(seconds: 0.15)
       }
       await settle()

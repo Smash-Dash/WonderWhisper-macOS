@@ -124,6 +124,22 @@ struct CommandDictationPathTests {
     await harness.controller.cancel()
   }
 
+  @Test func draftIsPreparedAheadButNeverDuringADictation() async throws {
+    let harness = try await Harness.make()
+    defer { harness.cleanUp() }
+    await harness.controller.prepareCommandDraft(for: "test.app")
+    _ = await harness.controller.insertCommandDraft("One.", target: 501)
+    await harness.controller.discardCommandDraft()
+    #expect(harness.inserter.calls == ["prepare", "insert", "discard", "discard"])
+    await harness.startRecording()
+    let calls = harness.inserter.calls
+    await harness.controller.prepareCommandDraft(for: "test.app")
+    await harness.controller.discardCommandDraft()
+    // Its own preparation may have joined them, a discard can only be the draft's.
+    #expect(harness.inserter.calls.filter { $0 == "discard" } == calls.filter { $0 == "discard" })
+    await harness.controller.cancel()
+  }
+
   /// The session reads the selection and the field itself, for the paste guard.
   @Test func commandTurnReadsScreenAndClipboardOnlyAtTheStart() {
     let url = URL(fileURLWithPath: "/dev/null")

@@ -94,7 +94,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// not outlive the server.
   func applicationWillTerminate(_ notification: Notification) {
     SystemAudioController.shared.restoreImmediatelyForQuit()
-    CommandExposure.endAllForQuit()
+    CommandExposure.Line.live.endAllForQuit()
+    CommandKeyHold.endForQuit()
     MCPServerController.shared.endPublicAccessForQuit()
   }
 }

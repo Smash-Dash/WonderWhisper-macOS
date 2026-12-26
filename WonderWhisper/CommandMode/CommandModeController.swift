@@ -16,7 +16,7 @@ final class CommandModeController {
   }
 
   /// What was read of the place when the session started.
-  private struct Reading: @unchecked Sendable {
+  fileprivate struct Reading: @unchecked Sendable {
     let place: CommandPlace
     /// The selection exactly as it is in the app, with the spaces around it.
     let selection: String?
@@ -26,13 +26,11 @@ final class CommandModeController {
   /// What belongs to one session besides its state. Work still under way for another session is
   /// recognised by its run not being the current one.
   @ObservationIgnored private var run = Run()
-  private final class Run {
+  fileprivate final class Run {
     var target: ContextTarget?
     /// Keeps the target describing its windows while the session is open.
     var exposure = CommandExposure()
     var place: Task<CommandPlace, Never>?
-    /// The same for a session that was opened again, whose place is not read again.
-    var exposing: Task<Void, Never>?
     var reading: Task<Reading, Never>?
     var selection: String?
     var context = CommandContext()
@@ -43,6 +41,13 @@ final class CommandModeController {
     var saved: (transcript: String, output: String)?
     var timings: CommandTurnTimings?
     var pastedNotice: Task<Void, Never>?
+  }
+
+  /// Names one recording: which session it belongs to and which turn it is there. What arrives
+  /// for it later says so with this, because a later session counts its turns from 1 again.
+  struct Turn {
+    fileprivate let run: Run
+    fileprivate let number: Int
   }
 
   private(set) var session: CommandSession?
@@ -68,6 +73,10 @@ final class CommandModeController {
   @ObservationIgnored private let exposureLimit: TimeInterval
   /// How long the panel says that a paste could not be confirmed.
   @ObservationIgnored private let noticeTime: TimeInterval
+  /// How long typed keys wait for the text to show up in the field, and how long in an app that
+  /// does not show it. An app has the paste by then, but some let a key overtake it.
+  private static let keyWait: TimeInterval = 0.3
+  private static let blindKeyWait: TimeInterval = 0.1
 
   init(
     services: CommandModeServices, focusSettle: TimeInterval = 0.05,
@@ -82,6 +91,8 @@ final class CommandModeController {
   }
 
   var target: ContextTarget? { run.target }
+  /// Of the turn that is being transcribed or written.
+  var timings: CommandTurnTimings? { run.timings }
   var canReopen: Bool { session?.canReopen == true }
   /// Whether a session is listening, so that the panel stands in for the recording bar.
   var isListening: Bool { session?.state == .listening }
@@ -123,6 +134,7 @@ final class CommandModeController {
     let askToExpose = services.askToExpose
     let limit = exposureLimit
     return Task.detached(priority: .userInitiated) {
+      exposure.waitForEarlierEnds()
       let place = readPlace(target.processIdentifier)
       guard case .notExposed = place.field, exposure.ask({ askToExpose(target) }) else {
         return place
@@ -140,10 +152,13 @@ final class CommandModeController {
   }
 
   /// The recorder runs: what the session knows about its place can be read. Not earlier, because
-  /// the copy that reads some selections must not meet the reading of the clipboard.
+  /// the copy that reads some selections must not meet the reading of the clipboard. Not at all
+  /// when Escape has closed the session while the recorder was starting.
   func recordingStarted() {
     let run = run
-    guard run.reading == nil, let target = run.target, let place = run.place else { return }
+    guard isListening, run.reading == nil, let target = run.target, let place = run.place else {
+      return
+    }
     let selectedText = services.selectedText
     let fieldText = services.preferences().readsFieldText ? services.fieldText : { _ in nil }
     run.reading = Task.detached(priority: .userInitiated) {
@@ -191,19 +206,22 @@ final class CommandModeController {
   }
 
   /// `turn` is the one `currentTurn` named when its recording stopped.
-  func transcriptionFailed(turn: Int, isInHistory: Bool) {
-    session?.transcriptionFailed(turn: turn, isInHistory: isInHistory)
+  func transcriptionFailed(turn: Turn, isInHistory: Bool) {
+    guard turn.run === run, session?.transcriptionFailed(
+      turn: turn.number, isInHistory: isInHistory
+    ) == true else { return }
     logTimings("transcriptionFailed")
   }
 
-  var currentTurn: Int { session?.currentTurn ?? 0 }
+  var currentTurn: Turn { Turn(run: run, number: session?.currentTurn ?? 0) }
 
-  func receive(_ result: DictationController.TranscriptionOnlyResult, turn: Int) async {
-    let run = run
-    run.timings?.transcript = DictationClock.now()
+  func receive(_ result: DictationController.TranscriptionOnlyResult, turn: Turn) async {
+    let run = turn.run
+    // They can be those of a later turn by now.
+    if run.timings?.turn == turn.number { run.timings?.transcript = DictationClock.now() }
     let hasWords = result.transcript.rangeOfCharacter(from: .alphanumerics) != nil
     let reading = await run.reading?.value
-    guard run === self.run, var open = session, open.currentTurn == turn,
+    guard run === self.run, var open = session, open.currentTurn == turn.number,
           open.state == .transcribing else {
       // Closed or cancelled meanwhile. The session is not brought back, but the words are kept.
       if hasWords {
@@ -214,7 +232,7 @@ final class CommandModeController {
       return
     }
     guard hasWords else {
-      _ = open.receiveTranscript("", turn: turn)
+      _ = open.receiveTranscript("", turn: turn.number)
       session = open
       var record = record(of: result, target: run.target)
       record.captureOutcome = result.isSilent ? .silent : .transcriptionFailed
@@ -249,7 +267,7 @@ final class CommandModeController {
     run.record.transcriptionModel = result.transcriptionModel
     run.record.transcriptionSeconds =
       (run.record.transcriptionSeconds ?? 0) + result.transcriptionSeconds
-    let ticket = open.receiveTranscript(result.transcript, turn: turn)
+    let ticket = open.receiveTranscript(result.transcript, turn: turn.number)
     session = open
     if let ticket { write(ticket) }
   }
@@ -409,9 +427,15 @@ final class CommandModeController {
     guard session?.reopen() == true else { return }
     run.pastedNotice?.cancel()
     if let target = run.target {
-      run.exposure = CommandExposure()
-      let place = exposedPlace(of: target, during: run.exposure)
-      run.exposing = Task { _ = await place.value }
+      let exposure = CommandExposure()
+      run.exposure = exposure
+      let place = exposedPlace(of: target, during: exposure)
+      // Until then Return does nothing: a paste would have to wait longer than keys can be held.
+      session?.isWaitingForPlace = true
+      Task {
+        _ = await place.value
+        if run === self.run, run.exposure === exposure { session?.isWaitingForPlace = false }
+      }
     }
     present()
     panel?.takeKeyboard()
@@ -427,10 +451,13 @@ final class CommandModeController {
   func paste() {
     guard let paste = session?.beginPaste() else { return }
     let run = run
+    // What is typed from here on is meant for after the text.
+    let keys = services.holdKeys()
     // The keyboard goes back to the app before anything is checked or sent.
     dismiss()
     Task {
-      let outcome = await deliver(paste, run: run)
+      let outcome = await deliver(paste, run: run, keys: keys)
+      await keys.handOver()
       switch outcome {
       case .confirmed, .unconfirmed: run.exposure.end()
       case .refused, .notSent: break
@@ -453,36 +480,41 @@ final class CommandModeController {
   }
 
   private func deliver(
-    _ paste: CommandSession.Paste, run: Run
+    _ paste: CommandSession.Paste, run: Run, keys: CommandKeysHeld
   ) async -> CommandSession.PasteOutcome {
     guard let start = await run.reading?.value.place,
           let target = paste.here ? services.target() : run.target else {
       return .refused(.unknownPlace)
     }
-    await run.exposing?.value
     try? await Task.sleep(nanoseconds: UInt64(focusSettle * 1_000_000_000))
     let readPlace = services.place
     let selectedText = services.selectedText
-    let fieldText = services.fieldText
-    let copiesSomething = services.copiesSomething
+    let fieldText = services.text
+    let probeSelection = services.probeSelection
     let replaced = paste.here ? nil : run.selection
     let now = await Task.detached(priority: .userInitiated) {
       let now = readPlace(target.processIdentifier)
       let copied = replaced != nil && now.selection == .unreadable ? selectedText(target) : nil
-      return (place: now, copied: copied, text: fieldText(target))
+      let text = now.element.flatMap { fieldText($0, target) }
+      return (place: now, copied: copied, text: text)
     }.value
     let expected = paste.here ? now.place : start
     var mismatch = CommandPasteGuard.mismatch(
       from: expected, to: now.place, replacing: replaced, copiedSelection: now.copied
     )
-    if mismatch == nil, !paste.here, case .notExposed = now.place.field {
-      // The panel cannot have said that text is selected there, and the paste would replace it.
-      let isSelected = await Task.detached(priority: .userInitiated) {
-        copiesSomething(target)
+    if mismatch == nil, !paste.here, replaced == nil, now.place.selection == .unreadable {
+      // Text can be selected there that the panel never showed, and the paste would replace it.
+      let selected = await Task.detached(priority: .userInitiated) {
+        probeSelection(target)
       }.value
-      if isSelected { mismatch = .unknownPlace }
+      switch selected {
+      case .nothing: break
+      case .something where now.place.element != nil: mismatch = .selectionChanged
+      case .something, .unknown: mismatch = .unknownPlace
+      }
     }
     if mismatch == nil {
+      await services.prepareInsertion(target)
       // All of that takes a moment, in which the user can go elsewhere in the same app. Nothing
       // is read between this and the insertion.
       let last = await Task.detached(priority: .userInitiated) {
@@ -493,8 +525,14 @@ final class CommandModeController {
       )
     }
     if let mismatch {
+      await services.discardInsertion()
       AppLog.insertion.log("Command paste refused: \(mismatch.rawValue, privacy: .public)")
       return .refused(mismatch)
+    }
+    guard keys.mayPaste() else {
+      await services.discardInsertion()
+      AppLog.insertion.log("Command paste refused: the place took too long to read")
+      return .notSent(CommandPanelCopy.notSent)
     }
     let text = Self.text(paste.text, replacing: replaced)
     guard let method = await services.insert(text, target.pasteProcessIdentifier) else {
@@ -508,7 +546,14 @@ final class CommandModeController {
     }
     run.record.target = target
     save(text)
-    return await isPasted(text, in: target, from: now.text) ? .confirmed : .unconfirmed
+    guard let field = now.place.element else {
+      try? await Task.sleep(nanoseconds: UInt64(Self.blindKeyWait * 1_000_000_000))
+      return .unconfirmed
+    }
+    let isConfirmed = await isPasted(
+      text, in: field, of: target, from: now.text, keys: keys
+    )
+    return isConfirmed ? .confirmed : .unconfirmed
   }
 
   /// The draft with the spaces and line ends the replaced selection had around it.
@@ -520,17 +565,34 @@ final class CommandModeController {
     return before + draft + String(after)
   }
 
+  /// Looks for the text in the field that was checked, wherever the focus is by now. Keys wait
+  /// until it is there, but not for as long as it is looked for.
   private func isPasted(
-    _ text: String, in target: ContextTarget, from earlier: ActiveTextFieldContext?
+    _ text: String, in field: any ContextAXElement, of target: ContextTarget,
+    from earlier: ActiveTextFieldContext?, keys: CommandKeysHeld
   ) async -> Bool {
-    let fieldText = services.fieldText
-    let deadline = DictationClock.now() + readBackLimit
-    repeat {
-      let field = await Task.detached { fieldText(target) }.value
-      if CommandPasteGuard.isPasted(text, from: earlier, to: field) { return true }
-      try? await Task.sleep(nanoseconds: 80_000_000)
-    } while DictationClock.now() < deadline
-    return false
+    let fieldText = services.text
+    let field = CheckedField(element: field)
+    let start = DictationClock.now()
+    var isHolding = true
+    while true {
+      let now = await Task.detached(priority: .userInitiated) {
+        fieldText(field.element, target)
+      }.value
+      if CommandPasteGuard.isPasted(text, from: earlier, to: now) { return true }
+      let waited = DictationClock.now() - start
+      guard waited < readBackLimit else { return false }
+      if isHolding, waited > Self.keyWait {
+        isHolding = false
+        await keys.handOver()
+      }
+      try? await Task.sleep(nanoseconds: isHolding ? 20_000_000 : 80_000_000)
+    }
+  }
+
+  /// Sendable: an element is only read, which any thread may do.
+  private struct CheckedField: @unchecked Sendable {
+    let element: any ContextAXElement
   }
 
   // MARK: - Panel, History, log
