@@ -182,8 +182,14 @@ started, only when the user says so.
   line it did not name, a line that does not exist or an older draft is refused as a whole.
   Requests about all of the text ("shorter", "in German") get the whole text back.
 - When the user says to leave the rest alone ("don't touch the rest", "only change …") an answer
-  that still claims the whole text is refused, whatever the model says. This is recognised in
-  English; in other languages the lines the model named still hold.
+  that still claims the whole text, in one word or line by line, is refused, whatever the model
+  says. The second answer may change only lines the first one named. This holds for a turn that is
+  answered together with later ones, after a failure or an interruption, until one of those speaks
+  of the whole text ("rewrite the whole thing") or starts by taking it back ("never mind"). It is
+  recognised in English; in other languages the lines the model named still hold.
+- An answer with a tag that is broken, unclosed or inside the text is refused, so that no tag
+  becomes part of a draft. Line numbers the model copied along are removed only where they are the
+  numbers of those lines; "3| " the user wrote stays.
 - **Kept words:** "Don't change …" and "Keep the word …" lock those exact words, or a whole line,
   for the rest of the session. They must be in the draft letter for letter; otherwise nothing is
   locked and nothing is shown. When the user does not say the words themselves ("don't change the
@@ -196,7 +202,8 @@ started, only when the user says so.
 - Every finished answer is checked. One that is refused, because it alters kept words, changes
   more than the user allowed or cannot be used, is asked for once more by itself; the panel just
   keeps writing. After edits that cannot be used that is a full redraft, with kept words put back
-  and only the lines the first answer named changed. If the second answer is refused too the draft
+  and only the lines the first answer named changed. Words the first answer was asked to keep are
+  kept and locked, whether the second one names them or not. If the second answer is refused too the draft
   and the words stay, the panel says why, and Try again sends one more request.
 - The user may change kept words by hand. A lock holds in every draft that has the words, and
   Reopen keeps it, with two exceptions: a turn that only locked words, or only let them go, holds
@@ -250,7 +257,9 @@ started, only when the user says so.
 - A fact the model was not given and would have to look up is left as `[look up: …]`, and the panel
   says so.
 - "Reopen Last Command" in the menu bar menu brings the last session back until the app quits. A
-  session that was pasted already is only pasted again with "Paste here".
+  session that was pasted already is only pasted again with "Paste here", which Return presses too:
+  the draft on screen, the Original included, goes to where the cursor or the selection is now, and
+  the panel says so.
 - History gets one entry per session, when it is pasted or closed, with all its words and the
   draft on screen. When that is the Original or an emptied draft, a close keeps the newest draft
   with text. A reopened session only adds an entry for something that is not there yet. History
