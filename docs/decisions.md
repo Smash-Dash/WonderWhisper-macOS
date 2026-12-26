@@ -3,6 +3,25 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-26: Command Mode sessions (issue #224)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| A pure `CommandSession` value decides what is allowed; `CommandModeController` carries it out | State spread over the view model and the panel | Late answers, double Return and closing at a bad moment are plain tests. |
+| A borderless non-activating panel that becomes key | Activate WonderWhisper; a global event tap for the keys | The app behind keeps its active state, field and selection. A tap would see every key the user types. |
+| The panel takes the keyboard only when the recording has ended and the selection is read | At key-down | Reading some selections needs a copy, which goes to whatever has the keyboard. |
+| The place is checked once, after the panel has left the screen and just before the insertion | Check at Return, then hide | Only then does the app itself say where its focus is. |
+| Any difference refuses, titles included | Ignore titles that look like counters | In Slack or a mail app the title is the only sign of another message. A title that changes by itself costs one more Return ("Paste here"), a wrong guess posts to the wrong person. |
+| An unanswered or unreadable field refuses; an app that says it has none is accepted on process, window and title | Treat both the same | Silence for a moment is not the same as an app without Accessibility. |
+| Never send a paste again | Retry when it cannot be read back | It may have landed. |
+| Using the words the other way adds a draft after the current one | Replace the current one | Undo returns to the first reading. |
+| "Paste as spoken" only while nothing is written; a failed change pastes the draft as it is | Paste the instruction | "Make it shorter" is not what the user wants in their message. |
+| The answer is tagged text (`READING`, `DRAFT`) | JSON; tool calls | The draft can be shown while it streams, on every gateway. |
+| A missing public fact is a gap in the draft | Reply only with a lookup request, as in the evaluated prompt | Without web lookup (issue #226) the user would get nothing for the rest of what they said. |
+| Command turns use the recording and transcription path of a dictation and stop there | A second recorder; the cleanup path with other prompts | Every engine, recovery and microphone fix applies to both, and dictation's requests and paste stay as they were. |
+| Closing with unanswered words saves them to History | Only pasted sessions are saved | Someone who spoke for minutes must find the words again. |
+| `ConversationHistory/` files stay, unread | Delete or migrate them | They are the user's, and four messages without their drafts are no use to a session. |
+
 ## 2026-12-22: Real-time-safe system audio tap (issue #214)
 
 | Choice | Rejected | Why |

@@ -2,7 +2,7 @@
 
 Scope: Entire repository  
 Owner: WonderWhisper Development Team
-Last updated: December 22, 2026
+Last updated: December 26, 2026
 
 Note to agents and contributors: Keep this document up to date with any changes.
 
@@ -10,7 +10,7 @@ Note to agents and contributors: Keep this document up to date with any changes.
 WonderWhisper stores SwiftUI sources under `WonderWhisper/`, with views, view models, and helpers grouped by feature. Shared assets live in `WonderWhisper/Assets.xcassets`, while project settings and entitlements sit beside the sources. Unit tests reside in `WonderWhisperTests/`. Local build artifacts accumulate under `build/`, and Xcode writes derived data to `DerivedData_WW/`.
 
 ### Architecture Overview
-Core components: `DictationViewModel` (orchestrates recording → transcription → OpenRouter → insertion; the experimental Beeper integration lives in its `BeeperController`), `MeetingCoordinator` (orchestrates dual-source meeting capture, streaming transcription, notes, and export), `HistoryStore` & `ConversationHistoryStore` (file-based JSON persistence), the `TranscriptionProvider` protocol (`ParakeetTranscriptionProvider`, `QwenASRTranscriptionProvider`, cloud providers), and service layers (`AudioRecorder`, `ScreenContextService`, `InsertionService`, `PromptHotkeyManager`). `HotkeyManager` retains only the Paste Last Carbon shortcut and shared shortcut value types. Storage paths remain under `~/Library/Application Support/HermesWhisper/` for compatibility with existing history, meeting audio, screenshots, and conversation state. The bundle identifier and Keychain service likewise retain their Hermes-era values so the WonderWhisper rebrand does not reset macOS permissions, settings, or credentials. API keys are stored in macOS Keychain via `KeychainService`.
+Core components: `DictationViewModel` (orchestrates recording → transcription → OpenRouter → insertion; the experimental Beeper integration lives in its `BeeperController`), `MeetingCoordinator` (orchestrates dual-source meeting capture, streaming transcription, notes, and export), `CommandModeController` (Command Mode sessions, see below), `HistoryStore` (file-based JSON persistence), the `TranscriptionProvider` protocol (`ParakeetTranscriptionProvider`, `QwenASRTranscriptionProvider`, cloud providers), and service layers (`AudioRecorder`, `ScreenContextService`, `InsertionService`, `PromptHotkeyManager`). `HotkeyManager` retains only the Paste Last Carbon shortcut and shared shortcut value types. Storage paths remain under `~/Library/Application Support/HermesWhisper/` for compatibility with existing history, meeting audio, screenshots, and conversation state. The bundle identifier and Keychain service likewise retain their Hermes-era values so the WonderWhisper rebrand does not reset macOS permissions, settings, or credentials. API keys are stored in macOS Keychain via `KeychainService`.
 
 ### Dictation Pipeline Timing and Local Dictation
 Each dictation logs one `[Timing]` line (`DictationStageTimings`): physical key-down, hotkey
@@ -176,6 +176,26 @@ their storage (`$WW_QA_ROOT` or `$TMPDIR/WonderWhisper-QA`) and Keychain items a
 A QA build also takes API keys from `WW_QA_KEY_<alias>` launch environment variables (for example
 `WW_QA_KEY_SONIOX_API_KEY`), reads `qa.*` switches (`QADefaultsKey`), and pastes only into the
 bundle named by `qa.insertion.targetBundle`; all of this is compiled out of Release.
+
+### Command Mode Sessions
+Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/spec.md`).
+- `CommandSession` is a pure value with the turns, drafts, undo and states. Change what is allowed
+  there, with a test in `CommandSessionTests`; `CommandModeController` only carries it out.
+- A Command turn is recorded and transcribed like a dictation, then `finishTranscriptionOnly` hands
+  its transcript to the session (`DictationViewModel+CommandMode.swift`). It never reaches the
+  cleanup or paste of a dictation.
+- `CommandWriter` sends one streamed request per turn. `CommandPrompt` keeps the start of the
+  messages the same for the whole session (prompt caching): append, never rewrite earlier ones.
+- `CommandPasteGuard` compares the place frozen at key-down with the place now. When it cannot tell,
+  it refuses. `insertCommandDraft` is called once per Return and never retried.
+- `CommandPanelContent` decides what the panel shows, `CommandPanelCopy` holds every line of text,
+  and `CommandPanelWindow` handles the keys. The panel must never activate the app or become main,
+  and must be off the screen before a paste is checked.
+- Tests: `CommandModeFixture` scripts the app, writer and insertion. `CommandPanelClickTests` drives
+  the real panel far off screen; `CommandPanelRenderTests` draws every state with
+  `TEST_RUNNER_WW_RENDER_DIR`.
+- One `[CommandTiming]` log line per turn has key-up to panel, transcript, first text and ready, in
+  milliseconds. Never log what was said or written.
 
 ### MCP Server
 A read-only MCP server for meetings (`MCP*.swift`, guide in `docs/mcp.md`), off by default,
@@ -601,6 +621,10 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-26 (#224) Command Mode is a session: a panel with the draft, changed by voice or by hand,
+  pasted only on Return and only where it started. New `WonderWhisper/CommandMode/`. The old
+  four-message memory (`ConversationHistoryStore`) is gone; its files stay unread. "Reopen Last
+  Command" is in the menu bar menu.
 - 2026-12-23 (#220) `Scripts/release.sh` now updates the Homebrew cask as its last step, through
   `Scripts/publish_homebrew_cask.sh`. The tap had stayed on 2026-07-27.1.
 - 2026-12-22 (#218) The app target's Release configuration sets `DEAD_CODE_STRIPPING = YES`, so the

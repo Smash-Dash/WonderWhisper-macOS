@@ -38,7 +38,6 @@ Release builds and unit tests never take this path.
 
 ```mermaid
 erDiagram
-    PromptConfiguration ||--o{ PromptConversationMessage : "has conversation history"
     PromptConfiguration {
         UUID id PK
         String name
@@ -61,23 +60,6 @@ erDiagram
         Bool conversationModeEnabled
         Int conversationContextMessages
     }
-    
-    PromptConversationMessage {
-        UUID id PK
-        UUID promptID FK
-        String role "user or assistant"
-        String content
-        Date timestamp
-    }
-    
-    ConversationHistoryMetadata {
-        String lastProvider "optional"
-        String lastProviderEndpoint "optional"
-        Date createdAt
-        Date updatedAt
-    }
-    
-    PromptConfiguration ||--o| ConversationHistoryMetadata : "has metadata"
 ```
 
 **PromptConfiguration**: User-defined prompt templates that control how voice transcriptions are processed and formatted. Each prompt can have:
@@ -85,11 +67,7 @@ erDiagram
 - LLM/voice model overrides
 - Context capture settings
 - Hotkey bindings
-- Conversation mode settings
-
-**PromptConversationMessage**: Messages in conversation history for prompts with conversation mode enabled. Stores the dialogue context between user and assistant.
-
-**ConversationHistoryMetadata**: Tracks provider information and timestamps for conversation sessions. Metadata is stored one file per prompt (filenames keyed by `promptID`).
+- `conversationModeEnabled` and `conversationContextMessages`, decoded and saved but no longer used by a recording
 
 ---
 
@@ -389,7 +367,17 @@ erDiagram
 
 **SimplePromptSettings**: Simplified configuration for the two user-facing modes. Each mode can independently toggle OCR screen context, clipboard history, selected text, and the full active text field payload.
 - **Dictation**: Voice-to-text formatting. Fresh installs default to Fn/Globe, screen context on, clipboard context off, selected text off, and active field context on.
-- **Command**: Selected-text/OCR aware assistant mode. Fresh installs default to Right Option, screen context on, clipboard context off, selected text off, and active field context on.
+- **Command**: Opens a Command session. Fresh installs default to Right Option, screen context on, clipboard context off, and active field context on. The selected text is always read, whatever `enableSelectedText` says. `rules` are sent as the user's writing instructions when they differ from every built-in default.
+
+**CommandSession** (in memory only, `CommandMode/`): one Command Mode session. Never stored.
+- `turns`: `CommandTurn` (what was said and how it was read: content, instruction or mixed)
+- `versions` and the current one: `CommandVersion` (the text and where it came from). Version 0 is the selected text, when there was one. Undo and redo move between them; a hand edit is a version
+- `exchanges`: what was asked and answered, sent back to the model as the session's memory
+- `lockedPhrases`: phrases that must survive every change (filled by issue #225)
+- `state`: listening, transcribing, writing, ready, pasting, pasted, failed or closed
+- `CommandPlace`: the process, window, title, focused field and selection a draft may be pasted into
+
+A pasted session is one `HistoryEntry` with the Command `promptID`: `transcript` holds the turns, one per line, and `output` the pasted text.
 
 **SimplePromptTemplate**: Reusable dictation prompt template. Built-in templates live in code; custom templates persist as JSON data and store the prompt body (`rules`) plus footer.
 
@@ -526,14 +514,12 @@ erDiagram
 erDiagram
     DictationViewModel ||--|{ PromptConfiguration : "manages"
     DictationViewModel ||--|| HistoryStore : "uses"
-    DictationViewModel ||--|| ConversationHistoryStore : "uses"
+    DictationViewModel ||--|| CommandModeController : "uses"
+    CommandModeController ||--o| CommandSession : "runs"
     DictationViewModel ||--|{ FavoriteLLMModel : "tracks"
     
     HistoryStore ||--|{ HistoryEntry : "stores"
     
-    ConversationHistoryStore ||--|{ PromptConversationMessage : "stores"
-    ConversationHistoryStore ||--|{ ConversationHistoryMetadata : "tracks"
-
     MeetingCoordinator ||--o{ MeetingSession : "manages"
     MeetingSessionStore ||--o{ MeetingSession : "persists"
     MeetingSession ||--o{ MeetingTranscriptToken : "contains"
@@ -597,10 +583,7 @@ QA Debug builds (see Overview) use the same layout under `$WW_QA_ROOT/Applicatio
 │   └── images/            # PNG/JPG screen captures
 │       ├── <uuid>.png
 │       └── ...
-├── ConversationHistory/
-│   └── conversations/
-│       ├── <promptID>_messages.json    # PromptConversationMessage[]
-│       └── <promptID>_metadata.json    # ConversationHistoryMetadata
+├── ConversationHistory/   # Command Mode's old four-message memory, left in place and unread
 ├── Sync/                  # iCloud Records state (identity.json, *-state.json, *-state-imported/, deletes.log)
 ├── HermesChat/            # Retired Hermes chat files, left in place and unread
 └── Meetings/
@@ -1115,25 +1098,27 @@ sequenceDiagram
     InsertionService-->>User: Text inserted in app
 ```
 
-### Conversation Mode Flow
+### Command Session Flow
 
 ```mermaid
 sequenceDiagram
     participant User
     participant DictationViewModel
-    participant ConversationHistoryStore
-    participant OpenRouterLLMProvider
-    
-    User->>DictationViewModel: Trigger with conversation prompt
-    DictationViewModel->>ConversationHistoryStore: getContextMessages(promptID)
-    ConversationHistoryStore-->>DictationViewModel: Previous messages
-    
-    DictationViewModel->>DictationViewModel: Record & transcribe
-    DictationViewModel->>OpenRouterLLMProvider: process(with context)
-    OpenRouterLLMProvider-->>DictationViewModel: Response
-    
-    DictationViewModel->>ConversationHistoryStore: addMessage(user)
-    DictationViewModel->>ConversationHistoryStore: addMessage(assistant)
+    participant CommandModeController
+    participant CommandWriter
+    participant InsertionService
+
+    User->>DictationViewModel: Command key down
+    DictationViewModel->>CommandModeController: beginTurn (freezes the place)
+    User->>DictationViewModel: Key up
+    DictationViewModel->>CommandModeController: receive(transcript)
+    CommandModeController->>CommandWriter: one streamed request
+    CommandWriter-->>CommandModeController: reading and draft
+    User->>CommandModeController: talk again, edit, undo (repeat)
+    User->>CommandModeController: Return
+    CommandModeController->>CommandModeController: CommandPasteGuard
+    CommandModeController->>InsertionService: insert(draft), once
+    CommandModeController->>HistoryStore: append(entry)
 ```
 
 ---
@@ -1154,10 +1139,9 @@ sequenceDiagram
 - Paginated loading (20 entries at a time)
 - Background queue for I/O operations
 
-### 4. Conversation History Isolation
-- Each prompt maintains separate conversation history
-- Provider changes clear history automatically
-- Configurable context window (message count)
+### 4. Command Sessions Live in Memory
+- `CommandSession` is a value; one is open at a time and the last can be opened again until quit
+- Nothing of a session is stored until it is pasted, except words that would otherwise be lost
 
 ### 5. Simple/Pro Mode Abstraction
 - Simple mode generates `PromptConfiguration` internally
@@ -1172,7 +1156,7 @@ sequenceDiagram
 
 - `organizeScreenContextOverride` (Bool) field removed; legacy key ignored during decoding
 - `shortcut` field in `SimplePromptSettings` ignored during decoding (simple mode uses `selection` only)
-- Conversation history tracks provider changes to handle model switches
+- `ConversationHistory/` is no longer read or written (issue #224); existing files stay
 - Legacy Cerebras, Ollama, and AssemblyAI keychain aliases are preserved but unused. The active
   `SONIOX_API_KEY` alias is used by dictation and the opt-in Soniox meeting beta.
 
@@ -1189,11 +1173,6 @@ sequenceDiagram
 - **Cache warmth**: HTTP connections pre-warmed on init
 - **Debouncing**: 500ms debounce on settings changes
 - **Lazy initialization**: Providers created only when needed
-
-### Conversation History
-- **Bounded context**: Limit to N most recent messages
-- **Auto-cleanup**: Clear on provider/model change
-- **Async writes**: All I/O operations asynchronous
 
 ---
 
@@ -1273,7 +1252,7 @@ protocol TranscriptionProvider {
 | Term | Definition |
 |------|------------|
 | **Prompt Configuration** | Template defining how voice input is processed and formatted |
-| **Conversation Mode** | Stateful interaction maintaining context across multiple dictations |
+| **Command session** | Spoken turns about one draft, from the first Command key press until it is pasted or closed |
 | **Screen Context** | Information about active application and on-screen content |
 | **Simple Mode** | Primary UI with Dictate and Command presets |
 | **Push-to-Talk** | Hold hotkey to record, release to process |
