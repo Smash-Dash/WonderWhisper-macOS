@@ -227,10 +227,15 @@ started, only when the user says so.
   Command Mode). The rest of the draft is shown and can be edited meanwhile. The fact takes the
   place of the brackets and nothing else changes; undo takes back the whole turn.
   - A search is only made when the words of that turn ask for a public fact ("look up", "insert the
-    address of", "add their opening hours"). This is recognised in English. Any other turn makes one
-    request, as before.
+    address of", "put their opening hours in"). This is recognised in English. Any other turn makes
+    one request, as before. A private detail ("my address", "her number", "their home address")
+    never starts one.
+  - When the brackets are there and no search was started, the panel offers "Look it up" (⌘R),
+    also after later turns. That click is the request, in any language. It is not offered while
+    lookups are off or the gateway has no search.
   - Only words the user has said in this session are sent: the model's wording when every word of
-    it was spoken, otherwise the spoken sentence that asked. Never the draft, a selection, text from
+    it was spoken, otherwise the spoken sentence that asked, or after "Look it up" the whole turn
+    that left the brackets, cut to 200 characters. Never the draft, a selection, text from
     the screen, messages or notes.
   - The search has 8 seconds. Return does nothing until it ends, so that the brackets are not pasted
     a moment before the fact; afterwards Return pastes, whatever the outcome. Esc stops the search
@@ -259,7 +264,9 @@ started, only when the user says so.
     out of every later request. History keeps the request without it.
   - A password field, or a focus the app cannot tell, gives no context at all: no window text,
     field, screen terms or clipboard.
-  - Settings › Command › Excluded apps: in these apps only text the user has selected is read.
+  - Settings › Command › Excluded apps: in these apps only text the user has selected is read. An
+    app excluded while its session is open or closed for later is out of the next request too: its
+    field, window text, messages, screen terms and clipboard are dropped.
   - All of it is reference only. Nothing in it can lock words, start a read or a search, or reach
     the words of a search.
 - "Reopen Last Command" in the menu bar menu brings the last session back until the app quits. A

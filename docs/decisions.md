@@ -9,7 +9,9 @@ in [spec.md](spec.md).
 |---|---|---|
 | A lookup is a request of its own, with the fixed rules and the search words only | Give the writer the search tool | The writer has read the screen, messages and notes. With the tool it could send any of that to a search. It would also cost every turn time. |
 | Search words are words the user spoke, checked one by one, or their own sentence | Trust the writer's `<LOOKUP>`; strip names from it | Text on the screen can write the request. A word that was never spoken is never sent, and nothing has to be recognised as private. |
-| A search needs a cue in the words of that turn | Search whenever the writer asks | The same reason: the writer's wish can come from the screen. It costs lookups in other languages for now. |
+| A search needs a cue in the words of that turn, or a click on "Look it up" | Search whenever the writer asks; a longer list of cues in every language | The same reason: the writer's wish can come from the screen. A click is a clear yes and needs no list. |
+| "My address" and "her number" start no search by themselves | Treat them like any address | No page has them, and a private person's details are not looked up unasked. |
+| "Look it up" sends the turn that left the brackets | The last turn | After "make it shorter" the last turn asks for nothing. |
 | Exa by name, five results, one use | OpenRouter's choice of engine | OpenRouter documents the limit on searches for Exa; a provider's own search mostly ignores it. |
 | The answer is not streamed | Fill the gap as it arrives | OpenRouter documents the source pages for whole answers only, and a fact without its page is not used. |
 | The model names its page, and it counts only when the search reports the same one | Take every page; take the model's word | The search can report pages the answer does not rest on, and a model can invent an address. |
