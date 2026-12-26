@@ -206,7 +206,8 @@ actor DictationController {
     /// A clip of exact zeros at least this long tells the user the mic sent nothing.
     static let digitalSilenceNoticeSeconds: TimeInterval = 0.4
     private let releaseTail: TimeInterval
-    private var releaseTailTask: Task<Void, Error>?
+    // Tests observe cancellation of this exact wait, independent of executor latency.
+    private(set) var releaseTailTask: Task<Void, Error>?
     /// When the release tail in progress began; nil once its length is recorded.
     private var releaseTailStartedAt: TimeInterval?
     /// Set while a stop is finishing, so repeated stop requests finalise once.
