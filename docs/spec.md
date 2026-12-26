@@ -192,9 +192,10 @@ started, only when the user says so.
   second Return straight after the first is dropped. Nothing is held at any other time. If the
   text could not go in while they are held, it is not pasted and the panel says so.
 - Return and the Paste button do nothing while a session that was opened again waits for its app
-  to tell the place. The panel stays and keeps the keyboard.
+  to tell the place. The panel stays and keeps the keyboard. It waits only for an app that can be
+  asked to turn its Accessibility on.
 - An app that tells nothing of its fields is asked to turn its Accessibility on, which takes it
-  about 2 seconds. One that cannot be asked, such as Safari, is read again for up to half a second,
+  about 2 seconds. One that cannot be asked, such as Safari, is read again for up to 0.2 seconds,
   because the first question wakes it. An app that tells its field only later is refused with "Can't
   tell where the text would go". Electron apps keep it on until they quit. The Chromium browsers in
   `AppAccessibilitySwitch.browsers` have it on only while the panel is open, unless it was on

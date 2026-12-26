@@ -712,6 +712,25 @@ struct CommandModeControllerTests {
     #expect(fixture.world.inserted.isEmpty)
   }
 
+  /// Nothing is left to wake then, so Return must not have to wait for it.
+  @Test func reopeningWaitsOnlyForAnAppThatCanBeAsked() async {
+    for canBeAsked in [false, true] {
+      let fixture = CommandModeFixture()
+      fixture.world.canExpose = canBeAsked
+      fixture.world.silentReads = .max
+      fixture.world.answer("Hi team.")
+      await fixture.say("hi team")
+      await fixture.reach(.ready)
+      fixture.controller.close()
+      let (reads, requests) = (fixture.world.placeReads, fixture.world.exposureRequests)
+
+      await fixture.reopen()
+      #expect(fixture.world.exposureRequests == requests + 1)
+      let rereads = fixture.world.placeReads - reads - 1
+      #expect(canBeAsked ? rereads > 0 : rereads == 0)
+    }
+  }
+
   @Test func onlyAnAppThatExposesNothingIsAskedTo() async {
     let telling = CommandModeFixture()
     telling.world.answer("Hi team.")

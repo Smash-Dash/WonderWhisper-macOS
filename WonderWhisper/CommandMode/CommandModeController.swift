@@ -74,6 +74,7 @@ final class CommandModeController {
   /// How long an app that cannot be asked is read again. Safari finds nothing on the first read
   /// after it was started, which wakes it: it answers about 25 ms later. With an app that never
   /// tells anything only a command that is spoken and transcribed within this time has to wait.
+  /// Short, because another field clicked meanwhile would be taken for the start.
   @ObservationIgnored private let wakeLimit: TimeInterval
   /// How long the panel says that a paste could not be confirmed.
   @ObservationIgnored private let noticeTime: TimeInterval
@@ -85,7 +86,7 @@ final class CommandModeController {
   init(
     services: CommandModeServices, focusSettle: TimeInterval = 0.05,
     readBackLimit: TimeInterval = 0.8, exposureLimit: TimeInterval = 2.5,
-    wakeLimit: TimeInterval = 0.5, noticeTime: TimeInterval = 4
+    wakeLimit: TimeInterval = 0.2, noticeTime: TimeInterval = 4
   ) {
     self.services = services
     self.focusSettle = focusSettle
@@ -121,7 +122,7 @@ final class CommandModeController {
     let run = Run()
     run.target = target
     run.record.target = target
-    run.place = exposedPlace(of: target, during: run.exposure)
+    run.place = exposedPlace(of: target, during: run.exposure, wakeLimit: wakeLimit)
     self.run = run
     session = CommandSession()
     sessionNumber += 1
@@ -134,11 +135,11 @@ final class CommandModeController {
   /// The place in `target` now. An app that tells nothing of it is asked to, and gets a moment.
   /// One that cannot be asked gets a shorter one: the reading itself may have woken it.
   private func exposedPlace(
-    of target: ContextTarget, during exposure: CommandExposure
+    of target: ContextTarget, during exposure: CommandExposure, wakeLimit: TimeInterval
   ) -> Task<CommandPlace, Never> {
     let readPlace = services.place
     let askToExpose = services.askToExpose
-    let (exposureLimit, wakeLimit) = (exposureLimit, wakeLimit)
+    let exposureLimit = exposureLimit
     return Task.detached(priority: .userInitiated) {
       exposure.waitForEarlierEnds()
       let place = readPlace(target.processIdentifier)
@@ -389,7 +390,8 @@ final class CommandModeController {
     if let target = run.target {
       let exposure = CommandExposure()
       run.exposure = exposure
-      let place = exposedPlace(of: target, during: exposure)
+      // The first session has woken what the reading alone can wake.
+      let place = exposedPlace(of: target, during: exposure, wakeLimit: 0)
       // Until then Return does nothing: a paste would have to wait longer than keys can be held.
       session?.isWaitingForPlace = true
       Task {
