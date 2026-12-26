@@ -109,7 +109,8 @@ struct ScreenWindowCaptureTests {
   private static func cancelCurrentTask() { withUnsafeCurrentTask { $0?.cancel() } }
 
   @Test func localTermsStayCachedWhenTheRefinementIsCancelled() async {
-    let cache = ScreenContextTermsCache()
+    let clock = ScreenContextTwoTierTests.Clock()
+    let cache = ScreenContextTermsCache(clock: { clock.now })
     let window = Self.key(window: 11)
     let seenDuringRefinement = await Task { () -> Terms? in
       var seen: Terms?
@@ -119,6 +120,8 @@ struct ScreenWindowCaptureTests {
       })
       return seen
     }.value
+    // Scheduling the next dictation can outlast the real 15 s cache lifetime.
+    clock.advance(14)
     #expect(seenDuringRefinement == Self.local)
     #expect(cache.result(for: window) == Self.local)
     // The next dictation into that window gets them without capturing again.
@@ -129,9 +132,13 @@ struct ScreenWindowCaptureTests {
   }
 
   @Test func refinedTermsReplaceTheLocalOnes() async {
-    let cache = ScreenContextTermsCache()
+    let clock = ScreenContextTwoTierTests.Clock()
+    let cache = ScreenContextTermsCache(clock: { clock.now })
     #expect(await Self.run(cache: cache) == Self.refined)
+    clock.advance(14)
     #expect(cache.result(for: Self.key(window: 11)) == Self.refined)
+    clock.advance(1)
+    #expect(cache.result(for: Self.key(window: 11)) == nil)
   }
 
   @Test func aCaptureCancelledBeforeItsTermsIsNotCached() async {
