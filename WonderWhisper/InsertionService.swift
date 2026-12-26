@@ -409,8 +409,16 @@ final class InsertionService: DictationTextInserting {
             var cmdCharObj: CFTypeRef?
             _ = AXUIElementCopyAttributeValue(item, kAXMenuItemCmdCharAttribute as CFString, &cmdCharObj)
             let cmdChar = (cmdCharObj as? String)?.lowercased()
-            return title.contains("paste") || cmdChar == "v"
+            return Self.isPasteItem(title: title, commandCharacter: cmdChar)
         }
+    }
+
+    /// Whether a menu item, both parts in lower case, is Paste. "Undo Paste" comes before it in
+    /// the Edit menu after every paste, and pressing that takes the last text away again; its
+    /// own shortcut tells it apart, and its first word where it has none.
+    static func isPasteItem(title: String, commandCharacter: String?) -> Bool {
+        if let commandCharacter, !commandCharacter.isEmpty { return commandCharacter == "v" }
+        return title.contains("paste") && !title.hasPrefix("undo") && !title.hasPrefix("redo")
     }
 
     // MARK: - Formatting helpers

@@ -54,6 +54,21 @@ struct PasteSequenceTests {
     }
   }
 
+  /// After a paste, "Undo Paste" is the first item of the Edit menu with "paste" in its title.
+  @Test func pasteIsNotMistakenForUndoingThePasteBefore() {
+    let menu: [(title: String, character: String?)] = [
+      ("undo paste", "z"), ("redo paste", "z"), ("undo paste", nil), ("redo paste", ""),
+      ("cut", "x"), ("copy", "c"), ("paste", "v"), ("paste and match style", "v")
+    ]
+    let first = menu.first {
+      InsertionService.isPasteItem(title: $0.title, commandCharacter: $0.character)
+    }
+    #expect(first?.title == "paste")
+    #expect(InsertionService.isPasteItem(title: "einsetzen", commandCharacter: "v"))
+    #expect(InsertionService.isPasteItem(title: "paste", commandCharacter: nil))
+    #expect(!InsertionService.isPasteItem(title: "", commandCharacter: nil))
+  }
+
   @Test func focusLeavingBeforeTheClipboardIsReadPastesNothing() {
     let desktop = Desktop()
     // The gate passed; then another app came forward before the paste began.
