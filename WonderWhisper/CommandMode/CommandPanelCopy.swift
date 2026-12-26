@@ -27,6 +27,49 @@ enum CommandPanelCopy {
   /// Read out for the control that lets kept words change again.
   static func unlock(_ words: String) -> String { "Stop keeping “\(short(words))”" }
 
+  // Looking up a fact
+  static let lookingUp = "Looking it up…"
+  static let lookupNotFound =
+    "Couldn’t find that information. Fill in the missing detail before you paste."
+  static let lookupFailed =
+    "Couldn’t search the web. Try again or fill in the missing detail."
+  static func source(_ source: CommandSource) -> String {
+    "Source: " + (source.title.map { "\(short($0)) · " } ?? "") + source.host
+  }
+  static let sources = "Sources:"
+  /// Read out for a control that opens a page.
+  static func openSource(_ host: String) -> String { "Open \(host) in your browser" }
+
+  // What was read for the draft
+  static func reference(_ kind: CommandReference.Kind) -> String {
+    switch kind {
+    case .windowText: return "Window text"
+    case .messages: return "Messages"
+    case .notes: return "Notes"
+    }
+  }
+  /// Read out for the control that takes it out of the next request.
+  static func removeReference(_ kind: CommandReference.Kind) -> String {
+    switch kind {
+    case .windowText: return "Stop using the window text"
+    case .messages: return "Stop using the messages"
+    case .notes: return "Stop using your notes"
+    }
+  }
+
+  // Settings
+  static let lookupSetting = "Look up information on the web"
+  static let lookupSettingDetail = "Only your spoken request is sent to the search service. "
+    + "Your draft and screen text stay out of the search."
+  static let screenContextDetail = "Text around the cursor and key terms from the active window."
+  static let screenContextInfo = "Reads the active window on this Mac. Nearby text, such as the "
+    + "conversation you are replying to, and key terms are sent to the model."
+  static let excludedApps = "Excluded apps"
+  static let excludedAppsDetail = "Command Mode only reads text you select in these apps."
+  static let addApp = "Add App…"
+  static let excludeApp = "Exclude"
+  static func includeApp(_ name: String) -> String { "Remove \(name)" }
+
   // Notices
   static let writerFailed = "Couldn’t write a draft. Try again."
   static func keptWordsWouldChange(_ words: [String]) -> String {

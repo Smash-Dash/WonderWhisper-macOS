@@ -110,6 +110,57 @@ struct ModelsSettingsClickTests {
   }
 }
 
+/// Command's lookup switch and its list of excluded apps, clicked the same way. The app chooser is
+/// scripted: an open panel would come up on a display.
+@MainActor
+@Suite(.serialized)
+struct CommandContextSettingsClickTests {
+  @Observable
+  final class Model {
+    var preferences = CommandContextPreferences()
+  }
+
+  private struct Page: View {
+    @Bindable var model: Model
+    let chooseApp: () -> String?
+    var body: some View {
+      SettingsPage {
+        CommandContextSettings(preferences: $model.preferences, chooseApp: chooseApp)
+      }
+    }
+  }
+
+  @Test func theSwitchAndTheAppListWorkByClick() async throws {
+    let model = Model()
+    var chosen: [String?] = ["com.apple.Notes", nil, "com.apple.notes", "com.example.bank"]
+    let stage = Stage(Page(model: model) { chosen.removeFirst() })
+    defer { stage.close() }
+    await stage.settle()
+
+    let toggle = try stage.control(NSSwitch.self, in: CommandContextSettings.lookupID)
+    let centre = toggle.convert(NSPoint(x: toggle.bounds.midX, y: toggle.bounds.midY), to: nil)
+    await stage.click(centre)
+    #expect(!model.preferences.looksUpFacts)
+    await stage.click(centre)
+    #expect(model.preferences.looksUpFacts)
+
+    // Chosen, given up, chosen twice, and another one.
+    for expected in [1, 1, 1, 2] {
+      await stage.click(try stage.centre(of: CommandContextSettings.addID))
+      #expect(model.preferences.excludedApps.count == expected)
+    }
+    #expect(model.preferences.excludedApps == ["com.apple.Notes", "com.example.bank"])
+    await stage.click(try stage.centre(of: CommandContextSettings.removeID("com.apple.Notes")))
+    #expect(model.preferences.excludedApps == ["com.example.bank"])
+    #expect(!stage.window.isKeyWindow && !NSApp.isActive)
+  }
+
+  @Test func appsAreShownByNameWhenThisMacHasThem() {
+    #expect(CommandContextSettings.name(of: "com.apple.finder") == "Finder")
+    #expect(CommandContextSettings.name(of: "com.example.bank") == "com.example.bank")
+  }
+}
+
 /// In the local server suite because the server's address is a shared test default.
 extension LocalLLMServerTests {
   /// A saved entry run again while the other kind is selected gets its own kind's instructions
