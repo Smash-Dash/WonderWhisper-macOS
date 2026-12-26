@@ -168,7 +168,8 @@ struct CommandPanelRenderTests {
       ("26-sources-and-context", crowded, ""),
       ("27-nothing-found", missing, ""),
       ("28-search-failed", broken, ""),
-      ("29-context", read, "")
+      ("29-context", read, ""),
+      ("31-look-it-up", gap, "")
     ]
   }
 
@@ -187,7 +188,8 @@ struct CommandPanelRenderTests {
         window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
         let host = NSHostingView(rootView: CommandPanelView(
           content: CommandPanelContent(
-            session: session, liveText: liveText, shortcut: "Right ⌥"
+            session: session, liveText: liveText, shortcut: "Right ⌥",
+            offersLookup: name == "31-look-it-up"
           ),
           icon: icon, appName: "Mail", windowTitle: "Re: Rollout plan", maximumHeight: 480,
           onAction: { _ in }, onEdit: { _ in }, onUnlock: { _ in }

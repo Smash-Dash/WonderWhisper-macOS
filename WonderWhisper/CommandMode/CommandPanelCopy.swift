@@ -29,6 +29,9 @@ enum CommandPanelCopy {
 
   // Looking up a fact
   static let lookingUp = "Looking it up…"
+  static let lookItUp = "Look it up"
+  static let lookupOffered =
+    "This detail is missing. Look it up or fill it in before you paste."
   static let lookupNotFound =
     "Couldn’t find that information. Fill in the missing detail before you paste."
   static let lookupFailed =
@@ -59,16 +62,18 @@ enum CommandPanelCopy {
 
   // Settings
   static let lookupSetting = "Look up information on the web"
-  static let lookupSettingDetail = "Only your spoken request is sent to the search service. "
+  static let lookupSettingDetail = "Searches use only words you’ve spoken in this session. "
     + "Your draft and screen text stay out of the search."
+  static let lookupSettingInfo =
+    "Searches go through OpenRouter and Exa. They may keep a record of your searches."
   static let screenContextDetail = "Text around the cursor and key terms from the active window."
-  static let screenContextInfo = "Reads the active window on this Mac. Nearby text, such as the "
-    + "conversation you are replying to, and key terms are sent to the model."
+  static let screenContextInfo = "Command Mode reads the active window on this Mac. It sends "
+    + "nearby text, such as the conversation you’re replying to, and key terms to the model."
   static let excludedApps = "Excluded apps"
-  static let excludedAppsDetail = "Command Mode only reads text you select in these apps."
+  static let excludedAppsDetail = "In these apps, Command Mode reads only the text you select."
   static let addApp = "Add App…"
   static let excludeApp = "Exclude"
-  static func includeApp(_ name: String) -> String { "Remove \(name)" }
+  static func includeApp(_ name: String) -> String { "Remove \(name) from excluded apps" }
 
   // Notices
   static let writerFailed = "Couldn’t write a draft. Try again."

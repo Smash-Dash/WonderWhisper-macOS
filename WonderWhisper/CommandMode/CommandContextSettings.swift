@@ -18,11 +18,19 @@ struct CommandContextSettings: View {
     Section {
       SettingsToggleRow(
         CommandPanelCopy.lookupSetting, subtitle: CommandPanelCopy.lookupSettingDetail,
-        isOn: $preferences.looksUpFacts
+        info: CommandPanelCopy.lookupSettingInfo, isOn: $preferences.looksUpFacts
       )
       .hitTestAnchor(Self.lookupID)
     }
     Section {
+      SettingsRow(
+        CommandPanelCopy.excludedApps, subtitle: CommandPanelCopy.excludedAppsDetail
+      ) {
+        Button(CommandPanelCopy.addApp) {
+          if let bundleID = chooseApp() { preferences.exclude(bundleID) }
+        }
+        .hitTestAnchor(Self.addID)
+      }
       ForEach(preferences.excludedApps, id: \.self) { bundleID in
         let name = Self.name(of: bundleID)
         LabeledContent {
@@ -34,14 +42,6 @@ struct CommandContextSettings: View {
         } label: {
           Text(name)
         }
-      }
-      SettingsRow(
-        CommandPanelCopy.excludedApps, subtitle: CommandPanelCopy.excludedAppsDetail
-      ) {
-        Button(CommandPanelCopy.addApp) {
-          if let bundleID = chooseApp() { preferences.exclude(bundleID) }
-        }
-        .hitTestAnchor(Self.addID)
       }
     }
   }

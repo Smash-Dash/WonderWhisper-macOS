@@ -105,6 +105,9 @@ struct CommandLookupControllerTests {
         CommandPanelContent(session: $0, liveText: "", shortcut: "")
       }
       #expect(content?.notices.map(\.title) == [CommandPanelCopy.lookup])
+      #expect(!fixture.controller.offersLookup)
+      fixture.controller.retry()
+      #expect(fixture.world.searches.isEmpty)
       #expect(fixture.controller.session?.canPaste == true)
     }
   }
@@ -171,6 +174,27 @@ struct CommandLookupControllerTests {
     let source = try #require(fixture.controller.session?.sources.first)
     fixture.controller.openSource(source)
     #expect(fixture.opened == [source.url])
+  }
+
+  /// Without a cue nothing is searched for until the user says so, and then with their words.
+  @Test func aGapNoCueAskedForIsLookedUpOnRequest() async throws {
+    let fixture = CommandModeFixture()
+    fixture.world.windowText = "CANARY"
+    fixture.world.answer(raw: Self.answer("CANARY hours of the zoo"))
+    await fixture.say("schreib Tom wann der Zoo aufmacht", slowly: true)
+    await fixture.reach(.ready)
+    #expect(fixture.world.searches.isEmpty)
+    #expect(fixture.controller.offersLookup)
+    #expect(fixture.controller.session?.canPaste == true)
+    fixture.world.find(.found(try CommandLookupSessionTests.fact()))
+    fixture.controller.retry()
+    await fixture.wait("fact") {
+      fixture.controller.session?.draft == "We meet at 8 Grange Road."
+    }
+    #expect(fixture.world.searches == ["schreib Tom wann der Zoo aufmacht"])
+    #expect(!fixture.controller.offersLookup)
+    // The writer was not asked again.
+    #expect(fixture.world.requests.count == 1)
   }
 
   // MARK: - Hostile text

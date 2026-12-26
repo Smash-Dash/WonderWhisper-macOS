@@ -55,6 +55,42 @@ struct CommandLookupSessionTests {
     check(ready.beginLookup(for: ticket) == nil)
   }
 
+  /// A gap that no search was started for can still be asked for, also after later turns.
+  @Test func anOpenGapIsOfferedUntilItIsSearchedFor() throws {
+    var session = try CommandSessionTests.written(Self.draft)
+    #expect(session.gapToOffer == Self.gap)
+    let asked = session.exchanges.first?.spoken
+    let ticket = try CommandSessionTests.say("shorter", in: &session)
+    #expect(session.gapToOffer == nil)
+    check(session.receiveAnswer(
+      CommandAnswer(reading: .instruction, draft: "At \(Self.gap)."), ticket: ticket
+    ))
+    #expect(session.gapToOffer == Self.gap)
+    // The words that go out are those of the turn that left it, not "shorter".
+    #expect(session.exchange(leaving: Self.gap)?.spoken == asked)
+    let lookup = try need(session.beginOfferedLookup())
+    #expect(session.isLookingUp && !session.canPaste)
+    #expect(session.gapToOffer == nil)
+    check(session.beginOfferedLookup() == nil)
+    session.finishLookup(.found(try Self.fact()), id: lookup.id)
+    #expect(session.draft == "At 8 Grange Road.")
+    session.undo()
+    #expect(session.draft == Self.filled)
+    #expect(session.gapToOffer == nil)
+  }
+
+  @Test func aGapTheUserTypedOrAlreadySearchedForIsNotOffered() throws {
+    var typed = try CommandSessionTests.written("One.")
+    typed.edit("One [look up: CANARY].")
+    #expect(typed.gapToOffer == nil)
+    var (none, lookup) = try Self.searching()
+    none.finishLookup(.notFound, id: lookup.id)
+    #expect(none.gapToOffer == nil)
+    (none, lookup) = try Self.searching()
+    none.stopLookup()
+    #expect(none.gapToOffer == nil && none.canLookUpAgain)
+  }
+
   @Test func anAnswerWithoutAGapNeedsNoSearch() throws {
     let (session, _) = try Self.searching("We meet at the cinema.")
     #expect(session.lookup == nil)

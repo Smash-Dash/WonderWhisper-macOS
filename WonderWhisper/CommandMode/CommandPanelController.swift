@@ -130,7 +130,8 @@ final class CommandPanelController: CommandPanelPresenting {
     case .found: announce("Draft ready")
     case .notFound: announce(CommandPanelCopy.lookupNotFound)
     case .failed: announce(CommandPanelCopy.lookupFailed)
-    case .searching, .stopped, nil: break
+    case .searching: announce(CommandPanelCopy.lookingUp)
+    case .stopped, nil: break
     }
   }
 
@@ -229,7 +230,8 @@ struct CommandPanelRoot: View {
       if let session = commandMode.session {
         CommandPanelView(
           content: CommandPanelContent(
-            session: session, liveText: commandMode.liveText, shortcut: shortcut()
+            session: session, liveText: commandMode.liveText, shortcut: shortcut(),
+            offersLookup: commandMode.offersLookup
           ),
           icon: icon,
           appName: commandMode.target?.appName ?? "",

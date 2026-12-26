@@ -48,6 +48,26 @@ struct CommandLookupQueryTests {
     #expect(query.contains("insert the address of Orchard Cineleisure"))
   }
 
+  /// After a click the words need no cue, in any language, and are still only the user's own.
+  @Test func aConfirmedSearchSendsTheWholeRequestOrTheWritersSpokenWords() throws {
+    func words(_ wanted: String, _ asking: String) -> String? {
+      CommandLookupQuery.confirmedWords(wanted: wanted, asking: [asking], said: [asking])
+    }
+    let german = "schreib Tom wir treffen uns im Cineleisure und setz  die Adresse ein"
+    #expect(words("Adresse Cineleisure", german) == "Adresse Cineleisure")
+    #expect(words("address of Cineleisure CANARY", german)
+      == "schreib Tom wir treffen uns im Cineleisure und setz die Adresse ein")
+    let long = Array(repeating: "blah", count: 90).joined(separator: " ")
+    let end = try #require(words("CANARY", "\(long) what time do they open"))
+    #expect(end.count <= CommandLookupQuery.characterLimit)
+    #expect(end.hasPrefix("blah ") && end.hasSuffix("what time do they open"))
+    let request = try #require(words("CANARY", "\(long) insert the address of the zoo \(long)"))
+    #expect(request.contains("insert the address of the zoo"))
+    #expect(words("CANARY", String(repeating: "字", count: 500))?.count == 200)
+    #expect(words("CANARY", " ") == nil)
+    #expect(CommandLookupQuery.confirmedWords(wanted: "CANARY", asking: [], said: ["Hi"]) == nil)
+  }
+
   @Test func everyWordSentWasSpoken() {
     let said = "um so insert the opening hours of the Café Noir in Straße 7 please"
     let spoken = Set(said.split(separator: " ").map(String.init))
@@ -62,14 +82,22 @@ struct CommandSpokenLookupCueTests {
   @Test(arguments: [
     "Insert the address of Orchard Cineleisure", "look up when the museum opens",
     "add their opening hours", "google the population of Oslo", "search the web for the price",
-    "insert how tall the tower is", "put in the postal code of the school"
+    "insert how tall the tower is", "put in the postal code of the school",
+    "put their address in", "get the hours of the zoo", "use the current exchange rate",
+    "fill in the location of the venue", "tell her the address of the cinema",
+    "tell them what it costs and the name of the director", "add the date of the marathon",
+    "give him the number of the station", "add the zoo's email address",
+    "add my number and the address of the cinema"
   ])
   func asks(words: String) { #expect(CommandSpokenCue(words).asksForLookup) }
 
   @Test(arguments: [
     "hi team the build is done", "make it shorter", "tell Priya who is coming on Friday",
     "add that I will book the table", "I will find the time to call you",
-    "check my notes for the address of the venue", "add the address from my notes"
+    "check my notes for the address of the venue", "add the address from my notes",
+    "add my address", "put our new address in", "insert my phone number", "look up my address",
+    "tell Tom our home address", "give her address to Sam", "use his private number",
+    "put their home address in", "send him your address", "google my name of birth address"
   ])
   func doesNotAsk(words: String) { #expect(!CommandSpokenCue(words).asksForLookup) }
 

@@ -22,6 +22,21 @@ enum CommandLookupQuery {
     return asking.reversed().lazy.compactMap(request).first
   }
 
+  /// The same when the user has asked for the search with a click, which needs no cue in what was
+  /// said: without wording of the writer that can be used, the whole request is sent.
+  static func confirmedWords(wanted: String, asking: [String], said: [String]) -> String? {
+    if let chosen = spokenForm(of: wanted, said: said) { return chosen }
+    guard let turn = asking.last else { return nil }
+    let whole = tokens(turn).joined(separator: " ")
+    guard whole.count > characterLimit else { return whole.isEmpty ? nil : whole }
+    if let request = request(in: turn) { return request }
+    // Its end: what is asked for mostly comes after what is dictated.
+    let end = whole.suffix(characterLimit)
+    let isCutInWord = whole.dropLast(characterLimit).last != " "
+    let start = isCutInWord ? end.firstIndex(of: " ") : nil
+    return String(end[(start ?? end.startIndex)...]).trimmingCharacters(in: .whitespaces)
+  }
+
   /// `wanted` in the user's own words; nil when one of them was never said.
   private static func spokenForm(of wanted: String, said: [String]) -> String? {
     var spoken: [String: String] = [:]

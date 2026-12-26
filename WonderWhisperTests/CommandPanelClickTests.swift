@@ -370,6 +370,28 @@ struct CommandPanelClickTests {
     #expect(two.session?.state == .ready)
   }
 
+  /// The words did not ask for a search in a way that can be told: a click or ⌘R does.
+  @Test func aMissingDetailIsLookedUpByClickAndByKey() async throws {
+    for byKey in [false, true] {
+      let stage = Stage()
+      defer { stage.close() }
+      stage.fixture.world.answer(raw: Self.lookupAnswer())
+      await stage.fixture.say("put it in there")
+      await stage.fixture.reach(.ready)
+      await stage.settle()
+      #expect(stage.fixture.world.searches.isEmpty)
+      stage.fixture.world.find(.found(try CommandLookupSessionTests.fact()))
+      if byKey {
+        stage.press(kVK_ANSI_R, "r", .command)
+      } else {
+        try await stage.click(.retry)
+      }
+      await stage.fixture.wait("fact") { stage.session?.draft == "We meet at 8 Grange Road." }
+      #expect(stage.fixture.world.searches == ["put it in there"])
+      #expect(stage.fixture.world.requests.count == 1)
+    }
+  }
+
   /// While a fact is looked up the draft can be typed in, Return waits, and Escape and ⌘R go to the
   /// search.
   @Test func theSearchIsStoppedAndTriedAgainAndTypingGoesOn() async throws {

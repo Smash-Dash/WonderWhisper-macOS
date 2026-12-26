@@ -447,6 +447,22 @@ final class CommandModeController {
     search(for: words, lookup: lookup)
   }
 
+  /// Starts the search for a gap that no cue asked for. Only a click or its key does this.
+  private func lookUpOfferedGap() -> Bool {
+    guard canSearch, let open = session, let gap = open.gapToOffer,
+          let words = CommandLookupQuery.confirmedWords(
+            wanted: CommandGap.request(of: gap),
+            asking: open.exchange(leaving: gap)?.spoken.map(\.transcript) ?? [],
+            said: open.turns.map(\.transcript)
+          ), let lookup = session?.beginOfferedLookup() else { return false }
+    search(for: words, lookup: lookup)
+    return true
+  }
+
+  /// Whether the user can have a missing detail looked up that no search was started for.
+  var offersLookup: Bool { session?.gapToOffer != nil && canSearch }
+
+  /// Whether lookups are on and the writer's gateway has a search.
   private var canSearch: Bool {
     services.preferences().looksUpFacts
       && CommandLookupClient.isAvailable(for: services.writerSettings())
@@ -523,6 +539,7 @@ final class CommandModeController {
       search(for: words, lookup: lookup)
       return
     }
+    if lookUpOfferedGap() { return }
     guard let ticket = session?.retry() else { return }
     write(ticket)
   }

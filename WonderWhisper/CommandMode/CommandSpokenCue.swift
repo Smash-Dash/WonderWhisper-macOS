@@ -39,9 +39,14 @@ struct CommandSpokenCue: Sendable {
   }
 
   /// Whether the turn asks for a public fact to be found: "look up", or "insert the address of".
-  /// Asking for the user's own notes is not that.
+  /// Asking for the user's own notes is not that, and neither is a detail of the user or of some
+  /// person, such as "my address": that is on no page, and no search starts for it by itself.
   var asksForLookup: Bool {
-    !asksForNotes && words.range(of: Self.lookingUp, options: .regularExpression) != nil
+    guard !asksForNotes else { return false }
+    let asked = words.replacingOccurrences(
+      of: Self.privateFact, with: "\(Self.privateMark) ", options: .regularExpression
+    )
+    return asked.range(of: Self.lookingUp, options: .regularExpression) != nil
   }
 
   /// Whether the turn asks to use the user's notes.
@@ -55,17 +60,27 @@ struct CommandSpokenCue: Sendable {
   }
 
   private static let lookingUp = [
-    #" look(?:ing)? (?:\w+ ){0,3}up "#, #" search (?:for|the web|the internet|online) "#,
-    #" google "#, #" find out "#, #" (?:check|find) (?:\w+ ){0,6}(?:online|on the web) "#,
-    #" (?:insert|add|include|put in|fill in|find|give) (?:\w+ ){0,8}?"# + publicFact,
+    " (?:look(?:ing)? (?:\\w+ ){0,3}up|search (?:for|the web|the internet|online)|google|find out) "
+      + "(?!\(privateMark))",
+    #" (?:check|find) (?:\w+ ){0,6}(?:online|on the web) "#,
+    " (?:insert|add|include|put|fill in|find|give|get|use|tell) (?:[\\w\(privateMark)]+ ){0,8}?"
+      + publicFact,
     #" insert (?:\w+ ){0,8}?(?:when|who|how (?:many|much|old|tall|high|far|long|big)) "#
   ].joined(separator: "|")
 
   private static let publicFact = "(?:" + [
-    "address(?:es)?", "post ?codes?", "postal codes?", "zip codes?", "(?:opening|closing) (?:hours|times?)",
-    "(?:phone|telephone) numbers?", "websites?", "web address", "links?", "url", "prices?",
-    "population", "capital", "distance"
+    "address(?:es)?", "locations?", "post ?codes?", "postal codes?", "zip codes?", "hours",
+    "(?:opening|closing) times?", "numbers?", "websites?", "links?", "url", "prices?", "costs?",
+    "rates?", "dates?", "names? of", "population", "capital", "distance"
   ].joined(separator: "|") + ") "
+
+  /// Stands for a private detail while a turn is looked through. No spoken word contains it.
+  private static let privateMark = "§"
+
+  /// "My address", "her new phone number", "their home address", but not "tell her the address".
+  private static let privateFact = #"(?<= )(?:(?:my|our|his|her|your) "#
+    + #"(?:(?!(?:the|a|an|of|for) )\w+ ){0,2}|(?:\w+ )?(?:home|private|personal) (?:\w+ )?)"#
+    + publicFact
 
   private static let notes = #" (?:check|search|use|using|from|consult|find|pull|read|per|"#
     + #"look (?:in|at|up|through)|according to|based on) (?:\w+ ){0,4}?"#

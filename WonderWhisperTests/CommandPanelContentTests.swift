@@ -199,6 +199,21 @@ struct CommandPanelContentTests {
     #expect(Self.content(session).notices.isEmpty)
   }
 
+  @Test func aMissingDetailCanBeLookedUpWhenThatIsOffered() throws {
+    let session = try CommandSessionTests.written(CommandLookupSessionTests.draft)
+    let offered = CommandPanelContent(
+      session: session, liveText: "", shortcut: "", offersLookup: true
+    )
+    #expect(offered.notices.map(\.title)
+      == ["This detail is missing. Look it up or fill it in before you paste."])
+    #expect(offered.keys.map(\.title) == ["Look it up", "Close"])
+    #expect(offered.keys.first?.action == .retry && offered.keys.first?.cap == "⌘R")
+    #expect(offered.button?.isEnabled == true)
+    let content = Self.content(session)
+    #expect(content.notices.map(\.title) == [CommandPanelCopy.lookup])
+    #expect(content.keys.map(\.title) == ["Change", "Close"])
+  }
+
   @Test func aSearchIsSaidInOneLineUntilItEnds() throws {
     var (session, lookup) = try CommandLookupSessionTests.searching()
     let content = Self.content(session)
