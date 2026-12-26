@@ -613,6 +613,9 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-26 (#231) MCP quit warns if discovery is still pending at the deadline. Controller
+  tests bind port zero, click suites queue first layouts, and timing tests coordinate on the
+  release task, held transcript samples and admitted connections.
 - 2026-12-26 (#223) Command Mode has its own model settings: Settings → Models has a Dictation and
   a Command section, each with Model, Routing priority and Reasoning, and Command also has
   Timeout. New keys `command.llm.{model,reasoning,routing,timeout}`; the model stays on each Mac
