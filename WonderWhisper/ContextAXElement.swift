@@ -33,6 +33,16 @@ protocol ContextAXElement {
   func children(limit: Int) -> [any ContextAXElement]
   /// The window-server number of the window the element is in; nil when it cannot be told.
   func windowNumber() -> Int?
+  /// Whether both stand for the same element of the same app.
+  func isSameElement(as other: any ContextAXElement) -> Bool
+  /// The title of the app's focused window; only an application element has one.
+  func focusedWindowTitle() -> String?
+}
+
+extension ContextAXElement {
+  /// Not known to be the same is not the same.
+  func isSameElement(as _: any ContextAXElement) -> Bool { false }
+  func focusedWindowTitle() -> String? { nil }
 }
 
 struct LiveContextAXElement: ContextAXElement {
@@ -121,6 +131,18 @@ struct LiveContextAXElement: ContextAXElement {
     Self.windowNumber(of: element, owners: answers(for: Self.ownerAttributes)) {
       LiveContextAXElement($0).ownWindowNumber()
     }
+  }
+
+  func isSameElement(as other: any ContextAXElement) -> Bool {
+    guard let other = other as? LiveContextAXElement else { return false }
+    return CFEqual(element, other.element)
+  }
+
+  func focusedWindowTitle() -> String? {
+    guard let window = answer(for: kAXFocusedWindowAttribute as String).value,
+          CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
+    // CFGetTypeID check above ensures this is an AXUIElement
+    return LiveContextAXElement(window as! AXUIElement).answer(for: kAXTitleAttribute as String).text
   }
 
   /// The top-level element first: for a sheet that is the sheet, a window of its own, while the

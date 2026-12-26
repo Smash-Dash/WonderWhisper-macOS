@@ -67,6 +67,14 @@ final class ScriptedAXElement: ContextAXElement {
 
   func windowNumber() -> Int? { window }
 
+  /// The title of the focused window; only for an application element.
+  var focusedTitle: String?
+  func focusedWindowTitle() -> String? { focusedTitle }
+
+  func isSameElement(as other: any ContextAXElement) -> Bool {
+    (other as? ScriptedAXElement) === self
+  }
+
   func answers(for names: [String]) -> [String: ContextAXAnswer] {
     askedAttributes += names
     if !Set(names).isSubset(of: [kAXRoleAttribute, kAXSubroleAttribute]) { whileReading?() }
