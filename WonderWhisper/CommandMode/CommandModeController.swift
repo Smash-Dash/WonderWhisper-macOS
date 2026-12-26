@@ -71,22 +71,27 @@ final class CommandModeController {
   /// How long an app that exposes nothing gets to do so once it was asked to. An Electron app
   /// takes 2 seconds, the first time after it was started; Chrome takes that every time.
   @ObservationIgnored private let exposureLimit: TimeInterval
+  /// How long an app that cannot be asked is read again. Safari finds nothing on the first read
+  /// after it was started, which wakes it: it answers about 25 ms later. With an app that never
+  /// tells anything only a command that is spoken and transcribed within this time has to wait.
+  @ObservationIgnored private let wakeLimit: TimeInterval
   /// How long the panel says that a paste could not be confirmed.
   @ObservationIgnored private let noticeTime: TimeInterval
   /// How long typed keys wait for the text to show up in the field, and how long in an app that
   /// does not show it. An app has the paste by then, but some let a key overtake it.
-  private static let keyWait: TimeInterval = 0.3
-  private static let blindKeyWait: TimeInterval = 0.1
+  static let keyWait: TimeInterval = 0.3
+  static let blindKeyWait: TimeInterval = 0.1
 
   init(
     services: CommandModeServices, focusSettle: TimeInterval = 0.05,
     readBackLimit: TimeInterval = 0.8, exposureLimit: TimeInterval = 2.5,
-    noticeTime: TimeInterval = 4
+    wakeLimit: TimeInterval = 0.5, noticeTime: TimeInterval = 4
   ) {
     self.services = services
     self.focusSettle = focusSettle
     self.readBackLimit = readBackLimit
     self.exposureLimit = exposureLimit
+    self.wakeLimit = wakeLimit
     self.noticeTime = noticeTime
   }
 
@@ -127,18 +132,18 @@ final class CommandModeController {
   }
 
   /// The place in `target` now. An app that tells nothing of it is asked to, and gets a moment.
+  /// One that cannot be asked gets a shorter one: the reading itself may have woken it.
   private func exposedPlace(
     of target: ContextTarget, during exposure: CommandExposure
   ) -> Task<CommandPlace, Never> {
     let readPlace = services.place
     let askToExpose = services.askToExpose
-    let limit = exposureLimit
+    let (exposureLimit, wakeLimit) = (exposureLimit, wakeLimit)
     return Task.detached(priority: .userInitiated) {
       exposure.waitForEarlierEnds()
       let place = readPlace(target.processIdentifier)
-      guard case .notExposed = place.field, exposure.ask({ askToExpose(target) }) else {
-        return place
-      }
+      guard case .notExposed = place.field else { return place }
+      let limit = exposure.ask { askToExpose(target) } ? exposureLimit : wakeLimit
       let deadline = DictationClock.now() + limit
       while DictationClock.now() < deadline, !exposure.hasEnded {
         try? await Task.sleep(nanoseconds: UInt64(limit / 25 * 1_000_000_000))

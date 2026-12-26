@@ -683,6 +683,35 @@ struct CommandModeControllerTests {
     await fixture.reach(.pasted(confirmed: true))
   }
 
+  /// Safari cannot be asked. The first question for its focus finds nothing and wakes it.
+  @Test func appThatWakesOnTheFirstReadIsReadAgain() async {
+    let fixture = CommandModeFixture()
+    fixture.world.canExpose = false
+    fixture.world.silentReads = 1
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    #expect(fixture.world.placeReads == 2)
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: true))
+  }
+
+  /// Not in time: the paste is refused, but the panel does not say that the user moved.
+  @Test func appThatWakesTooLateIsRefusedWithoutBlamingTheUser() async {
+    let fixture = CommandModeFixture()
+    fixture.world.canExpose = false
+    fixture.world.silentReads = .max
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    fixture.world.silentReads = 0
+    fixture.controller.paste()
+    await fixture.wait("refusal") {
+      fixture.controller.session?.placeMismatch == .unknownPlace
+    }
+    #expect(fixture.world.inserted.isEmpty)
+  }
+
   @Test func onlyAnAppThatExposesNothingIsAskedTo() async {
     let telling = CommandModeFixture()
     telling.world.answer("Hi team.")
@@ -706,9 +735,9 @@ struct CommandModeControllerTests {
     unable.world.answer("Hi team.")
     await unable.say("hi team")
     await unable.reach(.ready)
-    // Not waited for.
+    // Read again in case that woke it, but only for a moment.
     #expect(unable.world.exposureRequests == 1)
-    #expect(unable.world.placeReads == 1)
+    #expect((2...26).contains(unable.world.placeReads))
   }
 
   @Test func browserIsAskedOnlyWhileASessionIsOpen() async {

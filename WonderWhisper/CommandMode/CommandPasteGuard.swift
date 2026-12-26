@@ -36,7 +36,10 @@ enum CommandPasteGuard {
     case (.notExposed, .notExposed):
       // Only the window can say that this is the same place, so its title has to be known.
       return now.windowTitle == nil ? .unknownPlace : nil
-    case (.notExposed, .element), (.element, .notExposed):
+    case (.notExposed, .element):
+      // The app tells its field only now. Nothing says that it is another one, or the same.
+      return .unknownPlace
+    case (.element, .notExposed):
       return .otherField
     case (.secure, _), (.unknown, _), (_, .unknown), (_, .secure):
       return .unknownPlace
@@ -78,9 +81,9 @@ enum CommandPasteGuard {
     let whole = letters(of: text)
     let pasted = String(whole.suffix(200))
     guard !pasted.isEmpty else { return false }
-    // A field that lost the focus can stop telling its cursor. The end of its text says nothing
-    // then: it may always have been there.
-    if field.cursorLocation == nil, let earlier, earlier.cursorLocation != nil {
+    // Without a cursor, as in a field that lost the focus, the end of the text says nothing: it
+    // may always have been there.
+    if let earlier, field.cursorLocation == nil || earlier.cursorLocation == nil {
       return letters(of: field.text).occurrences(of: pasted)
         > letters(of: earlier.text).occurrences(of: pasted)
     }
