@@ -1,59 +1,77 @@
 import Foundation
 import CryptoKit
 import Darwin
+import Observation
 
 /// Session selection reads the last confirmed value without waiting for the writer.
 @MainActor
+@Observable
 final class CommandMemoryStore {
-  enum LoadStatus { case ready, setAside, unavailable }
+  enum LoadStatus { case ready, setAside, unavailable, stale, eraseFailed }
   enum UndoResult { case undone, noLongerPossible }
 
-  private(set) var memory: CommandMemory
-  private(set) var loadStatus: LoadStatus
+  private(set) var memory = CommandMemory()
+  private(set) var loadStatus = LoadStatus.unavailable
   private let files: CommandMemoryFiles
-  private var previous: (id: UUID, memory: CommandMemory)?
-  private var tail: Task<Void, Never>?
+  @ObservationIgnored private var previous: (id: UUID, memory: CommandMemory)?
+  @ObservationIgnored private var tail: Task<Void, Never>?
 
   init(supportRoot: URL? = nil, at date: Date = Date(), calendar: Calendar = .current,
+       waitForLock: @escaping @Sendable () async throws -> Void = {
+         try await Task.sleep(for: .milliseconds(25))
+       },
        beforeReplace: @escaping @Sendable () async throws -> Void = {}) async {
-    let files = CommandMemoryFiles(supportRoot: supportRoot, beforeReplace: beforeReplace)
-    self.files = files
-    (memory, loadStatus) = await files.load()
-    let count = memory.records.count
-    memory.expire(at: date, calendar: calendar)
-    if count != memory.records.count {
-      do { try await files.save(memory) }
-      catch { loadStatus = .unavailable }
+    files = CommandMemoryFiles(supportRoot: supportRoot, waitForLock: waitForLock,
+                               beforeReplace: beforeReplace)
+    await read(at: date, calendar: calendar)
+  }
+
+  /// A reload replaces both the visible snapshot and the revision used for the next save.
+  func reload(at date: Date = Date(), calendar: Calendar = .current) -> Task<LoadStatus, Error> {
+    enqueue {
+      if self.loadStatus != .eraseFailed { await self.read(at: date, calendar: calendar) }
+      return self.loadStatus
     }
   }
 
-  /// Await the task before confirming a save. nil means the request was ignored.
-  /// Keep the change ID from a spoken instruction or page edit for Undo.
+  private func read(at date: Date, calendar: Calendar) async {
+    previous = nil
+    var (next, status) = await files.load()
+    let count = next.records.count
+    next.expire(at: date, calendar: calendar)
+    if count != next.records.count {
+      do { try await files.save(next) }
+      catch { status = .unavailable }
+    }
+    memory = next
+    loadStatus = status
+  }
+
+  /// Keep the change ID from an applied spoken instruction or page edit for Undo.
   func submit(_ change: CommandMemory.Change, at date: Date = Date(),
-              calendar: Calendar = .current) -> Task<UUID?, Error> {
+              calendar: Calendar = .current) -> Task<CommandMemory.ChangeResult, Error> {
     enqueue {
       try self.requireAvailable()
       var next = self.memory
-      let applied = next.apply(change, at: date, calendar: calendar)
-      guard applied || next != self.memory else { return nil }
-      let deleting: Bool
-      if case .delete = change { deleting = applied } else { deleting = false }
-      try await self.files.save(next, deleting: deleting)
-      let id = UUID()
-      if applied {
-        switch change {
-        case .say, .edit:
-          self.previous = (id, self.memory)
-        case .learn, .used:
-          // Keep the same background changes in the state Undo would restore.
-          self.previous?.memory.apply(change, at: date, calendar: calendar)
-        case .pin, .delete:
-          self.previous = nil
-        }
+      let result = next.apply(change, at: date, calendar: calendar)
+      let changed = next != self.memory
+      if changed {
+        let deleting: Bool
+        if case .delete = change { deleting = result.changeID != nil } else { deleting = false }
+        try await self.save(next, deleting: deleting)
+      }
+      switch change {
+      case .say, .edit:
+        if let id = result.changeID { self.previous = (id, self.memory) }
+      case .learn, .used:
+        // Replay even a vote that only the instruction being undone suppressed.
+        self.previous?.memory.apply(change, at: date, calendar: calendar)
+      case .pin, .delete:
+        if result.changeID != nil { self.previous = nil }
       }
       self.previous?.memory.expire(at: date, calendar: calendar)
-      self.memory = next
-      return applied ? id : nil
+      if changed { self.memory = next }
+      return result
     }
   }
 
@@ -61,7 +79,7 @@ final class CommandMemoryStore {
     enqueue {
       guard let previous = self.previous, previous.id == changeID else { return .noLongerPossible }
       try self.requireAvailable()
-      try await self.files.save(previous.memory)
+      try await self.save(previous.memory)
       self.memory = previous.memory
       self.previous = nil
       return .undone
@@ -70,18 +88,33 @@ final class CommandMemoryStore {
 
   func deleteEverything() -> Task<Void, Error> {
     enqueue {
-      try self.requireAvailable()
       self.memory = CommandMemory()
       self.previous = nil
-      // Even a partial erase invalidates the writer. Never save its old snapshot again.
       self.loadStatus = .unavailable
-      try await self.files.erase()
-      self.loadStatus = .ready
+      do {
+        try await self.files.erase()
+        self.loadStatus = .ready
+      } catch {
+        self.loadStatus = .eraseFailed
+        throw error
+      }
+    }
+  }
+
+  private func save(_ next: CommandMemory, deleting: Bool = false) async throws {
+    do {
+      try await files.save(next, deleting: deleting)
+    } catch CocoaError.fileWriteFileExists {
+      // Another writer may have deleted text. Stop using the stale copy immediately.
+      previous = nil
+      memory = CommandMemory()
+      loadStatus = .stale
+      throw CocoaError(.fileWriteFileExists)
     }
   }
 
   private func requireAvailable() throws {
-    guard loadStatus != .unavailable else { throw CocoaError(.fileReadUnknown) }
+    guard loadStatus == .ready || loadStatus == .setAside else { throw CocoaError(.fileReadUnknown) }
   }
 
   private func enqueue<T: Sendable>(
@@ -101,12 +134,15 @@ final class CommandMemoryStore {
 private actor CommandMemoryFiles {
   private struct Header: Decodable { let version: Int }
   let supportRoot: URL?
+  let waitForLock: @Sendable () async throws -> Void
   let beforeReplace: @Sendable () async throws -> Void
   private var revision: SHA256.Digest?
   private let fm = FileManager.default
 
-  init(supportRoot: URL?, beforeReplace: @escaping @Sendable () async throws -> Void) {
+  init(supportRoot: URL?, waitForLock: @escaping @Sendable () async throws -> Void,
+       beforeReplace: @escaping @Sendable () async throws -> Void) {
     self.supportRoot = supportRoot
+    self.waitForLock = waitForLock
     self.beforeReplace = beforeReplace
   }
 
@@ -145,6 +181,7 @@ private actor CommandMemoryFiles {
   }
 
   func load() -> (CommandMemory, CommandMemoryStore.LoadStatus) {
+    revision = nil
     do {
       let fd = try lock()
       defer { close(fd) }
@@ -199,11 +236,20 @@ private actor CommandMemoryFiles {
     revision = SHA256.hash(data: data)
   }
 
-  func erase() throws {
-    let fd = try lock()
-    defer { close(fd) }
-    try checkRevision()
-    try fm.removeItem(at: directory)
-    revision = nil
+  /// An explicit erase applies to the whole directory, even if its contents cannot be read.
+  func erase() async throws {
+    for attempt in 0...20 {
+      let fd: Int32
+      do {
+        fd = try lock()
+      } catch CocoaError.fileLocking where attempt < 20 {
+        try await waitForLock()
+        continue
+      }
+      defer { close(fd) }
+      try fm.removeItem(at: directory)
+      revision = nil
+      return
+    }
   }
 }

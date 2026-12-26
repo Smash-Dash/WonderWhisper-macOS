@@ -1,5 +1,7 @@
 import Foundation
+import Observation
 import Testing
+import os
 @testable import WonderWhisper
 
 @MainActor
@@ -18,8 +20,8 @@ struct CommandMemoryStoreTests {
                            inputs: [.correction(correction)])[0]
   }
 
-  func undo(_ store: CommandMemoryStore, _ result: UUID?) async throws {
-    let id = try #require(result)
+  func undo(_ store: CommandMemoryStore, _ result: Memory.ChangeResult) async throws {
+    let id = try #require(result.changeID)
     #expect(try await store.undo(id).value == .undone)
   }
 
@@ -41,8 +43,8 @@ struct CommandMemoryStoreTests {
       let attributes = try files.attributesOfItem(atPath: url.path)
       #expect(attributes[.posixPermissions] as? Int == mode)
     }
-    let stale = try #require(firstID)
-    let latest = try #require(secondID)
+    let stale = try #require(firstID.changeID)
+    let latest = try #require(secondID.changeID)
     #expect(try await store.undo(stale).value == .noLongerPossible)
     #expect(try await store.undo(latest).value == .undone)
     #expect(try await store.undo(latest).value == .noLongerPossible)
@@ -131,7 +133,8 @@ struct CommandMemoryStoreTests {
     await #expect(throws: CocoaError.self) {
       _ = try await store.submit(.say(phrase, .everywhere)).value
     }
-    await #expect(throws: CocoaError.self) { try await store.deleteEverything().value }
+    try await store.deleteEverything().value
+    #expect(!files.fileExists(atPath: directory.path))
     #expect(try Data(contentsOf: sibling) == original)
   }
 
@@ -139,9 +142,9 @@ struct CommandMemoryStoreTests {
     defer { try? files.removeItem(at: root) }
     let store = await CommandMemoryStore(supportRoot: root)
     _ = try await store.submit(.say(phrase, .everywhere)).value
-    let failing = await CommandMemoryStore(supportRoot: root) {
+    let failing = await CommandMemoryStore(supportRoot: root, beforeReplace: {
       throw CocoaError(.fileWriteOutOfSpace)
-    }
+    })
     await #expect(throws: CocoaError.self) {
       _ = try await failing.submit(.say(other, .everywhere)).value
     }
@@ -157,10 +160,10 @@ struct CommandMemoryStoreTests {
     defer { try? files.removeItem(at: root) }
     let (started, signal) = AsyncStream<Void>.makeStream()
     let (resume, release) = AsyncStream<Void>.makeStream()
-    let store = await CommandMemoryStore(supportRoot: root) {
+    let store = await CommandMemoryStore(supportRoot: root, beforeReplace: {
       signal.finish()
       for await _ in resume {}
-    }
+    })
     let write = store.submit(.say(phrase, .everywhere))
     Task { _ = await write.result; signal.finish() }
     for await _ in started {}
@@ -171,7 +174,7 @@ struct CommandMemoryStoreTests {
     let erase = store.deleteEverything()
     release.finish()
     let result = try await write.value
-    let id = try #require(result)
+    let id = try #require(result.changeID)
     try await erase.value
     #expect(try await store.undo(id).value == .noLongerPossible)
     #expect(store.memory == Memory())
@@ -255,9 +258,12 @@ extension CommandMemoryStoreTests {
     let store = await CommandMemoryStore(supportRoot: root)
     #expect(store.loadStatus == .unavailable)
     await #expect(throws: CocoaError.self) { _ = try await store.submit(.say(phrase, .everywhere)).value }
-    await #expect(throws: CocoaError.self) { try await store.deleteEverything().value }
     #expect(try Data(contentsOf: file) == data)
     #expect(try Data(contentsOf: pending) == data)
+    try await store.deleteEverything().value
+    try await store.deleteEverything().value
+    #expect(!files.fileExists(atPath: directory.path))
+    #expect(store.loadStatus == .ready)
   }
 
   @Test func staleWriterCannotBringBackDeletedText() async throws {
@@ -284,12 +290,15 @@ extension CommandMemoryStoreTests {
     try files.moveItem(at: directory, to: moved)
     try files.createSymbolicLink(at: directory, withDestinationURL: moved)
     await #expect(throws: CocoaError.self) { try await store.deleteEverything().value }
-    #expect(store.loadStatus == .unavailable)
+    #expect(store.loadStatus == .eraseFailed)
     #expect(store.memory.records.isEmpty)
     #expect(files.fileExists(atPath: moved.appendingPathComponent("memory.json").path))
     try files.removeItem(at: directory)
     try files.moveItem(at: moved, to: directory)
     await #expect(throws: CocoaError.self) { _ = try await store.submit(.say(other, .everywhere)).value }
+    #expect(try await store.reload().value == .eraseFailed)
+    try await store.deleteEverything().value
+    #expect(!files.fileExists(atPath: directory.path))
   }
 
   @Test func staleCandidateTextIsPrunedOnDiskAtOpen() async throws {
@@ -332,7 +341,7 @@ extension CommandMemoryStoreTests {
     #expect(store.memory.records.first?.evidence.isEmpty == true)
     #expect(store.memory.records.first?.pinned == true)
     let invalid = try await store.submit(.edit(id, statement: "", scope: .everywhere)).value
-    #expect(invalid == nil)
+    #expect(invalid == .invalid)
     #expect(store.memory.isValid)
   }
 
@@ -346,5 +355,110 @@ extension CommandMemoryStoreTests {
     #expect(store.memory.records.first?.evidence.count == 1)
     let restored = await CommandMemoryStore(supportRoot: root)
     #expect(restored.memory == store.memory)
+  }
+}
+
+extension CommandMemoryStoreTests {
+  @Test func eraseIgnoresRevisionAndStopsAWriterWithAnOldCopy() async throws {
+    defer { try? files.removeItem(at: root) }
+    let store = await CommandMemoryStore(supportRoot: root)
+    _ = try await store.submit(.say(phrase, .everywhere)).value
+    let writer = await CommandMemoryStore(supportRoot: root)
+    _ = try await writer.submit(.say(other, .everywhere)).value
+    try await store.deleteEverything().value
+    await #expect(throws: CocoaError.self) {
+      _ = try await writer.submit(.say(phrase, .app(app))).value
+    }
+    let reopened = await CommandMemoryStore(supportRoot: root)
+    #expect(reopened.memory == Memory())
+    #expect(try contents().isEmpty)
+  }
+
+  @Test func eraseWaitsForWriterEvenWhenBusyAtLaunch() async throws {
+    defer { try? files.removeItem(at: root) }
+    let (started, signal) = AsyncStream<Void>.makeStream()
+    let (resume, release) = AsyncStream<Void>.makeStream()
+    defer { release.finish() }
+    let writer = await CommandMemoryStore(supportRoot: root, beforeReplace: {
+      signal.finish()
+      for await _ in resume {}
+    })
+    let write = writer.submit(.say(phrase, .everywhere))
+    Task { _ = await write.result; signal.finish() }
+    for await _ in started {}
+    let busy = await CommandMemoryStore(supportRoot: root, waitForLock: {
+      release.finish()
+      _ = try await write.value
+    })
+    #expect(busy.loadStatus == .unavailable)
+    try await busy.deleteEverything().value
+    #expect(!files.fileExists(atPath: directory.path))
+    #expect(busy.loadStatus == .ready)
+  }
+
+  @Test func observationAndReloadRecoverAStaleWriter() async throws {
+    defer { try? files.removeItem(at: root) }
+    let store = await CommandMemoryStore(supportRoot: root)
+    let changed = OSAllocatedUnfairLock(initialState: false)
+    withObservationTracking {
+      _ = store.memory.records
+    } onChange: {
+      changed.withLock { $0 = true }
+    }
+    _ = try await store.submit(learning(.init(preference: phrase, words: "Check spelling"))).value
+    #expect(changed.withLock { $0 })
+    let writer = await CommandMemoryStore(supportRoot: root)
+    _ = try await writer.submit(.say(other, .everywhere)).value
+    await #expect(throws: CocoaError.self) {
+      _ = try await store.submit(.say(phrase, .everywhere)).value
+    }
+    #expect(store.loadStatus == .stale)
+    #expect(store.memory.records.isEmpty)
+    #expect(try await store.reload().value == .ready)
+    #expect(store.memory == writer.memory)
+    let saved = try await store.submit(.say(phrase, .app(app))).value
+    #expect(saved.changeID != nil)
+    #expect(store.memory.records.contains { $0.preference == other })
+  }
+
+  @Test func editResultsDistinguishConflictsAndMergeMatchingRows() async throws {
+    defer { try? files.removeItem(at: root) }
+    let store = await CommandMemoryStore(supportRoot: root)
+    _ = try await store.submit(learning(.init(preference: phrase, words: "Use colour"))).value
+    let local = try #require(store.memory.records.first?.id)
+    _ = try await store.submit(.pin(local, true)).value
+    _ = try await store.submit(.say(phrase, .everywhere)).value
+    let global = try #require(store.memory.records.first { $0.scope == .everywhere }?.id)
+    let before = store.memory
+    let cases: [(Memory.Change, Memory.ChangeResult)] = [
+      (.edit(local, statement: "Use color", scope: .everywhere), .occupied),
+      (.edit(local, statement: phrase.statement, scope: .app(app)), .unchanged),
+      (.edit(local, statement: " ", scope: .everywhere), .invalid),
+      (.edit(UUID(), statement: phrase.statement, scope: .everywhere), .missing)
+    ]
+    for (change, expected) in cases {
+      #expect(try await store.submit(change).value == expected)
+      #expect(store.memory == before)
+    }
+    let move = Memory.Change.edit(local, statement: " USE  colour ", scope: .everywhere)
+    let result = try await store.submit(move).value
+    #expect(store.memory.records.map(\.id) == [global])
+    #expect(store.memory.records.first?.pinned == true)
+    #expect(store.memory.records.first?.evidence.count == 1)
+    #expect(store.memory.isValid)
+    try await undo(store, result)
+    #expect(store.memory == before)
+  }
+
+  @Test func undoReplaysCorrectionSuppressedByTheInstruction() async throws {
+    defer { try? files.removeItem(at: root) }
+    let store = await CommandMemoryStore(supportRoot: root)
+    let spoken = try await store.submit(.say(phrase, .app(app))).value
+    let opposite = Memory.Preference(.spelling, topic: "colour", statement: "Use color")
+    let vote = learning(.init(preference: opposite, words: "Use color here"))
+    #expect(try await store.submit(vote).value == .unchanged)
+    try await undo(store, spoken)
+    #expect(store.memory.records.map(\.preference) == [opposite])
+    #expect(store.memory.records.map(\.status) == [.candidate])
   }
 }

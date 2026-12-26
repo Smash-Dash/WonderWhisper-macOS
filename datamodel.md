@@ -586,10 +586,13 @@ erDiagram
 `AppStoragePaths.appSupportRoot()/CommandMemory/memory.json` holds a local JSON object with
 `version` 1, `records` (up to 256) and `forgotten` (Base64 deletion fingerprints). Dates use
 Foundation reference seconds. Existing stores need no migration. Earlier apps ignore the folder.
-An unsupported newer version stays untouched and disables the store. Malformed files move to
+A newer version stays untouched except on explicit erasure. Malformed files move to
 `unreadable-<uuid>.json`. A directory lock protects opening, writing and removal. Writers check
 the loaded file before replacing it with a synchronised `pending-<uuid>` file. The directory
-is private (0700) and files are 0600. A failed erase blocks further writes from that store.
+is private (0700) and files are 0600. A stale writer must reload before saving again. Explicit
+Delete Everything ignores the loaded revision, retries a busy lock briefly, and refuses a
+linked directory. After an erase failure the store stays empty and blocks writes and reload
+until a successful retry. Repeated erasure is safe.
 
 Each record has a UUID, a preference (kind, topic and statement), scope (one bundle ID or
 everywhere), origin (said or learnt), status (candidate, active, suspended or dormant), pin,
@@ -597,15 +600,24 @@ creation and change dates, optional activation and last use, optional status bef
 corrections and evidence. Kinds are style, format, spelling, vocabulary and app habit. Topics
 and statements are limited to 96 and 512 UTF-8 bytes respectively. Each vote carries a session
 UUID, paste date, app bundle ID and up to 120 characters of the user's correction. Only pasted
-user corrections qualify. The learner keeps at most 32 votes per candidate and 64 combined.
-Three different sessions on two local dates in the last 30 calendar
-days activate an app preference. A contradiction resets candidate votes or suspends the
-effective learnt preference. Fresh votes can qualify again. After 90 unused calendar days,
-unpinned candidates and their evidence are removed and other unpinned records become dormant.
-An active preference in two apps widens the learnt row. An explicit app instruction stays
-local. An edit changes text and scope together, preserving the ID and pin. It makes the row
-explicit and keeps only evidence for the same statement and an app in the new scope. An
-active row for that topic already in the destination scope blocks the move.
+user corrections qualify. Only the last correction for each kind and topic in a session
+counts. The learner keeps at most 32 votes per candidate and 64 combined.
+Three different sessions on two local dates in the last 30 calendar days activate an app
+preference. A contradiction resets candidate votes or suspends the effective learnt
+preference. Suspending an app exception leaves the wider default intact.
+Fresh votes can qualify again. After 90 unused calendar days, unpinned candidates and their
+evidence are removed and other unpinned records become dormant.
+After 180 unused days unpinned dormant learnt rows are removed. At capacity, an explicit
+instruction can evict the oldest unpinned candidate, then the oldest unpinned dormant learnt
+row. Other rows are protected. Without an eligible slot the caller receives `full`.
+An active preference in two apps widens the learnt row unless its fingerprint was deleted.
+An explicit app instruction stays local. An edit changes text and scope together, preserving
+the ID and pin. It makes the row explicit and keeps only evidence for the same statement and
+an app in the new scope. An active row for that topic already in the destination scope blocks
+a different statement.
+Moving a matching statement to Everywhere merges into the existing row, retaining its ID,
+either pin and supporting evidence. Pinning cannot revive a competing active row. Undo
+replays background votes, including a vote blocked by the instruction being undone.
 
 Deleting one ID preserves independent instructions. It removes recovery copies and blocks
 learning the same kind and statement across apps. The SHA-256 digest covers kind, a newline

@@ -7,7 +7,7 @@ struct CommandMemory: Codable, Equatable, Sendable {
     case style, format, spelling, vocabulary, appHabit
   }
 
-  enum Scope: Codable, Equatable, Sendable {
+  enum Scope: Codable, Hashable, Sendable {
     case app(String)
     case everywhere
 
@@ -17,6 +17,11 @@ struct CommandMemory: Codable, Equatable, Sendable {
       guard case .app(let id) = self else { return true }
       return !id.isEmpty && id.utf8.count <= 255 && !id.contains(where: \.isWhitespace)
     }
+  }
+
+  struct Topic: Hashable {
+    let kind: Kind
+    let name: String
   }
 
   /// A topic identifies mutually exclusive choices within a kind, e.g. style / sign-off.
@@ -41,7 +46,9 @@ struct CommandMemory: Codable, Equatable, Sendable {
         && !statement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    func sameTopic(as other: Self) -> Bool { kind == other.kind && topic == other.topic }
+    var key: Topic { Topic(kind: kind, name: topic) }
+
+    func sameTopic(as other: Self) -> Bool { key == other.key }
 
     func matches(_ other: Self) -> Bool {
       sameTopic(as: other) && Self.normalise(statement) == Self.normalise(other.statement)
@@ -83,10 +90,12 @@ struct CommandMemory: Codable, Equatable, Sendable {
   static func learningChanges(sessionID: UUID, bundleID: String, pasted: Bool,
                               inputs: [Input], pastedAt: Date? = nil) -> [Change] {
     guard pasted else { return [] }
-    return inputs.compactMap { input in
-      guard case .correction(let user) = input else { return nil }
-      return .learn(.init(id: sessionID, app: bundleID, user: user, date: pastedAt))
+    var seen = Set<Topic>()
+    var changes: [Change] = []
+    for case .correction(let user) in inputs.reversed() where seen.insert(user.preference.key).inserted {
+      changes.append(.learn(.init(id: sessionID, app: bundleID, user: user, date: pastedAt)))
     }
+    return changes.reversed()
   }
 
   struct Evidence: Codable, Equatable, Sendable {
@@ -123,14 +132,19 @@ struct CommandMemory: Codable, Equatable, Sendable {
     var beforeDormancy: Status?
     var activated: Date?
 
+    var lastActivity: Date {
+      max(lastUsed ?? created, activated ?? evidence.last?.date ?? created)
+    }
+
     func currentStatus(at now: Date, calendar: Calendar) -> Status {
-      let since = max(lastUsed ?? created, activated ?? evidence.last?.date ?? created)
-      if !pinned, let limit = calendar.date(byAdding: .day, value: 90, to: since),
+      if !pinned, let limit = calendar.date(byAdding: .day, value: 90, to: lastActivity),
          now.isOnOrAfter(limit) { return .dormant }
       return beforeDormancy ?? status
     }
 
     func outranks(_ other: Self) -> Bool {
+      // On clock rollback, a dormant row cannot displace its active replacement.
+      if scope == other.scope && status != other.status { return status == .active }
       if origin != other.origin { return origin == .said }
       return scope != .everywhere && other.scope == .everywhere
     }
@@ -145,6 +159,16 @@ struct CommandMemory: Codable, Equatable, Sendable {
     case delete(UUID)
   }
 
+  enum ChangeResult: Equatable, Sendable {
+    case applied(UUID)
+    case unchanged, invalid, occupied, full, missing
+
+    var changeID: UUID? {
+      if case .applied(let id) = self { return id }
+      return nil
+    }
+  }
+
   private static let limit = 256
   private var version = 1
   private(set) var records: [Record] = []
@@ -154,7 +178,10 @@ struct CommandMemory: Codable, Equatable, Sendable {
     guard version == 1, records.count <= Self.limit,
           forgotten.allSatisfy({ $0.count == SHA256.Digest.byteCount }),
           Set(records.map(\.id)).count == records.count else { return false }
+    var active: [Scope: Set<Topic>] = [:]
     return records.allSatisfy { record in
+      if record.status == .active,
+         !active[record.scope, default: []].insert(record.preference.key).inserted { return false }
       let votes = record.evidence
       guard record.scope.isValid, record.preference.isValid,
             record.beforeDormancy == nil || record.status == .dormant,
@@ -168,105 +195,154 @@ struct CommandMemory: Codable, Equatable, Sendable {
   }
 
   @discardableResult
-  mutating func apply(_ change: Change, at now: Date, calendar: Calendar) -> Bool {
+  mutating func apply(_ change: Change, at now: Date, calendar: Calendar,
+                      changeID: UUID = UUID()) -> ChangeResult {
     expire(at: now, calendar: calendar)
     let before = self
     switch change {
     case let .say(preference, scope, id):
-      guard preference.isValid, scope.isValid else { return false }
+      guard preference.isValid, scope.isValid else { return .invalid }
       let old = records.first { $0.scope == scope && $0.preference.matches(preference) }
-      records.removeAll {
-        $0.scope == scope && $0.preference.sameTopic(as: preference)
-      }
-      guard records.count < Self.limit, !records.contains(where: { $0.id == id }) else {
+      records.removeAll { $0.scope == scope && $0.preference.sameTopic(as: preference) }
+      guard !records.contains(where: { $0.id == id }) else {
         self = before
-        return false
+        return .invalid
       }
+      guard makeRoomForInstruction() else { return .full }
       records.append(Record(id: id, preference: preference, scope: scope, origin: .said,
                             status: .active, pinned: old?.pinned ?? false, created: now, changed: now))
       widen(preference, at: now)
     case let .edit(id, statement, scope):
-      guard let i = records.firstIndex(where: { $0.id == id }) else { return false }
+      guard let i = records.firstIndex(where: { $0.id == id }) else { return .missing }
       let old = records[i].preference
       let value = Preference(old.kind, topic: old.topic, statement: statement)
-      guard value.isValid, scope.isValid, value != old || records[i].scope != scope,
-            !records.contains(where: {
-              $0.id != id && $0.scope == scope && $0.preference.sameTopic(as: value)
-                && $0.status == .active
-            }) else { return false }
-      records[i].evidence.removeAll { !value.matches(old) || !scope.includes(.app($0.bundleID)) }
-      records[i].preference = value
-      records[i].scope = scope
-      records[i].origin = .said
-      records[i].status = .active
-      records[i].beforeDormancy = nil
-      records[i].activated = now
-      records[i].changed = now
+      guard value.isValid, scope.isValid else { return .invalid }
+      guard value != old || records[i].scope != scope else { return .unchanged }
+      if let j = activeIndex(for: value, in: scope, excluding: id) {
+        guard scope == .everywhere, records[j].preference.matches(value) else { return .occupied }
+        // Keep the destination identity and only supporting, distinct votes.
+        records[j].pinned = records[j].pinned || records[i].pinned
+        if old.matches(value) {
+          var sessions = Set(records[j].evidence.map(\.sessionID))
+          let extra = records[i].evidence.filter { sessions.insert($0.sessionID).inserted }
+          let votes = (records[j].evidence + extra).sorted { $0.date < $1.date }
+          records[j].evidence = Array(votes.suffix(64))
+        }
+        records[j].origin = .said
+        records[j].changed = now
+        records[j].activated = now
+        records.remove(at: i)
+      } else {
+        records[i].evidence.removeAll { !value.matches(old) || !scope.includes(.app($0.bundleID)) }
+        records[i].preference = value
+        records[i].scope = scope
+        records[i].origin = .said
+        records[i].status = .active
+        records[i].beforeDormancy = nil
+        records[i].activated = now
+        records[i].changed = now
+      }
     case .learn(let paste):
-      learn(paste, at: now, calendar: calendar)
+      return learn(paste, at: now, calendar: calendar, changeID: changeID)
     case .used(let ids):
       for i in records.indices where ids.contains(records[i].id) && records[i].status == .active {
         records[i].lastUsed = max(now, records[i].lastUsed ?? records[i].created)
       }
     case let .pin(id, pinned):
-      guard let i = records.firstIndex(where: { $0.id == id }), records[i].pinned != pinned else {
-        return false
-      }
+      guard let i = records.firstIndex(where: { $0.id == id }) else { return .missing }
+      guard records[i].pinned != pinned else { return .unchanged }
+      let row = records[i]
+      if pinned, row.status == .dormant,
+         activeIndex(for: row.preference, in: row.scope, excluding: id) != nil { return .occupied }
       records[i].pinned = pinned
-      records[i].changed = max(records[i].changed, now)
+      records[i].changed = max(row.changed, now)
       expire(at: now, calendar: calendar)
     case .delete(let id):
-      guard let i = records.firstIndex(where: { $0.id == id }) else { return false }
+      guard let i = records.firstIndex(where: { $0.id == id }) else { return .missing }
       forgotten.insert(records.remove(at: i).preference.fingerprint)
     }
-    return self != before
+    return self == before ? .unchanged : .applied(changeID)
+  }
+
+  private func activeIndex(for preference: Preference, in scope: Scope, excluding id: UUID) -> Int? {
+    records.firstIndex {
+      $0.id != id && $0.scope == scope && $0.status == .active && $0.preference.sameTopic(as: preference)
+    }
+  }
+
+  private mutating func makeRoomForInstruction() -> Bool {
+    guard records.count == Self.limit else { return true }
+    for status in [Record.Status.candidate, .dormant] {
+      let eligible = records.indices.filter {
+        records[$0].status == status && records[$0].origin == .learnt && !records[$0].pinned
+      }
+      if let i = eligible.min(by: { records[$0].created < records[$1].created }) {
+        records.remove(at: i)
+        return true
+      }
+    }
+    return false
   }
 
   mutating func expire(at now: Date, calendar: Calendar) {
     for i in records.indices.reversed() {
-      let status = records[i].currentStatus(at: now, calendar: calendar)
-      if status == .dormant && (records[i].status == .candidate ||
-        (records[i].origin == .learnt && records[i].evidence.count < 3)) {
-        records.remove(at: i)
-      } else if records[i].status != status {
-        records[i].beforeDormancy = status == .dormant ? records[i].status : nil
-        records[i].status = status
-        records[i].changed = now
+      let row = records[i]
+      let status = row.currentStatus(at: now, calendar: calendar)
+      if status == .dormant && row.origin == .learnt && !row.pinned {
+        let end = calendar.date(byAdding: .day, value: 180, to: row.lastActivity)
+        if row.status == .candidate || row.evidence.count < 3 || end.map(now.isOnOrAfter) == true {
+          records.remove(at: i)
+          continue
+        }
       }
+      guard row.status != status else { continue }
+      if status == .active,
+         activeIndex(for: row.preference, in: row.scope, excluding: row.id) != nil { continue }
+      records[i].beforeDormancy = status == .dormant ? row.status : nil
+      records[i].status = status
+      records[i].changed = now
     }
   }
 
-  private mutating func learn(_ paste: PastedCorrection, at now: Date, calendar: Calendar) {
+  private mutating func learn(_ paste: PastedCorrection, at now: Date, calendar: Calendar,
+                              changeID: UUID) -> ChangeResult {
     let preference = paste.correction.preference
     let scope = Scope.app(paste.bundleID)
     guard preference.isValid, let vote = Evidence(paste, at: now),
-          let cutoff = calendar.date(byAdding: .day, value: -30, to: now),
-          vote.date.isOnOrAfter(cutoff),
+          let cutoff = calendar.date(byAdding: .day, value: -30, to: now) else { return .invalid }
+    guard vote.date.isOnOrAfter(cutoff),
           !records.contains(where: {
             $0.preference.matches(preference) && $0.evidence.contains { $0.sessionID == vote.sessionID }
-          }) else { return }
+          }) else { return .unchanged }
 
     let effective = records.filter {
       $0.status == .active && $0.scope.includes(scope) && $0.preference.sameTopic(as: preference)
     }.sorted { $0.outranks($1) }.first
-    if effective?.origin == .said { return }
+    if effective?.origin == .said || effective?.preference.matches(preference) == true {
+      return .unchanged
+    }
+    let count = records.count
     records.removeAll {
       $0.scope == scope && $0.status == .candidate && $0.preference.sameTopic(as: preference)
         && !$0.preference.matches(preference)
     }
-    if let effective {
-      if effective.preference.matches(preference) { return }
-      if let i = records.firstIndex(where: { $0.id == effective.id }) {
-        records[i].status = .suspended
-        records[i].changed = now
-      }
+    if let effective, let i = records.firstIndex(where: { $0.id == effective.id }) {
+      records[i].status = .suspended
+      records[i].changed = now
+      // Removing an exception may reveal a wider default. Do not spend the same vote twice.
+      if records.contains(where: {
+        $0.status == .active && $0.scope.includes(scope) && $0.preference.sameTopic(as: preference)
+      }) { return .applied(changeID) }
     }
-    // A forgotten correction still contradicts the effective preference.
-    guard !forgotten.contains(preference.fingerprint) else { return }
+    let contradicted = effective != nil || records.count != count
+    guard !forgotten.contains(preference.fingerprint) else {
+      return contradicted ? .applied(changeID) : .unchanged
+    }
     var candidate = Record(id: paste.recordID, preference: preference, scope: scope,
                            origin: .learnt, status: .candidate, created: now, changed: now)
     if let i = records.firstIndex(where: {
-      $0.origin == .learnt && $0.scope.includes(scope) && $0.preference.matches(preference)
+      $0.origin == .learnt && $0.status != .active && $0.scope.includes(scope)
+        && $0.preference.matches(preference)
     }) {
       let previous = records.remove(at: i)
       if previous.status == .candidate {
@@ -276,7 +352,7 @@ struct CommandMemory: Codable, Equatable, Sendable {
         candidate.pinned = previous.pinned
       }
     }
-    guard records.count < Self.limit else { return }
+    guard records.count < Self.limit else { return contradicted ? .applied(changeID) : .full }
     // Keep the incoming vote even when it arrived late and supplies the second day.
     candidate.evidence = Array(candidate.evidence.suffix(31))
     candidate.evidence.append(vote)
@@ -289,10 +365,12 @@ struct CommandMemory: Codable, Equatable, Sendable {
     }
     records.append(candidate)
     if candidate.status == .active { widen(preference, at: now) }
+    return .applied(changeID)
   }
 
   /// Keep an explicit app instruction local. Widen only the learnt default.
   private mutating func widen(_ preference: Preference, at now: Date) {
+    guard !forgotten.contains(preference.fingerprint) else { return }
     let matching = records.filter { $0.preference.matches(preference) }
     let apps = matching.filter { $0.status == .active && $0.scope != .everywhere }
     guard apps.count >= 2, !matching.contains(where: { $0.status == .suspended }),
