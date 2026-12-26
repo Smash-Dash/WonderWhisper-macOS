@@ -410,7 +410,7 @@ final class DictationViewModel {
         recordSync.start()
     }
     private let promptHotkeyManager = PromptHotkeyManager()
-    @ObservationIgnored private var controller: DictationController!
+    @ObservationIgnored private(set) var controller: DictationController!
     @ObservationIgnored private var isApplyingPromptFromSelection = false
     @ObservationIgnored private var providerUpdateTask: Task<Void, Never>?
 
@@ -439,6 +439,10 @@ final class DictationViewModel {
     @ObservationIgnored private var parakeetDefaultsObserver: NSObjectProtocol?
     /// Main dictation sessions (dictation and command prompt hotkeys, toggle, finish).
     @ObservationIgnored private var dictationSessions = DictationSessionMachine()
+    @ObservationIgnored private(set) lazy var commandMode = makeCommandMode()
+    /// Whether the newest recording belongs to Command Mode, whose panel stands in for the
+    /// recording bar and the live transcript.
+    @ObservationIgnored private(set) var isCommandTurn = false
     /// Keeps the Escape monitor alive after release until the release tail has ended.
     @ObservationIgnored private var escapeArmedForStop = false
     @ObservationIgnored private var integrationStopInProgress = false
@@ -917,6 +921,7 @@ final class DictationViewModel {
 
     func cancel() {
         dictationCancelled.send()
+        if isCommandTurn { commandMode.cancelTurn() }
         Task {
             let session = dictationSessions.sessionID
             let wasStopping = dictationSessions.phase == .stopping
@@ -945,6 +950,17 @@ final class DictationViewModel {
     /// records. A release or cancel that arrives during startup is applied once it is running.
     private func startDictationSession(promptID: UUID, trigger: DictationTriggerTimes) async {
         guard let session = dictationSessions.begin(promptID: promptID) else { return }
+        isCommandTurn = promptID == SimplePromptKind.command.promptID
+        var commandTurn: CommandModeController.TurnStart?
+        if isCommandTurn {
+            commandTurn = commandMode.beginTurn()
+            guard commandTurn != nil else {
+                dictationSessions.finished(session: session)
+                return
+            }
+        } else {
+            commandMode.yieldKeyboard()
+        }
         beginOptimisticRecording()
 
         // Select the hotkey's prompt now, without moving the visible sidebar.
@@ -960,7 +976,8 @@ final class DictationViewModel {
             }
         }
         let prompt = prompts.prompt(withID: promptID)
-        let configuration = makeConfiguration(using: prompt)
+        var configuration = makeConfiguration(using: prompt)
+        if let commandTurn { configuration = configuration.forCommandTurn(commandTurn) }
         // A pending debounced update must not land mid-session with another prompt's settings.
         providerUpdateTimer?.invalidate()
         providerUpdateTimer = nil
@@ -978,6 +995,9 @@ final class DictationViewModel {
         // applySelection() above, and an unchanged one has nothing to save. Persisting after the
         // start could also move the visible sidebar once the sync suppression has lapsed.
         endOptimisticRecordingStartup()
+        if isCommandTurn {
+            if started { commandMode.recordingStarted() } else { commandMode.cancelTurn() }
+        }
 
         switch dictationSessions.startFinished(session: session, started: started) {
         case .recording:
@@ -1018,6 +1038,20 @@ final class DictationViewModel {
         beginOptimisticStop()
 
         let activePrompt = prompts.first { $0.id == promptID }
+        if promptID == SimplePromptKind.command.promptID {
+            await finishCommandTurn(
+                prompt: activePrompt,
+                trigger: trigger,
+                onCaptureStopped: { [weak self] in
+                    await MainActor.run { self?.disarmEscapeAfterTail() }
+                },
+                transcribed: {
+                    disarmEscapeAfterTail()
+                    dictationSessions.finished(session: session)
+                }
+            )
+            return
+        }
         await controller.finish(
             userPrompt: userPrompt,
             activePrompt: activePrompt,
@@ -2214,6 +2248,7 @@ final class DictationViewModel {
 
     private func beginBeeperRecording(promptID: UUID, trigger: DictationTriggerTimes? = nil) async {
         guard beeper.isEnabled else { return }
+        isCommandTurn = false
         beeper.prepareRecording(promptID: promptID)
         await MainActor.run {
             self.beginOptimisticRecording()
@@ -2624,6 +2659,11 @@ final class DictationViewModel {
     // was pressed, so a publication in between is seen.
     func pasteLastTranscription() {
         Task {
+            if commandMode.isPresented {
+                // The paste goes to the app being worked in, not into the Command panel.
+                commandMode.yieldKeyboard()
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
             await controller.pasteLast { [weak self] in
                 await MainActor.run { self?.newestHistoryText() }
             }

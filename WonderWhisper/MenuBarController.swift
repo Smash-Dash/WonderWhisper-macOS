@@ -347,6 +347,12 @@ final class MenuBarController: NSObject {
         self.addDictItem = addDict
         menu.addItem(addDict)
 
+        let reopen = NSMenuItem(
+            title: "Reopen Last Command", action: #selector(reopenLastCommand), keyEquivalent: ""
+        )
+        reopen.target = self
+        menu.addItem(reopen)
+
         refreshMutedBeeperChats(in: menu)
 
         menu.addItem(.separator())
@@ -416,6 +422,8 @@ final class MenuBarController: NSObject {
         vm?.audioInputSelection = .systemDefault
         refreshMenu()
     }
+    @objc private func reopenLastCommand() { vm?.commandMode.reopen() }
+
     @objc private func selectDevice(_ sender: NSMenuItem) {
         if let uid = sender.representedObject as? String {
             let available = AudioDeviceManager.availableInputDevices()
@@ -546,6 +554,7 @@ extension MenuBarController: NSMenuItemValidation {
             menuItem.title = hasUpdate ? "Install Update…" : "Check for Updates…"
             return hasUpdate || updater.canCheckForUpdates
         }
+        if menuItem.action == #selector(reopenLastCommand) { return vm?.commandMode.canReopen == true }
         return true
     }
 }

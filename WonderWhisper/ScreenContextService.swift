@@ -26,6 +26,11 @@ final class ScreenContextService {
         reader(for: target).activeTextField()
     }
 
+    /// The text of `field` in `target`, whether or not it still has the focus.
+    func text(of field: any ContextAXElement, in target: ContextTarget) -> ActiveTextFieldContext? {
+        reader(for: target).text(of: field)
+    }
+
     func selectedText(in target: ContextTarget) -> String? {
         // Try Accessibility APIs first (fast, non-destructive)
         let ax = reader(for: target).selection()
@@ -42,6 +47,38 @@ final class ScreenContextService {
                 copySelectedTextNonDestructively(in: target, isCancelled: isCancelled)
             }
         }
+    }
+
+    /// Whether something is selected in an app that does not say: whether its own Copy menu item
+    /// copies anything. What it copies is not looked at. No keys are sent, because nobody knows
+    /// what has the focus there: a remote desktop can pass Command-C on as Control-C.
+    func probeSelection(in target: ContextTarget) -> SelectionCopyFallback.Answer {
+        guard !target.isOwnApp else { return .unknown }
+        let isInFront = {
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier
+        }
+        return clipboardQueue.sync {
+            SelectionCopyFallback(
+                findCopyItem: {
+                    FrontmostAppMenu.findPress(in: target.processIdentifier, where: Self.isCopyItem)
+                },
+                sendCommandC: {},
+                isCancelled: { !isInFront() },
+                isAllowed: { [privacyGate] in !privacyGate.isSecureInputOn() }
+            ).probe()
+        }
+    }
+
+    /// The menu item for Command-C, in any language.
+    private static func isCopyItem(_ item: AXUIElement) -> Bool {
+        var key: CFTypeRef?, modifiers: CFTypeRef?
+        AXUIElementCopyAttributeValue(item, kAXMenuItemCmdCharAttribute as CFString, &key)
+        guard (key as? String)?.uppercased() == "C" else { return false }
+        AXUIElementCopyAttributeValue(
+            item, kAXMenuItemCmdModifiersAttribute as CFString, &modifiers
+        )
+        // 0 is Command alone.
+        return (modifiers as? NSNumber)?.intValue == 0
     }
 
     private func reader(for target: ContextTarget) -> ContextTextReader {

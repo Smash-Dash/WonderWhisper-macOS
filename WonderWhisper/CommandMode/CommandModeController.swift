@@ -1,0 +1,639 @@
+import AppKit
+import Foundation
+import Observation
+
+/// Runs Command Mode sessions: takes turns from the recording path, asks the writer, and hands
+/// the draft to the paste. One session at a time; the last one can be opened again until the app
+/// quits. `CommandSession` decides what is allowed, this carries it out.
+@MainActor
+@Observable
+final class CommandModeController {
+  enum TurnStart: Equatable {
+    /// Opens a session: the place, the selection and the context are read.
+    case first
+    /// Another turn of the open session: nothing is read again.
+    case next
+  }
+
+  /// What was read of the place when the session started.
+  fileprivate struct Reading: @unchecked Sendable {
+    let place: CommandPlace
+    /// The selection exactly as it is in the app, with the spaces around it.
+    let selection: String?
+    let field: ActiveTextFieldContext?
+  }
+
+  /// What belongs to one session besides its state. Work still under way for another session is
+  /// recognised by its run not being the current one.
+  @ObservationIgnored private var run = Run()
+  fileprivate final class Run {
+    var target: ContextTarget?
+    /// Keeps the target describing its windows while the session is open.
+    var exposure = CommandExposure()
+    var place: Task<CommandPlace, Never>?
+    var reading: Task<Reading, Never>?
+    var selection: String?
+    var context = CommandContext()
+    var hasContext = false
+    var writing: Task<Void, Never>?
+    var record = CommandHistoryRecord(transcript: "", output: "")
+    /// What its last entry in History holds.
+    var saved: (transcript: String, output: String)?
+    var timings: CommandTurnTimings?
+    var pastedNotice: Task<Void, Never>?
+  }
+
+  /// Names one recording: which session it belongs to and which turn it is there. What arrives
+  /// for it later says so with this, because a later session counts its turns from 1 again.
+  struct Turn {
+    fileprivate let run: Run
+    fileprivate let number: Int
+  }
+
+  private(set) var session: CommandSession?
+  /// Counts the sessions since launch, so that the panel can tell a new one.
+  @ObservationIgnored private(set) var sessionNumber = 0
+  /// Whether the panel is on screen.
+  private(set) var isPresented = false
+  private(set) var windowTitle: String?
+  /// The words as they are heard, from engines that have a preview.
+  private(set) var liveText = ""
+
+  /// Ends the recording under way; it then calls `cancelTurn`.
+  @ObservationIgnored var cancelRecording: () -> Void = {}
+  @ObservationIgnored weak var panel: (any CommandPanelPresenting)?
+  @ObservationIgnored private let services: CommandModeServices
+  /// How long the app behind the panel gets to have the keyboard back before it is asked where
+  /// its focus is.
+  @ObservationIgnored private let focusSettle: TimeInterval
+  /// How long the pasted text is looked for before the paste counts as not confirmed.
+  @ObservationIgnored private let readBackLimit: TimeInterval
+  /// How long an app that exposes nothing gets to do so once it was asked to. An Electron app
+  /// takes 2 seconds, the first time after it was started; Chrome takes that every time.
+  @ObservationIgnored private let exposureLimit: TimeInterval
+  /// How long an app that cannot be asked is read again. Safari finds nothing on the first read
+  /// after it was started, which wakes it: it answers about 25 ms later. With an app that never
+  /// tells anything only a command that is spoken and transcribed within this time has to wait.
+  /// Short, because another field clicked meanwhile would be taken for the start.
+  @ObservationIgnored private let wakeLimit: TimeInterval
+  /// How long the panel says that a paste could not be confirmed.
+  @ObservationIgnored private let noticeTime: TimeInterval
+  /// How long typed keys wait for the text to show up in the field, and how long in an app that
+  /// does not show it. An app has the paste by then, but some let a key overtake it.
+  static let keyWait: TimeInterval = 0.3
+  static let blindKeyWait: TimeInterval = 0.1
+
+  init(
+    services: CommandModeServices, focusSettle: TimeInterval = 0.05,
+    readBackLimit: TimeInterval = 0.8, exposureLimit: TimeInterval = 2.5,
+    wakeLimit: TimeInterval = 0.2, noticeTime: TimeInterval = 4
+  ) {
+    self.services = services
+    self.focusSettle = focusSettle
+    self.readBackLimit = readBackLimit
+    self.exposureLimit = exposureLimit
+    self.wakeLimit = wakeLimit
+    self.noticeTime = noticeTime
+  }
+
+  var target: ContextTarget? { run.target }
+  /// Of the turn that is being transcribed or written.
+  var timings: CommandTurnTimings? { run.timings }
+  var canReopen: Bool { session?.canReopen == true }
+  /// Whether a session is listening, so that the panel stands in for the recording bar.
+  var isListening: Bool { session?.state == .listening }
+
+  // MARK: - Turns, from the recording path
+
+  /// The Command key went down. Nil when a turn cannot start now. The place is frozen here,
+  /// before anything can move.
+  func beginTurn() -> TurnStart? {
+    if var open = session, open.state != .closed, !open.isPasted {
+      guard open.beginTurn() else { return nil }
+      run.writing?.cancel()
+      session = open
+      liveText = ""
+      present()
+      return .next
+    }
+    guard let target = services.target() else { return nil }
+    run.pastedNotice?.cancel()
+    run.exposure.end()
+    let run = Run()
+    run.target = target
+    run.record.target = target
+    run.place = exposedPlace(of: target, during: run.exposure, wakeLimit: wakeLimit)
+    self.run = run
+    session = CommandSession()
+    sessionNumber += 1
+    windowTitle = target.window?.title
+    liveText = ""
+    present()
+    return .first
+  }
+
+  /// The place in `target` now. An app that tells nothing of it is asked to, and gets a moment.
+  /// One that cannot be asked gets a shorter one: the reading itself may have woken it.
+  private func exposedPlace(
+    of target: ContextTarget, during exposure: CommandExposure, wakeLimit: TimeInterval
+  ) -> Task<CommandPlace, Never> {
+    let readPlace = services.place
+    let askToExpose = services.askToExpose
+    let exposureLimit = exposureLimit
+    return Task.detached(priority: .userInitiated) {
+      exposure.waitForEarlierEnds()
+      let place = readPlace(target.processIdentifier)
+      guard case .notExposed = place.field else { return place }
+      let limit = exposure.ask { askToExpose(target) } ? exposureLimit : wakeLimit
+      let deadline = DictationClock.now() + limit
+      while DictationClock.now() < deadline, !exposure.hasEnded {
+        try? await Task.sleep(nanoseconds: UInt64(limit / 25 * 1_000_000_000))
+        let later = readPlace(target.processIdentifier)
+        guard later.isSameWindow(as: place) else { break }
+        if case .notExposed = later.field { continue }
+        return later
+      }
+      return place
+    }
+  }
+
+  /// The recorder runs: what the session knows about its place can be read. Not earlier, because
+  /// the copy that reads some selections must not meet the reading of the clipboard. Not at all
+  /// when Escape has closed the session while the recorder was starting.
+  func recordingStarted() {
+    let run = run
+    guard isListening, run.reading == nil, let target = run.target, let place = run.place else {
+      return
+    }
+    let selectedText = services.selectedText
+    let fieldText = services.preferences().readsFieldText ? services.fieldText : { _ in nil }
+    run.reading = Task.detached(priority: .userInitiated) {
+      let place = await place.value
+      var selection: String?
+      switch place.selection {
+      case .text(let text, _): selection = text
+      case .none: break
+      case .unreadable: selection = Task.isCancelled ? nil : selectedText(target)
+      }
+      if selection?.contains(where: { !$0.isWhitespace }) != true { selection = nil }
+      let field = selection == nil && !Task.isCancelled ? fieldText(target) : nil
+      return Reading(place: place, selection: selection, field: field)
+    }
+    Task {
+      let reading = await run.reading?.value
+      if run === self.run, let title = reading?.place.windowTitle { windowTitle = title }
+    }
+  }
+
+  func hear(_ text: String) {
+    if isListening { liveText = text }
+  }
+
+  /// The key was released.
+  func recordingStopped(keyUp: TimeInterval) {
+    guard var open = session, open.state == .listening else { return }
+    open.endRecording(turn: open.currentTurn)
+    session = open
+    run.timings = CommandTurnTimings(
+      turn: open.currentTurn, keyUp: keyUp, panel: DictationClock.now()
+    )
+    takeKeyboardWhenRead()
+  }
+
+  /// Escape, or a stop that recorded nothing.
+  func cancelTurn() {
+    guard var open = session else { return }
+    open.cancelRecording()
+    session = open
+    guard open.state == .closed else { return }
+    run.exposure.end()
+    run.reading?.cancel()
+    dismiss()
+  }
+
+  /// `turn` is the one `currentTurn` named when its recording stopped.
+  func transcriptionFailed(turn: Turn, isInHistory: Bool) {
+    guard turn.run === run, session?.transcriptionFailed(
+      turn: turn.number, isInHistory: isInHistory
+    ) == true else { return }
+    logTimings("transcriptionFailed")
+  }
+
+  var currentTurn: Turn { Turn(run: run, number: session?.currentTurn ?? 0) }
+
+  func receive(_ result: DictationController.TranscriptionOnlyResult, turn: Turn) async {
+    let run = turn.run
+    // They can be those of a later turn by now.
+    if run.timings?.turn == turn.number { run.timings?.transcript = DictationClock.now() }
+    let hasWords = result.transcript.rangeOfCharacter(from: .alphanumerics) != nil
+    let reading = await run.reading?.value
+    guard run === self.run, var open = session, open.currentTurn == turn.number,
+          open.state == .transcribing else {
+      // Closed or cancelled meanwhile. The session is not brought back, but the words are kept.
+      if hasWords {
+        services.save(record(of: result, target: run.target))
+      } else {
+        discard(result.fileURL)
+      }
+      return
+    }
+    guard hasWords else {
+      _ = open.receiveTranscript("", turn: turn.number)
+      session = open
+      var record = record(of: result, target: run.target)
+      record.captureOutcome = result.isSilent ? .silent : .transcriptionFailed
+      services.save(record)
+      logTimings("noSpeech")
+      return
+    }
+    if !run.hasContext {
+      run.hasContext = true
+      run.selection = reading?.selection
+      if let selection = reading?.selection {
+        open.setSelection(selection.trimmingCharacters(in: .whitespacesAndNewlines))
+      }
+      run.context = CommandContext(
+        appName: run.target?.appName, fieldText: reading?.field?.text,
+        fieldCursor: reading?.field?.cursorLocation, screenTerms: result.screenContext,
+        clipboardText: result.clipboardText, vocabulary: services.preferences().vocabulary
+      )
+      run.record.selectedText = reading?.selection
+      run.record.fieldText = reading?.field?.text
+      run.record.screenTerms = result.screenContext
+    }
+    // History can transcribe an entry again from its recording, which then has to hold every
+    // word of it. With a second turn neither recording does.
+    if open.turns.isEmpty {
+      run.record.recording = result.fileURL
+    } else {
+      discard(run.record.recording)
+      discard(result.fileURL)
+      run.record.recording = nil
+    }
+    run.record.transcriptionModel = result.transcriptionModel
+    run.record.transcriptionSeconds =
+      (run.record.transcriptionSeconds ?? 0) + result.transcriptionSeconds
+    let ticket = open.receiveTranscript(result.transcript, turn: turn.number)
+    session = open
+    if let ticket { write(ticket) }
+  }
+
+  // MARK: - Writing
+
+  private func write(_ ticket: CommandTicket) {
+    guard let open = session else { return }
+    let run = run
+    let preferences = services.preferences()
+    let settings = services.writerSettings()
+    let messages = CommandPrompt.messages(
+      context: run.context, customRules: preferences.customRules,
+      americanSpelling: preferences.usesAmericanSpelling, lockedPhrases: open.lockedPhrases,
+      exchanges: open.exchanges
+    )
+    run.record.messages = messages
+    run.record.writerModel = settings.model
+    let start = open.exchanges.last?.start
+    let started = DictationClock.now()
+    let send = services.write
+    let latest = LatestText()
+    run.writing?.cancel()
+    run.writing = Task {
+      do {
+        let raw = try await send(messages, settings) { text in
+          guard latest.replace(with: text) else { return }
+          Task { @MainActor [weak self] in
+            guard let self, run === self.run, let text = latest.take(),
+                  let draft = CommandAnswerParser.partialDraft(in: text) else { return }
+            self.show(partial: draft, ticket: ticket)
+          }
+        }
+        try Task.checkCancellation()
+        var answer = try CommandAnswerParser.answer(in: raw, current: start)
+        answer.draft = TextReplacement.apply(
+          to: answer.draft, withRules: preferences.spellingRules
+        )
+        guard run === self.run, session?.receiveAnswer(answer, ticket: ticket) == true else {
+          return
+        }
+        run.record.writerSeconds =
+          (run.record.writerSeconds ?? 0) + DictationClock.now() - started
+        logTimings("ready")
+      } catch {
+        guard run === self.run, !Task.isCancelled else { return }
+        AppLog.dictation.error(
+          "Command writer failed: \(SpeechEngineLog.describe(error), privacy: .public)"
+        )
+        session?.writingFailed(ticket: ticket)
+        logTimings("writerFailed")
+      }
+    }
+  }
+
+  private func show(partial: String, ticket: CommandTicket) {
+    session?.receivePartial(partial, ticket: ticket)
+    if run.timings?.firstText == nil, session?.partial != nil {
+      run.timings?.firstText = DictationClock.now()
+    }
+  }
+
+  // MARK: - Keys and controls of the panel
+
+  func undo() { session?.undo() }
+  func redo() { session?.redo() }
+  func edit(_ text: String) { session?.edit(text) }
+
+  func retry() {
+    guard let ticket = session?.retry() else { return }
+    write(ticket)
+  }
+
+  func flipReading() {
+    guard let ticket = session?.flipReading() else { return }
+    write(ticket)
+  }
+
+  /// The whole draft, or the words as spoken when there is no draft.
+  func copy() {
+    guard let text = session?.draft ?? session?.unansweredText, !text.isEmpty else { return }
+    services.copy(text)
+  }
+
+  /// Escape: ends the recording or stops the writer, otherwise closes.
+  func escape() {
+    switch session?.state {
+    case .listening: cancelRecording()
+    case .writing:
+      run.writing?.cancel()
+      session?.stopWriting()
+      logTimings("stopped")
+    default: close()
+    }
+  }
+
+  func close() {
+    guard let open = session, open.state != .pasting else { return }
+    run.writing?.cancel()
+    run.pastedNotice?.cancel()
+    // The session can be opened again, but not once the app has quit.
+    if !open.isPasted {
+      save(open.writtenDraft.map { Self.text($0, replacing: run.selection) } ?? "")
+    }
+    session?.close()
+    run.exposure.end()
+    dismiss()
+  }
+
+  /// Brings the last session back.
+  func reopen() {
+    guard session?.reopen() == true else { return }
+    run.pastedNotice?.cancel()
+    if let target = run.target {
+      let exposure = CommandExposure()
+      run.exposure = exposure
+      // The first session has woken what the reading alone can wake.
+      let place = exposedPlace(of: target, during: exposure, wakeLimit: 0)
+      // Until then Return does nothing: a paste would have to wait longer than keys can be held.
+      session?.isWaitingForPlace = true
+      Task {
+        _ = await place.value
+        if run === self.run, run.exposure === exposure { session?.isWaitingForPlace = false }
+      }
+    }
+    present()
+    panel?.takeKeyboard()
+  }
+
+  /// Something else needs the keyboard where the user is working, such as a dictation.
+  func yieldKeyboard() {
+    if isPresented { panel?.releaseKeyboard() }
+  }
+
+  // MARK: - Pasting
+
+  func paste() {
+    guard let paste = session?.beginPaste() else { return }
+    let run = run
+    // What is typed from here on is meant for after the text.
+    let keys = services.holdKeys()
+    // The keyboard goes back to the app before anything is checked or sent.
+    dismiss()
+    Task {
+      let outcome = await deliver(paste, run: run, keys: keys)
+      await keys.handOver()
+      switch outcome {
+      case .confirmed, .unconfirmed: run.exposure.end()
+      case .refused, .notSent: break
+      }
+      guard run === self.run else { return }
+      session?.finishPaste(outcome)
+      switch outcome {
+      case .confirmed: break
+      case .unconfirmed:
+        present()
+        run.pastedNotice = Task {
+          try? await Task.sleep(nanoseconds: UInt64(noticeTime * 1_000_000_000))
+          if !Task.isCancelled, run === self.run { close() }
+        }
+      case .refused, .notSent:
+        present()
+        panel?.takeKeyboard()
+      }
+    }
+  }
+
+  private func deliver(
+    _ paste: CommandSession.Paste, run: Run, keys: CommandKeysHeld
+  ) async -> CommandSession.PasteOutcome {
+    guard let start = await run.reading?.value.place,
+          let target = paste.here ? services.target() : run.target else {
+      return .refused(.unknownPlace)
+    }
+    try? await Task.sleep(nanoseconds: UInt64(focusSettle * 1_000_000_000))
+    let readPlace = services.place
+    let selectedText = services.selectedText
+    let fieldText = services.text
+    let probeSelection = services.probeSelection
+    let replaced = paste.here ? nil : run.selection
+    let now = await Task.detached(priority: .userInitiated) {
+      let now = readPlace(target.processIdentifier)
+      let copied = replaced != nil && now.selection == .unreadable ? selectedText(target) : nil
+      let text = now.element.flatMap { fieldText($0, target) }
+      return (place: now, copied: copied, text: text)
+    }.value
+    let expected = paste.here ? now.place : start
+    var mismatch = CommandPasteGuard.mismatch(
+      from: expected, to: now.place, replacing: replaced, copiedSelection: now.copied
+    )
+    if mismatch == nil, !paste.here, replaced == nil, now.place.selection == .unreadable {
+      // Text can be selected there that the panel never showed, and the paste would replace it.
+      let selected = await Task.detached(priority: .userInitiated) {
+        probeSelection(target)
+      }.value
+      switch selected {
+      case .nothing: break
+      case .something where now.place.element != nil: mismatch = .selectionChanged
+      case .something, .unknown: mismatch = .unknownPlace
+      }
+    }
+    if mismatch == nil {
+      await services.prepareInsertion(target)
+      // All of that takes a moment, in which the user can go elsewhere in the same app. Nothing
+      // is read between this and the insertion.
+      let last = await Task.detached(priority: .userInitiated) {
+        readPlace(target.processIdentifier)
+      }.value
+      mismatch = CommandPasteGuard.mismatch(
+        from: expected, to: last, replacing: replaced, copiedSelection: now.copied
+      )
+    }
+    if let mismatch {
+      await services.discardInsertion()
+      AppLog.insertion.log("Command paste refused: \(mismatch.rawValue, privacy: .public)")
+      return .refused(mismatch)
+    }
+    guard keys.mayPaste() else {
+      await services.discardInsertion()
+      AppLog.insertion.log("Command paste refused: the place took too long to read")
+      return .notSent(CommandPanelCopy.notSent)
+    }
+    let text = Self.text(paste.text, replacing: replaced)
+    guard let method = await services.insert(text, target.pasteProcessIdentifier) else {
+      return .notSent(CommandPanelCopy.busy)
+    }
+    guard method.issuedPaste else {
+      if method == .targetUnavailable { return .refused(.otherApp) }
+      return .notSent(
+        method == .notTrusted ? CommandPanelCopy.notTrusted : CommandPanelCopy.notSent
+      )
+    }
+    run.record.target = target
+    save(text)
+    guard let field = now.place.element else {
+      try? await Task.sleep(nanoseconds: UInt64(Self.blindKeyWait * 1_000_000_000))
+      return .unconfirmed
+    }
+    let isConfirmed = await isPasted(
+      text, in: field, of: target, from: now.text, keys: keys
+    )
+    return isConfirmed ? .confirmed : .unconfirmed
+  }
+
+  /// The draft with the spaces and line ends the replaced selection had around it.
+  static func text(_ draft: String, replacing selection: String?) -> String {
+    guard let selection else { return draft }
+    let before = selection.prefix(while: \.isWhitespace)
+    guard before.count < selection.count else { return draft }
+    let after = selection.reversed().prefix(while: \.isWhitespace).reversed()
+    return before + draft + String(after)
+  }
+
+  /// Looks for the text in the field that was checked, wherever the focus is by now. Keys wait
+  /// until it is there, but not for as long as it is looked for.
+  private func isPasted(
+    _ text: String, in field: any ContextAXElement, of target: ContextTarget,
+    from earlier: ActiveTextFieldContext?, keys: CommandKeysHeld
+  ) async -> Bool {
+    let fieldText = services.text
+    let field = CheckedField(element: field)
+    let start = DictationClock.now()
+    var isHolding = true
+    while true {
+      let now = await Task.detached(priority: .userInitiated) {
+        fieldText(field.element, target)
+      }.value
+      if CommandPasteGuard.isPasted(text, from: earlier, to: now) { return true }
+      let waited = DictationClock.now() - start
+      guard waited < readBackLimit else { return false }
+      if isHolding, waited > Self.keyWait {
+        isHolding = false
+        await keys.handOver()
+      }
+      try? await Task.sleep(nanoseconds: isHolding ? 20_000_000 : 80_000_000)
+    }
+  }
+
+  /// Sendable: an element is only read, which any thread may do.
+  private struct CheckedField: @unchecked Sendable {
+    let element: any ContextAXElement
+  }
+
+  // MARK: - Panel, History, log
+
+  private func present() {
+    isPresented = true
+    panel?.show()
+  }
+
+  private func dismiss() {
+    isPresented = false
+    panel?.hide()
+  }
+
+  /// The keyboard stays with the app until its selection has been read: that can take a copy,
+  /// which goes to whatever has the keyboard.
+  private func takeKeyboardWhenRead() {
+    let run = run
+    Task {
+      _ = await run.reading?.value
+      guard run === self.run, isPresented, session?.state != .listening else { return }
+      panel?.takeKeyboard()
+    }
+  }
+
+  /// Keeps the session in History, as `output` left it: pasted, or closed without a paste. A
+  /// session is one entry; only a later change of its words or its text makes another.
+  private func save(_ output: String) {
+    var record = run.record
+    record.transcript = session?.turns.map(\.transcript).joined(separator: "\n") ?? ""
+    record.output = output
+    guard !(record.transcript.isEmpty && output.isEmpty),
+          run.saved.map({ $0 == (record.transcript, output) }) != true else { return }
+    run.saved = (record.transcript, output)
+    services.save(record)
+    // Its recording has moved into that entry.
+    run.record.recording = nil
+  }
+
+  private func discard(_ recording: URL?) {
+    if let recording { services.discard(recording) }
+  }
+
+  private func record(
+    of result: DictationController.TranscriptionOnlyResult, target: ContextTarget?
+  ) -> CommandHistoryRecord {
+    CommandHistoryRecord(
+      recording: result.fileURL, target: target, transcript: result.transcript, output: "",
+      transcriptionModel: result.transcriptionModel,
+      transcriptionSeconds: result.transcriptionSeconds
+    )
+  }
+
+  private func logTimings(_ outcome: String) {
+    guard var timings = run.timings else { return }
+    run.timings = nil
+    if outcome == "ready" { timings.ready = DictationClock.now() }
+    AppLog.dictation.log("\(timings.logLine(outcome: outcome), privacy: .public)")
+  }
+}
+
+/// The newest streamed text on its way to the main thread. However fast it arrives, only one
+/// update is ever waiting there.
+private final class LatestText: @unchecked Sendable {
+  private let lock = NSLock()
+  private var text: String?
+
+  /// True when nothing was waiting, so an update has to be scheduled.
+  func replace(with newer: String) -> Bool {
+    lock.withLock {
+      defer { text = newer }
+      return text == nil
+    }
+  }
+
+  func take() -> String? {
+    lock.withLock {
+      defer { text = nil }
+      return text
+    }
+  }
+}

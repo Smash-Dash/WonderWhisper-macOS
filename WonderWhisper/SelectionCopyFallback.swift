@@ -62,6 +62,30 @@ struct SelectionCopyFallback {
     return text
   }
 
+  /// What pressing the app's Copy menu item says about its selection.
+  enum Answer: Sendable {
+    case something
+    case nothing
+    /// There is no such item, it could not be pressed, or this was not the moment to do it.
+    case unknown
+  }
+
+  /// Whether anything is selected, of whatever kind, without a look at what it is. No keys are
+  /// sent for this.
+  func probe() -> Answer {
+    guard !isCancelled(), let pressCopy = findCopyItem() else { return .unknown }
+    let before = pasteboard.changeCount
+    let snapshot = PasteboardSnapshot(from: pasteboard)
+    guard mayCopy(), pasteboard.changeCount == before else { return .unknown }
+    let cleared = clear()
+    let isPressed = pressCopy()
+    let wait = waitForChange ?? pollForChange
+    let copied = isPressed ? wait(pasteboard, cleared, Self.firstCopyTimeout) : nil
+    if pasteboard.changeCount == copied ?? cleared { snapshot.restore(to: pasteboard) }
+    if copied != nil { return .something }
+    return isPressed && !isCancelled() ? .nothing : .unknown
+  }
+
   /// The cancellation is asked again last, because `isAllowed` can wait on a slow app.
   private func mayCopy() -> Bool { !isCancelled() && isAllowed() && !isCancelled() }
 

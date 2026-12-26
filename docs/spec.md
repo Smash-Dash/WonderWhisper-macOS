@@ -152,6 +152,77 @@ engine menu). Issue #23.
 - A saved rules text that exactly matches an earlier default is upgraded to the new default once.
   Edited rules, prompt templates, header, footer and every other setting stay as saved.
 
+## Command Mode
+
+Paper page "Command Mode" (Listening, Writing, Ready, Place changed, Model failed). Issue #224.
+
+### Why
+
+A spoken command used to answer once and paste at once, into whatever had the focus by then. A
+session keeps the draft in view while the user changes it by voice, and pastes only where it
+started, only when the user says so.
+
+### Behaviour
+
+- The Command shortcut opens a session and the panel. Holding it again, or typing in the draft,
+  changes the same draft. One session at a time; the panel never opens over itself.
+- The app, window, title, focused field and selection are remembered at the first key-down.
+  Selected text is always read: it becomes the draft to change, and Paste replaces it.
+- Every turn is one streamed model request. The model says how it read the words (text to write,
+  an instruction, or both); the panel shows the words on one line, and Tab uses them the other way,
+  starting from the draft as it was before them.
+- The model gets the whole session: the original text, earlier drafts and every instruction. When
+  that grows too long old drafts are left out until half of it remains, oldest first, never the current draft, the
+  instructions or protected phrases. Rules the user edited under Command are sent as writing
+  instructions; the built-in ones are not.
+- Changed paragraphs have a bar beside them. Every change and hand edit is a draft of its own that
+  Undo and Redo move between.
+- Keys: the shortcut talks again, Return pastes, Shift-Return makes a new line, Esc cancels,
+  stops or closes, Tab uses the words the other way, ⌘Z / ⇧⌘Z undo and redo, ⌘C copies, ⌘R tries
+  again. Every one but the shortcut, Shift-Return and Redo is also a control. The app behind the
+  panel stays active.
+- **Paste** checks the place again as the last thing before the insertion: app, window number,
+  title, focused field, password fields and, when it replaces one, the selection. If anything
+  differs nothing is pasted; the panel says what changed and offers "Paste here" and Copy. An unread count or dot in the
+  title does not count as a difference. A paste is sent once and never repeated. It counts as
+  confirmed only when the text is seen in the field that was checked; in any other case, and in an
+  app that does not show its fields, the panel says the paste could not be confirmed.
+- Keys typed after Return belong after the text: they are held until it is in, for a fraction of a
+  second and never longer than 1.5 seconds, and then go to the app in the order they were typed. A
+  second Return straight after the first is dropped. Nothing is held at any other time. If the
+  text could not go in while they are held, it is not pasted and the panel says so.
+- Return and the Paste button do nothing while a session that was opened again waits for its app
+  to tell the place. The panel stays and keeps the keyboard. It waits only for an app that can be
+  asked to turn its Accessibility on.
+- An app that tells nothing of its fields is asked to turn its Accessibility on, which takes it
+  about 2 seconds. One that cannot be asked, such as Safari, is read again for up to 0.2 seconds,
+  because the first question wakes it. An app that tells its field only later is refused with "Can't
+  tell where the text would go". Electron apps keep it on until they quit. The Chromium browsers in
+  `AppAccessibilitySwitch.browsers` have it on only while the panel is open, unless it was on
+  already. The first draft waits for the answer, 2.5 seconds after key-down at most, because text
+  may turn out to be selected.
+- An app that still tells nothing is accepted only with the same process, window and title: there
+  another field in the same window cannot be told apart.
+- When an app does not say whether text is selected, the paste could replace a selection the panel
+  never showed. So its own Copy menu item is pressed once before the paste and the clipboard put
+  back. If that copies anything, or if there is no way to tell because the app has no such menu
+  item, nothing is pasted and the panel offers "Paste here", which does not ask again.
+- **When something fails** the words stay in the panel, with Try again and "Paste as spoken". A
+  recording that cannot be transcribed goes to History, where it can be run again.
+- A fact the model was not given and would have to look up is left as `[look up: …]`, and the panel
+  says so.
+- "Reopen Last Command" in the menu bar menu brings the last session back until the app quits. A
+  session that was pasted already is only pasted again with "Paste here".
+- History gets one entry per session, when it is pasted or closed, with all its words and the
+  draft as it was then. Only a later change to a reopened session adds another. History does not
+  say whether a draft was pasted.
+- The recording is kept with a session of one turn. With more turns the recordings are deleted:
+  "transcribe again" in History would replace the words of the whole session with those of one.
+- English text is written in American spelling on a Mac set to the United States and in British
+  spelling on any other. Rules the user wrote under Command come after that and win.
+- Command Mode always uses its model, also with cleanup off, and never the cleanup rules of
+  dictation. Its log line per turn has times only, no text.
+
 ## Meetings › Live window › Ask
 
 No Paper frame: styled from the live window's existing components (issue #33).
