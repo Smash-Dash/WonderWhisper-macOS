@@ -74,7 +74,6 @@ struct IntegrationsSettingsClickTests {
     let vm = try await liveViewModel()
     let suite = "WonderWhisperTests.IntegrationsUI.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
-    defaults.set(MCPRawHTTP.freePort(), forKey: MCPServerController.DefaultsKey.port)
     let store = try MCPTestMeetingStore()
     let fake = FakeTailscale()
     let controller = MCPServerController(defaults: defaults,
@@ -159,9 +158,7 @@ private final class IntegrationsStage {
     window.alphaValue = 0
     let host = NSHostingView(rootView: view)
     host.frame = NSRect(origin: .zero, size: Self.size)
-    window.contentView = host
     self.host = host
-    window.orderFrontRegardless()
   }
 
   func close() {
@@ -170,9 +167,7 @@ private final class IntegrationsStage {
   }
 
   func settle(seconds: Double = 0.4) async {
-    host.layoutSubtreeIfNeeded()
-    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-    host.layoutSubtreeIfNeeded()
+    await SyntheticClickGate.settle(window, host: host, seconds: seconds)
   }
 
   /// The anchor's centre in window coordinates, or nil when it isn't shown.

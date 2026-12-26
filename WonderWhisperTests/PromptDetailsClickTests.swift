@@ -169,9 +169,7 @@ private final class Stage {
     window.alphaValue = 0
     let host = NSHostingView(rootView: view)
     host.frame = NSRect(origin: .zero, size: size)
-    window.contentView = host
     self.host = host
-    window.orderFrontRegardless()
   }
 
   func close() {
@@ -180,9 +178,7 @@ private final class Stage {
   }
 
   func settle(seconds: Double = 0.4) async {
-    host.layoutSubtreeIfNeeded()
-    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-    host.layoutSubtreeIfNeeded()
+    await SyntheticClickGate.settle(window, host: host, seconds: seconds)
   }
 
   /// Whether an anchor with this identifier is drawn.

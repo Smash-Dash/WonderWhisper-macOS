@@ -659,7 +659,8 @@ struct MeetingWebhookPacingTests {
   @MainActor
   @Test func differentEndpointsSendInParallel() async throws {
     try await Self.withScratchEndpoints {
-      let transport = PacingTestTransport(holdNanoseconds: 20_000_000)
+      let gate = BackoffGate()
+      let transport = PacingTestTransport(gate: gate)
       let (center, store) = try Self.center(transport: transport)
       let first = Self.splitEndpoint(name: "A", host: "a.example.com")
       let second = Self.splitEndpoint(name: "B", host: "b.example.com")
@@ -667,6 +668,9 @@ struct MeetingWebhookPacingTests {
       try store.upsert(second, signingSecret: nil, headers: [:])
       center.reloadEndpoints()
       #expect(center.send(Self.longSession(), event: .noteCompleted) == 2)
+      // Both requests must enter the transport before either can finish.
+      #expect(await Self.waitUntil { transport.requests.count == 2 })
+      gate.open()
       let done = await Self.waitUntil {
         !center.deliveries.isEmpty && center.deliveries.allSatisfy { $0.state == .delivered }
       }
@@ -718,9 +722,8 @@ struct MeetingWebhookPacingTests {
 
   @MainActor
   @Test func unsplitSendsStillRunAlongsideEachOther() async throws {
-    // A long hold, so the second send starts while the first is in flight even when the full
-    // suite loads the machine (30 ms was not enough there).
-    let transport = PacingTestTransport(holdNanoseconds: 500_000_000)
+    let gate = BackoffGate()
+    let transport = PacingTestTransport(gate: gate)
     let (center, store) = try Self.center(transport: transport)
     let endpoint = MeetingWebhookEndpoint(name: "Bot", url: "https://example.com/hook")
     try store.upsert(endpoint, signingSecret: nil, headers: [:])
@@ -728,6 +731,9 @@ struct MeetingWebhookPacingTests {
     #expect(center.send(Self.longSession("One"), event: .noteCompleted) == 1)
     #expect(center.send(Self.longSession("Two"), event: .noteCompleted) == 1)
     #expect(center.deliveries.allSatisfy { $0.state != .queued })
+    // Both requests must enter the transport before either can finish.
+    #expect(await Self.waitUntil { transport.requests.count == 2 })
+    gate.open()
     let done = await Self.waitUntil {
       center.deliveries.count == 2 && center.deliveries.allSatisfy { $0.state == .delivered }
     }

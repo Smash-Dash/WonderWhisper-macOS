@@ -261,6 +261,11 @@ resolves to the test-only service `com.danekapoor.hermeswhisper.tests`, never th
 legacy service (`KeychainIsolationTests`). Render and snapshot tests make no network calls: the
 model browser and the OpenRouter voice model list skip their fetch under the test runner.
 
+For a test host that must have a separate bundle ID, build the ordinary app from the same
+revision without launching it, set `TEST_RUNNER_WW_TEST_SHIPPING_APP` to that .app path and use
+`PRODUCT_BUNDLE_IDENTIFIER = org.qa.$(inherited)` in the test build's override xcconfig.
+`StorageIdentityPinTests` checks both products. Normal runs still pin the host directly.
+
 Hands-on QA runs a Debug build re-signed with a different bundle identifier
 (`AppConfig.isQABuild`): its own defaults domain, Keychain service and storage under `$WW_QA_ROOT`,
 including every FluidAudio model (Parakeet, Bark Clean, CTC, diarizer) and the Qwen cache. A QA
@@ -613,6 +618,9 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-26 (#231) MCP quit warns if discovery is still pending at the deadline. Controller
+  tests bind port zero, click suites queue first layouts, and timing tests coordinate on the
+  release task, held transcript samples and admitted connections.
 - 2026-12-26 (#223) Command Mode has its own model settings: Settings → Models has a Dictation and
   a Command section, each with Model, Routing priority and Reasoning, and Command also has
   Timeout. New keys `command.llm.{model,reasoning,routing,timeout}`; the model stays on each Mac
