@@ -24,9 +24,12 @@ final class CommandHeldKeys: @unchecked Sendable {
   /// How many events were kept in all.
   var total: Int { lock.withLock { count } }
 
-  /// The event to send once the keys may go on. It has no key and never reaches an app.
+  /// The event to send once the keys may go on: the release of a key that keyboards no longer
+  /// have, so that it means nothing if it ever reaches an app. macOS drops made-up key codes.
   static func makeMarker() -> CGEvent? {
-    let event = CGEvent(keyboardEventSource: nil, virtualKey: 0x7F, keyDown: false)
+    let event = CGEvent(
+      keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_F20), keyDown: false
+    )
     event?.setIntegerValueField(.eventSourceUserData, value: marker)
     return event
   }
@@ -81,12 +84,43 @@ final class CommandHeldKeys: @unchecked Sendable {
     case .flagsChanged: break
     default: return false
     }
-    // Copied: the event itself ends when it is taken out of the stream.
-    guard let copy = event.copy() else { return false }
+    guard let copy = Self.copy(event) else { return false }
     let place = kept.lastIndex { $0.timestamp <= copy.timestamp }.map { $0 + 1 } ?? 0
     kept.insert(copy, at: place)
     count += 1
     return true
+  }
+
+  /// The event itself ends when it is taken out of the stream. One that was already addressed to
+  /// WonderWhisper would only come back here, so it is made anew and goes to the app in front.
+  private static func copy(_ event: CGEvent) -> CGEvent? {
+    guard event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(getpid()) else {
+      return event.copy()
+    }
+    let key = event.getIntegerValueField(.keyboardEventKeycode)
+    guard let copy = CGEvent(
+      keyboardEventSource: CGEventSource(event: event), virtualKey: CGKeyCode(key),
+      keyDown: event.type == .keyDown
+    ) else { return nil }
+    copy.type = event.type
+    copy.flags = event.flags
+    copy.timestamp = event.timestamp
+    for field in [
+      CGEventField.keyboardEventAutorepeat, .keyboardEventKeyboardType, .eventSourceUserData
+    ] {
+      copy.setIntegerValueField(field, value: event.getIntegerValueField(field))
+    }
+    // Text sent by another program without a key. Everywhere else the key says it, and accents
+    // are only put together from keys.
+    if key == 0, event.type != .flagsChanged, event.flags.isDisjoint(with: .maskCommand) {
+      var length = 0
+      var text = [UniChar](repeating: 0, count: 64)
+      event.keyboardGetUnicodeString(
+        maxStringLength: text.count, actualStringLength: &length, unicodeString: &text
+      )
+      if length > 0 { copy.keyboardSetUnicodeString(stringLength: length, unicodeString: text) }
+    }
+    return copy
   }
 
   private static func isPlain(_ event: CGEvent) -> Bool {

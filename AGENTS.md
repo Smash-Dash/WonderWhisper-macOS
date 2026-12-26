@@ -194,7 +194,9 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   element that was checked, never in whatever has the focus by then.
 - `CommandKeyHold` keeps typed keys from every app between Return and the text being in the field
   (`CommandHeldKeys` has the rules, tested without a keyboard). Whoever holds must let go on every
-  path, and before the panel takes the keyboard again; the hold also ends by itself.
+  path, and before the panel takes the keyboard again; the hold also ends by itself. Events posted
+  while the tap is on pass through it: switch it off before keys are sent on from anywhere else
+  than its callback, or they change their order.
 - What arrives late for a recording names it with `CommandModeController.Turn`, never with a turn
   number alone: every session counts its turns from 1.
 - An app that tells nothing through Accessibility is asked to (`AppAccessibilitySwitch`), for as long

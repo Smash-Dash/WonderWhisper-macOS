@@ -83,6 +83,45 @@ struct CommandHeldKeysTests {
     #expect(handed.count == 1)
   }
 
+  /// A key the panel was given goes to the app in front, not back to the panel.
+  @Test func keysAddressedToWonderWhisperAreAddressedAnew() throws {
+    let desk = Desk()
+    let own = Int64(getpid())
+    let key = try #require(desk.event(kVK_Tab, down: true, flags: .maskShift, isRepeat: true))
+    let text = try #require(desk.event(0, down: true))
+    text.keyboardSetUnicodeString(stringLength: 1, unicodeString: [0x00DF])
+    let modifier = try #require(desk.event(kVK_Shift, down: true, flags: .maskShift))
+    modifier.type = .flagsChanged
+    for event in [key, text, modifier] {
+      event.setIntegerValueField(.eventTargetUnixProcessID, value: own)
+      try #require(event.getIntegerValueField(.eventTargetUnixProcessID) == own)
+      #expect(desk.keys.insert(event.type, event))
+    }
+    var handed: [CGEvent] = []
+    desk.keys.finish { handed.append($0) }
+    try #require(handed.count == 3)
+    #expect(handed.allSatisfy { $0.getIntegerValueField(.eventTargetUnixProcessID) != own })
+    #expect(handed.map(\.type) == [.keyDown, .keyDown, .flagsChanged])
+    #expect(handed[0].getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Tab))
+    #expect(handed[0].getIntegerValueField(.keyboardEventAutorepeat) == 1)
+    #expect(handed[0].flags.contains(.maskShift))
+    #expect(handed[2].flags.contains(.maskShift))
+    #expect(handed.map(\.timestamp) == [key, text, modifier].map(\.timestamp))
+    var length = 0
+    var letters = [UniChar](repeating: 0, count: 4)
+    handed[1].keyboardGetUnicodeString(
+      maxStringLength: 4, actualStringLength: &length, unicodeString: &letters
+    )
+    #expect(letters.prefix(length) == [0x00DF])
+  }
+
+  /// macOS drops an event with a key code no keyboard has, and the hold would wait in vain.
+  @Test func theMarkerIsAKeyThatMacOSPassesOn() throws {
+    let marker = try #require(CommandHeldKeys.makeMarker())
+    #expect(marker.type == .keyUp)
+    #expect(marker.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_F20))
+  }
+
   @Test func secondReturnIsNotTypedIntoTheApp() {
     let desk = Desk()
     // Released, pressed again, and held for a moment.

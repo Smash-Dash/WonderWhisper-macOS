@@ -21,6 +21,7 @@ final class CommandKeyHold: @unchecked Sendable {
   private var releasedAt: TimeInterval?
   private var waiting: [CheckedContinuation<Void, Never>] = []
   private var isDone = false
+  private var tap: CFMachPort?
   /// Only on the tap's thread: whether an event from this process belongs to the paste.
   private var paste: [Int64: Bool] = [Int64(getpid()): true]
 
@@ -47,7 +48,7 @@ final class CommandKeyHold: @unchecked Sendable {
 
   /// Sends on what is held right away.
   @MainActor static func endForQuit() {
-    current?.keys.finish(send)
+    current?.sendOn()
   }
 
   private static let send: (CGEvent) -> Void = { $0.post(tap: .cgSessionEventTap) }
@@ -72,6 +73,7 @@ final class CommandKeyHold: @unchecked Sendable {
       CFMachPortInvalidate(tap)
       return false
     }
+    lock.withLock { self.tap = tap }
     // The thread keeps this alive for as long as the tap points at it.
     let thread = Thread { self.follow(tap, source) }
     thread.name = "Command key hold"
@@ -115,6 +117,13 @@ final class CommandKeyHold: @unchecked Sendable {
     if isFirst { CommandHeldKeys.makeMarker().map(Self.send) }
   }
 
+  /// Sends the keys on from outside the tap. It is switched off first: a key that waits in it
+  /// while the ones after it pass by would arrive last.
+  private func sendOn() {
+    if let tap = lock.withLock({ tap }) { CGEvent.tapEnable(tap: tap, enable: false) }
+    keys.finish(Self.send)
+  }
+
   /// Runs the tap on its own thread until the keys are out.
   private func follow(_ tap: CFMachPort, _ source: CFRunLoopSource) {
     CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .defaultMode)
@@ -123,7 +132,8 @@ final class CommandKeyHold: @unchecked Sendable {
       let now = DictationClock.now()
       if now > started + Self.limit { release() }
       if let releasedAt = lock.withLock({ releasedAt }), now > releasedAt + Self.markerLimit {
-        keys.finish(Self.send)
+        AppLog.insertion.error("Command paste: the held keys were sent on without the marker")
+        sendOn()
       }
     }
     CGEvent.tapEnable(tap: tap, enable: false)

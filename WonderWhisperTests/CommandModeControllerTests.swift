@@ -780,9 +780,8 @@ struct CommandModeControllerTests {
 
   /// The field is known, but whether text is selected in it is not.
   @Test(arguments: [
-    (SelectionCopyFallback.Answer.something, CommandPlaceMismatch.selectionChanged),
-    (.unknown, .unknownPlace), (.nothing, nil)
-  ])
+    (.something, .selectionChanged), (.unknown, .unknownPlace), (.nothing, nil)
+  ] as [(SelectionCopyFallback.Answer, CommandPlaceMismatch?)])
   func selectionThatAFieldDoesNotTellOfIsNotReplacedUnseen(
     probed: SelectionCopyFallback.Answer, mismatch: CommandPlaceMismatch?
   ) async {
