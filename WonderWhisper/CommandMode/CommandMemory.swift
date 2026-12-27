@@ -156,6 +156,13 @@ struct CommandMemory: Codable, Equatable, Sendable {
       return beforeDormancy ?? status
     }
 
+    /// When an unused learnt row can be removed: 90 days without a vote for a candidate, or 90
+    /// days after it was saved as dormant. Saving dormancy is a dormant row's last change.
+    func removalDate(calendar: Calendar) -> Date? {
+      guard origin == .learnt, !pinned, status == .candidate || status == .dormant else { return nil }
+      return calendar.date(byAdding: .day, value: 90, to: status == .candidate ? lastActivity : changed)
+    }
+
     func outranks(_ other: Self) -> Bool {
       // On clock rollback, a dormant row cannot displace its active replacement.
       if scope == other.scope && status != other.status { return status == .active }
@@ -298,7 +305,8 @@ struct CommandMemory: Codable, Equatable, Sendable {
     guard case .app(let app) = scope else { return }
     for i in records.indices where records[i].exceptedApp == app && records[i].preference.matches(preference) {
       records[i].exceptedApp = nil
-      records[i].changed = now
+      // A dormant row's time to go counts from when it was saved as dormant.
+      if records[i].status != .dormant { records[i].changed = now }
     }
   }
 
@@ -327,11 +335,8 @@ struct CommandMemory: Codable, Equatable, Sendable {
   mutating func expire(at now: Date, calendar: Calendar, preserving id: UUID? = nil) {
     for i in records.indices.reversed() {
       let row = records[i]
-      // Check the previous status first. A clock jump must not skip the dormant stage.
-      if row.id != id, row.origin == .learnt, !row.pinned,
-         row.status == .candidate || row.status == .dormant,
-         let end = calendar.date(byAdding: .day, value: row.status == .candidate ? 90 : 180,
-                                 to: row.lastActivity), now.isOnOrAfter(end) {
+      // Check the saved status first. A long absence must not skip the dormant stage.
+      if row.id != id, let end = row.removalDate(calendar: calendar), now.isOnOrAfter(end) {
         records.remove(at: i)
         continue
       }

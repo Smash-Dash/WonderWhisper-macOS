@@ -127,6 +127,49 @@ struct CommandMemoryTests {
     #expect(memory.isValid)
   }
 
+  @Test func endingAnExceptionDoesNotKeepADormantDefaultLonger() throws {
+    var memory = Memory()
+    teach(&memory, brief, in: first)
+    teach(&memory, brief, in: second)
+    let id = try #require(memory.records.first?.id)
+    teach(&memory, long, in: first, dayNumber: 2)
+    let saved = start + 200 * day
+    memory.expire(at: saved, calendar: calendar())
+    let before = try #require(memory.records.first { $0.id == id })
+    #expect(before.status == .dormant && before.exceptedApp == first)
+    memory.apply(.say(brief, .app(first)), at: saved + 60 * day, calendar: calendar())
+    let after = try #require(memory.records.first { $0.id == id })
+    #expect(after.exceptedApp == nil)
+    #expect(after.removalDate(calendar: calendar()) == saved + 90 * day)
+  }
+
+  /// Whatever the preview leaves out must be exactly as it was after the change.
+  @Test func thePreviewNamesEveryMemoryThatChanges() throws {
+    var memory = Memory()
+    teach(&memory, brief, in: first)
+    let widening = memory.sideEffects(
+      ofSaying: brief, in: .app(second), at: start + 2 * day, calendar: calendar()
+    )
+    #expect(widening.map(\.kind) == [.usedEverywhere])
+    teach(&memory, brief, in: second)
+    teach(&memory, long, in: first, dayNumber: 2)
+    let now = start + 4 * day
+    #expect(memory.sideEffects(ofSaying: brief, in: .app(first), at: now, calendar: calendar())
+      .map(\.kind) == [.replaced, .usedAgain(in: first)]
+      || memory.sideEffects(ofSaying: brief, in: .app(first), at: now, calendar: calendar())
+      .map(\.kind) == [.usedAgain(in: first), .replaced])
+    for value in [brief, long] {
+      for scope in [Memory.Scope.everywhere, .app(first), .app(second)] {
+        let effects = memory.sideEffects(ofSaying: value, in: scope, at: now, calendar: calendar())
+        var after = memory
+        after.apply(.say(value, scope), at: now, calendar: calendar())
+        let untouched = memory.records.filter { row in !effects.contains { $0.id == row.id } }
+        #expect(untouched.allSatisfy(after.records.contains))
+        #expect(effects.allSatisfy { !after.records.contains($0.record) })
+      }
+    }
+  }
+
   @Test func exceptionsRequireAValidAppAndALearntDefault() throws {
     var memory = Memory()
     teach(&memory, brief, in: first)
@@ -612,10 +655,34 @@ extension CommandMemoryTests {
     teach(&memory, long, in: second)
     let id = try #require(memory.records.first { $0.preference == long }?.id)
     memory.apply(.pin(id, true), at: start + day, calendar: calendar())
-    memory.expire(at: start + 181 * day - 1, calendar: calendar())
+    let saved = start + 181 * day
+    memory.expire(at: saved, calendar: calendar())
     #expect(memory.records.first?.status == .dormant)
-    memory.expire(at: start + 181 * day, calendar: calendar())
+    memory.expire(at: saved + 90 * day - 1, calendar: calendar())
+    #expect(memory.records.count == 2)
+    memory.expire(at: saved + 90 * day, calendar: calendar())
     #expect(memory.records.map(\.id) == [id])
+  }
+
+  /// Back after half a year: pinning or keeping one row must not remove the others.
+  @Test(arguments: [181, 400])
+  func severalRowsCanBeKeptAfterALongAbsence(days: Int) throws {
+    var memory = Memory()
+    let rows = (0..<4).map { Preference(.format, topic: "row \($0)", statement: "value \($0)") }
+    for row in rows { teach(&memory, row, in: first) }
+    let back = start + Double(days) * day
+    memory.expire(at: back, calendar: calendar())
+    #expect(memory.records.map(\.status) == Array(repeating: .dormant, count: 4))
+    let ids = memory.records.map(\.id)
+    memory.apply(.pin(ids[0], true), at: back + 60, calendar: calendar())
+    memory.apply(.pin(ids[1], true), at: back + day, calendar: calendar())
+    memory.apply(.say(rows[2], .app(first), id: ids[2]), at: back + 89 * day, calendar: calendar())
+    #expect(memory.records.count == 4)
+    #expect(Set(memory.records.filter { $0.status == .active }.map(\.id)) == Set(ids[0...2]))
+    #expect(memory.records.first { $0.id == ids[3] }?.removalDate(calendar: calendar())
+      == back + 90 * day)
+    memory.expire(at: back + 90 * day, calendar: calendar())
+    #expect(Set(memory.records.map(\.id)) == Set(ids[0...2]))
   }
 
   @Test func clockJumpCannotEvictANewlyDormantDefaultAtCapacity() throws {

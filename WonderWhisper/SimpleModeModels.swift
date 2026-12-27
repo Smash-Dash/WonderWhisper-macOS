@@ -33,6 +33,7 @@ enum SimpleSidebarItem: String, CaseIterable, Identifiable {
   case dictation
   case command
   case vocabulary
+  case memory
   /// Reachable from the header's More menu, not the sidebar.
   case comparison
   case recovery
@@ -56,7 +57,7 @@ enum SimpleSidebarItem: String, CaseIterable, Identifiable {
     var items: [SimpleSidebarItem] {
       switch self {
       case .activity: return [.history, .dictations, .commands, .meetings]
-      case .setUp: return [.dictation, .command, .vocabulary]
+      case .setUp: return [.dictation, .command, .vocabulary, .memory]
       }
     }
   }
@@ -74,6 +75,7 @@ enum SimpleSidebarItem: String, CaseIterable, Identifiable {
     case .dictation: return "Dictation"
     case .command: return "Command"
     case .vocabulary: return "Vocabulary"
+    case .memory: return "Memory"
     case .recovery: return "Recover Audio"
     case .comparison: return "Compare Models"
     }
@@ -93,6 +95,7 @@ enum SimpleSidebarItem: String, CaseIterable, Identifiable {
     case .dictation: return "text.alignleft"
     case .command: return "apple.terminal"
     case .vocabulary: return "doc.text"
+    case .memory: return "bookmark"
     case .recovery: return "waveform"
     case .comparison: return "square.split.2x1"
     }
@@ -106,7 +109,7 @@ enum SimpleSidebarItem: String, CaseIterable, Identifiable {
     case .dictations: return .dictations
     case .commands: return .commands
     case .meetings: return .meetings
-    case .dictation, .command, .vocabulary, .comparison: return nil
+    case .dictation, .command, .vocabulary, .memory, .comparison: return nil
     }
   }
 }
