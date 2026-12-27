@@ -182,7 +182,11 @@ struct CommandAnswerReplayTests {
           case .draft: session.dropPartial(ticket: ticket)
           case .text(let partial): session.receivePartial(partial.text, ticket: ticket)
           }
-          if index == 0, let shown = session.partial { expectAllowed(shown, of: turn) }
+          // Words that stay can still come while a whole text is being written.
+          let isOpen = raw[...end].contains("<DRAFT>") && !raw[...end].contains("</DRAFT>")
+          if index == 0, let shown = session.partial {
+            expectAllowed(shown, of: turn, isOpen: isOpen)
+          }
         }
         do {
           let answer = try resolver.answer(in: raw)
@@ -204,9 +208,9 @@ struct CommandAnswerReplayTests {
   }
 
   /// Nothing with a bracket, no change to words that stay, and none to a line that was not named.
-  private func expectAllowed(_ shown: String, of turn: Turn) {
+  private func expectAllowed(_ shown: String, of turn: Turn, isOpen: Bool) {
     #expect(!shown.contains("<"), "\(shown)")
-    for phrase in turn.locks { #expect(shown.contains(phrase), "\(shown)") }
+    for phrase in turn.locks where !isOpen { #expect(shown.contains(phrase), "\(shown)") }
     guard turn.words.contains("leave the rest alone") else { return }
     let before = turn.base.components(separatedBy: "\n"), after = shown.components(separatedBy: "\n")
     let mayChange = turn.words.contains("four") ? [1, 3] : before.count == 1 ? [0] : [1]

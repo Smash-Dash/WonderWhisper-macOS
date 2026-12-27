@@ -9,28 +9,29 @@ struct CommandTagPiecesTests {
   static let tags = CommandTagPieces.names.flatMap { ["<\($0)>", "</\($0)>"] }
     + ["<EDIT block=\"2\">", "<EDIT after=\"1\">", "<LOCK block=\"2\"/>", "<SCOPE draft=\"4\">"]
 
-  /// Every tag with one letter lost, doubled or swapped with its neighbour, and cut at either end
-  /// for as long as three letters of its name are left.
-  static let broken: [String] = {
-    var all: Set<String> = Set(tags + tags.map { $0.lowercased() })
-    for tag in tags {
-      let letters = Array(tag)
-      let name = letters.indices.filter { letters[$0].isUppercase }
+  /// Pieces of a tag that only count where the text ends: an opening tag broken off, and a closing
+  /// one that is cut or has one letter lost, doubled, wrong or swapped with its neighbour.
+  static let brokenEnds: [String] = {
+    var all: Set<String> = ["</", "<EDIT block", "<EDIT af", "<SCOPE dr", "<LOCK b"]
+    for name in CommandTagPieces.names {
+      let letters = Array(name)
       for index in letters.indices {
-        // Without its `>` it is the piece before it.
-        var lost = letters
+        let start = String(letters[...index])
+        all.formUnion(["</\(start)", "</\(start) "])
+        if index > 0 { all.insert("<\(start)") }
+        if index < letters.count - 1 { all.insert("</\(start)>") }
+        var lost = letters, doubled = letters, wrong = letters
         lost.remove(at: index)
-        all.insert(String(lost))
-        var doubled = letters
         doubled.insert(letters[index], at: index)
-        all.insert(String(doubled))
+        wrong[index] = "X"
+        var words = [lost, doubled, wrong]
         if index > 0 {
-          var swapped = letters
-          swapped.swapAt(index - 1, index)
-          all.insert(String(swapped))
+          words.append(letters)
+          words[3].swapAt(index - 1, index)
         }
-        if index >= name[2] { all.insert(String(letters[...index])) }
-        if index <= name[name.count - 3], tag.hasSuffix(">") { all.insert(String(letters[index...])) }
+        for word in words.map({ String($0) }) where !CommandTagPieces.names.contains(word) {
+          all.formUnion(["</\(word)>", "</\(word)"])
+        }
       }
     }
     return all.sorted()
@@ -38,26 +39,21 @@ struct CommandTagPiecesTests {
 
   @Test func noPieceOfATagIsText() {
     let first = Base.resolver(base: nil), later = Base.resolver()
-    for piece in Self.broken {
-      for text in ["Clean \(piece) text", "Clean text\(piece)", "\(piece) Clean text", "a\n\(piece)\nb"] {
-        for raw in ["<DRAFT>\(text)</DRAFT>", text] {
-          #expect((try? first.answer(in: raw)) == nil, "\(raw)")
-        }
-        for raw in ["<SCOPE>all</SCOPE><DRAFT>\(text)</DRAFT>",
-                    "<SCOPE draft=\"4\">2</SCOPE><EDIT block=\"2\">\(text)</EDIT>"] {
-          #expect((try? later.answer(in: raw)) == nil, "\(raw)")
-        }
+    func expectRefused(_ text: String) {
+      for raw in ["<DRAFT>\(text)</DRAFT>", text] {
+        #expect((try? first.answer(in: raw)) == nil, "\(raw)")
+      }
+      for raw in ["<SCOPE>all</SCOPE><DRAFT>\(text)\n</DRAFT>",
+                  "<SCOPE draft=\"4\">2</SCOPE><EDIT block=\"2\">\(text)</EDIT>"] {
+        #expect((try? later.answer(in: raw)) == nil, "\(raw)")
       }
     }
-  }
-
-  /// Short pieces count at the end, where a tag was broken off, or as a closing one of their own.
-  @Test func shortPiecesAtTheEndAreNoText() {
-    for piece in ["<ED", "<SC", "</E", "</D", "</", "<L", "</ED", "</lo", "<rea", "</D>", "</ED>",
-                  "<", "<<"] {
-      let raw = "<DRAFT>Clean text\(piece)</DRAFT>"
-      #expect((try? Base.resolver(base: nil).answer(in: raw)) == nil, "\(raw)")
+    for tag in Self.tags {
+      for text in ["Clean \(tag) text", "Clean text\(tag)", "\(tag) Clean text", "a\n\(tag)\nb"] {
+        expectRefused(text)
+      }
     }
+    for end in Self.brokenEnds { expectRefused("Clean text\(end)") }
   }
 
   static let elements = """
@@ -78,36 +74,59 @@ struct CommandTagPiecesTests {
     "<sam@example.com>", "<EOF>", "Dear <NAME>,", "<edit-box>", "READ <this>", "</>", "a</b>c",
     "<div block=\"2\">Hi</div>", "<div class=\"x\" id='y'>\n  <p>Hi</p>\n</div>", "the closing </u> tag"
   ]
-  static let ordinary = signs + elements.flatMap { name in
+  /// They look like the form and are not: other names, code, and pieces that do not end a text.
+  static let lookalikes = [
+    "<PENDING>", "<HEADING>", "Move <PENDING> to <DONE>.", "<Loading />", "<loc>https://a.example</loc>",
+    "<LOC>x</LOC>", "<HEADING>Title</HEADING>", "<heading>Title</heading>", "if (SCORE>10)",
+    "x < score && y > 2", "x <score && y", "if (DRAFTS>0 && LOCKS<4) show();", "0 < SCORE && SCORE > 2",
+    "Array<Edit>", "Array<Edits> list", "<SCORE>10</SCORE>", "Send <DRAF> to the queue.", "<EXIT>",
+    "Example <EDTI> is literal text.", "The <LOKC> token", "Display <SCOP> on the page.", "Press <exit>.",
+    "Use <DRAFTS> for pending mail.", "if (LOCKED>0) return false;", "if (LOOKUPS>5) pause();",
+    "Use </DRAF> here", "The </EDTI> token, and </D> too", "FILE>EDIT>UNDO", "EDIT>", "/DRAFT> x",
+    "block=\"2\">", "<div draft=\"2\">", "a <lock timeout=3> b", "<edit>x</edit> in lower case",
+    "<EDIT THIS> and <DRAFT 2>", "WIDTH <EDITH", "a <e", "R&D &l &lt", "x<"
+  ]
+  static let ordinary = signs + lookalikes + elements.flatMap { name in
     ["<\(name)>x</\(name)>", "<\(name.uppercased())>x</\(name.uppercased())>", "Close it with </\(name)>",
      "Open it with <\(name) class=\"x\">", "<\(name)/>"]
   }
 
-  /// HTML, code and signs come through, and on the way they never go back to the old draft.
+  /// HTML, code and signs come through, and on the way they never stop or go back.
   @Test func everythingElseWithABracketIsText() throws {
-    for text in Self.ordinary + ["<heading>Title</heading>"] {
+    for text in Self.ordinary {
       let raw = "<DRAFT>\(text)</DRAFT>"
       #expect(try Base.resolver(base: nil).answer(in: raw).draft == text)
       let edit = "<SCOPE>2</SCOPE><EDIT block=\"2\">\(text)</EDIT>"
       #expect(try Base.resolver().answer(in: edit).draft.contains(text))
     }
-    for text in Self.signs + Self.elements.map({ "Put <\($0)>x</\($0)> here" }) {
-      Self.expectSteady("<DRAFT>\(text)</DRAFT>", in: Base.resolver(base: nil), showing: text)
+    let sentences = Self.elements.map { "Put <\($0)>x</\($0)> here" }
+    for text in Self.signs + Self.lookalikes + sentences {
+      Self.expectSteady("<DRAFT>\(text)</DRAFT>", in: Base.resolver(base: nil), showing: text, lag: 10)
+      Self.expectSteady(
+        "<SCOPE>all</SCOPE><DRAFT>\(text)</DRAFT>", in: Base.resolver(), showing: text, lag: 10
+      )
     }
   }
 
-  /// Every character of `raw`: what is shown only grows, and never takes anything back.
-  static func expectSteady(_ raw: String, in resolver: CommandAnswerResolver, showing text: String) {
+  /// Every character of `raw`: what is shown only grows, and never takes anything back. `lag`: how
+  /// many characters of the draft may have come that are not on screen yet.
+  static func expectSteady(
+    _ raw: String, in resolver: CommandAnswerResolver, showing text: String, lag: Int? = nil
+  ) {
+    let start = raw.range(of: "<DRAFT>")?.upperBound ?? raw.startIndex
     var last: String?
     for end in raw.indices {
       switch resolver.preview(of: String(raw[...end])) {
       case .nothingNew: break
-      case .draft: #expect(last == nil, "\(raw[...end])")
+      case .draft: Issue.record("\(raw[...end]) shows the old draft")
       case .text(let partial):
         #expect(text.hasPrefix(partial.text), "\(raw[...end]) shows \(partial.text)")
         #expect(partial.text.count >= (last?.count ?? 0), "\(raw[...end])")
         last = partial.text
       }
+      guard let lag, end >= start else { continue }
+      let arrived = min(text.count, raw[start...end].count)
+      #expect(arrived - (last?.count ?? 0) <= lag, "\(raw[...end])")
     }
     #expect(last == text)
   }
@@ -123,16 +142,13 @@ struct CommandTagPiecesTests {
 
   /// What the draft had before, the writer may repeat; what the user said, it may write.
   @Test func whatWasThereBeforeOrWasSaidIsText() throws {
-    for text in ["Use </DRAF> here", "a <lock timeout=3> b", "<EXIT>", "see <LOC>", "FILE>EDIT>UNDO", "x</",
-                 "<div draft=\"2\">", "<loc>https://a.example</loc>", "<block>"] {
+    for text in ["See </DRAF>", "Close it with </EXIT>", "x <ED", "the end </LOC>"] {
       let raw = "<SCOPE>all</SCOPE><DRAFT>New: \(text)</DRAFT>"
       #expect(try Base.resolver(base: "Old: \(text)").answer(in: raw).draft == "New: \(text)")
+      #expect((try? Base.resolver().answer(in: raw)) == nil)
     }
-    let said = Base.resolver(base: nil, said: "press exit in angle brackets, then open a block tag")
-    for text in ["Press <exit>.", "Press <EXIT>.", "Then <block>."] {
-      #expect(try said.answer(in: "<DRAFT>\(text)</DRAFT>").draft == text)
-      #expect((try? Base.resolver(base: nil).answer(in: "<DRAFT>\(text)</DRAFT>")) == nil)
-    }
+    let said = Base.resolver(base: nil, said: "end it with the closing exit tag")
+    #expect(try said.answer(in: "<DRAFT>End it with </EXIT></DRAFT>").draft == "End it with </EXIT>")
     // Saying "look" does not make half a tag into text.
     let look = Base.resolver(base: nil, said: "make it look good")
     #expect((try? look.answer(in: "<DRAFT>Good</LOOK></DRAFT>")) == nil)
@@ -141,14 +157,12 @@ struct CommandTagPiecesTests {
   /// The start of a tag waits until it is known what it is, wherever the answer is cut.
   @Test func noPreviewShowsAPieceOfATag() {
     let resolver = Base.resolver(base: "Oak\nRain\nRiver", said: "rewrite my note")
-    for piece in Self.broken where piece.contains("<") {
-      // `less than <` may be the end of a text, `text<` may not.
-      let gap = piece.hasPrefix("<</") ? "" : " "
-      for raw in ["<SCOPE>all</SCOPE><DRAFT>New note\(gap)\(piece) Wind</DRAFT>",
-                  "<SCOPE>2</SCOPE><EDIT block=\"2\">New note\(piece)</EDIT>"] {
-        // Of the text only the piece matters, and what comes right after it.
+    for piece in Self.tags + Self.brokenEnds {
+      let rest = Self.tags.contains(piece) ? " Wind" : ""
+      for raw in ["<SCOPE>all</SCOPE><DRAFT>New note \(piece)\(rest)</DRAFT>",
+                  "<SCOPE>2</SCOPE><EDIT block=\"2\">New note\(piece)\(rest)</EDIT>"] {
         guard let start = raw.range(of: "note")?.upperBound else { continue }
-        for end in raw[start...].indices.prefix(piece.count + 2) {
+        for end in raw[start...].indices {
           let shown = resolver.partial(of: String(raw[...end]))?.text ?? ""
           #expect(!shown.contains("<"), "\(raw[...end]) shows \(shown)")
         }
@@ -156,13 +170,12 @@ struct CommandTagPiecesTests {
     }
   }
 
-  /// A misspelt tag around the text is a rule nobody can read.
-  @Test func misspeltRulesAreNotPassedOver() {
-    let resolver = Base.resolver(said: "shorter, don't change the plan")
+  /// A rule with a slip in its tag is no rule. What the user said still holds.
+  @Test func misspeltScopeDoesNotOpenWhatTheUserProtected() {
+    let resolver = Base.resolver(said: "fix the second line, leave the rest alone")
     for raw in ["<SCOP>2</SCOP><DRAFT>All new.</DRAFT>", "<SCPOE>2</SCOPE><DRAFT>All new.</DRAFT>",
-                "<SCOPE>2</SCOPE><EDIT block=\"2\">X</EDIT><EDTI block=\"3\">Y</EDTI>",
-                "<SCOPE>2</SCOPE><EDIT block=\"2\">X</EDIT><LOK>The plan</LOK>"] {
-      #expect(throws: CommandAnswerResolver.Refusal.unusable, "\(raw)") { try resolver.answer(in: raw) }
+                "<SCOPE>2</SCOP><DRAFT>All new.</DRAFT>"] {
+      #expect((try? resolver.answer(in: raw)) == nil, "\(raw)")
       #expect(resolver.partial(of: raw) == nil, "\(raw)")
     }
   }

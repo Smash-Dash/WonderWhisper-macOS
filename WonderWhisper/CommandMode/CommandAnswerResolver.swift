@@ -101,27 +101,23 @@ struct CommandAnswerResolver: Sendable {
 
   /// The blocks that `raw`, or else a refused answer before it, named. The answer to "Try again"
   /// is held to them.
-  func named(in raw: String) -> CommandScope? {
-    let named = named(in: parts(of: raw))
-    return named == .nothing ? nil : named
-  }
+  func named(in raw: String) -> CommandScope? { named(in: parts(of: raw)) }
 
   private func named(in parts: CommandAnswerParser.Parts) -> CommandScope? {
     let own = statedScope(of: parts)
     guard let statedBefore, let own, protectsTheRest else { return own ?? statedBefore }
     let both = own.narrowed(to: statedBefore, blocks: blocks.blocks.count)
-    return (1...blocks.blocks.count).contains(where: both.allows(block:)) ? both : statedBefore
+    return both == .nothing ? statedBefore : both
   }
 
   /// The blocks of this draft that a refused answer said it would change, whether or not its edits
   /// kept to them; nil when it named none, or all. When the rest is to be left alone and there is
-  /// no scope to go by, the blocks its edits were for count.
+  /// no scope to go by, or it says "none", the blocks its edits were for count.
   private func statedScope(of parts: CommandAnswerParser.Parts) -> CommandScope? {
     guard hasDraft, !isStale(parts) else { return nil }
     let stated: CommandScope
-    if let scope = parts.scope, !parts.hasUnreadableScope {
+    if let scope = parts.scope, scope != .nothing, !parts.hasUnreadableScope {
       guard scope != .all else { return nil }
-      if scope == .nothing { return protectsTheRest ? .nothing : nil }
       stated = scope
     } else if protectsTheRest {
       var ranges: [ClosedRange<Int>] = [], after: [Int] = []
@@ -183,7 +179,8 @@ struct CommandAnswerResolver: Sendable {
     // Which of its lines will be used is only known at the end.
     guard parts.scope ?? .all == .all else { return .draft }
     let text = withoutNumbers(draft)
-    return keepsAll(text) ? .text(Partial(text: text)) : .draft
+    // Until its end the words that stay can still come.
+    return parts.isDraftOpen || keepsAll(text) ? .text(Partial(text: text)) : .draft
   }
 
   /// The draft with the edits that have arrived. The last one waits when it is not known yet that

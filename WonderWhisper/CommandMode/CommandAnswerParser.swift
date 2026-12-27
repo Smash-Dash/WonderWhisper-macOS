@@ -80,7 +80,10 @@ enum CommandAnswerParser {
     // An end too many: the text went on after the first one.
     let ended = CommandTagPieces.names(closedIn: outside)
     if ended.contains("DRAFT") { parts.draft = nil }
-    if ended.contains("DRAFT") || ended.contains("EDIT") { parts.isMalformed = true }
+    if ended.contains("DRAFT") || ended.contains("EDIT") {
+      parts.plainText = nil
+      parts.isMalformed = true
+    }
     return parts
   }
 
@@ -165,9 +168,7 @@ enum CommandAnswerParser {
       if match.range(at: 3).length > 0 {
         elements.append(Element(name: tag, attributes: attributes, content: "", isClosed: true))
         start = whole.upperBound
-      } else if let close = text.range(
-        of: "</\(tag)>", options: .caseInsensitive, range: whole.upperBound..<text.endIndex
-      ) {
+      } else if let close = end(of: text[name], in: text, from: whole.upperBound) {
         elements.append(Element(
           name: tag, attributes: attributes,
           content: String(text[whole.upperBound..<close.lowerBound]), isClosed: true
@@ -186,6 +187,16 @@ enum CommandAnswerParser {
       }
     }
     return (elements, outside + text[start...])
+  }
+
+  /// Where an element ends. `</edit>` in the text of an `<EDIT>` is only its end when there is no
+  /// other one.
+  private static func end(
+    of name: Substring, in text: String, from start: String.Index
+  ) -> Range<String.Index>? {
+    let tag = "</\(name)>", rest = start..<text.endIndex
+    return text.range(of: tag, range: rest)
+      ?? text.range(of: tag, options: .caseInsensitive, range: rest)
   }
 
   private static func attributes(in text: Substring) -> [String: String] {
