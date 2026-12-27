@@ -17,7 +17,12 @@ struct CommandLookup: Equatable, Sendable {
   let id: Int
   /// The answer that needs the fact.
   let ticket: CommandTicket
+  /// What is searched for: the words in the brackets of the gap.
+  let words: String
   var state = State.searching
+  /// Whether the answer that started it was refused. The next one keeps it only when it lacks the
+  /// same thing.
+  var isCarriedOver = false
   /// Where the fact belongs; nil until the answer has been let through.
   var gap: Gap?
 

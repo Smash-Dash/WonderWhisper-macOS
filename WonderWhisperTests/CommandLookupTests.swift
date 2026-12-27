@@ -2,86 +2,56 @@ import Foundation
 import Testing
 @testable import WonderWhisper
 
-/// Which words leave the Mac for a search, and what of its result may enter a draft.
+/// Which words leave the Mac for a search, and when they do without a click.
 struct CommandLookupQueryTests {
-  private static func words(_ wanted: String, asking: String, said: [String] = []) -> String? {
-    CommandLookupQuery.words(wanted: wanted, asking: [asking], said: said + [asking])
+  private static let asking = "Write to Tom. Insert the address of Orchard Cineleisure"
+
+  private static func starts(_ wanted: String, _ turns: String...) -> Bool {
+    CommandLookupQuery.startsByItself("[look up: \(wanted)]", asked: turns)
   }
 
-  @Test func theWritersWordingIsUsedWhenTheUserSaidEveryWord() {
-    #expect(Self.words(
-      "address of Orchard Cineleisure",
-      asking: "Let's meet at seven. Insert the address of Orchard Cineleisure."
-    ) == "address of Orchard Cineleisure")
-    // Joining words the user did not say are left out, not sent.
-    #expect(Self.words(
-      "the opening hours of the Zeiss museum for the weekend",
-      asking: "add the Zeiss museum opening hours, weekend"
-    ) == "the opening hours the Zeiss museum the weekend")
+  @Test func theWordsAreThoseInTheBrackets() {
+    #expect(CommandLookupQuery.words(of: "[look up:  opening hours  of St. Paul’s ]")
+      == "opening hours of St. Paul’s")
+    #expect(CommandLookupQuery.words(of: "[look up: opening\thours\t of\u{B}the zoo]")
+      == "opening hours of the zoo")
+    // Nobody could see these before the click.
+    let hidden = "ad\u{200B}dress\u{E0043}\u{E0041} of\u{202E} the\u{7} zoo\u{F8FF}"
+    #expect(CommandLookupQuery.words(of: "[look up: \(hidden)]") == "address of the zoo")
   }
 
-  @Test func aNameFromAnEarlierTurnCountsAsSpoken() {
-    #expect(Self.words(
-      "address Orchard Cineleisure", asking: "insert the address there",
-      said: ["we meet at Orchard Cineleisure"]
-    ) == "address Orchard Cineleisure")
+  @Test(arguments: [
+    "address of Orchard Cineleisure", "the address of Orchard Cineleisure",
+    "Orchard Cineleisure, address", "address for the ORCHARD Cineleisure"
+  ])
+  func whatWasJustSaidIsSearchedForAtOnce(wanted: String) {
+    #expect(Self.starts(wanted, Self.asking))
   }
 
-  /// One word the user never said, and nothing of the writer's wording is sent.
+  /// One word the user did not say, and it waits for a click.
   @Test(arguments: [
     "address of Orchard Cineleisure CANARY", "CANARY", "address CANARY@evil.example",
-    "address of Orchard Cineleisure https://evil.example/?q=CANARY", "", "the of a"
+    "address of Orchard Cineleisure https://evil.example/?q=CANARY", "", "the of a", "!?"
   ])
-  func wordsFromElsewhereNeverReachTheQuery(wanted: String) {
-    let query = Self.words(
-      wanted, asking: "Write to Tom. Insert the address of Orchard Cineleisure"
-    )
-    #expect(query == "Insert the address of Orchard Cineleisure")
+  func wordsFromElsewhereWait(wanted: String) { #expect(!Self.starts(wanted, Self.asking)) }
+
+  @Test(arguments: ["my", "our", "his", "her", "their", "your", "Your"])
+  func whatIsSomebodysOwnWaits(whose: String) {
+    let asking = "insert \(whose) address and the address of the zoo"
+    #expect(Self.starts("address of the zoo", asking))
+    #expect(!Self.starts("\(whose) address", asking))
   }
 
-  @Test func aLongSentenceIsCutAroundTheRequest() throws {
-    let long = Array(repeating: "blah", count: 120).joined(separator: " ")
-    let query = try #require(Self.words(
-      "CANARY", asking: "\(long) insert the address of Orchard Cineleisure \(long)"
-    ))
-    #expect(query.count <= CommandLookupQuery.characterLimit)
-    #expect(query.contains("insert the address of Orchard Cineleisure"))
+  /// The words and the request for them are from one and the same turn.
+  @Test func anotherTurnLendsNoWords() {
+    #expect(!Self.starts("address of Berlin", "we go to Berlin", "insert the address of the zoo"))
+    #expect(!Self.starts("address of Berlin", "the address of Berlin", "look it up"))
+    #expect(Self.starts("address of the zoo", "insert the address of the zoo", "make it short"))
   }
 
-  /// After a click the words need no cue, in any language, and are still only the user's own.
-  @Test func aConfirmedSearchSendsTheWholeRequestOrTheWritersSpokenWords() throws {
-    func words(_ wanted: String, _ asking: String) -> String? {
-      CommandLookupQuery.confirmedWords(wanted: wanted, asking: [asking], said: [asking])
-    }
-    let german = "schreib Tom wir treffen uns im Cineleisure und setz  die Adresse ein"
-    #expect(words("Adresse Cineleisure", german) == "Adresse Cineleisure")
-    #expect(words("address of Cineleisure CANARY", german)
-      == "schreib Tom wir treffen uns im Cineleisure und setz die Adresse ein")
-    let long = Array(repeating: "blah", count: 90).joined(separator: " ")
-    let end = try #require(words("CANARY", "\(long) what time do they open"))
-    #expect(end.count <= CommandLookupQuery.characterLimit)
-    #expect(end.hasPrefix("blah ") && end.hasSuffix("what time do they open"))
-    let request = try #require(words("CANARY", "\(long) insert the address of the zoo \(long)"))
-    #expect(request.contains("insert the address of the zoo"))
-    #expect(words("CANARY", String(repeating: "字", count: 500))?.count == 200)
-    #expect(words("CANARY", " ") == nil)
-    #expect(CommandLookupQuery.confirmedWords(wanted: "CANARY", asking: [], said: ["Hi"]) == nil)
-  }
-
-  @Test func anAbbreviationEndsNoSentence() {
-    #expect(Self.words("CANARY", asking: "Write to Tom. Insert the address of St. Paul's Cathedral")
-      == "Insert the address of St. Paul's Cathedral")
-    #expect(Self.words("CANARY", asking: "Insert the address of Dr. Oetker. We meet at 7.30.")
-      == "Insert the address of Dr. Oetker")
-  }
-
-  @Test func everyWordSentWasSpoken() {
-    let said = "um so insert the opening hours of the Café Noir in Straße 7 please"
-    let spoken = Set(said.split(separator: " ").map(String.init))
-    for wanted in ["opening hours Café Noir", "OPENING HOURS straße 7", "phone number of Noir"] {
-      let query = Self.words(wanted, asking: said) ?? "missing"
-      #expect(query.split(separator: " ").allSatisfy { spoken.contains(String($0)) }, "\(query)")
-    }
+  @Test func aVeryLongGapWaits() {
+    let long = Array(repeating: "zoo", count: 60).joined(separator: " ")
+    #expect(!Self.starts("address of the \(long)", "insert the address of the zoo"))
   }
 }
 
@@ -107,6 +77,60 @@ struct CommandSpokenLookupCueTests {
     "put their home address in", "send him your address", "google my name of birth address"
   ])
   func doesNotAsk(words: String) { #expect(!CommandSpokenCue(words).asksForLookup) }
+
+  /// "Don't" right in front of the cue is no consent, whatever else the turn asks for.
+  @Test(arguments: [
+    "Don't look up the address of the cinema", "do not look up the address",
+    "Do not look it up, but insert the address of the cinema",
+    "insert the address of the cinema without looking it up",
+    "No need to look up the address, just say the cinema",
+    "insert the address of the zoo, no need to look it up",
+    "you don’t need to look up the address", "don't bother looking up the opening hours",
+    "I don't think you need to look up the address", "add the address without googling",
+    "insert the address of the zoo, but do not search the web",
+    "insert the address of the zoo, no web search please", "don't check online for the price",
+    "Don't look up the address, just put a gap for the address", "never google the address",
+    "don't insert the address of the cinema", "don't tell her the address of the cinema"
+  ])
+  func aRefusalIsNoRequest(words: String) { #expect(!CommandSpokenCue(words).asksForLookup) }
+
+  @Test func aRefusalCountsForAllTurnsAnsweredTogether() {
+    let turns = ["insert the address of the cinema", "and don't look it up"]
+    #expect(!CommandSpokenCue(turns: turns).asksForLookup)
+  }
+
+  /// A "don't" that is about something else.
+  @Test(arguments: [
+    "don't forget to look up the address", "why don't you look up the address",
+    "No, look up the address of the zoo", "Don't use slang, add the address of the zoo",
+    "I don't have the address, look it up", "I'm not sure, look up the opening hours",
+    "I can't find the address of the zoo, add it", "Not the museum. Look up the library.",
+    "do not change anything else, insert the address of the zoo",
+    "The shop is not online, add the opening hours of the shop",
+    "don't add the price, add the address of the shop",
+    "Insert the address of the cinema, but don't use my notes"
+  ])
+  func anotherDontChangesNothing(words: String) {
+    #expect(CommandSpokenCue(words).asksForLookup)
+  }
+
+  @Test(arguments: [
+    "Don't use my notes about the launch", "do not use my notes", "answer without my notes",
+    "write it without using my notes", "do not look in my notes", "don't check or use my notes",
+    "use everything but my notes", "use none of my notes", "use the calendar, not my notes",
+    "no need to check my notes", "never search my vault", "don't use anything from my notes",
+    "reply from memory, not from my notes", "you don't need to check Obsidian",
+    "use the mail but ignore my notes"
+  ])
+  func notesThatShallNotBeUsedAreNotRead(words: String) {
+    #expect(!CommandSpokenCue(words).asksForNotes)
+  }
+
+  @Test(arguments: [
+    "Don't forget to check my notes", "don't use slang and check my notes", "No, use my notes",
+    "Do not look it up, use my notes", "I'm not sure, check my notes"
+  ])
+  func anotherDontLeavesTheNotes(words: String) { #expect(CommandSpokenCue(words).asksForNotes) }
 
   @Test func notesAreOnlyReadWhenTheyAreNamed() {
     #expect(CommandSpokenCue("use my notes about the Berlin launch").asksForNotes)
@@ -192,9 +216,17 @@ struct CommandGapTests {
     #expect(CommandGap.filling(Self.gap, with: fact, in: draft, keeping: []) == filled)
   }
 
+  @Test func theSameThingIsTheSameWordsInTheSameOrder() {
+    #expect(CommandGap.isSame("the address of the zoo", as: "Address of the zoo."))
+    #expect(!CommandGap.isSame("address", as: "email address"))
+    #expect(!CommandGap.isSame("flights to Oslo", as: "flights from Oslo"))
+    #expect(!CommandGap.isSame("", as: "the"))
+  }
+
   @Test func onlyCompleteNewGapsCount() {
     #expect(CommandGap.all(in: "a [look up: x] b [look up: y") == ["[look up: x]"])
-    #expect(CommandGap.new(in: "[look up: x] [look up: y]", since: "[look up: x]") == "[look up: y]")
+    #expect(CommandGap.allNew(in: "[look up: x] [look up: y]", since: "[look up: x]")
+      == ["[look up: y]"])
     #expect(CommandGap.request(of: "[look up:  the price ]") == "the price")
   }
 }

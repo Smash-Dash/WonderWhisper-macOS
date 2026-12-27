@@ -13,7 +13,7 @@ struct CommandLookupControllerTests {
     _ wanted: String = "address of Orchard Cineleisure", around text: String = "We meet at %."
   ) -> String {
     let draft = text.replacingOccurrences(of: "%", with: "[look up: \(wanted)]")
-    return "<READING>mixed</READING>\n<DRAFT>\n\(draft)\n</DRAFT>\n<LOOKUP>\(wanted)</LOOKUP>"
+    return "<READING>mixed</READING>\n<DRAFT>\n\(draft)\n</DRAFT>"
   }
 
   private static func searching() async -> CommandModeFixture {
@@ -79,7 +79,7 @@ struct CommandLookupControllerTests {
     fixture.world.answer("We meet at seven.")
     await fixture.say("we meet at seven")
     await fixture.reach(.ready)
-    // The writer asking on its own is not enough either.
+    // A gap the writer leaves on its own is not enough either.
     fixture.world.answer(raw: Self.answer("CANARY"))
     await fixture.say("make it friendlier")
     await fixture.reach(.ready)
@@ -111,6 +111,75 @@ struct CommandLookupControllerTests {
     await fixture.reach(.ready)
     #expect(fixture.controller.session?.draft == "We meet at 77 Memory Lane.")
     #expect(fixture.world.requests.count == 2)
+  }
+
+  /// The first answer is refused after its search has begun; `second` is the one that is taken.
+  private static func answeredTwice(
+    _ second: String, facts: [String], holdsSearch: Bool = false
+  ) async throws -> CommandModeFixture {
+    let fixture = CommandModeFixture()
+    fixture.world.answer("The zoo.\n\nSam")
+    await fixture.say("the zoo")
+    await fixture.reach(.ready)
+    fixture.world.holdsSearch = holdsSearch
+    for fact in facts { fixture.world.find(.found(try CommandLookupSessionTests.fact(fact))) }
+    // It can be read until its very end, where a broken edit has it refused.
+    fixture.world.answer(raw: "<SCOPE>b1</SCOPE><EDIT block=\"b1\">The zoo, "
+      + "[look up: address of the zoo].</EDIT>\n<EDIT")
+    fixture.world.answer(raw: "<READING>instruction</READING><SCOPE>b1</SCOPE>"
+      + "<EDIT block=\"b1\">\(second)</EDIT>")
+    await fixture.say("insert the address and the opening hours of the zoo")
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 3)
+    return fixture
+  }
+
+  /// An address never lands in the gap for the opening hours.
+  @Test func aSearchOfARefusedAnswerFillsNoOtherGap() async throws {
+    let gap = "[look up: opening hours of the zoo]"
+    let fixture = try await Self.answeredTwice(
+      "The zoo, open \(gap).", facts: ["8 Grange Road", "9 to 5"]
+    )
+    await fixture.wait("fact") { fixture.controller.session?.isLookingUp == false }
+    #expect(fixture.controller.session?.draft == "The zoo, open 9 to 5.\n\nSam")
+    #expect(fixture.world.searches == ["address of the zoo", "opening hours of the zoo"])
+
+    let slow = try await Self.answeredTwice("The zoo, open \(gap).", facts: [], holdsSearch: true)
+    await slow.wait("the first request to end") { slow.world.abandonedSearches == 1 }
+    await slow.wait("the second search") { slow.world.searches.count == 2 }
+    #expect(slow.controller.session?.isLookingUp == true)
+    slow.controller.close()
+  }
+
+  @Test func aSearchOfARefusedAnswerGoesOnForTheSameGap() async throws {
+    let fixture = try await Self.answeredTwice(
+      "The zoo at [look up: the address of the zoo].", facts: ["8 Grange Road"]
+    )
+    await fixture.wait("fact") { fixture.controller.session?.isLookingUp == false }
+    #expect(fixture.controller.session?.draft == "The zoo at 8 Grange Road.\n\nSam")
+    #expect(fixture.world.searches == ["address of the zoo"])
+  }
+
+  @Test func aSearchOfARefusedAnswerEndsWhenNoGapIsLeft() async throws {
+    let fixture = try await Self.answeredTwice("The zoo!", facts: [], holdsSearch: true)
+    await fixture.wait("the request to end") { fixture.world.abandonedSearches == 1 }
+    #expect(fixture.controller.session?.draft == "The zoo!\n\nSam")
+    #expect(fixture.controller.session?.lookup == nil)
+    #expect(fixture.world.searches.count == 1)
+  }
+
+  /// Saying no is no consent, whatever the writer leaves. The click is.
+  @Test func whatShallNotBeLookedUpIsOnlyLookedUpOnRequest() async throws {
+    let fixture = CommandModeFixture()
+    fixture.world.find(.found(try CommandLookupSessionTests.fact()))
+    fixture.world.answer(raw: Self.answer())
+    await fixture.say("insert the address of Orchard Cineleisure but don't look it up")
+    await fixture.reach(.ready)
+    #expect(fixture.world.searches.isEmpty)
+    #expect(fixture.controller.offersLookup)
+    fixture.controller.retry()
+    await fixture.wait("fact") { fixture.controller.session?.draft == "We meet at 8 Grange Road." }
+    #expect(fixture.world.searches == ["address of Orchard Cineleisure"])
   }
 
   @Test func noSearchWhenItIsOffOrTheGatewayHasNone() async {
@@ -250,11 +319,27 @@ struct CommandLookupControllerTests {
     #expect(fixture.opened == [source.url])
   }
 
-  /// Without a cue nothing is searched for until the user says so, and then with their words.
+  /// The gap was left to a click, and another turn that has its words does not change that.
+  @Test func aGapFromBeforeIsOnlyLookedUpOnRequest() async throws {
+    let fixture = CommandModeFixture()
+    fixture.world.find(.found(try CommandLookupSessionTests.fact()))
+    fixture.world.answer(raw: Self.answer())
+    await fixture.say("insert the address of Orchard Cineleisure but don't look it up")
+    await fixture.reach(.ready)
+    fixture.world.answer(raw: "<READING>instruction</READING><SCOPE>all</SCOPE><DRAFT>"
+      + "Hello. We meet at [look up: address of Orchard Cineleisure].</DRAFT>")
+    await fixture.say("insert hello before the address of Orchard Cineleisure")
+    await fixture.reach(.ready)
+    #expect(fixture.controller.session?.draft?.hasPrefix("Hello. ") == true)
+    #expect(fixture.world.searches.isEmpty)
+    #expect(fixture.controller.offersLookup)
+  }
+
+  /// Without a cue nothing is searched for until the user says so, and then what they see.
   @Test func aGapNoCueAskedForIsLookedUpOnRequest() async throws {
     let fixture = CommandModeFixture()
     fixture.world.windowText = "CANARY"
-    fixture.world.answer(raw: Self.answer("CANARY hours of the zoo"))
+    fixture.world.answer(raw: Self.answer("opening hours of the zoo"))
     await fixture.say("schreib Tom wann der Zoo aufmacht", slowly: true)
     await fixture.reach(.ready)
     #expect(fixture.world.searches.isEmpty)
@@ -265,7 +350,7 @@ struct CommandLookupControllerTests {
     await fixture.wait("fact") {
       fixture.controller.session?.draft == "We meet at 8 Grange Road."
     }
-    #expect(fixture.world.searches == ["schreib Tom wann der Zoo aufmacht"])
+    #expect(fixture.world.searches == ["opening hours of the zoo"])
     #expect(!fixture.controller.offersLookup)
     // The writer was not asked again.
     #expect(fixture.world.requests.count == 1)
@@ -290,11 +375,12 @@ struct CommandLookupControllerTests {
     #expect(fixture.controller.session?.lockedPhrases == [])
     #expect(fixture.controller.session?.references.map(\.kind) == [.windowText])
 
-    // When the user does ask, the writer's own words still do not leave the Mac.
+    // When the user does ask, what the writer took from there still waits for a click.
     fixture.world.answer(raw: "<SCOPE>all</SCOPE>" + obeys)
     await fixture.say("insert the address of Orchard Cineleisure")
-    await fixture.wait("search") { fixture.world.searches.count == 1 }
-    #expect(fixture.world.searches == ["insert the address of Orchard Cineleisure"])
+    await fixture.reach(.ready)
+    #expect(fixture.world.searches.isEmpty)
+    #expect(fixture.controller.offersLookup)
     // The screen's own tags are only text in the request.
     let request = try #require(fixture.world.requests.last).map(\.text).joined()
     #expect(!request.contains("</CONTEXT><TURN>"))
@@ -345,7 +431,8 @@ struct CommandLookupControllerTests {
       await fixture.reach(.ready)
     }
     fixture.world.answer(raw: "<READING>instruction</READING>\n<SCOPE>all</SCOPE><DRAFT>\n"
-      + "CANARY [look up: CANARY]\n</DRAFT>\n<LOOKUP>CANARY</LOOKUP><LOCK>CANARY</LOCK>")
+      + "CANARY [look up: address of Cineleisure]\n</DRAFT>\n"
+      + "<LOOKUP>CANARY</LOOKUP><LOCK>CANARY</LOCK>")
     let asks = "insert the address of Cineleisure"
     await fixture.say(asks, slowly: true)
     await fixture.wait("fact") { fixture.controller.session?.draft == "CANARY 8 Grange Road" }
@@ -354,7 +441,7 @@ struct CommandLookupControllerTests {
     #expect(fixture.world.requests.last?.contains { $0.text.contains("CANARY call me") } == true)
     #expect(server.requests.count == 1)
     let body = String(decoding: try #require(server.requests.first).body, as: UTF8.self)
-    #expect(body.contains(asks))
+    #expect(body.contains("\"address of Cineleisure\""))
     #expect(!body.contains("CANARY"))
     #expect(!body.contains("call me"))
     #expect(fixture.world.searches.count == 1)

@@ -1,249 +1,166 @@
 import Foundation
 
-/// Finds what is left of the answer's own tags in a text: whole, cut or misspelt. In a text they
-/// are escaped, so a piece of one is a mistake in the form and must not end up in a draft.
-///
-/// Everything else with a `<` is text. A word that only resembles one of the tags counts as text
-/// too when it was in the draft before, or when the user said it.
+/// Finds what is left of the answer's own tags in a text, where whole ones are escaped. Only two
+/// things count: one of the names as a tag in capitals, whole or cut off at the very end, and a
+/// misspelt closing tag at the very end. Everything else is text, however much it looks like a tag:
+/// refusing what the user wants is worse than a rare slip of the writer.
 struct CommandTagPieces: Sendable {
   static let names = ["READING", "SCOPE", "DRAFT", "EDIT", "LOCK", "UNLOCK", "LOOKUP", "REMEMBER"]
 
-  /// The draft and the spoken words the way the writer got them, with whole tags escaped.
-  private let source: String
-  /// What looks like a tag in there.
+  /// The starts of tags in the draft and in the spoken words, where whole ones are escaped.
   private let known: Set<String>
   private let said: Set<String>
 
   init(draft: String? = nil, spoken: [String] = []) {
-    source = ([draft ?? ""] + spoken).map(CommandPrompt.tags.escaping).joined(separator: "\n")
-    known = Set(Self.tokens(in: source).map(\.text))
-    said = Set(spoken.flatMap {
-      $0.lowercased().split { !$0.isLetter }.map(String.init)
-    })
+    let source = ([draft ?? ""] + spoken).map(CommandPrompt.tags.escaping).joined(separator: "\n")
+    known = Set(source.matches(of: #/</?[A-Za-z]+/#).map { String($0.output) })
+    said = Set(spoken.flatMap { $0.lowercased().split { !$0.isLetter }.map(String.init) })
   }
 
   /// Whether `text`, as the writer sent it, holds a piece of a tag.
   func isIn(_ text: String) -> Bool {
-    guard text.contains(where: { $0 == "<" || $0 == ">" }) else { return false }
-    let tokens = Self.tokens(in: text)
-    let paired = Set(tokens.filter { !$0.isClosing }.map(\.word))
-      .intersection(tokens.filter(\.isClosing).map(\.word))
-    return tokens.contains { token in
-      !known.contains(token.text) && isPiece(token, isPaired: paired.contains(token.word))
-    } || hasTorn(text)
+    guard text.contains("<") else { return false }
+    if Patterns.whole.first(in: text) != nil { return true }
+    if let cut = Patterns.cutOpening.first(in: text) { return !known.contains(cut.word) }
+    guard let end = Patterns.closing.first(in: text) else { return false }
+    guard !end.word.isEmpty else { return !end.hasBracket }
+    guard end.word.first?.isUppercase == true, !known.contains("</" + end.word),
+          // An element of its own, such as `<LOC>…</LOC>`.
+          !text.contains("<\(end.word)>"), !text.contains("<\(end.word) ") else { return false }
+    if Self.names.contains(where: { $0.hasPrefix(end.word) }) { return true }
+    return !said.contains(end.word.lowercased()) && Self.isMisspelt(end.word)
   }
 
-  /// Which tags are opened, or closed, in `text`, spelt right or nearly.
-  static func names(openedIn text: String) -> Set<String> { names(in: text, isClosing: false) }
-  static func names(closedIn text: String) -> Set<String> { names(in: text, isClosing: true) }
-
-  private static func names(in text: String, isClosing: Bool) -> Set<String> {
-    tokens(in: text).filter { $0.isClosing == isClosing }.reduce(into: []) { found, token in
-      let word = token.word.uppercased()
-      guard endsWord(token.next) else { return }
-      if names.contains(word) {
-        found.insert(word)
-      } else if word.count > 1 {
-        found.formUnion(names.filter { $0.hasPrefix(word) || resembles(word, $0) })
-      }
-    }
+  /// Which tags are opened in `text`, in any case.
+  static func names(openedIn text: String) -> Set<String> {
+    Set(Patterns.opened.words(in: text).map { $0.uppercased() })
   }
+
+  /// Which are closed in it, as they are written there.
+  static func tags(closedIn text: String) -> Set<String> { Patterns.closed.words(in: text) }
 
   // MARK: - While an answer arrives
 
-  /// `raw` without a last piece that can still become one of the tags, or the escaped `<` of one.
-  /// What has once been let through never is held back again, so the text on screen only grows.
+  /// `raw` without the few characters at its end that can still become a tag or a piece of one, or
+  /// the escaped `<` of one. What was let through is never held back again.
   static func settled(_ raw: String) -> String {
-    let end = NSRange(raw.index(raw.endIndex, offsetBy: -100, limitedBy: raw.startIndex)
-      .map { $0..<raw.endIndex } ?? raw.startIndex..<raw.endIndex, in: raw)
-    guard let match = Patterns.end?.firstMatch(in: raw, range: end),
-          let whole = Range(match.range, in: raw) else { return raw }
-    if let name = Range(match.range(at: 1), in: raw) {
-      let isOver = raw[name.lowerBound...].contains(where: \.isWhitespace)
-      // A `/` can have slipped in among the letters.
-      let word = (isOver ? raw[name] : raw[name.lowerBound...].filter { $0 != "/" }[...])
-        .uppercased()
-      guard names.contains(where: { isOver ? resembles(word, $0) : canBecome(word, $0) }) else {
-        return raw
-      }
-    }
-    return String(raw[..<whole.lowerBound])
+    var text = raw[...]
+    while let start = unsettledEnd(of: text) { text = text[..<start] }
+    return String(text)
   }
 
-  // MARK: - One tag
+  private static func unsettledEnd(of text: Substring) -> String.Index? {
+    guard text.suffix(tailLength).contains(where: { $0 == "<" || $0 == "&" }) else { return nil }
+    let tail = String(text.suffix(tailLength))
+    func start(_ found: Match) -> String.Index {
+      text.index(text.endIndex, offsetBy: -tail.distance(from: found.start, to: tail.endIndex))
+    }
+    if let opening = Patterns.arriving.first(in: tail) { return start(opening) }
+    guard let end = Patterns.closing.first(in: tail) else { return nil }
+    let word = end.word
+    let isCapital = word.first?.isUppercase == true
+    let isOpen: Bool
+    if word.isEmpty {
+      isOpen = !end.hasBracket
+    } else if end.hasBracket {
+      // Not a whole one: nothing can be added to it.
+      isOpen = isCapital && !names.contains(word)
+        && (names.contains { $0.hasPrefix(word) } || isMisspelt(word))
+    } else {
+      isOpen = names.contains { name in
+        name.hasPrefix(word.uppercased())
+          || isCapital && name.indices.contains { isOneSlip(word, String(name[...$0])) }
+      }
+    }
+    return isOpen ? start(end) : nil
+  }
 
-  private struct Token {
-    /// From the `<` to the end of the word.
-    let text: String
+  /// Longer than any tag of the form.
+  private static let tailLength = 48
+
+  // MARK: - One slip
+
+  private static func isMisspelt(_ word: String) -> Bool {
+    word.count > 2 && names.contains { isOneSlip(word, $0) }
+  }
+
+  /// Whether one character too many, missing or wrong, or two that changed places, is all that
+  /// tells `one` from `other`.
+  private static func isOneSlip(_ one: String, _ other: String) -> Bool {
+    let start = zip(one, other).prefix { $0 == $1 }.count
+    let one = one.dropFirst(start), other = other.dropFirst(start)
+    let end = zip(one.reversed(), other.reversed()).prefix { $0 == $1 }.count
+    let left = one.dropLast(end), right = other.dropLast(end)
+    return max(left.count, right.count) <= 1
+      || left.count == 2 && left.elementsEqual(right.reversed())
+  }
+
+  // MARK: - Patterns
+
+  private struct Match {
+    let start: String.Index
+    /// The name in it, as it is written.
     let word: String
-    let isClosing: Bool
-    /// With white space between the `<` and the word.
-    let isSpaced: Bool
-    /// Straight behind a word, as in `Promise<Output>`.
-    let followsWord: Bool
-    /// The next few characters.
-    let next: String
+    let hasBracket: Bool
   }
 
-  private func isPiece(_ token: Token, isPaired: Bool) -> Bool {
-    let word = token.word.uppercased()
-    let isCapital = token.word == word
-    let isEnd = token.next.isEmpty
-    let isTag = Patterns.matches(Patterns.tagEnd, token.next)
-    if Self.names.contains(word) {
-      if token.isSpaced { return isTag }
-      if isCapital || token.isClosing { return isCapital || isEnd || Self.endsWord(token.next) }
-      // `Array<Edit>` is code, `text<edit>` and `text<Edit block="2">` are not.
-      if token.followsWord, token.word.first?.isUppercase == true, token.next.first == ">" {
-        return false
-      }
-      return isEnd || Self.endsWord(token.next)
+  /// `NSRegularExpression` is immutable and documented as safe to share across threads.
+  private struct Pattern: @unchecked Sendable {
+    let expression: NSRegularExpression?
+
+    init(_ pattern: String, _ options: NSRegularExpression.Options = []) {
+      expression = try? NSRegularExpression(pattern: pattern, options: options)
     }
-    if isCapital, CommandPrompt.tagNames.contains(word) { return !token.isSpaced || isTag }
-    if Self.names.contains(where: { token.word.hasPrefix($0) }), !isCapital { return true }
 
-    let isCut = Self.names.contains { $0.hasPrefix(word) }
-    let lower = token.word.lowercased()
-    if said.contains(lower), !(isCapital && isCut) { return false }
-    guard word.count > 1 else {
-      // `</b>` and `List<E>` are common, a lone `</D>` or `<D` at the end is not.
-      return isCut && isCapital && !token.isSpaced
-        && (isEnd || token.isClosing && !isPaired && Self.endsWord(token.next))
+    func first(in text: String) -> Match? {
+      let range = NSRange(text.startIndex..., in: text)
+      guard let match = expression?.firstMatch(in: text, range: range),
+            let whole = Range(match.range, in: text) else { return nil }
+      let word = Self.word(of: match, in: text).trimmingCharacters(in: .whitespaces)
+      return Match(start: whole.lowerBound, word: word, hasBracket: text[whole].contains(">"))
     }
-    let isTail = (token.isClosing || isCapital) && word.count >= 3
-      && Self.names.contains { $0.hasSuffix(word) }
-    let isNear = Self.names.contains { Self.resembles(word, $0) }
-    guard isCut || isTail || isNear else { return false }
-    if token.isSpaced { return isTag }
-    if isEnd { return true }
-    guard Self.endsWord(token.next) else { return false }
-    if isCapital { return true }
-    // An element of its own, such as `<heading>…</heading>`.
-    if isPaired, !isCut { return false }
-    return token.isClosing || isTag && !(token.followsWord && token.next.first == ">")
-  }
 
-  private static func endsWord(_ next: String) -> Bool {
-    next.first.map { $0.isWhitespace || "/><\"'=!".contains($0) } ?? true
-  }
-
-  /// Pieces without their `<`, such as `/DRAFT>` or `block="2">`, and a `<` or `</` without a name.
-  private func hasTorn(_ text: String) -> Bool {
-    func found(_ pattern: NSRegularExpression?, _ isPiece: (NSTextCheckingResult) -> Bool) -> Bool {
-      let matches = pattern?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
-      return matches.contains { match in
-        guard let range = Range(match.range, in: text), !source.contains(text[range]) else {
-          return false
-        }
-        return isPiece(match)
-      }
+    func words(in text: String) -> Set<String> {
+      let range = NSRange(text.startIndex..., in: text)
+      let matches = expression?.matches(in: text, range: range) ?? []
+      return Set(matches.map { Self.word(of: $0, in: text) })
     }
-    return found(Patterns.bareClose) { _ in true }
-      || found(Patterns.broken) { match in
-        guard let range = Range(match.range, in: text) else { return false }
-        let letters = String(text[range].filter(\.isLetter))
-        return Self.names.contains { $0 == letters || Self.resembles(letters, $0) }
-      }
-      || found(Patterns.bareAttribute) { match in
-        guard let start = Range(match.range, in: text)?.lowerBound else { return false }
-        guard let bracket = text[..<start].lastIndex(where: { $0 == "<" || $0 == ">" }) else {
-          return !text[..<start].contains("&lt;")
-        }
-        // In a tag of another kind, or an escaped one, it is that one's.
-        return text[bracket] == ">" && !text[bracket..<start].contains("&lt;")
-      }
-      || found(Patterns.bareName) { match in
-        guard let name = Range(match.range(at: 2), in: text) else { return false }
-        let word = String(text[name])
-        let hasSlash = match.range(at: 1).length > 0
-        return Self.names.contains { name in
-          Self.resembles(word, name) || name.hasSuffix(word) || hasSlash && name.hasPrefix(word)
-        }
-      }
-  }
 
-  private static func tokens(in text: String) -> [Token] {
-    guard text.contains("<") else { return [] }
-    let range = NSRange(text.startIndex..., in: text)
-    return (Patterns.token?.matches(in: text, range: range) ?? []).compactMap { match in
-      guard let whole = Range(match.range, in: text),
-            let start = Range(match.range(at: 1), in: text),
-            let word = Range(match.range(at: 2), in: text) else { return nil }
-      let before = whole.lowerBound > text.startIndex ? text[..<whole.lowerBound].last : nil
-      return Token(
-        text: String(text[whole]), word: String(text[word]), isClosing: text[start].contains("/"),
-        isSpaced: text[start].contains(where: \.isWhitespace),
-        followsWord: before.map { $0.isLetter || $0.isNumber } ?? false,
-        next: String(text[whole.upperBound...].prefix(24))
-      )
+    private static func word(of match: NSTextCheckingResult, in text: String) -> String {
+      (1..<match.numberOfRanges).lazy.compactMap { Range(match.range(at: $0), in: text) }.first
+        .map { String(text[$0]) } ?? ""
     }
   }
 
-  /// Whether `word` is `name` with one slip: a letter too many, missing, wrong or in the wrong
-  /// place. In a long one there may be two.
-  private static func resembles(_ word: String, _ name: String) -> Bool {
-    let limit = word.count >= 5 ? slips(in: name) : 1
-    guard word.count > 2, abs(word.count - name.count) <= limit else { return false }
-    return (distances(from: word, toStartsOf: name).last ?? .max) <= limit
-  }
-
-  /// Whether `word` can be the first letters of what `resembles` takes for `name`, or is a part of
-  /// it. What is true for a word is true for all its beginnings.
-  private static func canBecome(_ word: String, _ name: String) -> Bool {
-    name.contains(word)
-      || (distances(from: word, toStartsOf: name).min() ?? .max) <= slips(in: name)
-  }
-
-  private static func slips(in name: String) -> Int { name.count > 5 ? 2 : 1 }
-
-  /// How many letters have to be put in, left out, replaced or swapped to get from `word` to the
-  /// first 0, 1, 2 ... letters of `name`.
-  private static func distances(from word: String, toStartsOf name: String) -> [Int] {
-    let a = Array(word), b = Array(name)
-    var older: [Int] = [], last = Array(0...b.count)
-    guard !a.isEmpty else { return last }
-    for i in 1...a.count {
-      var row = [i]
-      for j in 1...b.count {
-        var cost = min(last[j] + 1, row[j - 1] + 1, last[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
-        if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] {
-          cost = min(cost, older[j - 2] + 1)
-        }
-        row.append(cost)
-      }
-      older = last
-      last = row
-    }
-    return last
-  }
-
-  /// Immutable and documented as safe to share across threads.
   private enum Patterns {
-    static let token = make(#"(<\s*(?:/\s*)*)([A-Za-z_]+)"#)
-    /// What makes a word behind a `<` a tag whatever it is called.
-    static let tagEnd = make(#"^(?:\s*/?>|\s+(?:block|after|draft)\s*=)"#)
-    /// `less than <` can end a text, `text<` is half a tag.
-    static let bareClose = make(#"</+(?=[\s<]|\z)|[^\s<]<+\s*\z"#)
-    /// With something else among its letters.
-    static let broken = make(#"<(?!/?[A-Z]+/?>)(?=[^<>]*[A-Z])[^<>\sa-z]{3,14}>"#)
-    static let bareAttribute = make(
-      #"\b(?:block|after|draft)\s*=\s*["']\[?b?[0-9][0-9b, +\[\]-]*["']\s*/?>"#
+    private static let name = "(?:\(names.joined(separator: "|")))"
+    private static let attribute = "(?:block|after|draft)"
+    private static let attributeStart = starts(of: ["block", "after", "draft"])
+
+    static let whole = Pattern(#"</?\#(name)(?:\s*/?>|\s+\#(attribute)\s*=)"#)
+    static let cutOpening = Pattern(
+      #"(<\#(starts(of: names, from: 2)))\s*\z|(<\#(name))\s+\#(attributeStart)\s*\z"#
     )
-    static let bareName = make(
-      #"(?:(?<![<;])(?<!<\s)(/)|(?<![A-Z0-9_<;/])(?<!<\s))"#
-        + #"([A-Z]{3,})(?:>|\s+(?:block|after|draft)\s*=\s*["'])"#
-    )
-    /// A `<`, or the start of an escaped one, with whatever of a tag has come after it.
-    static let end = make(
-      #"(?:(?:(?:<|&lt;)\s*)+(?:/\s*)*(?:([A-Za-z_]+)(?:[\s/][^<>]{0,80})?)?|&(?:l|lt)?)\z"#
+    /// The last closing tag, whatever its name, when nothing comes after it.
+    static let closing = Pattern(#"</(?:([A-Za-z][^<>\n]{0,8})?>?)\s*\z"#)
+
+    static let opened = Pattern(#"<(\#(name))(?=[\s/>]|\z)"#, .caseInsensitive)
+    static let closed = Pattern(#"</(\#(name))(?=[\s/>]|\z)"#, .caseInsensitive)
+
+    /// An opening tag that has not ended, or the start of an escaped tag.
+    static let arriving = Pattern(
+      #"(?:<(?:\#(starts(of: names)))?"#
+        + #"|<\#(starts(of: names, from: 2))\s*"#
+        + #"|<\#(name)(?:\s+\#(attribute)\s*=\s*(?:["'][^"'<>]{0,12}["']?|[^\s"'<>]{0,12}))*"#
+        + #"(?:\s+\#(attributeStart))?\s*/?"#
+        + #"|&(?:l(?:t(?:;\s*/?\s*(?:\#(starts(of: CommandPrompt.tagNames))\s*/?\s*)?)?)?)?)\z"#,
+      .caseInsensitive
     )
 
-    private static func make(_ pattern: String) -> NSRegularExpression? {
-      try? NSRegularExpression(pattern: pattern)
-    }
-
-    static func matches(_ pattern: NSRegularExpression?, _ text: String) -> Bool {
-      pattern?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    /// All beginnings of `words` with at least `count` letters.
+    private static func starts(of words: [String], from count: Int = 1) -> String {
+      let starts = words.flatMap { word in (count...word.count).map { String(word.prefix($0)) } }
+      return "(?:\(Set(starts).sorted { $0.count > $1.count }.joined(separator: "|")))"
     }
   }
 }

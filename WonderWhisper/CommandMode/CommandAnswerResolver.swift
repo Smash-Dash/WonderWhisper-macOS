@@ -48,11 +48,12 @@ struct CommandAnswerResolver: Sendable {
   /// them, whether it names them or not.
   private var askedBefore: [String] = []
   private let cue: CommandSpokenCue
-  private let spoken: [String]
   /// Words the user named to stay. An answer says so last, and its text is on screen before that.
   private let saidToStay: [String]
   private let readAs: CommandReading?
-  /// Whether this turn can need a search at all. Asked with every piece of an answer.
+  /// The turns being answered.
+  private let spoken: [String]
+  /// Whether they can need a search at all. Asked with every piece of an answer.
   private let mayLookUp: Bool
   /// The request asked for the whole text because edits had failed: locked blocks are put back.
   private var restoresLocked: Bool
@@ -114,27 +115,23 @@ struct CommandAnswerResolver: Sendable {
 
   /// The blocks that `raw`, or else a refused answer before it, named. The answer to "Try again"
   /// is held to them.
-  func named(in raw: String) -> CommandScope? {
-    let named = named(in: parts(of: raw))
-    return named == .nothing ? nil : named
-  }
+  func named(in raw: String) -> CommandScope? { named(in: parts(of: raw)) }
 
   private func named(in parts: CommandAnswerParser.Parts) -> CommandScope? {
     let own = statedScope(of: parts)
     guard let statedBefore, let own, protectsTheRest else { return own ?? statedBefore }
     let both = own.narrowed(to: statedBefore, blocks: blocks.blocks.count)
-    return (1...blocks.blocks.count).contains(where: both.allows(block:)) ? both : statedBefore
+    return both == .nothing ? statedBefore : both
   }
 
   /// The blocks of this draft that a refused answer said it would change, whether or not its edits
   /// kept to them; nil when it named none, or all. When the rest is to be left alone and there is
-  /// no scope to go by, the blocks its edits were for count.
+  /// no scope to go by, or it says "none", the blocks its edits were for count.
   private func statedScope(of parts: CommandAnswerParser.Parts) -> CommandScope? {
     guard hasDraft, !isStale(parts) else { return nil }
     let stated: CommandScope
-    if let scope = parts.scope, !parts.hasUnreadableScope {
+    if let scope = parts.scope, scope != .nothing, !parts.hasUnreadableScope {
       guard scope != .all else { return nil }
-      if scope == .nothing { return protectsTheRest ? .nothing : nil }
       stated = scope
     } else if protectsTheRest {
       var ranges: [ClosedRange<Int>] = [], after: [Int] = []
@@ -196,7 +193,8 @@ struct CommandAnswerResolver: Sendable {
     // Which of its lines will be used is only known at the end.
     guard parts.scope ?? .all == .all else { return .draft }
     let text = withoutLabels(draft)
-    return keepsAll(text) ? .text(Partial(text: text)) : .draft
+    // Until its end the words that stay can still come.
+    return parts.isDraftOpen || keepsAll(text) ? .text(Partial(text: text)) : .draft
   }
 
   /// The draft with the edits that have arrived. The last one waits when it is not known yet that
@@ -226,15 +224,18 @@ struct CommandAnswerResolver: Sendable {
     }
   }
 
-  /// What the answer needs looked up, as soon as it has said so. The writer reads the screen, so
-  /// its word is not enough: the user must have asked for a fact in this very turn.
-  func lookupRequest(in raw: String) -> String? {
-    guard mayLookUp else { return nil }
-    let hasGap = raw.contains(CommandAnswerParser.gapStart)
-    guard hasGap || raw.range(of: "</LOOKUP>", options: .caseInsensitive) != nil else { return nil }
-    if let lookup = parts(of: raw, isArriving: true).lookup { return lookup }
-    guard case .text(let partial) = preview(of: raw) else { return nil }
-    return CommandGap.new(in: partial.text, since: base).map(CommandGap.request)
+  /// The first gap of an answer that may be searched for without a click, as soon as it is there.
+  func gapToSearch(in raw: String) -> String? {
+    guard mayLookUp, raw.contains(CommandAnswerParser.gapStart),
+          case .text(let partial) = preview(of: raw) else { return nil }
+    return CommandGap.allNew(in: partial.text, since: base).first(where: startsByItself)
+  }
+
+  /// Whether the turns being answered allow the search for `gap` to start by itself. Never for one
+  /// that was in the draft before: it was left to a click then, or its search has ended.
+  func startsByItself(_ gap: String) -> Bool {
+    mayLookUp && !CommandGap.allNew(in: gap, since: base).isEmpty
+      && CommandLookupQuery.startsByItself(gap, asked: spoken)
   }
 
   // MARK: - The finished answer
@@ -330,10 +331,8 @@ struct CommandAnswerResolver: Sendable {
   ) throws -> CommandAnswer {
     guard hasDraft else {
       let text = parts.draft ?? parts.plainText ?? (try? apply(parts.edits, of: parts).text)
-      guard var draft = text.map({ spelled($0, keeping: kept) })
-              ?? parts.lookup.map({ _ in "" }) else { throw Refusal.unusable }
-      if let gap = gap(for: parts, in: draft) { draft += (draft.isEmpty ? "" : " ") + gap }
-      return CommandAnswer(draft: draft, lookup: parts.lookup)
+      guard let text else { throw Refusal.unusable }
+      return CommandAnswer(draft: spelled(text, keeping: kept))
     }
     guard !parts.hasUnreadableScope else { throw Refusal.unusable }
     if claimsTooMuch(parts) { throw Refusal.outsideScope }
@@ -353,7 +352,6 @@ struct CommandAnswerResolver: Sendable {
     if let draft = parts.draft ?? parts.plainText {
       return try whole(draft, of: parts, keeping: kept, restoring: restoresLocked)
     }
-    if let lookup = parts.lookup { return try lookupAlone(lookup, of: parts) }
     // Nothing about the text was asked, only that some of it stays, or something for later.
     let isForLater = parts.scope == nil && !parts.remembers.isEmpty && remembers(in: parts) != nil
     if parts.scope == .nothing || settlesLocks || isForLater, !isStale(parts) {
@@ -365,17 +363,11 @@ struct CommandAnswerResolver: Sendable {
   private func edited(
     _ edits: [CommandEdit], of parts: CommandAnswerParser.Parts, keeping kept: [String]
   ) throws -> CommandAnswer {
-    var edits = try spelled(edits.map { edit in
+    let edits = try spelled(edits.map { edit in
       CommandEdit(place: edit.place, text: withoutLabels(edit.text, at: edit.place))
     }, of: parts, keeping: kept)
-    if let last = edits.lastIndex(where: { !$0.text.isEmpty }),
-       let gap = gap(for: parts, in: edits.map(\.text).joined(separator: "\n")) {
-      edits[last].text += " " + gap
-    }
     let draft = edits.isEmpty ? blocks.text : try apply(edits, of: parts).text
-    return CommandAnswer(
-      draft: draft, lookup: parts.lookup, form: .edits(edits, scope: parts.scope ?? .nothing)
-    )
+    return CommandAnswer(draft: draft, form: .edits(edits, scope: parts.scope ?? .nothing))
   }
 
   private func whole(
@@ -386,12 +378,8 @@ struct CommandAnswerResolver: Sendable {
       !CommandLockedPhrase.isKept($0, from: blocks.text, to: rewritten.text)
     }
     let scope = parts.scope ?? .all
-    func asWritten() -> CommandAnswer {
-      var text = spelled(rewritten.text, keeping: kept)
-      if let gap = gap(for: parts, in: text) { text += " " + gap }
-      return CommandAnswer(draft: text, lookup: parts.lookup)
-    }
-    guard scope != .all || !locked.isEmpty else { return asWritten() }
+    let asWritten = CommandAnswer(draft: spelled(rewritten.text, keeping: kept))
+    guard scope != .all || !locked.isEmpty else { return asWritten }
     let protected = locked.reduce(into: Set<Int>()) { $0.formUnion(blocks.numbers(containing: $1)) }
     do {
       let edits = try blocks.edits(toward: rewritten, within: scope, keeping: protected)
@@ -407,26 +395,8 @@ struct CommandAnswerResolver: Sendable {
     } catch is CommandEditError {
       // With everything allowed only the locks are in the way, and those are checked next.
       guard scope == .all else { throw Refusal.outsideScope }
-      return asWritten()
+      return asWritten
     }
-  }
-
-  /// A request for a fact that came without a text: its gap goes to the end of the last block
-  /// that may change.
-  private func lookupAlone(
-    _ lookup: String, of parts: CommandAnswerParser.Parts
-  ) throws -> CommandAnswer {
-    let scope = parts.scope ?? .all
-    guard let number = (1...blocks.blocks.count).last(where: scope.allows(block:)),
-          let text = blocks.text(of: number...number) else { throw Refusal.unusable }
-    var parts = parts
-    parts.scope = scope
-    let separator = text.last?.isWhitespace == true ? "" : " "
-    let edit = CommandEdit(
-      place: .replacing(number...number), text: text + separator + gap(lookup)
-    )
-    guard let applied = try? apply([edit], of: parts) else { throw Refusal.unusable }
-    return CommandAnswer(draft: applied.text, lookup: lookup)
   }
 
   private func apply(
@@ -466,14 +436,6 @@ struct CommandAnswerResolver: Sendable {
     case nil: return blocks.withoutLabels(text)
     }
   }
-
-  /// The gap for a fact that has to be looked up, when the text has none.
-  private func gap(for parts: CommandAnswerParser.Parts, in text: String) -> String? {
-    guard let lookup = parts.lookup, !text.contains(CommandAnswerParser.gapStart) else { return nil }
-    return gap(lookup)
-  }
-
-  private func gap(_ lookup: String) -> String { "\(CommandAnswerParser.gapStart) \(lookup)]" }
 
   /// `text` with the user's spelling rules applied, except to lines where that would change
   /// words that stay as they are.

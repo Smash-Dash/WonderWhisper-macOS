@@ -186,16 +186,19 @@ started, only when the user says so.
 - When the user says to leave the rest alone ("don't touch the rest", "only change …") an answer
   that still claims the whole text, in one word or line by line, is refused, whatever the model
   says. The second answer may change only lines the first one named, whether or not the first one
-  kept to them itself. An answer without such a list names the lines its edits are for; when there
-  are none either, the second has to name its lines, and never all of them. This holds for a turn that is answered together with later ones, after a
-  failure or an interruption, until one of those speaks of the whole text ("rewrite the whole
-  thing") or starts by taking it back ("never mind"). It is recognised in English; in other
-  languages the lines the model named still hold.
-- An answer with a tag that is broken, unclosed or inside the text is refused, so that no tag
-  becomes part of a draft, nor a cut or misspelt piece of one ("</DRAF>"). HTML, code and any
-  other "<" are text. So is a word that only resembles a tag when it was in the draft before or
-  was said. Labels the model copied along are removed only where they are the labels of those
-  lines; "[b3] " the user wrote stays.
+  kept to them itself. An answer without such a list, or with an empty one, names the lines its
+  edits are for; when there are none either, the second has to name its lines, and never all of
+  them. This holds for a turn that is answered together with later ones, after a failure or an
+  interruption, until one of those speaks of the whole text ("rewrite the whole thing") or starts
+  by taking it back ("never mind"). It is recognised in English; in other languages the lines the
+  model named still hold.
+- An answer with a tag that is broken, unclosed or inside the text is refused. In a text that is one
+  of the tags in capitals, whole or cut off where the text ends, and a cut or misspelt closing tag
+  where it ends ("Clean text</DRAF>"). Everything else is text, however much it looks like a tag:
+  "<PENDING>", "if (SCORE>10)", "<DRAF>" in the middle, HTML and code. So is a closing tag at the
+  end that was in the draft before or was said. A part of the answer only ends at a closing tag in
+  the same case as its opening one: "</draft>" in a "<DRAFT>" is text. Labels the model copied along
+  are removed only where they are the labels of those lines; "[b3] " the user wrote stays.
 - **Lines that go missing:** when edits leave nothing at all in place of a line, or add lines and
   repeat the one next to them, and no word of the turn asks for that, the answer is asked for once
   more. Words for removing, shortening, merging, moving, rewriting or repeating count as asking
@@ -210,7 +213,9 @@ started, only when the user says so.
 - A text that ends in the middle is refused too, also for a first draft: it is shown while it
   arrives, and asked for once more when it stops there. An answer that the provider reports as cut
   at its length limit is a failure at once, because a second one would end there too. A text is
-  not shown while nobody can tell which lines it may change.
+  not shown while nobody can tell which lines it may change. A whole new text is shown as it comes,
+  also while protected words are still missing in it. The old draft is back when it ends without
+  them.
 - **Kept words:** "Don't change …" and "Keep the word …" lock those exact words, or a whole line,
   for the rest of the session. They must be in the draft letter for letter; otherwise nothing is
   locked and nothing is shown. When the user does not say the words themselves ("don't change the
@@ -287,10 +292,21 @@ started, only when the user says so.
   searches the web for it with a request of its own (OpenRouter's web search, with the model of
   Command Mode). The rest of the draft is shown and can be edited meanwhile. The fact takes the
   place of the brackets and nothing else changes; the draft keeps its number.
-  - A search is only made when the words of that turn ask for a public fact ("look up", "insert the
-    address of", "put their opening hours in"). This is recognised in English. Any other turn makes
-    one request, as before. A private detail ("my address", "her number", "their home address")
-    never starts one.
+  - The words in the brackets are the request: they are what is searched for, and the fact goes into
+    those brackets only. The rest of the draft, a selection, text from the screen, messages and
+    notes are not sent with them.
+  - A search starts by itself only when all of this holds; otherwise the brackets stay, with "Look
+    it up":
+    - The turn asks for a public fact ("look up", "insert the address of", "put their opening hours
+      in"). This is recognised in English. Any other turn makes one request, as before. A private
+      detail ("my address", "her number", "their home address") is no such request, and a turn that
+      says not to never starts one: "don't look it up", "no need to look up the address", "without
+      googling".
+    - The brackets are new in the answer to that turn.
+    - Every word in the brackets was said in that same turn. Only small words that join others ("of",
+      "the", "in") may be the model's. Words from an earlier turn do not count.
+    - "My", "our", "his", "her", "their" or "your" is not in the brackets, and they have at most 200
+      characters.
   - A fact the model writes from memory instead is not used: when the turn asks for one, there are
     no brackets, and the answer has a number or a name that is nowhere in the request, it is asked
     once more to leave the brackets, and the search runs. A fact that is in the draft, on the
@@ -300,13 +316,11 @@ started, only when the user says so.
     not checked when the user or the page gave any time, dates when they gave any date, and amounts
     when the user said one like "a hundred" or "half", because the writer may put them in another
     form. Phone numbers and a house number before a street are always checked.
-  - When the brackets are there and no search was started, the panel offers "Look it up" (⌘R),
-    also after later turns. That click is the request, in any language. It is not offered while
-    lookups are off, the gateway has no search, or a search runs for another draft.
-  - Only words the user has said in this session are sent: the model's wording when every word of
-    it was spoken, otherwise the spoken sentence that asked, or after "Look it up" the whole turn
-    that left the brackets, cut to 200 characters. Never the draft, a selection, text from
-    the screen, messages or notes.
+  - "Look it up" (⌘R) searches for exactly the words in the brackets, in any language and also after
+    later turns. Its help tag says them, and with several gaps so does the notice. It is not offered
+    while lookups are off, the gateway has no search, or a search runs for another draft.
+  - With several gaps one search starts by itself, for the first gap that may be searched for. "Look
+    it up" does the others one after another, each with its own words.
   - The search has 8 seconds. On the draft that waits for it Return does nothing until it ends, so
     that the brackets are not pasted a moment before the fact; afterwards Return pastes, whatever
     the outcome. Esc there stops the search first and closes the panel the next time.
@@ -314,6 +328,9 @@ started, only when the user says so.
     or the Original leaves it running, and that draft can be copied, changed by hand and pasted as
     always. The fact goes into the draft with the brackets and every one made from it that still has
     them, whichever is on screen, and into no other. The panel speaks only of the draft on screen.
+  - A search is for the brackets it was started for. When an answer is refused after its search has
+    begun and the next one lacks something else, that search ends and the new brackets are looked
+    at by themselves. An address never lands where the opening hours belong.
   - Typing over the brackets, using the words the other way, a paste, closing, and a new turn once
     its words are sent end the search. A late result changes nothing.
   - What comes back is one line of plain text of at most 300 characters, with a page the search
@@ -333,7 +350,7 @@ started, only when the user says so.
     read instead, but only when the window title names exactly one chat.
   - The user's Obsidian notes are searched when a turn asks for them ("use my notes", "check
     Obsidian"), 1.5 seconds at most, and only when a vault is set and "Search my Obsidian notes" is
-    on.
+    on. "Don't use my notes" and "without my notes" read nothing.
   - "Like the one I sent yesterday" uses a draft the user pasted before: from the day the turn names,
     with the most of its words, the newest of those. It is found on this Mac in half a second at
     most, cut to 4,000 characters, and sent only with a turn that asks for one, in English. Drafts
@@ -343,7 +360,8 @@ started, only when the user says so.
   - What was read is listed under the draft as "Window text", "Messages", "Notes" or "Earlier draft". The × takes it
     out of every later request. History keeps the request without it.
   - A password field, or a focus the app cannot tell, gives no context at all: no window text,
-    field, screen terms or clipboard.
+    field, screen terms or clipboard. A password field elsewhere in the window is never asked for
+    its text: what an element is gets read first, by itself.
   - Settings › Command › Excluded apps: in these apps only text the user has selected is read. An
     app excluded while its session is open or closed for later is out of the next request too: its
     field, window text, messages, screen terms and clipboard are dropped.

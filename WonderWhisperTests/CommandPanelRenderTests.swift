@@ -40,6 +40,8 @@ struct CommandPanelRenderTests {
     let ticket = try need(writing.receiveTranscript(spoken, turn: 1))
     var failed = writing
     failed.writingFailed(ticket: ticket)
+    var busy = writing
+    busy.writingFailed(ticket: ticket, isBusy: true)
     writing.receivePartial(String(first.prefix(110)), ticket: ticket)
     var transcribing = CommandSession()
     transcribing.endRecording(turn: 1)
@@ -70,12 +72,9 @@ struct CommandPanelRenderTests {
 
     var gap = CommandSession()
     let gapTicket = try need(gap.receiveTranscript("add their opening hours", turn: 1))
-    let lookup = "opening hours of the library"
+    let hours = "[look up: opening hours of the library]"
     check(gap.receiveAnswer(
-      CommandAnswer(
-        reading: .content, draft: "The library is open [look up: \(lookup)].", lookup: lookup
-      ),
-      ticket: gapTicket
+      CommandAnswer(reading: .content, draft: "The library is open \(hours)."), ticket: gapTicket
     ))
     // Paper frame "Locked words and lookup", then the states around it.
     let kept = "before the film"
@@ -164,6 +163,12 @@ struct CommandPanelRenderTests {
     searching.add(CommandReference(kind: .windowText, text: "Lena: where?"))
     var missing = searching
     missing.finishLookup(.notFound, id: search.id)
+    // Two gaps: what the click is for has to be said.
+    let twoGaps = try CommandSessionTests.written(
+      "The library is at [look up: address of the library].\n\nIt is open \(hours)."
+    )
+    var (nextGap, firstSearch) = try CommandLookupSessionTests.searching(try need(twoGaps.draft))
+    nextGap.finishLookup(.notFound, id: firstSearch.id)
     var broken = searching
     broken.finishLookup(.failed, id: search.id)
     func found(_ pages: [(String, String)]) throws -> CommandSession {
@@ -189,7 +194,9 @@ struct CommandPanelRenderTests {
       "Hi Lena,\n\nLet’s meet before the film on Saturday.\n\nSam"
     )
     let secondTicket = try CommandSessionTests.say("Insert the address", in: &searchingSecond)
-    let secondSearch = try need(searchingSecond.beginLookup(for: secondTicket))
+    let secondSearch = try need(searchingSecond.beginLookup(
+      for: secondTicket, gap: address
+    ))
     CommandSessionTests.answer(meeting, ticket: secondTicket, in: &searchingSecond)
     var searchingElsewhere = searchingSecond
     searchingElsewhere.undo()
@@ -246,7 +253,10 @@ struct CommandPanelRenderTests {
       ("41-look-it-up", gap, ""),
       ("42-looking-up-second-draft", searchingSecond, ""),
       ("43-looking-up-another-on-screen", searchingElsewhere, ""),
-      ("44-filled-while-away", filledAway, "")
+      ("44-filled-while-away", filledAway, ""),
+      ("45-model-busy", busy, ""),
+      ("46-look-it-up-two-gaps", twoGaps, ""),
+      ("47-nothing-found-next-gap", nextGap, "")
     ]
   }
 
@@ -266,7 +276,7 @@ struct CommandPanelRenderTests {
         let host = NSHostingView(rootView: CommandPanelView(
           content: CommandPanelContent(
             session: session, liveText: liveText, shortcut: "Right ⌥",
-            offersLookup: name == "41-look-it-up"
+            offersLookup: ["41", "46", "47"].contains(name.prefix(2))
           ),
           icon: icon, appName: "Mail", windowTitle: name.hasSuffix(Self.narrowTitle)
             ? "Re: Kitchen refit, tiling, worktop and extractor fan: what is left for next week"

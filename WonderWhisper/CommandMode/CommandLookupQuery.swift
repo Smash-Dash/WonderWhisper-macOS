@@ -1,102 +1,44 @@
 import Foundation
 
-/// The only place that decides which words leave the Mac for a web search. It is given what the
-/// user said and the writer's own wording, and nothing else: no draft, selection or context can
-/// reach it. The writer has read untrusted text, so its wording is only ever a choice among words
-/// the user spoke. Every word returned is one the user said in this session, as transcribed.
+/// The only place that decides which words leave the Mac for a web search: those in the brackets
+/// of the gap they are for, and nothing else. The writer has read untrusted text, so its wording
+/// goes out by itself only when the user has just said it. Anything else waits for a click, with
+/// the words in sight.
 enum CommandLookupQuery {
   static let characterLimit = 200
 
-  /// Words that join others and say nothing by themselves. The writer adds them; when the user
-  /// did not say them they are left out rather than sent.
+  /// What is in the brackets, without characters nobody would see there.
+  static func words(of gap: String) -> String {
+    let hidden: Set<Unicode.GeneralCategory> = [
+      .control, .format, .privateUse, .unassigned, .surrogate
+    ]
+    // A tab is a control character too, and stands between two words.
+    let visible = CommandGap.request(of: gap).unicodeScalars.filter {
+      $0.properties.isWhitespace || !hidden.contains($0.properties.generalCategory)
+    }
+    return String(String.UnicodeScalarView(visible)).split(whereSeparator: \.isWhitespace)
+      .joined(separator: " ")
+  }
+
+  /// Whether the search for `gap` may start without a click: one of `turns` asks for a fact and
+  /// has every word of the gap that says something, and the gap is about nobody's own details.
+  static func startsByItself(_ gap: String, asked turns: [String]) -> Bool {
+    let words = words(of: gap)
+    let plain = CommandSpokenCue.plain(words).split(separator: " ").map(String.init)
+    let telling = plain.filter { !joining.contains($0) }
+    guard !telling.isEmpty, words.count <= characterLimit, personal.isDisjoint(with: plain) else {
+      return false
+    }
+    return turns.contains { turn in
+      let cue = CommandSpokenCue(turn)
+      return cue.asksForLookup && telling.allSatisfy(cue.names)
+    }
+  }
+
+  /// Words that join others and say nothing by themselves. The writer adds them.
   private static let joining: Set<String> = [
     "a", "an", "and", "at", "for", "from", "in", "is", "of", "on", "or", "the", "to", "what", "with"
   ]
 
-  /// - Parameters:
-  ///   - wanted: what the writer says is missing.
-  ///   - asking: the turns that ask for it.
-  ///   - said: every turn of the session so far.
-  static func words(wanted: String, asking: [String], said: [String]) -> String? {
-    if let chosen = spokenForm(of: wanted, said: said) { return chosen }
-    return asking.reversed().lazy.compactMap(request).first
-  }
-
-  /// The same when the user has asked for the search with a click, which needs no cue in what was
-  /// said: without wording of the writer that can be used, the whole request is sent.
-  static func confirmedWords(wanted: String, asking: [String], said: [String]) -> String? {
-    if let chosen = spokenForm(of: wanted, said: said) { return chosen }
-    guard let turn = asking.last else { return nil }
-    let whole = tokens(turn).joined(separator: " ")
-    guard whole.count > characterLimit else { return whole.isEmpty ? nil : whole }
-    if let request = request(in: turn) { return request }
-    // Its end: what is asked for mostly comes after what is dictated.
-    let end = whole.suffix(characterLimit)
-    let isCutInWord = whole.dropLast(characterLimit).last != " "
-    let start = isCutInWord ? end.firstIndex(of: " ") : nil
-    return String(end[(start ?? end.startIndex)...]).trimmingCharacters(in: .whitespaces)
-  }
-
-  /// `wanted` in the user's own words; nil when one of them was never said.
-  private static func spokenForm(of wanted: String, said: [String]) -> String? {
-    var spoken: [String: String] = [:]
-    for word in said.flatMap(tokens) { spoken[plain(word)] = trimmed(word) }
-    var chosen: [String] = []
-    var saysSomething = false
-    for word in tokens(wanted).map(plain) where !word.isEmpty {
-      if let own = spoken[word] {
-        chosen.append(own)
-        saysSomething = saysSomething || !joining.contains(word)
-      } else if !joining.contains(word) {
-        return nil
-      }
-    }
-    let query = chosen.joined(separator: " ")
-    return saysSomething && query.count <= characterLimit ? query : nil
-  }
-
-  /// The sentence of `turn` that asks, cut to the words around the request when it is long.
-  private static func request(in turn: String) -> String? {
-    let sentence = turn
-      .replacingOccurrences(of: sentenceEnd, with: "\n", options: .regularExpression)
-      .split(whereSeparator: \.isNewline).map(String.init)
-      .last { CommandSpokenCue($0).asksForLookup } ?? turn
-    let words = tokens(sentence)
-    // The request starts at the last word from which on it is still one.
-    guard let cue = words.indices.last(where: {
-      CommandSpokenCue(words[$0...].joined(separator: " ")).asksForLookup
-    }) else { return nil }
-    var first = cue, last = cue
-    var count = words[cue].count
-    while true {
-      if last + 1 < words.count, count + words[last + 1].count < characterLimit {
-        last += 1
-        count += words[last].count + 1
-      } else if first > 0, count + words[first - 1].count < characterLimit {
-        first -= 1
-        count += words[first].count + 1
-      } else {
-        break
-      }
-    }
-    let query = words[first...last].joined(separator: " ")
-    return query.count <= characterLimit ? query : nil
-  }
-
-  /// Not the point of "St. Paul's" or "7.30".
-  private static let sentenceEnd =
-    #"[?!]|(?<!\b(?:St|Dr|Mr|Mrs|Ms|Mt|Prof))\.(?=\s|$)"#
-
-  private static func tokens(_ text: String) -> [String] {
-    text.split(whereSeparator: \.isWhitespace).map(String.init)
-  }
-
-  private static func plain(_ word: String) -> String {
-    CommandSpokenCue.plain(word).trimmingCharacters(in: .whitespaces)
-  }
-
-  /// Without the punctuation around it.
-  private static func trimmed(_ word: String) -> String {
-    word.trimmingCharacters(in: .alphanumerics.inverted)
-  }
+  private static let personal: Set<String> = ["my", "our", "his", "her", "their", "your"]
 }

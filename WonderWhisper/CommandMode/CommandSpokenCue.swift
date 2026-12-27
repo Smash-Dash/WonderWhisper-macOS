@@ -63,6 +63,11 @@ struct CommandSpokenCue: Sendable {
         return written[start].range.lowerBound..<written[start + count - 1].range.upperBound
       }
       let longest = runs.max { draft[$0].count < draft[$1].count }
+      if !isNegated, Self.verbsWithOtherUses.contains(said[index]), let longest {
+        // "Leave Friday out" and "keep Friday short" ask for a change.
+        let count = written.count { longest.contains($0.range.lowerBound) }
+        if let next = rest.dropFirst(count).first, !Self.afterWords.contains(next) { continue }
+      }
       if let longest, !phrases.contains(String(draft[longest])) {
         phrases.append(String(draft[longest]))
       }
@@ -85,8 +90,14 @@ struct CommandSpokenCue: Sendable {
   private static let keepingVerbs: Set<String> = [
     "keep", "keeping", "leave", "leaving", "preserve", "protect", "retain", "lock"
   ]
+  private static let verbsWithOtherUses: Set<String> = ["keep", "keeping", "leave", "leaving"]
   private static let beforeWords: Set<String> = [
     "the", "my", "word", "words", "phrase", "name", "line", "sentence", "with"
+  ]
+  /// What can follow words that stay.
+  private static let afterWords: Set<String> = [
+    "and", "but", "then", "as", "exactly", "the", "unchanged", "untouched", "alone", "please",
+    "change", "make", "fix", "rewrite", "shorten", "replace", "add", "remove"
   ]
   /// Words that say nothing alone.
   private static let little: Set<String> = [
@@ -111,12 +122,17 @@ struct CommandSpokenCue: Sendable {
   /// Whether the turn asks for a public fact to be found: "look up", or "insert the address of".
   /// Asking for the user's own notes is not that, and neither is a detail of the user or of some
   /// person, such as "my address": that is on no page, and no search starts for it by itself.
+  /// "Don't look it up" rules it out for all that was said with it.
   var asksForLookup: Bool {
-    guard !asksForNotes, !asksForEarlierDraft else { return false }
-    let asked = words.replacingOccurrences(
-      of: Self.privateFact, with: "\(Self.privateMark) ", options: .regularExpression
-    )
-    return asked.range(of: Self.lookingUp, options: .regularExpression) != nil
+    guard !asksForNotes, !asksForEarlierDraft, !Self.matches(words, Self.noLookup) else {
+      return false
+    }
+    let asked = [Self.notInserting, Self.privateFact].reduce(words) {
+      $0.replacingOccurrences(
+        of: $1, with: "\(Self.privateMark) ", options: .regularExpression
+      )
+    }
+    return Self.matches(asked, Self.lookingUp)
   }
 
   /// Whether the turn asks for something that can take lines out, join them, move them or repeat
@@ -129,8 +145,10 @@ struct CommandSpokenCue: Sendable {
   /// Without one, nobody can tell here what was asked for.
   var isEnglish: Bool { Self.english.contains(where: words.contains) }
 
-  /// Whether the turn asks to use the user's notes.
-  var asksForNotes: Bool { words.range(of: Self.notes, options: .regularExpression) != nil }
+  /// Whether the turn asks to use the user's notes, and nowhere says not to.
+  var asksForNotes: Bool {
+    Self.matches(words, Self.notes) && !Self.matches(words, Self.noNotes)
+  }
 
   /// Whether the turn asks for a text like one the user pasted before. A turn gets one such extra,
   /// so asking for the notes comes first, and neither starts a search of the web by itself.
@@ -204,8 +222,46 @@ struct CommandSpokenCue: Sendable {
     + publicFact
 
   private static let notes = #" (?:check|search|use|using|from|consult|find|pull|read|per|"#
-    + #"look (?:in|at|up|through)|according to|based on) (?:\w+ ){0,4}?"#
-    + #"(?:my (?:\w+ ){0,2}?notes?|my vault|obsidian) "#
+    + #"look (?:in|at|up|through)|according to|based on) (?:\w+ ){0,4}?"# + theNotes
+
+  private static let theNotes = #"(?:my (?:\w+ ){0,2}?notes?|my vault|obsidian) "#
+
+  /// The words in front of a cue that turn it round: "don't", "you do not need to", "without".
+  /// Only small words may be between them: "don't forget to look it up", "why don't you look it
+  /// up" and "no, look it up" ask for it.
+  private static let not = #"(?<! why) (?:dont|not|never|without|wont|neednt|shouldnt|mustnt|"#
+    + #"doesnt|avoid|no need)(?: (?:"# + [
+      "to", "for", "you", "me", "us", "we", "need", "needs", "want", "have", "please", "ever",
+      "even", "think", "should", "necessary", "bother", "go", "try", "be", "do", "doing", "run",
+      "and", "or", "any", "an?", "the", "on", "in", "into", "at", "from", "of", "with", "use", "using", "rely",
+      "open", "read", "check", "search", "look"
+    ].joined(separator: "|") + ")(?= )){0,6}"
+
+  private static let noLookup = [
+    not + #" (?:look(?:ing)? (?:(?!look )\w+ ){0,3}up|lookups?|search(?:es|ing)?|googl(?:e|ing)|"#
+      + #"find(?:ing)? out|web|internet|go(?:ing)? online|"#
+      + #"(?:check|find)(?:ing)? (?:\w+ ){0,6}(?:online|on the web)) "#,
+    #" no (?:lookups?|searches|searching|googling|looking (?:\w+ ){0,3}up|"#
+      + #"(?:web|internet|online|google) (?:search(?:es)?|lookups?)) "#
+  ].joined(separator: "|")
+
+  /// "Don't add the address": what is not wanted in the text is not wanted from the web either.
+  /// "Don't use slang, add the address" is about something else.
+  private static let notInserting = not
+    + #" (?:insert(?:ing)?|add(?:ing)?|includ(?:e|ing)|put(?:ting)?|fill(?:ing)? in|find(?:ing)?|"#
+    + #"giv(?:e|ing)|get(?:ting)?|us(?:e|ing)|tell(?:ing)?) (?:(?!(?:insert|add|include|put|fill|"#
+    + #"find|give|get|use|tell|look|search|google|but|then|just) )\w+ ){0,8}?(?:"#
+    + publicFact + #"|(?:when|who|how) )"#
+
+  private static let noNotes = [
+    // "Don't use slang and check my notes" is about something else.
+    not + #" (?:us(?:e|ing)|(?:check|search|consult|find|pull|read|look)(?:ing)?) "#
+      + #"(?:(?!(?:use|check|search|consult|find|pull|read|look|but|then|just) )\w+ ){0,4}"#
+      + theNotes,
+    not + " " + theNotes,
+    " (?:none of|nothing (?:from|in)|ignor(?:e|ing)|except(?: for)?|but|apart from|other than|"
+      + "instead of|rather than|leave out|leaving out) " + theNotes
+  ].joined(separator: "|")
 
   private static let link = #" (?:links?|url|websites?|web ?site|web ?page|web address) "#
 

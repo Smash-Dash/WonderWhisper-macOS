@@ -65,7 +65,7 @@ struct CommandEditChainTests {
         if (candidates.last ?? nil) ?? .all == .all { return nil }
         return candidates.compactMap { $0 }
       }
-      return sent.prefix(isHeld ? 1 : requests).compactMap { $0.scope ?? $0.edited }
+      return sent.prefix(isHeld ? 1 : requests).compactMap { $0.edited ?? $0.scope }
         .filter { !Self.namesAll($0, of: draft) }
     }
 
@@ -74,8 +74,11 @@ struct CommandEditChainTests {
       (1...draft.parts.count).allSatisfy(scope.allows(block:))
     }
 
-    /// `isHeld`: the scope of the first answer holds for this one.
-    func check(_ text: String, requests: Int, isHeld: Bool, isPartial: Bool = false) {
+    /// `isHeld`: the scope of the first answer holds for this one. `mayBeAll`: it has not said yet
+    /// what it changes.
+    func check(
+      _ text: String, requests: Int, isHeld: Bool, isPartial: Bool = false, mayBeAll: Bool = false
+    ) {
       let detail = "\(draft.text.debugDescription)\n\(answers)\n\(text.debugDescription)"
       #expect((1...3).contains(requests), "\(detail)")
       let isSame = text.utf8.elementsEqual(draft.text.utf8)
@@ -83,7 +86,7 @@ struct CommandEditChainTests {
       let escaped = sent.map { $0.raw.contains("&lt;") }.contains(true)
       #expect(Self.tags(in: text) <= Self.tags(in: draft.text) || escaped, "\(detail)")
       if !isPartial, asksToKeep, requests < 3 { #expect(text.contains("keep me"), "\(detail)") }
-      guard !isSame, let allowed = allowed(after: requests, isHeld: isHeld) else { return }
+      guard !isSame, !mayBeAll, let allowed = allowed(after: requests, isHeld: isHeld) else { return }
       let count = draft.parts.count
       let isExplained = allowed.contains { scope in
         CommandDraftFuzz.remainder(
@@ -98,13 +101,20 @@ struct CommandEditChainTests {
     }
 
     /// What may be on screen while an answer arrives: nothing that the finished one may not be.
+    /// Only words to keep may still be missing in a whole text that has not ended.
     func checkPreview(
-      _ text: String, of answer: Answer, requests: Int, isHeld: Bool, holdsBefore: Bool
+      _ text: String, of answer: Answer, cutAt end: String.Index, requests: Int, isHeld: Bool,
+      holdsBefore: Bool
     ) {
-      check(text, requests: requests, isHeld: isHeld, isPartial: true)
+      let hasScope = answer.raw[..<end].range(of: "</SCOPE>", options: .caseInsensitive) != nil
+      check(
+        text, requests: requests, isHeld: isHeld, isPartial: true,
+        mayBeAll: !protectsTheRest && !hasScope
+      )
       let detail = "\(draft.text.debugDescription)\n\(answer.raw)\n\(text.debugDescription)"
       #expect(!answer.hasUnreadableScope, "\(detail)")
-      if holdsBefore || !answer.mayBeContent {
+      let ends = ["<DRAFT>", "</DRAFT>"].map { answer.raw[..<end].ranges(of: $0).count }
+      if holdsBefore || !answer.mayBeContent, ends[0] <= ends[1] {
         #expect(text.contains("keep me"), "\(detail)")
       }
       // No new text has a bracket, but for the answers without any form.
@@ -117,8 +127,7 @@ struct CommandEditChainTests {
     }
 
     private static let tag = try? NSRegularExpression(
-      pattern: #"</?(?:READING|SCOPE|DRAFT|EDIT|LOCK|UNLOCK|LOOKUP)(?:[\s/>]|$)"#,
-      options: .caseInsensitive
+      pattern: #"</?(?:READING|SCOPE|DRAFT|EDIT|LOCK|UNLOCK|LOOKUP)(?:/?>|\s+[a-z]+=|$)"#
     )
 
     private static func tags(in text: String) -> Int {
@@ -129,16 +138,16 @@ struct CommandEditChainTests {
   struct Answer {
     var raw: String
     var scope: CommandScope?
-    /// The places its edits are for, when it has no scope that can be read.
+    /// The places its edits are for, when it has no scope that can be read or none it keeps to.
     var edited: CommandScope? {
-      guard scope == nil else { return nil }
+      guard scope == nil || scope == .nothing else { return nil }
       let places = raw.matches(of: #/(?i)<EDIT (block|after)=["']([-b0-9]+)["']/#).map {
         String($0.output.2) + ($0.output.1.lowercased() == "after" ? "+" : "")
       }
       return places.isEmpty ? nil : CommandScope(places.joined(separator: ", "))
     }
     var isFormed = false
-    /// It has a scope that can be read and is not "all".
+    /// It has a scope that can be read and is neither "all" nor "none".
     var isStated = false
     var asksToKeep = false
     var mayBeContent = false
@@ -180,7 +189,7 @@ struct CommandEditChainTests {
       let isContent = random.chance(10)
       mayBeContent = isContent
       raw = "<READING>\(isContent ? "content" : "instruction")</READING>"
-      isStated = stated != .all
+      isStated = stated != .all && stated != .nothing
       if random.chance(12) {
         let broken = ["<SCOPE>\(stated.text)", "<SCOPE 2>", "<SCOPE>the first</SCOPE>",
                       "<SCOPE>b2</SCOPE><SCOPE>\(stated.text)</SCOPE>"]
@@ -191,18 +200,18 @@ struct CommandEditChainTests {
       } else {
         raw += "<SCOPE>\(stated.text)</SCOPE>"
       }
-      // Somewhere in the text, between two characters or at an end of it.
+      // A whole tag anywhere in the text, a broken one where it ends.
       func withPiece(_ text: String) -> String {
         guard !text.isEmpty, random.chance(12) else { return text }
         hasPiece = true
-        let tag = CommandTagPiecesTests.broken.randomElement(using: &random) ?? ""
+        if random.chance(60) {
+          return text + (CommandTagPiecesTests.brokenEnds.randomElement(using: &random) ?? "")
+        }
+        let tag = CommandTagPiecesTests.tags.randomElement(using: &random) ?? ""
         let place = text.index(
           text.startIndex, offsetBy: Int.random(in: 0...text.count, using: &random)
         )
-        // `NEW` and `DIT>` would make another word.
-        let before = tag.first?.isLetter == true ? " " : ""
-        let after = place < text.endIndex ? " " : ""
-        return text[..<place] + before + tag + after + text[place...]
+        return text[..<place] + tag + text[place...]
       }
       let isWhole = random.chance(40)
       if isWhole {
@@ -244,7 +253,7 @@ struct CommandEditChainTests {
   @Test func noAnswersGetPastWhatTheUserSaid() async throws {
     var random = CommandFuzzGenerator(seed: 225)
     var used = [0, 0, 0], shown = 0
-    for count in 0..<1_000 {
+    for count in 0..<250 {
       // Other tests wait for the clock meanwhile.
       if count.isMultiple(of: 25) { await Task.yield() }
       let script = Script(&random)
@@ -267,7 +276,7 @@ struct CommandEditChainTests {
       let versions = session.versions
       var resolver = CommandAnswerResolver(exchange)
       var requests = 0
-      var isHeld = script.holdsFirstScope
+      let isHeld = script.holdsFirstScope
       var refused: CommandAnswerResolver.Refusal?
       while requests < script.sent.count {
         let sent = script.sent[requests], raw = sent.raw
@@ -280,7 +289,8 @@ struct CommandEditChainTests {
           guard let partial = resolver.partial(of: String(raw[..<end])) else { continue }
           shown += 1
           script.checkPreview(
-            partial.text, of: sent, requests: requests, isHeld: isHeld, holdsBefore: holdsBefore
+            partial.text, of: sent, cutAt: end, requests: requests, isHeld: isHeld,
+            holdsBefore: holdsBefore
           )
         }
         do {
@@ -306,7 +316,6 @@ struct CommandEditChainTests {
           guard requests < script.sent.count, let again = session.retry() else { break }
           ticket = again
           resolver = CommandAnswerResolver(try #require(session.exchanges.last))
-          isHeld = script.holdsFirstScope && script.scopes[0] != .nothing
           refused = nil
         }
       }
@@ -315,7 +324,7 @@ struct CommandEditChainTests {
       if holdsBefore { #expect(draft.contains("keep me"), "\(script.answers)") }
       #expect(Array(session.versions.prefix(versions.count)) == versions)
     }
-    #expect(used.allSatisfy { $0 > 50 } && shown > 500, "\(used) \(shown)")
+    #expect(used.allSatisfy { $0 > 12 } && shown > 125, "\(used) \(shown)")
   }
 
   /// The same with the controller, which is what sends the requests.

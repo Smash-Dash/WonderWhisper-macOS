@@ -34,9 +34,13 @@ struct CommandWindowTextReader {
     kAXRadioButtonRole, kAXSliderRole, kAXIncrementorRole, kAXTextFieldRole, kAXComboBoxRole,
     kAXSplitterRole, kAXProgressIndicatorRole, kAXBusyIndicatorRole, kAXDisclosureTriangleRole
   ]
-  private static let attributes = [
-    kAXRoleAttribute, kAXSubroleAttribute, kAXValueAttribute, kAXDescriptionAttribute
+  private static let kind = [kAXRoleAttribute, kAXSubroleAttribute]
+  /// Where the text of an element is, by role, and in this order. Others are looked into.
+  private static let texts = [
+    kAXStaticTextRole: [kAXValueAttribute, kAXDescriptionAttribute],
+    kAXTextAreaRole: [kAXValueAttribute]
   ]
+  private static let described: Set<String> = [kAXGroupRole, kAXCellRole, kAXRowRole]
 
   var gate = ContextPrivacyGate()
   var limits = Limits()
@@ -101,11 +105,14 @@ struct CommandWindowTextReader {
       var child = field
       for _ in 0..<limits.depth {
         guard !isOver, characters < limits.enough, let parent = child.parent() else { return }
-        let answers = parent.answers(for: [kAXRoleAttribute, kAXTitleAttribute])
-        guard let role = answers[kAXRoleAttribute]?.value as? String,
-              role != kAXApplicationRole else { return }
+        let (verdict, role) = ContextPrivacyGate.inspect(
+          parent.answers(for: CommandWindowTextReader.kind)
+        )
+        guard verdict == .allowed, role != kAXApplicationRole else { return }
         // A native window lists the text of its title bar with its content.
-        titleBar = role == kAXWindowRole ? answers[kAXTitleAttribute]?.text.map(Self.oneLine) : nil
+        titleBar = role == kAXWindowRole
+          ? parent.answers(for: [kAXTitleAttribute])[kAXTitleAttribute]?.text.map(Self.oneLine)
+          : nil
         let count = parent.childCount()
         switch place(of: child, in: parent, count: count) {
         case .at(let place):
@@ -171,13 +178,17 @@ struct CommandWindowTextReader {
           case .text(let text) where depth == 0 && text == titleBar: continue
           case .text(let text):
             if backwards { line.insert(text, at: 0) } else { line.append(text) }
-          case .group(let description):
+          case .group(let role):
             endLine()
             guard depth < limits.depth else { continue }
             let found = characters
             read(child, range: 0..<child.childCount(), backwards: backwards, depth: depth + 1)
             // Some apps draw a message themselves and only describe it.
-            if characters == found, let description { add(description, backwards: backwards) }
+            guard characters == found, CommandWindowTextReader.described.contains(role),
+                  let description = text(
+                    of: child, in: [kAXDescriptionAttribute], backwards: backwards
+                  ) else { continue }
+            add(description, backwards: backwards)
           case .nothing: continue
           }
         }
@@ -187,35 +198,41 @@ struct CommandWindowTextReader {
 
     private enum Look {
       case text(String)
-      case group(description: String?)
+      case group(role: String)
       case nothing
     }
 
+    /// What an element is comes first, in a request of its own: a password field is never asked
+    /// for its text.
     private func look(at element: any ContextAXElement, backwards: Bool) -> Look {
       elements += 1
-      let answers = element.answers(for: CommandWindowTextReader.attributes)
+      let (verdict, role) = ContextPrivacyGate.inspect(
+        element.answers(for: CommandWindowTextReader.kind)
+      )
       // What is below a password field can hold its text under an ordinary role.
-      let (verdict, role) = ContextPrivacyGate.inspect(answers)
       guard verdict == .allowed, !CommandWindowTextReader.skipped.contains(role) else {
         return .nothing
       }
-      func text(_ attribute: String) -> String? {
-        guard let text = answers[attribute]?.text else { return nil }
-        // Another editor in the window can hold a whole book.
-        let near = backwards ? text.suffix(limits.characters) : text.prefix(limits.characters)
-        let line = Self.oneLine(near)
-        return line.isEmpty ? nil : line
-      }
-      switch role {
-      case kAXStaticTextRole:
-        return (text(kAXValueAttribute) ?? text(kAXDescriptionAttribute)).map(Look.text) ?? .nothing
-      case kAXTextAreaRole:
-        return text(kAXValueAttribute).map(Look.text) ?? .nothing
-      case kAXGroupRole, kAXCellRole, kAXRowRole:
-        return .group(description: text(kAXDescriptionAttribute))
-      default:
-        return .group(description: nil)
-      }
+      guard let attributes = CommandWindowTextReader.texts[role] else { return .group(role: role) }
+      return text(of: element, in: attributes, backwards: backwards).map(Look.text) ?? .nothing
+    }
+
+    /// The first of `attributes` that holds text, all from one request. Only for an element that
+    /// may be read, and not once the time is up: finding out what it is can have taken the rest.
+    private func text(
+      of element: any ContextAXElement, in attributes: [String], backwards: Bool
+    ) -> String? {
+      guard !isCancelled(), now() < deadline else { return nil }
+      let answers = element.answers(for: attributes)
+      return attributes.lazy.compactMap { self.line(answers[$0]?.text, backwards: backwards) }.first
+    }
+
+    /// Another editor in the window can hold a whole book: only its end nearest to the field.
+    private func line(_ text: String?, backwards: Bool) -> String? {
+      guard let text else { return nil }
+      let near = backwards ? text.suffix(limits.characters) : text.prefix(limits.characters)
+      let line = Self.oneLine(near)
+      return line.isEmpty ? nil : line
     }
 
     private static func oneLine(_ text: some StringProtocol) -> String {

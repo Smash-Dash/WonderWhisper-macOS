@@ -134,6 +134,34 @@ struct CommandWindowTextReaderTests {
     unknown.holding(Self.text("CANARY5"))
     let (app, _) = Self.chat([secret, hidden, button, search, unknown, Self.text("Hello")])
     #expect(Self.reader().read(app, in: Element.ordinaryWindow).text == "Hello")
+    // Not only dropped: they were never asked for more than what they are.
+    #expect(!secret.wasRead && !hidden.wasRead && !unknown.wasRead)
+    #expect(!button.wasRead && !search.wasRead)
+  }
+
+  /// One that does not say what it is can be a password field too, also when it is around the
+  /// field.
+  @Test(arguments: [true, false]) func nothingIsReadInAParentThatIsNotKnown(isSecure: Bool) {
+    let field = Element()
+    let message = Self.text("CANARY")
+    let parent = Self.group([message, field])
+    parent.attributes[kAXSubroleAttribute] = isSecure
+      ? ContextAXAnswer(error: .success, value: kAXSecureTextFieldSubrole as NSString)
+      : ContextAXAnswer(error: .cannotComplete, value: nil)
+    let app = Element.app(focusing: field)
+    app.holding(Self.group([Self.text("CANARY"), parent], role: kAXWindowRole))
+    #expect(Self.reader().read(app, in: Element.ordinaryWindow).text == nil)
+    #expect(message.askedAttributes.isEmpty && !parent.wasRead)
+  }
+
+  /// What an element is takes one request and its text another.
+  @Test func noTextIsAskedForOnceTheTimeIsUp() {
+    let message = Self.text("CANARY")
+    let (app, _) = Self.chat([message])
+    var reader = Self.reader()
+    reader.now = { message.askedAttributes.isEmpty ? 0 : 10 }
+    #expect(reader.read(app, in: Element.ordinaryWindow).text == nil)
+    #expect(!message.askedAttributes.isEmpty && !message.wasRead)
   }
 
   @Test func protectedOrUnknownFocusReadsNothing() {

@@ -53,7 +53,7 @@ struct CommandMemoryUseTests {
     ])
     defer { fixture.remove() }
     fixture.world.answer(raw: "<READING>content</READING><LOCK>Hello</LOCK>"
-      + "<LOOKUP>the address</LOOKUP><DRAFT>Hello. One.\n\n[look up: the address]</DRAFT>")
+      + "<DRAFT>Hello. One.\n\n[look up: the address]</DRAFT>")
     await fixture.command.say("hello one")
     await fixture.command.reach(.ready)
     let user = fixture.world.requests.first?.filter { $0.role == .user }.map(\.text).joined() ?? ""

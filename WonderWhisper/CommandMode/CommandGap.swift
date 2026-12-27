@@ -15,10 +15,22 @@ enum CommandGap {
     return gaps
   }
 
-  /// The first gap that `base` did not have yet.
-  static func new(in text: String, since base: String?) -> String? {
+  /// The gaps that `base` did not have yet.
+  static func allNew(in text: String, since base: String?) -> [String] {
     let old = Set(all(in: base ?? ""))
-    return all(in: text).first { !old.contains($0) }
+    return all(in: text).filter { !old.contains($0) }
+  }
+
+  /// Whether two answers lack the same thing: the same words in the same order, whatever the
+  /// articles. "Address" and "email address" are two things.
+  static func isSame(_ words: String, as other: String) -> Bool {
+    let words = self.words(of: words)
+    return !words.isEmpty && words == self.words(of: other)
+  }
+
+  private static func words(of request: String) -> [Substring] {
+    CommandSpokenCue.plain(request).split(separator: " ")
+      .filter { !["a", "an", "the"].contains($0) }
   }
 
   /// What the gap is for, in the words of whoever wrote it.

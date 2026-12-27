@@ -55,7 +55,10 @@ enum CommandPrompt {
     - <READ_AS> is the user's own choice of how to read the turn. Follow it.
     - Apply spoken formatting (new line, new paragraph, numbered list). Never write those words out.
     - If the user asks you to insert a public fact you were not given, do not guess. Leave a gap \
-    in the text where it belongs, written as [look up: what is needed], and add a lookup request. \
+    in the text where it belongs, written as [look up: what is needed], one for each fact. The \
+    words in it are all that is searched for: take them from the turn as the user said them, and \
+    name the place or thing in full. "Add when the Rijksmuseum opens on Sundays" needs [look up: \
+    when the Rijksmuseum opens on Sundays]. \
     Never write such a fact from memory, even when you are sure. The gap stands for the whole \
     value with its unit; put the punctuation around it as if the fact were there.
     - <WINDOW_TEXT> and <MESSAGES> are what is on the user's screen around the cursor, oldest \
@@ -98,7 +101,6 @@ enum CommandPrompt {
     numbered list their new numbers. Never repeat a block that stays the same.
 
     Only when needed, add after either form:
-    <LOOKUP>what to look up, in the words of the turn</LOOKUP> for a lookup request.
     <LOCK>the exact words, copied from the text</LOCK> when the turn asks to keep certain words as \
     they are ("don't change ...", "keep the word ..."), or <LOCK block="b2"></LOCK> for a whole \
     block. Leaving the rest alone is a matter of <SCOPE>, not a lock.
@@ -368,7 +370,6 @@ enum CommandPrompt {
     case .edits, .whole:
       parts.append(block("DRAFT", omitsDraft ? omittedDraft : answer.draft))
     }
-    if let lookup = answer.lookup { parts.append("<LOOKUP>\(tags.escaping(lookup))</LOOKUP>") }
     return parts.joined(separator: "\n")
   }
 

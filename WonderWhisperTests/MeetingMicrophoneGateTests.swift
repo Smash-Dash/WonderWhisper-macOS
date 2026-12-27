@@ -3,6 +3,9 @@ import Foundation
 import Testing
 @testable import WonderWhisper
 
+/// One after the other: each works through minutes of sound without a pause, and together they held
+/// every thread, so that other tests ran out of time.
+@Suite(.serialized)
 struct MeetingMicrophoneGateTests {
   private static let sampleRate = Double(MeetingMicrophoneGate.sampleRate)
 

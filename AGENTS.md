@@ -195,8 +195,9 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   next draft or refuses all of it. `CommandDraftBlocks` labels the lines ("[b4] ") and applies edits: it
   copies every block no edit names. Never read a bare number as a label: it can be a list number. Never let text of an answer reach the session another way.
   What the panel shows of an arriving answer (`preview(of:)`) is held to the same rules.
-- `CommandTagPieces` tells a cut or misspelt tag from HTML and code. Everything of an answer that
-  becomes text goes through it before its escaped tags are put back.
+- `CommandTagPieces` finds what is left of a tag in a text: the exact names in capitals, and a cut or
+  misspelt closing tag at the end. Everything of an answer that becomes text goes through it before
+  its escaped tags are put back. Do not let it guess at more: ordinary text must never be refused.
 - An answer states what it may change in `<SCOPE>` before its text. `CommandSpokenCue` reads the
   user's own words, in English, as a second check: a lock, a release and "leave the rest alone"
   count only when they were said. Never decide any of the three from the answer or context alone.
@@ -228,17 +229,22 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   cancelled and at quit. A place is read only once earlier ends are through. New browsers go in `AppAccessibilitySwitch.browsers`. Never set
   `AXEnhancedUserInterface` anywhere else, and never turn it off when it was on before.
 - A web lookup (issue #226) is a second request, only for a turn whose own words ask for a fact.
-  `CommandLookupQuery` is the only source of its words and takes nothing but what the user said:
-  never pass it a draft, context or anything else. `CommandFact` is the only way of a result into a
+  The gap in the draft is the request: `CommandLookupQuery` takes its words from the brackets, and
+  is the only source of them. `startsByItself` decides whether that needs a click; give it nothing
+  but the gap and the turns being answered. There is no `<LOOKUP>` tag; an echoed one is dropped. `CommandFact` is the only way of a result into a
   draft, through `CommandGap.filling` and the block edits. `CommandSession` says which search is
   current; the controller cancels every other one. A search belongs to a version and its
   descendants (`line(of:)`), never to `cursor`: only `isSearching` is about the search itself, all
-  the panel asks is about the draft on screen. `CommandGuessedFact` asks once more for an answer
-  with a fact from memory in such a turn; it uses the turn's one second request and never refuses.
+  the panel asks is about the draft on screen. Its result goes only into the gap it was started
+  for; a search of a refused answer is `isCarriedOver` until the next answer turns out to lack the
+  same thing. `CommandSpokenCue.noLookup` and `noNotes` are the refusals ("don't look it up"); they
+  win over every cue. `CommandGuessedFact` asks once more for an answer with a fact from memory in such a turn; it uses the turn's one second request and never refuses.
 - Context besides the field is a `CommandReference`: `CommandSurroundings` reads it during the first
   turn (`CommandWindowTextReader`, or `CommandBeeperReader`) and is never waited for;
   `CommandNotesReader` runs when a turn asks for notes. New sources belong there: escaped, listed in
   the panel, removable, off for excluded apps, gated by `ContextPrivacyGate`, and not in History.
+  Never ask an element for its value or description before its role and subrole have passed the
+  gate: `ScriptedAXElement.wasRead` tells in tests.
 - Every recording has one owner: the History entry of a session with one turn, or nobody, and then
   `CommandModeController` deletes it.
 - At quit `AppDelegate` calls `saveForQuit()` and, last, `flushForQuit()`. Whatever the controller
@@ -757,8 +763,8 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   deleted and exported; "Learn from my changes" is stored for the learning step that follows
   (`command.memory.learning`). An unused learnt memory now goes 90 days after it was saved as
   dormant, so several can be kept after a long absence.
-- 2026-12-26 (#226) Command Mode looks up a public fact on the web when a turn asks for one, with the
-  user's spoken words only, and shows its source; it also knows the text around the field, the open
+- 2026-12-26 (#226) Command Mode looks up a public fact on the web when a turn asks for one, with only
+  the words in the draft's brackets, and shows its source; it also knows the text around the field, the open
   Beeper chat and, when asked, Obsidian notes. New settings: "Look up information on the web" and
   "Excluded apps".
 - 2026-12-26 (#225) Command Mode edits only the lines a request is about: the writer names them and

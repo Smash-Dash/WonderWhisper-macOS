@@ -33,8 +33,6 @@ struct CommandAnswer: Codable, Equatable, Sendable {
   var reading: CommandReading?
   /// The whole new draft, also when the answer only had edits.
   var draft: String
-  /// A public fact the model asked for instead of guessing. The draft has a visible gap there.
-  var lookup: String?
   var form = Form.whole
   /// Words this turn asked to keep, which are in the draft.
   var locks: [String] = []
@@ -44,7 +42,7 @@ struct CommandAnswer: Codable, Equatable, Sendable {
   var remembers: CommandMemoryRequest?
 
   /// Without `remembers`: it is saved once, when the answer arrives.
-  private enum CodingKeys: CodingKey { case reading, draft, lookup, form, locks, releases }
+  private enum CodingKeys: CodingKey { case reading, draft, form, locks, releases }
 }
 
 /// One state of the text. Versions are never removed, and never changed once another one follows

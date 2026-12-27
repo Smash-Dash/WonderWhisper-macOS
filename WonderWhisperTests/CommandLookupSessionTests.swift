@@ -20,9 +20,10 @@ struct CommandLookupSessionTests {
     var session = CommandSession()
     if let selection { session.setSelection(selection) }
     let ticket = try need(session.receiveTranscript("insert the address", turn: 1))
-    let lookup = try need(session.beginLookup(for: ticket))
+    let gap = CommandGap.all(in: draft).first ?? gap
+    let lookup = try need(session.beginLookup(for: ticket, gap: gap))
     check(session.receiveAnswer(
-      CommandAnswer(reading: .mixed, draft: draft, lookup: "the address", locks: locks),
+      CommandAnswer(reading: .mixed, draft: draft, locks: locks),
       ticket: ticket
     ))
     return (session, lookup)
@@ -49,30 +50,28 @@ struct CommandLookupSessionTests {
   @Test func oneSearchPerAnswerAndOnlyWhileItIsWritten() throws {
     var session = CommandSession()
     let ticket = try need(session.receiveTranscript("insert the address", turn: 1))
-    check(session.beginLookup(for: ticket) != nil)
-    check(session.beginLookup(for: ticket) == nil)
+    check(session.beginLookup(for: ticket, gap: Self.gap) != nil)
+    check(session.beginLookup(for: ticket, gap: Self.gap) == nil)
     var ready = try CommandSessionTests.written("One")
-    check(ready.beginLookup(for: ticket) == nil)
+    check(ready.beginLookup(for: ticket, gap: Self.gap) == nil)
   }
 
   /// A gap that no search was started for can still be asked for, also after later turns.
   @Test func anOpenGapIsOfferedUntilItIsSearchedFor() throws {
     var session = try CommandSessionTests.written(Self.draft)
     #expect(session.gapToOffer?.text == Self.gap)
-    let asked = session.exchanges.first?.spoken
     let ticket = try CommandSessionTests.say("shorter", in: &session)
     #expect(session.gapToOffer == nil)
     check(session.receiveAnswer(
       CommandAnswer(reading: .instruction, draft: "At \(Self.gap)."), ticket: ticket
     ))
-    // The words that go out are those of the turn that left it, not "shorter".
     let gap = try need(session.gapToOffer)
     #expect(gap == .init(text: Self.gap, version: 0))
-    #expect(session.exchange(leaving: gap)?.spoken == asked)
-    let lookup = try need(session.beginOfferedLookup())
+    let lookup = try need(session.beginLookup(for: gap))
+    #expect(lookup.words == "the address")
     #expect(session.isLookingUp && !session.canPaste)
     #expect(session.gapToOffer == nil)
-    check(session.beginOfferedLookup() == nil)
+    check(session.beginLookup(for: gap) == nil)
     session.finishLookup(.found(try Self.fact()), id: lookup.id)
     #expect(session.draft == "At 8 Grange Road.")
     session.undo()
@@ -84,12 +83,41 @@ struct CommandLookupSessionTests {
     var typed = try CommandSessionTests.written("One.")
     typed.edit("One [look up: CANARY].")
     #expect(typed.gapToOffer == nil)
+    #expect(try CommandSessionTests.written("One [look up: \u{200B}].").gapToOffer == nil)
     var (none, lookup) = try Self.searching()
     none.finishLookup(.notFound, id: lookup.id)
     #expect(none.gapToOffer == nil)
     (none, lookup) = try Self.searching()
     none.stopLookup()
     #expect(none.gapToOffer == nil && none.canLookUpAgain)
+  }
+
+  /// One that nothing was found for does not stand in the way of the next.
+  @Test func theOtherGapsAreOfferedOneAfterAnother() throws {
+    var (session, lookup) = try Self.searching("At \(Self.gap), open [look up: hours].")
+    #expect(session.gapToOffer == nil)
+    session.finishLookup(.notFound, id: lookup.id)
+    #expect(session.unfilledLookup == .notFound)
+    let hours = try need(session.gapToOffer)
+    #expect(hours.text == "[look up: hours]")
+    let second = try need(session.beginLookup(for: hours))
+    #expect(second.words == "hours")
+    session.finishLookup(.found(try Self.fact("10am")), id: second.id)
+    #expect(session.draft == "At \(Self.gap), open 10am.")
+  }
+
+  /// The gap came back in a draft that was made from one without it.
+  @Test func aStoppedSearchCanBeTriedAgainWhereverItsGapCameFrom() throws {
+    var session = try CommandSessionTests.written("A \(Self.gap).")
+    let without = try CommandSessionTests.say("leave it out", in: &session)
+    CommandSessionTests.answer("A.", ticket: without, in: &session)
+    let ticket = try CommandSessionTests.say("insert the address", in: &session)
+    check(session.beginLookup(for: ticket, gap: Self.gap) != nil)
+    CommandSessionTests.answer("B \(Self.gap).", ticket: ticket, in: &session)
+    session.stopLookup()
+    let again = try need(session.retryLookup())
+    session.finishLookup(.found(try Self.fact()), id: again.id)
+    #expect(session.versions.map(\.text) == ["A \(Self.gap).", "A.", "B 8 Grange Road."])
   }
 
   @Test func anAnswerWithoutAGapNeedsNoSearch() throws {
@@ -147,7 +175,7 @@ struct CommandLookupSessionTests {
   @Test func goingBackToTheDraftWithTheGapFindsTheSearchAsItStands() throws {
     var session = try CommandSessionTests.written("One.")
     let ticket = try CommandSessionTests.say("insert the address", in: &session)
-    let lookup = try need(session.beginLookup(for: ticket))
+    let lookup = try need(session.beginLookup(for: ticket, gap: Self.gap))
     CommandSessionTests.answer(Self.draft, ticket: ticket, in: &session)
     session.undo()
     #expect(!session.isLookingUp && session.canPaste)
@@ -188,7 +216,8 @@ struct CommandLookupSessionTests {
       let ticket = try CommandSessionTests.say("shorter", in: &spoken)
       CommandSessionTests.answer(draft, ticket: ticket, in: &spoken)
     }
-    let offered = try need(spoken.beginOfferedLookup())
+    let gap = try need(spoken.gapToOffer)
+    let offered = try need(spoken.beginLookup(for: gap))
     spoken.undo()
     #expect(spoken.isLookingUp)
     spoken.finishLookup(.found(try Self.fact()), id: offered.id)
@@ -200,7 +229,7 @@ struct CommandLookupSessionTests {
     var session = try CommandSessionTests.written("A \(Self.gap).", selection: "Old")
     session.undo()
     let ticket = try CommandSessionTests.say("insert the address", in: &session)
-    let lookup = try need(session.beginLookup(for: ticket))
+    let lookup = try need(session.beginLookup(for: ticket, gap: Self.gap))
     CommandSessionTests.answer("B \(Self.gap).", ticket: ticket, in: &session)
     session.undo()
     // One search at a time.

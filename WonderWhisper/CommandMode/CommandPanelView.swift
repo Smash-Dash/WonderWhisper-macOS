@@ -347,7 +347,7 @@ struct CommandPanelView: View {
         .accessibilityLabel("You said: \(quote.words)")
       Spacer(minLength: 0)
       if let title = quote.flipTitle {
-        control(.flipReading, cap: "⇥", title: title)
+        control(.flipReading, key: .init(action: .flipReading, cap: "⇥", title: title))
       }
     }
     .frame(minHeight: 20)
@@ -383,7 +383,7 @@ struct CommandPanelView: View {
       }
       ForEach(content.keys, id: \.cap) { key in
         if let action = key.action {
-          control(action, cap: key.cap, title: key.title)
+          control(action, key: key)
         } else {
           keyLabel(cap: key.cap, title: key.title).accessibilityElement(children: .combine)
         }
@@ -396,14 +396,15 @@ struct CommandPanelView: View {
     .overlay(alignment: .top) { Colors.hairline.frame(height: 1) }
   }
 
-  private func control(_ action: CommandPanelAction, cap: String, title: String) -> some View {
+  private func control(_ action: CommandPanelAction, key: CommandPanelContent.Key) -> some View {
     Button { onAction(action) } label: {
-      keyLabel(cap: cap, title: title).contentShape(Rectangle())
+      keyLabel(cap: key.cap, title: key.title).contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .focusable(false)
-    .accessibilityLabel(title)
-    .accessibilityHint("Key: \(cap)")
+    .help(key.help ?? "")
+    .accessibilityLabel(key.title)
+    .accessibilityHint((key.help.map { "\($0). " } ?? "") + "Key: \(key.cap)")
     .accessibilityIdentifier(action.controlID)
     .hitTestAnchor(action.controlID)
   }

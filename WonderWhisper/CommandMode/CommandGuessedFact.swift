@@ -35,8 +35,7 @@ struct CommandGuessedFact: Sendable {
   /// Throws when `answer` leaves nothing to look up although the turn asks for it, and has a
   /// number or a name that is nowhere in the request.
   func check(_ answer: CommandAnswer) throws {
-    guard isAsked, answer.lookup == nil,
-          CommandGap.new(in: answer.draft, since: base) == nil else { return }
+    guard isAsked, CommandGap.allNew(in: answer.draft, since: base).isEmpty else { return }
     var draft = answer.draft
     if hasDate { draft = Self.without(Self.date, in: draft) }
     if hasTime { draft = Self.without(Self.time, in: draft) }
@@ -53,7 +52,7 @@ struct CommandGuessedFact: Sendable {
   private static let guess = CommandAnswerSlip(name: "guessedFact", correction: """
     That answer holds a fact you were not given. Never write one from memory, even when you are \
     sure of it. Answer the turn again in the same form, with the gap [look up: what is needed] in \
-    place of the fact and the <LOOKUP> after it. Only a fact that is in the draft, the turns, the \
+    place of the fact, in the words of the turn. Only a fact that is in the draft, the turns, the \
     <CONTEXT> or the <NOTES> may stay.
     """)
 
