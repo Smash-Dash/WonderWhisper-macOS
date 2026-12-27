@@ -77,6 +77,7 @@ grouped `Form` draws Settings cards; `CardSurface` draws them everywhere else.
 | `NumberStepperRow`, `APIKeyRow`, `ModelPickerRow`, `FolderPickerRow` | own files | Numeric, key, model and folder rows |
 | `StatusBadge` (and `ExperimentalBadge`) | `StatusBadge.swift`, `ExperimentalBadge.swift` | The only status chip: symbol and colour together |
 | `CardSurface` / `.cardSurface()` | `CardSurface.swift` | A card outside a `Form` |
+| `.surfaceOutline(_:_:lineWidth:)` | `CardSurface.swift` | The hairline around any surface that holds controls. Never an overlay with `strokeBorder` there: on macOS 26 it can take every click inside it |
 | `SectionHeader` | `CardSurface.swift` | A section title outside a `Form` |
 | `PillChip` | `PillChip.swift` | One key fact (key, date, app), optionally a button |
 | `NeutralTabBar` | `NeutralTabBar.swift` | Sub-pages of one surface: equal tabs on a quiet track, selection a lighter tone with semibold text, never the accent. `IntegrationsTabBar` (Beeper / MCP server) and Prompt Details use it |

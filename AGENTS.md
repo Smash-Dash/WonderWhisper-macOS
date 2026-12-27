@@ -681,8 +681,9 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
 
 ## Changelog
 - 2026-12-27 While the Command panel asks for a place it takes the keyboard back only when the
-  clicking in the other app is over, so a triple click selects a paragraph again. Return works
-  meanwhile. New `CommandAppClicks` and `CommandReturnKey`.
+  clicking in the other app is over, so what is typed right after a click goes to that app. Return
+  works meanwhile. New `CommandAppClicks` and `CommandReturnKey`. Its outline takes no clicks
+  (`surfaceOutline`): as a plain overlay it can take those for the buttons on macOS 26.
 - 2026-12-26 (#225) Command Mode edits only the lines a request is about: the writer names them and
   the app copies the rest byte for byte or refuses the answer. "Don't change …" keeps words until
   the user lets them go, by voice or in the panel. A refused answer is asked for once more. New `CommandDraftBlocks`, `CommandEdit`,

@@ -14,14 +14,23 @@ struct CardSurface: ViewModifier {
         DesignTokens.Palette.cardFill,
         in: RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
       )
-      .overlay(
-        RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
-          .strokeBorder(DesignTokens.Palette.separator, lineWidth: 0.5)
+      .surfaceOutline(
+        RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous),
+        DesignTokens.Palette.separator
       )
   }
 }
 
 extension View {
+  /// The line around a surface that holds controls. Use this and not an overlay with
+  /// `strokeBorder`: on macOS 26 such a border takes every click inside it at some heights (a
+  /// radius of 10 at 40 and 48 points, for one; any capsule), and the controls under it are dead.
+  func surfaceOutline(
+    _ shape: some InsettableShape, _ color: Color, lineWidth: CGFloat = 0.5
+  ) -> some View {
+    overlay { shape.strokeBorder(color, lineWidth: lineWidth).allowsHitTesting(false) }
+  }
+
   /// Wraps the view in a card. See `CardSurface`.
   func cardSurface(padding: CGFloat = DesignTokens.Spacing.medium) -> some View {
     modifier(CardSurface(padding: padding))

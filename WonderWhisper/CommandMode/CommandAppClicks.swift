@@ -3,7 +3,7 @@ import Carbon.HIToolbox
 
 /// Follows the clicks into other apps while the panel asks for a place, and says when the
 /// keyboard can come back to the panel: once the person has stopped clicking and selecting.
-/// Taking it earlier cuts a double or triple click in two.
+/// Earlier it would come between two clicks, or take letters typed right after one.
 ///
 /// Return belongs to the panel from the first click on. Every other key goes to the app, and one
 /// that is no part of selecting means that the person works there: the keyboard then stays with
