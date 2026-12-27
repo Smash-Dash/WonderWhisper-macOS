@@ -205,6 +205,47 @@ struct CommandMemoryPageKeyboardTests {
     }
   }
 
+  /// A memory that can be used at once, without a card that shows what it replaces.
+  @Test(arguments: [CommandMemory.Record.Status.candidate, .suspended], [false, true])
+  func anUnfinishedEditKeepsTheKeyboardFromUse(
+    of status: CommandMemory.Record.Status, isFar: Bool
+  ) async throws {
+    let used = try Fixture.learnt(
+      "Use dashes for lists", .format, topic: "dashes", in: .app(Fixture.slack), status: status,
+      votes: [(4, Fixture.slack, "Use dashes"), (2, Fixture.slack, "Dashes, please")]
+    )
+    let records = isFar ? try Fixture.many() + [used] : [Fixture.signOff, used]
+    let size = CGSize(width: 880, height: isFar ? 420 : 720)
+    try await withStage(records, size: size) { stage, model in
+      let button = ID.row(.use, used.id)
+      model.startEditing(Fixture.signOff.id)
+      await stage.settle()
+      try await stage.type("Always sign off with “Best”", into: ID.editField)
+      if isFar {
+        #expect(!stage.has(button))
+        model.show(used.id)
+        await stage.settle(seconds: 0.8)
+        let scroll = try #require(stage.views(NSScrollView.self).first { $0.documentView != nil })
+        #expect(scroll.contentView.bounds.minY > 400)
+      }
+      let before = model.memory
+      try await stage.click(button)
+      await stage.settle(seconds: 0.8)
+      #expect(model.memory == before && model.editor == .edit(Fixture.signOff.id))
+      #expect(model.notice == .init(text: Copy.finishEdit, isProblem: true))
+      let field = try stage.frame(ID.editField)
+      #expect(field.minY > 70 && field.maxY < size.height, "\(field)")
+      let editor = try #require(stage.window.firstResponder as? NSTextView)
+      #expect(editor.string == "Always sign off with “Best”")
+      await stage.press(.character("p"))
+      #expect(model.memory == before, "the letter pins nothing")
+
+      model.closeEditor()
+      await model.useAsIs(used.id)
+      #expect(model.record(used.id)?.status == .active)
+    }
+  }
+
   @Test func anUnfinishedEditComesBackIntoView() async throws {
     let height = CGSize(width: 880, height: 420)
     try await withStage(try Fixture.many(), size: height) { stage, model in

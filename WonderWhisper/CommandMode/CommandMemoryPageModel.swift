@@ -433,6 +433,8 @@ final class CommandMemoryPageModel {
       }
       // A second press, after the first one was saved.
       guard status(of: record) != .active else { return }
+      // Also when nothing opens: it would take the keyboard. A form for a new memory can stay.
+      guard !hasUnfinishedEdit || leaveEditor() else { return }
       if editor != .use(id), !effects(ofUsing: record).isEmpty {
         guard leaveEditor() else { return }
         rememberOrder()
