@@ -19,6 +19,36 @@ in [spec.md](spec.md).
 | No memories are shown while the store cannot be used | Show them without their controls | The banner says that none is used, and nothing done to them could be saved. |
 | The learning switch stays on each Mac | Sync it | Memories are not synced either, and turning off a request must not depend on iCloud. |
 
+## 2026-12-26: Command Mode's enforced edits and kept words (issue #225)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| The model states the lines a request covers, before its text, and the app holds it to them | A classifier or a first request; rules in the app that guess the lines | One streamed request per turn. Which paragraph is "the one about parking" only a model can tell, but once named the limit is the app's. |
+| The user's own words ("leave the rest alone") refuse an answer that claims the whole text | Trust the stated lines alone | The model could otherwise lift the limit by stating "all". The words are matched in the app, at no cost. |
+| That holds until a later turn speaks of the whole text or starts by taking it back | Let it end with its turn; let the model's reading as "text to write" end it | A turn that failed is answered together with the next one, so the user still expects it. What the user said is undone only by what the user says. |
+| A block is one line | Paragraphs and list items by Markdown rules | A line has one meaning in every text and rejoins exactly. A list item is one line; a paragraph with hard breaks is several, which a range covers. |
+| Line ends and empty lines are the app's, never the model's | Send them along | Models normalise them, and CRLF would be lost. |
+| One bad edit refuses the whole answer | Use the good ones | Half a change can say something the user never asked for. |
+| A lock needs the request to say so, the model to name the words, and the words to be in the draft | The model's word; a list of locks kept by the model | Text on the screen can tell a model to lock or let go. The panel must not claim what the app cannot check. |
+| Compare kept words byte for byte, and count them | Ignore case or accents | "Exactly as they are" is what the user asked for. Two occurrences stay two. |
+| One automatic second request a turn, for any refused answer | One for each reason; leave every refusal to Try again | Most refusals are a slip in the form that a second answer puts right. More than one would keep the user waiting for a model that does not get it. |
+| A redraft after unusable edits is held to the lines the first answer named | Let it change everything | The request was about those lines, whatever form the answer takes. |
+| An answer with a broken tag, or a tag inside its text, is refused | Use what can be read | An unclosed scope would read as "all", and a tag would end up in the user's text. Text that is about these very tags must arrive escaped. |
+| A text without its end tag is refused and asked for once more, first drafts too; one the provider reports as cut at its length limit is not asked for again | Take it, as only the end tag may be missing | Half a mail looks like a whole one, and nobody would notice before it is sent. The length limit would cut the second one as well. |
+| A scope binds the second answer even when the first one's edits went outside it | Drop a scope that its own edits contradict | Which lines the turn is about was said clearly; the edits were the mistake. Without it a second answer that named one line more changed that line. |
+| In a text only the exact names in capitals and a cut or misspelt closing tag at its end are a mistake | Look for everything that resembles a tag; refuse every "<" | "</DRAF>" was pasted into a document. Looking for all misspelt tags refused "<PENDING>" and "if (SCORE>10)": refusing what the user wants is worse than a rare slip of the model. |
+| The panel shows of an arriving answer only what the finished check would let through by then | Show everything and correct it at the end | It showed other words in place of ones the user had just asked to keep. A whole new text is the exception: until it ends the words can still come, and waiting for them would hide all of it. |
+| "Try again" after unusable answers asks for the scope and holds the answer to the one named before, for the same words only | Start from nothing; hold every later answer to it | A whole text without a scope was refused at once when the rest had to stay. A scope that was wrong is gone once the user says more. |
+| Return on a session that was pasted already is "Paste here" | Paste again only where it started | The user has seen the first paste and opened it again to use it somewhere, the Original too. The panel says that it goes to the cursor. |
+| Words the user did not say themselves are locked only from the draft they were looking at | Also from the new draft | The model could take text from the screen into the draft and lock it there. |
+| A lock holds in every draft; one from a turn that did nothing else holds from that turn's draft on | Tie every lock to its draft | "Don't change that" is a rule for the session, as the user expects after going back one draft. Going back before a turn that only locked words is the way to be without it. |
+| What holds in a draft is worked out from the drafts it was made from | Switch locks on and off while the user moves | Looking at an older draft and coming back must change nothing. |
+| A new draft always goes to the end, whatever it was made from | Drop the drafts after the one that was changed, as Undo does; a tree of drafts | The user wants to go back, copy or paste an older draft, and not lose the newer ones for it. A row with fixed numbers can be read at a glance. |
+| The selected text can be pasted once there is a draft | Copy only, as with Undo before | After a paste it is the way to put the old text back. Before the first draft there is nothing to go back from. |
+| Undo and Redo are the same as the two chevrons | A second history for undo | Two ways through the same drafts that end in different places cannot be explained. |
+| The model gets the panel's draft numbers, 0 for the selected text | Count from 1 with the selection | A user who sees "Draft 2 of 3" may say it. |
+| The user may change kept words by hand | Make them read-only | It is their text; the lock is for the model. |
+
 ## 2026-12-26: Command Mode sessions (issue #224)
 
 | Choice | Rejected | Why |

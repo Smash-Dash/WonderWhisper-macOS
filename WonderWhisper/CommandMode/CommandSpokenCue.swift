@@ -1,0 +1,185 @@
+import Foundation
+
+/// What the user's own words ask for, found without a model. The writer reads what is on the
+/// screen too, so its claim that something was asked for only counts when the words of the turn
+/// bear it out. English only: in other languages nothing is locked by voice.
+struct CommandSpokenCue: Sendable {
+  private let words: String
+  /// Whether the user said in so many words that everything else stays, and has not taken it back.
+  let protectsTheRest: Bool
+
+  init(_ transcript: String) { self.init(turns: [transcript]) }
+
+  /// What was said in `turns`, answered together, in order. Protection of the rest lasts until a
+  /// later turn speaks of the whole text or takes back what was said before it.
+  init(turns: [String]) {
+    let turns = turns.map(Self.plain)
+    words = Self.plain(turns.joined())
+    protectsTheRest = turns.reduce(false) { isProtected, turn in
+      if Self.matches(turn, Self.theRest) { return true }
+      return isProtected && !Self.liftsProtection(turn)
+    }
+  }
+
+  /// Whether the turn asks to keep `phrase`. Words with other uses, such as "keep it short", only
+  /// count when the phrase was said as well.
+  func asksToKeep(_ phrase: String) -> Bool {
+    if Self.keeping.contains(where: words.contains) { return true }
+    return names(phrase) && Self.maybeKeeping.contains(where: words.contains)
+  }
+
+  /// Which of the locked words `held` the turn lets go, when the writer says it is `claimed`.
+  /// Words the user named count alone. "You can change it now" lets go of one: a second one could
+  /// only come from somewhere else.
+  func releases(_ claimed: [String], of held: [String]) -> [String] {
+    guard allowsChange else { return [] }
+    if held.contains(where: names) { return claimed.filter(names) }
+    let isSeveral = Self.several.contains(where: words.contains)
+    return claimed.count == 1 || isSeveral ? claimed : []
+  }
+
+  /// Whether `phrase` was said.
+  func names(_ phrase: String) -> Bool {
+    let phrase = Self.plain(phrase)
+    return phrase != " " && words.contains(phrase)
+  }
+
+  /// The words of `draft` the user said right after "don't change", "keep" and the like. They will
+  /// most likely be locked, long before the answer says so.
+  func namedToStay(in draft: String) -> [String] {
+    guard mayAskToKeep else { return [] }
+    let said = words.split(separator: " ").map(String.init)
+    let written = Self.wordRanges(in: draft)
+    var phrases: [String] = []
+    for index in said.indices {
+      let isNegated = index > 0 && Self.negations.contains(said[index - 1])
+      guard (isNegated ? Self.changing : Self.keepingVerbs).contains(said[index]) else { continue }
+      let rest = said[(index + 1)...].drop { Self.beforeWords.contains($0) }
+      let runs = written.indices.compactMap { start -> Range<String.Index>? in
+        let count = zip(rest, written[start...]).prefix { $0 == $1.word }.count
+        guard count > 1 || count == 1 && !Self.little.contains(written[start].word) else {
+          return nil
+        }
+        return written[start].range.lowerBound..<written[start + count - 1].range.upperBound
+      }
+      let longest = runs.max { draft[$0].count < draft[$1].count }
+      if !isNegated, Self.verbsWithOtherUses.contains(said[index]), let longest {
+        // "Leave Friday out" and "keep Friday short" ask for a change.
+        let count = written.count { longest.contains($0.range.lowerBound) }
+        if let next = rest.dropFirst(count).first, !Self.afterWords.contains(next) { continue }
+      }
+      if let longest, !phrases.contains(String(draft[longest])) {
+        phrases.append(String(draft[longest]))
+      }
+    }
+    return phrases
+  }
+
+  private static func wordRanges(in text: String) -> [(word: String, range: Range<String.Index>)] {
+    var words: [(String, Range<String.Index>)] = []
+    text.enumerateSubstrings(in: text.startIndex..., options: .byWords) { _, range, _, _ in
+      words.append((plain(String(text[range])).trimmingCharacters(in: .whitespaces), range))
+    }
+    return words
+  }
+
+  private static let negations: Set<String> = ["dont", "not", "never", "without"]
+  private static let changing: Set<String> = [
+    "change", "changing", "touch", "touching", "alter", "altering", "edit", "rewrite", "reword"
+  ]
+  private static let keepingVerbs: Set<String> = [
+    "keep", "keeping", "leave", "leaving", "preserve", "protect", "retain", "lock"
+  ]
+  private static let verbsWithOtherUses: Set<String> = ["keep", "keeping", "leave", "leaving"]
+  private static let beforeWords: Set<String> = [
+    "the", "my", "word", "words", "phrase", "name", "line", "sentence", "with"
+  ]
+  /// What can follow words that stay.
+  private static let afterWords: Set<String> = [
+    "and", "but", "then", "as", "exactly", "the", "unchanged", "untouched", "alone", "please",
+    "change", "make", "fix", "rewrite", "shorten", "replace", "add", "remove"
+  ]
+  /// Words that say nothing alone.
+  private static let little: Set<String> = [
+    "it", "that", "this", "them", "these", "those", "a", "an", "in", "on", "to", "and", "or", "of",
+    "all", "any", "is", "as", "so", "me", "you", "we", "i", "out", "up", "one", "rest"
+  ]
+
+  /// Whether the turn says that locked words may change.
+  var allowsChange: Bool { Self.releasing.contains(where: words.contains) }
+
+  /// Whether the turn could ask to keep words at all, whichever they are.
+  var mayAskToKeep: Bool { (Self.keeping + Self.maybeKeeping).contains(where: words.contains) }
+
+  private static func liftsProtection(_ turn: String) -> Bool {
+    matches(turn, takingBack) || (matches(turn, theWhole) && !matches(turn, notTheWhole))
+  }
+
+  private static func matches(_ words: String, _ pattern: String) -> Bool {
+    words.range(of: pattern, options: .regularExpression) != nil
+  }
+
+  private static let keeping = [
+    " dont change ", " not change ", " never change ", " without changing ", " dont touch ",
+    " not touch ", " without touching ", " dont alter ", " not alter ", " dont edit ", " not edit ",
+    " dont rewrite ", " not rewrite ", " dont reword ", " not reword ", " as it is ", " as is ",
+    " as they are ", " as it was ", " word for word ", " verbatim ", " unchanged ", " untouched ",
+    " lock ", " stay the same ", " stays the same "
+  ]
+
+  private static let maybeKeeping = [
+    " keep ", " keeps ", " keeping ", " leave ", " leaving ", " stay ", " stays ", " stick with ",
+    " protect ", " preserve ", " retain ", " hold on to ", " exactly ", " the same "
+  ]
+
+  private static let releasing = [
+    " can change ", " may change ", " can now change ", " change it now ", " change that now ",
+    " can be changed ", " may be changed ", " free to change ", " can edit ", " can touch ",
+    " can alter ", " can rewrite ", " can reword ", " can replace ", " can drop ", " unlock ",
+    " release ", " stop keeping ", " dont need to keep ", " dont have to keep ",
+    " no need to keep ", " doesnt need to stay ", " doesnt have to stay ", " no longer needs to stay ",
+    " no longer has to stay "
+  ]
+
+  private static let several = [
+    " all ", " any ", " anything ", " everything ", " both ", " them ", " these ", " those "
+  ]
+
+  private static let theRest = [
+    #" leave (?:all )?(?:the rest|everything else|the others?) (?!to )"#,
+    #" keep (?:all )?(?:the rest|everything else) (?:exactly|as|the same|unchanged|untouched|$)"#,
+    #" (?:dont|not|without) (?:change|changing|touch|touching|alter|altering|edit|editing) "#
+      + #"(?:any of )?(?:the rest|anything else|everything else|the others?) "#,
+    #" (?:change|touch|edit) nothing else "#,
+    #" only (?:change|touch|edit) "# + notAllOfIt,
+    #" (?:change|touch|edit) only "# + notAllOfIt
+  ].joined(separator: "|")
+
+  /// Only at the start of a turn: "never mind the weather" can be text.
+  private static let takingBack =
+    "^ (?:(?:oh|ok|okay|no|actually|well|wait|sorry|hm|hmm|um|uh) )*"
+      + "(?:never ?mind|(?:forget|scratch|cancel|ignore|strike) (?:it|that|this|what i said)) "
+
+  private static let theWhole = [
+    " (?:whole|entire|full|complete) (?:thing|text|draft|message|mail|email|note|letter|post|"
+      + "answer|reply|document) ",
+    " (?:all of (?:it|this)|it all|from scratch|start over|start again) ",
+    " (?:change|make|rewrite|redo|replace|rephrase|reword|shorten|translate) everything "
+      + "(?!else |in |about |from |after |before )"
+  ].joined(separator: "|")
+
+  /// "Don't rewrite the whole thing."
+  private static let notTheWhole =
+    " (?:dont|not|never|without) (?:[^ ]+ ){0,2}(?:whole|entire|full|complete|all|everything) "
+
+  /// "Only change the tone" is about the whole text.
+  private static let notAllOfIt = #"(?!(?:the |its |my )?(?:tone|style|voice|language|spellings?|"#
+    + #"grammar|punctuation|wording|words|format|formatting|layout|length|order|tense|typos) )"#
+
+  /// Lower case, without apostrophes and punctuation, with a space around every word.
+  private static func plain(_ text: String) -> String {
+    let letters = text.lowercased().filter { !"'’‘`".contains($0) }
+      .map { $0.isLetter || $0.isNumber ? $0 : " " }
+    return " " + String(letters).split(separator: " ").map { $0 + " " }.joined()
+  }
+}

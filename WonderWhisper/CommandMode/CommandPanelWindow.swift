@@ -82,8 +82,8 @@ enum CommandPanelKeyPress: Equatable {
     default:
       // By letter, so that every keyboard layout works.
       switch (event.charactersIgnoringModifiers?.lowercased(), modifiers) {
-      case ("z", [.command]): self = .action(.undo)
-      case ("z", [.command, .shift]): self = .action(.redo)
+      case ("z", [.command]), ("[", [.command]): self = .action(.undo)
+      case ("z", [.command, .shift]), ("]", [.command]): self = .action(.redo)
       case ("c", [.command]): self = .action(.copy)
       case ("r", [.command]): self = .action(.retry)
       case ("a", [.command]): self = .selectAll

@@ -179,14 +179,32 @@ bundle named by `qa.insertion.targetBundle`; all of this is compiled out of Rele
 
 ### Command Mode Sessions
 Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/spec.md`).
-- `CommandSession` is a pure value with the turns, drafts, undo and states. Change what is allowed
+- `CommandSession` is a pure value with the turns, drafts and states. Change what is allowed
   there, with a test in `CommandSessionTests`; `CommandModeController` only carries it out.
+- No draft is ever removed. `versions` only grows, each version knows its `base`, and `cursor` says
+  which one is on screen. Ask `line(of:)` whether one draft was made from another; a higher number
+  does not mean that. Moving the cursor must change nothing else (`CommandDraftStepTests`).
 - A Command turn is recorded and transcribed like a dictation, then `finishTranscriptionOnly` hands
   its transcript to the session (`DictationViewModel+CommandMode.swift`). It never reaches the
   cleanup or paste of a dictation.
 - `CommandWriter` sends one streamed request per turn. `CommandPrompt` keeps the start of the
   messages the same for the whole session (prompt caching): append, never rewrite earlier ones. The
   one exception is the cut to half the size when a session passes the character limit.
+- The writer proposes, the app decides (issue #225). `CommandAnswerParser` reads an answer,
+  `CommandAnswerResolver` checks it against the draft the request was made from and gives back the
+  next draft or refuses all of it. `CommandDraftBlocks` numbers the lines and applies edits: it
+  copies every block no edit names. Never let text of an answer reach the session another way.
+  What the panel shows of an arriving answer (`preview(of:)`) is held to the same rules.
+- `CommandTagPieces` finds what is left of a tag in a text: the exact names in capitals, and a cut or
+  misspelt closing tag at the end. Everything of an answer that becomes text goes through it before
+  its escaped tags are put back. Do not let it guess at more: ordinary text must never be refused.
+- An answer states what it may change in `<SCOPE>` before its text. `CommandSpokenCue` reads the
+  user's own words, in English, as a second check: a lock, a release and "leave the rest alone"
+  count only when they were said. Never decide any of the three from the answer or context alone.
+- Locks belong to the session (`CommandSession.lockedPhrases`), are compared byte for byte and
+  checked in every finished answer. Spelling rules never touch locked words.
+- A turn sends one request. A refused answer, whatever the reason, may cost one more by itself
+  (`CommandSession.writeAgain`), never a third.
 - `CommandPasteGuard` compares the place frozen at key-down with the place now. The last reading of
   the place is the last thing before the insertion: read nothing after it. When it cannot tell,
   it refuses. Titles are compared without unread counts (`CommandPlace.withoutUnread`).
@@ -215,7 +233,11 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   the real panel far off screen; `CommandPanelRenderTests` draws every state with
   `TEST_RUNNER_WW_RENDER_DIR`.
 - One `[CommandTiming]` log line per turn has key-up to panel, transcript, first text and ready, in
-  milliseconds. Never log what was said or written.
+  milliseconds, whether it was answered with edits, and how many requests it took. Never log what
+  was said or written.
+- `Scripts/eval-command-mode.sh` runs the scripted sessions (`CommandSessionEvalCases`) against
+  real models with `OPENROUTER_API_KEY` from the environment. It costs money and never runs in
+  `Scripts/check.sh`. Run it after changing the rules in `CommandPrompt`.
 
 ### Command Mode Memory
 What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.md`).
@@ -690,6 +712,10 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   deleted and exported; "Learn from my changes" is stored for the learning step that follows
   (`command.memory.learning`). An unused learnt memory now goes 90 days after it was saved as
   dormant, so several can be kept after a long absence.
+- 2026-12-26 (#225) Command Mode edits only the lines a request is about: the writer names them and
+  the app copies the rest byte for byte or refuses the answer. "Don't change …" keeps words until
+  the user lets them go, by voice or in the panel. A refused answer is asked for once more. New `CommandDraftBlocks`, `CommandEdit`,
+  `CommandLock`, `CommandSpokenCue`, `CommandAnswerResolver` and `Scripts/eval-command-mode.sh`.
 - 2026-12-26 (#224) Command Mode is a session: a panel with the draft, changed by voice or by hand,
   pasted only on Return and only where it started. New `WonderWhisper/CommandMode/`. The old
   four-message memory (`ConversationHistoryStore`) is gone; its files stay unread. "Reopen Last

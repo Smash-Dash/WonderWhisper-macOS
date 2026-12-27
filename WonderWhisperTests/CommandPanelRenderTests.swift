@@ -10,6 +10,8 @@ import Testing
 struct CommandPanelRenderTests {
   private static let outputDirectory = ProcessInfo.processInfo.environment["WW_RENDER_DIR"]
 
+  /// Drawn with a window title that does not fit beside the drafts.
+  private static let narrowTitle = "narrow-title"
   private static let first = """
     Hi Priya,
 
@@ -75,6 +77,86 @@ struct CommandPanelRenderTests {
       ),
       ticket: gapTicket
     ))
+    // Paper frame "Locked words and lookup", then the states around it.
+    let kept = "before the film"
+    let lena = "Hi Lena,\n\nLet’s meet before the film on Saturday, at the cinema by the river.\n\nSam"
+    var locked = try CommandSessionTests.written(lena, said: "write to lena")
+    let lockTicket = try CommandSessionTests.say("don’t change before the film", in: &locked)
+    check(locked.receiveAnswer(
+      CommandAnswer(reading: .instruction, draft: lena, locks: [kept]), ticket: lockTicket
+    ))
+    var lockedChange = locked
+    let changeTicket = try CommandSessionTests.say("ask her to bring the tickets", in: &lockedChange)
+    var editing = lockedChange
+    let asking = "Could you bring the tickets?"
+    editing.receivePartial(
+      lena.replacingOccurrences(of: "\n\nSam", with: "\n\nCould you bring\n\nSam"), line: 4,
+      ticket: changeTicket
+    )
+    var refused = lockedChange
+    refused.refuseAnswer(.brokenLock([kept], asked: []), ticket: changeTicket)
+    var outside = lockedChange
+    outside.refuseAnswer(.outsideScope, ticket: changeTicket)
+    CommandSessionTests.answer(
+      lena.replacingOccurrences(of: "\n\nSam", with: "\n\n\(asking)\n\nSam"), ticket: changeTicket,
+      in: &lockedChange
+    )
+    var lockedTalking = lockedChange
+    check(lockedTalking.beginTurn())
+    var several = locked
+    let severalTicket = try CommandSessionTests.say("keep the greeting and the place", in: &several)
+    check(several.receiveAnswer(
+      CommandAnswer(
+        reading: .instruction, draft: lena,
+        locks: ["Hi Lena,", "at the cinema by the river", "on Saturday", "Sam"]
+      ),
+      ticket: severalTicket
+    ))
+    var severalRefused = several
+    let refusedTicket = try CommandSessionTests.say("make it one line", in: &severalRefused)
+    severalRefused.refuseAnswer(.brokenLock([kept, "Hi Lena,"], asked: []), ticket: refusedTicket)
+
+    // Paper artboard "Command Mode · switch drafts, recent sessions", left, and its neighbours.
+    let marta = "Hi Marta,\n\nThe tiling looks fantastic, thank you. 3 things to fix from this "
+      + "morning's walkthrough:\n\n"
+    let faults = [
+      "The worktop should be slate, not charcoal.",
+      "The extractor fan needs venting outside, as quoted.",
+      "The plumber missed Tuesday, so we lost a day."
+    ]
+    let list = marta + faults.enumerated().map { "\($0.offset + 1). \($0.element)" }
+      .joined(separator: "\n")
+    var last = try CommandSessionTests.written(
+      marta + faults.joined(separator: " "), said: "tell marta what to fix",
+      selection: "tiling ok. worktop colour wrong, fan not vented, plumber no show tuesday"
+    )
+    for (words, draft) in [
+      ("Make the 3 things a numbered list", list),
+      ("Ask for the date by Friday, leave the rest alone",
+       list + "\n\nCould you send me a date for all 3 by Friday?")
+    ] {
+      let ticket = try CommandSessionTests.say(words, in: &last)
+      CommandSessionTests.answer(draft, ticket: ticket, in: &last)
+    }
+    var middle = last
+    middle.undo()
+    var firstDraft = middle
+    firstDraft.undo()
+    var original = firstDraft
+    original.undo()
+    var fromOlder = middle
+    let olderTicket = try CommandSessionTests.say("Say please and thank you", in: &fromOlder)
+    var olderWriting = fromOlder
+    olderWriting.receivePartial(list + "\n\nThank", ticket: olderTicket)
+    CommandSessionTests.answer(
+      list + "\n\nPlease let me know when, and thank you.", ticket: olderTicket, in: &fromOlder
+    )
+    // With nothing selected at the start there is no step before the first draft.
+    var firstOfAll = changed
+    firstOfAll.undo()
+    var olderListening = middle
+    check(olderListening.beginTurn())
+
     let long = (1...30).map { "\($0). A line of the list that is long enough to be read." }
     return [
       ("01-listening", CommandSession(), spoken),
@@ -92,7 +174,24 @@ struct CommandPanelRenderTests {
       ("13-sent-not-confirmed", sent, ""),
       ("14-transcription-failed-not-saved", unsaved, ""),
       ("15-paste-not-allowed", untrusted, ""),
-      ("16-paste-attempted-reopened", again, "")
+      ("16-paste-attempted-reopened", again, ""),
+      ("17-locked", locked, ""),
+      ("18-locked-changed", lockedChange, ""),
+      ("19-editing-in-place", editing, ""),
+      ("20-lock-kept-draft", refused, ""),
+      ("21-rest-kept-draft", outside, ""),
+      ("22-several-locked", several, ""),
+      ("23-locked-listening", lockedTalking, "make it a bit"),
+      ("24-locks-kept-draft", severalRefused, ""),
+      ("25-draft-middle", middle, ""),
+      ("26-draft-first", firstDraft, ""),
+      ("27-draft-last", last, ""),
+      ("28-draft-original", original, ""),
+      ("29-draft-from-an-older-one", fromOlder, ""),
+      ("30-draft-\(narrowTitle)", middle, ""),
+      ("31-draft-listening", olderListening, "make it a bit"),
+      ("32-draft-writing", olderWriting, ""),
+      ("33-draft-first-of-all", firstOfAll, "")
     ]
   }
 
@@ -113,8 +212,11 @@ struct CommandPanelRenderTests {
           content: CommandPanelContent(
             session: session, liveText: liveText, shortcut: "Right ⌥"
           ),
-          icon: icon, appName: "Mail", windowTitle: "Re: Rollout plan", maximumHeight: 480,
-          onAction: { _ in }, onEdit: { _ in }
+          icon: icon, appName: "Mail", windowTitle: name.hasSuffix(Self.narrowTitle)
+            ? "Re: Kitchen refit, tiling, worktop and extractor fan: what is left for next week"
+            : "Re: Rollout plan",
+          maximumHeight: 480,
+          onAction: { _ in }, onEdit: { _ in }, onUnlock: { _ in }
         )
         .padding(40)
         .background(Color(nsColor: .windowBackgroundColor))

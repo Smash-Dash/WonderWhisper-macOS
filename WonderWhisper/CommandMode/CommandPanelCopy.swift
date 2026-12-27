@@ -4,13 +4,26 @@ import Foundation
 enum CommandPanelCopy {
   static let listening = "Listening"
   static let transcribing = "Transcribing"
-  static let original = "Selected text"
-  static func draft(_ number: Int) -> String { "Draft \(number)" }
+
+  // Drafts
+  /// The selected text, before anything was written.
+  static let selection = "Selected text"
+  /// The same, as the step before Draft 1.
+  static let original = "Original"
+  static func draft(_ number: Int, of count: Int) -> String {
+    count == 1 ? "Draft \(number)" : "Draft \(number) of \(count)"
+  }
+  /// Read out for the two controls beside the number, and shown when the pointer rests on them.
+  static let previousDraft = "Previous draft"
+  /// The first of them on Draft 1, when text was selected.
+  static let showOriginal = "Show original"
+  static let nextDraft = "Next draft"
+  static let previousDraftHint = "Press Command and left bracket"
+  static let nextDraftHint = "Press Command and right bracket"
 
   // Keys
   static let change = "Change"
   static let talk = "Talk"
-  static let undo = "Undo"
   static let copy = "Copy"
   static let tryAgain = "Try again"
   static let cancel = "Cancel"
@@ -22,8 +35,19 @@ enum CommandPanelCopy {
   static let useAsText = "Use as text"
   static let useAsInstruction = "Use as an instruction"
 
+  // Kept words
+  static func kept(_ words: String) -> String { "Kept: “\(short(words))”" }
+  /// Read out for the control that lets kept words change again.
+  static func unlock(_ words: String) -> String { "Stop keeping “\(short(words))”" }
+
   // Notices
   static let writerFailed = "Couldn’t write a draft. Try again."
+  static func keptWordsWouldChange(_ words: [String]) -> String {
+    words.count == 1
+      ? "Your draft hasn’t changed. That would have changed “\(short(words[0]))”."
+      : "Your draft hasn’t changed. That would have changed kept words."
+  }
+  static let restWouldChange = "Your draft hasn’t changed. That would have changed other parts."
   static let stopped = "Stopped. Try again when you’re ready."
   static func transcriptionFailed(isInHistory: Bool) -> String {
     isInHistory
@@ -38,6 +62,12 @@ enum CommandPanelCopy {
     "Allow WonderWhisper under Accessibility in System Settings, then paste again."
   static let notSent = "Couldn’t paste. Try again."
   static let choosePlace = "Click where you want the text, then choose Paste here."
+
+  /// On one line, and with its middle left out when it is long.
+  private static func short(_ words: String) -> String {
+    let line = words.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    return line.count > 44 ? "\(line.prefix(28))…\(line.suffix(12))" : line
+  }
 
   static func mismatch(_ mismatch: CommandPlaceMismatch) -> String {
     switch mismatch {

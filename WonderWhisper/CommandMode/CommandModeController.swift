@@ -37,8 +37,9 @@ final class CommandModeController {
     var hasContext = false
     var writing: Task<Void, Never>?
     var record = CommandHistoryRecord(transcript: "", output: "")
-    /// What its last entry in History holds.
-    var saved: (transcript: String, output: String)?
+    /// What its entries in History were made from. The same draft can go to different places with
+    /// and without the spaces that were around the selection.
+    var saved: [(transcript: String, draft: String)] = []
     var timings: CommandTurnTimings?
     var pastedNotice: Task<Void, Never>?
   }
@@ -281,43 +282,36 @@ final class CommandModeController {
   // MARK: - Writing
 
   private func write(_ ticket: CommandTicket) {
-    guard let open = session else { return }
+    guard let open = session, let exchange = open.exchanges.last else { return }
     let run = run
     let preferences = services.preferences()
     let settings = services.writerSettings()
     let messages = CommandPrompt.messages(
       context: run.context, customRules: preferences.customRules,
-      americanSpelling: preferences.usesAmericanSpelling, lockedPhrases: open.lockedPhrases,
-      exchanges: open.exchanges
+      americanSpelling: preferences.usesAmericanSpelling, exchanges: open.exchanges
     )
     run.record.messages = messages
     run.record.writerModel = settings.model
-    let start = open.exchanges.last?.start
+    let resolver = CommandAnswerResolver(exchange, spellingRules: preferences.spellingRules)
     let started = DictationClock.now()
-    let send = services.write
-    let latest = LatestText()
     run.writing?.cancel()
     run.writing = Task {
       do {
-        let raw = try await send(messages, settings) { text in
-          guard latest.replace(with: text) else { return }
-          Task { @MainActor [weak self] in
-            guard let self, run === self.run, let text = latest.take(),
-                  let draft = CommandAnswerParser.partialDraft(in: text) else { return }
-            self.show(partial: draft, ticket: ticket)
-          }
-        }
-        try Task.checkCancellation()
-        var answer = try CommandAnswerParser.answer(in: raw, current: start)
-        answer.draft = TextReplacement.apply(
-          to: answer.draft, withRules: preferences.spellingRules
+        let answer = try await answer(
+          to: messages, settings: settings, resolver: resolver, ticket: ticket, run: run
         )
         guard run === self.run, session?.receiveAnswer(answer, ticket: ticket) == true else {
           return
         }
         run.record.writerSeconds =
           (run.record.writerSeconds ?? 0) + DictationClock.now() - started
+        if case .edits = answer.form { run.timings?.isEdit = true }
         logTimings("ready")
+      } catch let refused as Refused {
+        guard run === self.run, !Task.isCancelled else { return }
+        AppLog.dictation.error("Command answer refused: \(refused.refusal.name, privacy: .public)")
+        session?.refuseAnswer(refused.refusal, named: refused.named, ticket: ticket)
+        logTimings("refused")
       } catch {
         guard run === self.run, !Task.isCancelled else { return }
         AppLog.dictation.error(
@@ -329,8 +323,81 @@ final class CommandModeController {
     }
   }
 
-  private func show(partial: String, ticket: CommandTicket) {
-    session?.receivePartial(partial, ticket: ticket)
+  /// Why there is no answer to a turn, and the blocks the answers to it named.
+  private struct Refused: Error {
+    let refusal: CommandAnswerResolver.Refusal
+    let named: CommandScope?
+  }
+
+  /// The writer's answer, once the resolver has let it through. One that is refused is asked for
+  /// once more, and only once a turn: every other turn is a single request.
+  private func answer(
+    to messages: [CommandPrompt.Message], settings: CommandLLMSettings,
+    resolver: CommandAnswerResolver, ticket: CommandTicket, run: Run
+  ) async throws -> CommandAnswer {
+    let first = try await stream(
+      messages, settings: settings, resolver: resolver, ticket: ticket, run: run
+    )
+    do {
+      return try resolver.answer(in: first)
+    } catch let refusal as CommandAnswerResolver.Refusal {
+      guard run === self.run else { throw CancellationError() }
+      let refused = Refused(refusal: refusal, named: resolver.named(in: first))
+      guard let resolver = resolver.forSecondTry(after: refusal, to: first),
+            session?.writeAgain(ticket: ticket) == true else { throw refused }
+      AppLog.dictation.log("Command answer asked for again: \(refusal.name, privacy: .public)")
+      run.timings?.isSecondTry = true
+      let second: String
+      do {
+        second = try await stream(
+          CommandPrompt.correcting(
+            first, refused: refusal, hasDraft: resolver.hasDraft, in: messages
+          ),
+          settings: settings, resolver: resolver, ticket: ticket, run: run
+        )
+      } catch where !(error is CancellationError || Task.isCancelled) {
+        // Why the first answer was refused still holds, and so does what the turn asked to keep.
+        AppLog.dictation.error(
+          "Command writer failed: \(SpeechEngineLog.describe(error), privacy: .public)"
+        )
+        throw refused
+      }
+      do {
+        return try resolver.answer(in: second)
+      } catch let last as CommandAnswerResolver.Refusal {
+        // A broken lock is always worth naming. Otherwise the first reason is the one to tell.
+        let named = resolver.named(in: second)
+        if case .brokenLock = last { throw Refused(refusal: last, named: named) }
+        throw Refused(refusal: refusal, named: named)
+      }
+    }
+  }
+
+  /// One request, shown while it is answered.
+  private func stream(
+    _ messages: [CommandPrompt.Message], settings: CommandLLMSettings,
+    resolver: CommandAnswerResolver, ticket: CommandTicket, run: Run
+  ) async throws -> String {
+    let latest = LatestText()
+    // Text still on its way to the main thread belongs to an answer that is over.
+    defer { latest.close() }
+    let raw = try await services.write(messages, settings) { text in
+      guard latest.replace(with: text) else { return }
+      Task { @MainActor [weak self] in
+        guard let self, run === self.run, let text = latest.take() else { return }
+        switch resolver.preview(of: text) {
+        case .nothingNew: break
+        case .draft: self.session?.dropPartial(ticket: ticket)
+        case .text(let partial): self.show(partial, ticket: ticket)
+        }
+      }
+    }
+    try Task.checkCancellation()
+    return raw
+  }
+
+  private func show(_ partial: CommandAnswerResolver.Partial, ticket: CommandTicket) {
+    session?.receivePartial(partial.text, line: partial.line, ticket: ticket)
     if run.timings?.firstText == nil, session?.partial != nil {
       run.timings?.firstText = DictationClock.now()
     }
@@ -341,6 +408,7 @@ final class CommandModeController {
   func undo() { session?.undo() }
   func redo() { session?.redo() }
   func edit(_ text: String) { session?.edit(text) }
+  func unlock(_ phrase: String) { session?.unlock(phrase) }
 
   func retry() {
     guard let ticket = session?.retry() else { return }
@@ -376,7 +444,8 @@ final class CommandModeController {
     run.pastedNotice?.cancel()
     // The session can be opened again, but not once the app has quit.
     if !open.isPasted {
-      save(open.writtenDraft.map { Self.text($0, replacing: run.selection) } ?? "")
+      let draft = open.writtenDraft ?? ""
+      save(draft, as: draft.isEmpty ? "" : Self.text(draft, replacing: run.selection))
     }
     session?.close()
     run.exposure.end()
@@ -507,7 +576,7 @@ final class CommandModeController {
       )
     }
     run.record.target = target
-    save(text)
+    save(paste.text, as: text)
     guard let field = now.place.element else {
       try? await Task.sleep(nanoseconds: UInt64(Self.blindKeyWait * 1_000_000_000))
       return .unconfirmed
@@ -580,15 +649,15 @@ final class CommandModeController {
     }
   }
 
-  /// Keeps the session in History, as `output` left it: pasted, or closed without a paste. A
-  /// session is one entry; only a later change of its words or its text makes another.
-  private func save(_ output: String) {
+  /// Keeps the session in History with `draft`, as `output` left it: pasted, or closed without a
+  /// paste. A session is one entry; only a later change of its words or its text makes another.
+  private func save(_ draft: String, as output: String) {
     var record = run.record
     record.transcript = session?.turns.map(\.transcript).joined(separator: "\n") ?? ""
     record.output = output
     guard !(record.transcript.isEmpty && output.isEmpty),
-          run.saved.map({ $0 == (record.transcript, output) }) != true else { return }
-    run.saved = (record.transcript, output)
+          !run.saved.contains(where: { $0 == (record.transcript, draft) }) else { return }
+    run.saved.append((record.transcript, draft))
     services.save(record)
     // Its recording has moved into that entry.
     run.record.recording = nil
@@ -621,12 +690,21 @@ final class CommandModeController {
 private final class LatestText: @unchecked Sendable {
   private let lock = NSLock()
   private var text: String?
+  private var isClosed = false
 
   /// True when nothing was waiting, so an update has to be scheduled.
   func replace(with newer: String) -> Bool {
     lock.withLock {
+      guard !isClosed else { return false }
       defer { text = newer }
       return text == nil
+    }
+  }
+
+  func close() {
+    lock.withLock {
+      isClosed = true
+      text = nil
     }
   }
 

@@ -371,9 +371,10 @@ erDiagram
 
 **CommandSession** (in memory only, `CommandMode/`): one Command Mode session. Never stored.
 - `turns`: `CommandTurn` (what was said and how it was read: content, instruction or mixed)
-- `versions` and the current one: `CommandVersion` (the text and where it came from). Version 0 is the selected text, when there was one. Undo and redo move between them; a hand edit is a version
+- `versions` and the current one: `CommandVersion` (the text and where it came from). Version 0 is the selected text, when there was one. They are only ever added, each with the version it was made from (`base`); the current one is the one on screen. A hand edit is a version
 - `exchanges`: what was asked and answered, sent back to the model as the session's memory
-- `lockedPhrases`: phrases that must survive every change (filled by issue #225)
+- `locks`: `CommandLock` (the exact words, the turn that locked them, the turns that let them go). `lockedPhrases` are those in force that the current draft has. Those taken off by hand are remembered with the last turn there was, and `CommandExchange.letGo` carries them, so that answering old words again does not lock them
+- `CommandAnswer.form`: the whole text, or `CommandEdit`s with the `CommandScope` they were allowed. Edits name numbered lines of `CommandDraftBlocks`
 - `state`: listening, transcribing, writing, ready, pasting, pasted, failed or closed
 - `CommandPlace`: the process, window, title, focused field and selection a draft may be pasted into
 
@@ -1195,8 +1196,9 @@ sequenceDiagram
     User->>DictationViewModel: Key up
     DictationViewModel->>CommandModeController: receive(transcript)
     CommandModeController->>CommandWriter: one streamed request
-    CommandWriter-->>CommandModeController: reading and draft
-    User->>CommandModeController: talk again, edit, undo (repeat)
+    CommandWriter-->>CommandModeController: reading, scope and edits or draft
+    CommandModeController->>CommandModeController: CommandAnswerResolver (one second request a turn at most)
+    User->>CommandModeController: talk again, edit, show another draft (repeat)
     User->>CommandModeController: Return
     CommandModeController->>CommandModeController: CommandPasteGuard
     CommandModeController->>InsertionService: insert(draft), once

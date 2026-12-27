@@ -43,17 +43,20 @@ struct CommandPanelContentTests {
     let ticket = try CommandSessionTests.say("ask for a date", in: &session)
     CommandSessionTests.answer("Hi.\n\nWhen?\n\nBye.", ticket: ticket, in: &session)
     let content = Self.content(session)
-    #expect(content.badge == "Draft 2")
+    #expect(content.badge == "Draft 2 of 2")
+    #expect(content.stepper == .init(hasPrevious: true, hasNext: false))
     #expect(content.text == .draft("Hi.\n\nWhen?\n\nBye.", changed: [2], isEditable: true))
     #expect(content.quote == .init(words: "ask for a date", flipTitle: "Use as text"))
-    #expect(content.keys.map(\.cap) == ["Right ⌥", "⌘Z", "Esc"])
+    #expect(content.keys.map(\.cap) == ["Right ⌥", "⌘C", "Esc"])
     #expect(content.button == .init(title: "Paste", isEnabled: true))
   }
 
-  @Test func contentReadingOffersInstructionAndHasNothingToUndo() throws {
+  @Test func contentReadingOffersInstructionAndHasNoOtherDraft() throws {
     let content = Self.content(try CommandSessionTests.written())
     #expect(content.quote?.flipTitle == "Use as an instruction")
-    #expect(content.keys.map(\.title) == ["Change", "Close"])
+    #expect(content.keys.map(\.title) == ["Change", "Copy", "Close"])
+    #expect(content.badge == "Draft 1")
+    #expect(content.stepper == nil)
   }
 
   @Test func changedPlaceSaysWhyAndOffersPasteHereAndCopy() throws {
@@ -88,6 +91,85 @@ struct CommandPanelContentTests {
     #expect(content.text == .draft("One.", changed: [], isEditable: true))
     #expect(content.quote == .init(words: "shorter"))
     #expect(content.button?.title == "Paste")
+  }
+
+  /// "Hi Lena,\n\nMeet before the film." with its end locked.
+  private static func locked() throws -> CommandSession {
+    var session = try CommandSessionTests.written("Hi Lena,\n\nMeet before the film.")
+    let ticket = try CommandSessionTests.say("keep before the film", in: &session)
+    check(session.receiveAnswer(
+      CommandAnswer(
+        reading: .instruction, draft: "Hi Lena,\n\nMeet before the film.",
+        locks: ["before the film"]
+      ),
+      ticket: ticket
+    ))
+    return session
+  }
+
+  @Test func lockedWordsAreMarkedAndCanBeLetGo() throws {
+    var session = try Self.locked()
+    var content = Self.content(session)
+    #expect(content.locks == [.init(phrase: "before the film", isRemovable: true)])
+    #expect(content.text == .draft(
+      "Hi Lena,\n\nMeet before the film.", changed: [],
+      kept: [NSRange(location: 15, length: 15)], isEditable: true
+    ))
+    #expect(CommandPanelCopy.kept("before the film") == "Kept: “before the film”")
+    // Still shown while the next turn is heard and written, but fixed.
+    check(session.beginTurn())
+    #expect(Self.content(session).locks == [.init(phrase: "before the film", isRemovable: false)])
+    session.cancelRecording()
+    session.unlock("before the film")
+    content = Self.content(session)
+    #expect(content.locks.isEmpty)
+    #expect(content.text == .draft(
+      "Hi Lena,\n\nMeet before the film.", changed: [], isEditable: true
+    ))
+  }
+
+  @Test func editArrivesInItsLine() throws {
+    var session = try CommandSessionTests.written("A\n\nB")
+    let ticket = try CommandSessionTests.say("longer", in: &session)
+    #expect(Self.content(session).text == .draft("A\n\nB", changed: [], isEditable: false))
+    session.receivePartial("Aa\n\nB", line: 0, ticket: ticket)
+    #expect(Self.content(session).text == .arriving("Aa\n\nB", line: 0))
+  }
+
+  @Test func keptDraftSaysWhyAndOffersToTryAgain() throws {
+    var session = try Self.locked()
+    var ticket = try CommandSessionTests.say("shorter", in: &session)
+    session.refuseAnswer(.brokenLock(["before the film"], asked: []), ticket: ticket)
+    var content = Self.content(session)
+    #expect(content.notices == [
+      .init(title: CommandPanelCopy.keptWordsWouldChange(["before the film"]), tone: .attention)
+    ])
+    #expect(content.notices[0].title.contains("“before the film”"))
+    #expect(content.keys.map(\.title) == ["Try again", "Close"])
+    #expect(content.locks.first?.isRemovable == true)
+    #expect(content.quote == .init(words: "shorter"))
+    #expect(content.button == .init(title: "Paste", isEnabled: true))
+    ticket = try need(session.retry())
+    session.refuseAnswer(.outsideScope, ticket: ticket)
+    content = Self.content(session)
+    #expect(content.notices == [.init(title: CommandPanelCopy.restWouldChange, tone: .attention)])
+  }
+
+  @Test func longKeptWordsAreShortened() {
+    let title = CommandPanelCopy.kept(String(repeating: "word ", count: 40) + "\nlast words")
+    #expect(title.count < 60 && title.contains("…") && !title.contains("\n"))
+  }
+
+  @Test func arrivingLineIsFoundInEveryDraft() {
+    func line(_ number: Int?, _ text: String) -> String {
+      (text as NSString).substring(with: CommandDraftEditor.range(ofLine: number, in: text))
+    }
+    #expect(line(nil, "a\nb") == "b")
+    #expect(line(nil, "a\n") == "")
+    #expect(line(0, "a\r\nb") == "a\r")
+    #expect(line(1, "👩‍💻\nb\nc") == "b")
+    #expect(line(9, "a\nb") == "b")
+    #expect(line(0, "") == "")
   }
 
   @Test func silenceOffersNoPaste() {
@@ -146,6 +228,9 @@ struct CommandPanelContentTests {
     #expect(try press(kVK_Tab) == .action(.flipReading))
     #expect(try press(kVK_ANSI_Z, "z", .command) == .action(.undo))
     #expect(try press(kVK_ANSI_Z, "Z", [.command, .shift]) == .action(.redo))
+    #expect(try press(kVK_ANSI_LeftBracket, "[", .command) == .action(.undo))
+    #expect(try press(kVK_ANSI_RightBracket, "]", .command) == .action(.redo))
+    #expect(try press(kVK_ANSI_LeftBracket, "[") == nil)
     #expect(try press(kVK_ANSI_C, "c", .command) == .action(.copy))
     #expect(try press(kVK_ANSI_R, "r", .command) == .action(.retry))
     #expect(try press(kVK_ANSI_A, "a") == nil)

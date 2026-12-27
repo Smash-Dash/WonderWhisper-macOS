@@ -55,7 +55,7 @@ page.
 | | `outline` | #3A3A3D / #C7C7CC | The edge of an outline button |
 | | `command` | system purple | The command mark on Timeline rows |
 | | `panelCardFill`, `panelSeparator` | system fills | Cards and hairlines on floating panels (material over other apps) |
-| | `CommandPanel.*` (`surface`, `border`, `hairline`, `secondaryText`, `spokenText`, `arrivingText`, `keycap`, `disabledText`, `buttonSymbol`, `attention`, `failure`) | paired values from Paper | The Command panel only, an opaque surface over other apps |
+| | `CommandPanel.*` (`surface`, `border`, `hairline`, `secondaryText`, `spokenText`, `arrivingText`, `keycap`, `disabledText`, `disabledSymbol`, `buttonSymbol`, `attention`, `failure`) | paired values from Paper | The Command panel only, an opaque surface over other apps |
 | | `recording`, `error` | red | Live recording, failures |
 | | `onError` | #1D0503 | Text on a filled red button |
 | | `success` | green | Saved, enabled |
@@ -97,8 +97,8 @@ grouped `Form` draws Settings cards; `CardSurface` draws them everywhere else.
 | `MeetingStatusLine` | `TimelinePage.swift` | What meetings are doing (recording, loading, an error) above the Meetings page |
 | `.iconOnlyLabel(_:)` | `MeetingDetailPage.swift` | Inside `ViewThatFits`, drops a row of labelled actions to icons (title kept for VoiceOver) instead of clipping |
 | `MeetingNoteChip` | `MeetingCompanionComponents.swift` | A note the live meeting panel drew on (context cards, Ask answers) |
-| `CommandPanelView` | `CommandMode/CommandPanelView.swift` | The Command panel: 560 wide, header 44, footer 52, keys as keycap and title, one filled action |
-| `CommandDraftEditor` | `CommandMode/CommandDraftEditor.swift` | Editable text 15/23 with a 2 pt bar beside changed paragraphs; grows, then scrolls |
+| `CommandPanelView` | `CommandMode/CommandPanelView.swift` | The Command panel: 560 wide, header 44, footer 52, keys as keycap and title, one filled action. Kept words: one row of 24 pt pills with a × between draft and quote; it scrolls sideways. From two drafts on the header has "Draft 2 of 3" between two 24 pt chevrons, 2 pt apart; one that leads nowhere has no fill and `disabledSymbol` |
+| `CommandDraftEditor` | `CommandMode/CommandDraftEditor.swift` | Editable text 15/23 with a 2 pt bar beside changed paragraphs and a dotted line in `secondaryText` under kept words; grows, then scrolls |
 | `CommandMemoryPage` | `CommandMode/CommandMemoryPage.swift` | What Command Mode remembers: groups of rows over hairlines, one open at a time on a card |
 | `.meetingPanelSurface()` | `MeetingCompanionComponents.swift` | Material on the panel radius with a hairline, for the live meeting panel and toast |
 

@@ -58,20 +58,29 @@ struct CommandSessionTests {
     #expect(session.currentReading?.reading == .content)
   }
 
-  @Test func selectionIsVersionZeroAndIsNotPastedUntouched() throws {
+  @Test func selectionIsVersionZeroAndIsPastedOnceThereIsADraft() throws {
     var session = CommandSession()
     session.setSelection("Old text.")
     #expect(session.draft == "Old text.")
     #expect(session.draftNumber == nil)
+    var untouched = session
+    #expect(!untouched.canPaste)
+    untouched.close()
+    #expect(!untouched.canReopen)
     let ticket = try need(session.receiveTranscript("shorter", turn: session.currentTurn))
     #expect(session.exchanges.last?.start == "Old text.")
+    // Without a draft only the words can be pasted.
+    var failed = session
+    failed.writingFailed(ticket: ticket)
+    #expect(failed.pastesAsSpoken)
+    #expect(failed.beginPaste()?.text == "shorter")
     Self.answer("Old.", ticket: ticket, in: &session)
     #expect(session.draftNumber == 1)
     #expect(session.previousText == "Old text.")
     session.undo()
     #expect(session.draft == "Old text.")
-    #expect(!session.canPaste)
-    check(session.beginPaste() == nil)
+    #expect(session.canPaste && !session.pastesAsSpoken)
+    #expect(session.beginPaste() == .init(text: "Old text.", here: false))
   }
 
   @Test func selectionThatArrivesAfterWritingStartedIsIgnored() throws {
@@ -81,7 +90,7 @@ struct CommandSessionTests {
     #expect(session.versions.isEmpty)
   }
 
-  @Test func undoAndRedoWalkTheVersionsAndANewOneEndsRedo() throws {
+  @Test func undoAndRedoWalkTheVersionsAndANewOneGoesToTheEnd() throws {
     var session = try Self.written("One")
     Self.answer("Two", ticket: try Self.say("change", in: &session), in: &session)
     #expect(session.canUndo && !session.canRedo)
@@ -92,18 +101,18 @@ struct CommandSessionTests {
     #expect(session.draft == "Two")
     session.undo()
     Self.answer("Three", ticket: try Self.say("other", in: &session), in: &session)
-    #expect(session.versions.map(\.text) == ["One", "Three"])
+    #expect(session.versions.map(\.text) == ["One", "Two", "Three"])
     #expect(!session.canRedo)
   }
 
-  @Test func undoneAnswerIsReportedToTheWriter() throws {
+  @Test func goingBackIsReportedToTheWriter() throws {
     var session = try Self.written("One")
     Self.answer("Two", ticket: try Self.say("change", in: &session), in: &session)
     session.undo()
     _ = try Self.say("something else", in: &session)
-    #expect(session.exchanges.last?.change == .undone)
+    #expect(session.exchanges.last?.change == .wentBack)
     #expect(session.exchanges.last?.start == "One")
-    // What was rejected is still in the session's memory.
+    // The other draft is still in the session's memory.
     #expect(session.exchanges.compactMap(\.answer?.draft) == ["One", "Two"])
   }
 
