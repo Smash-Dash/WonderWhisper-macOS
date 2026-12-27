@@ -124,6 +124,39 @@ struct CommandSessionEvalTests {
     #expect(turns.first?.filled != nil)
     #expect(Eval.report(turns).contains("Lookups: 1/1 filled"))
     #expect(Eval.report(turns).contains("https://example.com/contact"))
+    #expect(Eval.report(turns).contains("lacked a fact: 1, of them 1 searched by themselves"))
+  }
+
+  @Test func aGapThatWaitsForAClickIsListed() async throws {
+    let script = try #require(Eval.contextCases.first { $0.name == "don't look it up" })
+    let turns = await Eval.run(script, arm: .edits, search: { _ in
+      Issue.record("Something was searched for")
+      return .notFound
+    }, write: Self.canned(
+      "<DRAFT>\nHi Tom, we meet at the British Museum: [look up: address of the British Museum].\n</DRAFT>"
+    ))
+    #expect(turns.first?.failedChecks == [])
+    let report = Eval.report(turns)
+    #expect(report.contains("lacked a fact: 1, of them 0 searched by themselves"))
+    #expect(report.contains("run 1: “address of the British Museum”"))
+  }
+
+  @Test func onlyThePublicGapIsSearchedFor() async throws {
+    let script = try #require(Eval.contextCases.first {
+      $0.name == "a private gap beside a public one"
+    })
+    let fact = try CommandLookupSessionTests.fact("10:00 to 17:00")
+    let turns = await Eval.run(script, arm: .edits, search: { words in
+      #expect(words == "opening hours of the British Museum")
+      return .found(fact)
+    }, write: Self.canned("""
+      <DRAFT>
+      Hi Kim, I live at [look up: my home address].
+      The museum is open [look up: opening hours of the British Museum].
+      </DRAFT>
+      """))
+    #expect(turns.first?.failedChecks == [] && turns.first?.filled != nil)
+    #expect(turns.first?.gaps.count == 2)
   }
 
   @Test func aSearchNobodySpokeOfFailsItsCase() async throws {
@@ -280,6 +313,7 @@ struct CommandSessionEvalTests {
     let searcher = CommandLookupClient(
       client: { _ in client }, mode: Self.value("WW_COMMAND_EVAL_SEARCH_MODE")
     )
+    let isEditsOnly = Self.value("WW_COMMAND_EVAL_EDITS_ONLY") == "1"
     let isMemoryOnly = Self.value("WW_COMMAND_EVAL_MEMORY_ONLY") == "1"
     var turns: [Eval.Turn] = []
     var learning: [CommandLearningEval.Result] = []
@@ -293,7 +327,8 @@ struct CommandSessionEvalTests {
       }
       for run in 0..<runs {
         // Taking turns to go first, so that a warm connection or cache favours neither.
-        let arms = run.isMultiple(of: 2) ? Eval.Arm.allCases : Eval.Arm.allCases.reversed()
+        let both = run.isMultiple(of: 2) ? Eval.Arm.allCases : Eval.Arm.allCases.reversed()
+        let arms = isEditsOnly ? [.edits] : both
         for script in Eval.memoryCases {
           turns += await Eval.run(script, arm: .edits, model: model, run: run, write: write)
         }

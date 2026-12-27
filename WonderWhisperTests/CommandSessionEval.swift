@@ -57,6 +57,8 @@ enum CommandSessionEval {
     var problem: String?
     var failedChecks: [String] = []
     var draft = ""
+    /// The facts the answer left open, in the words of the model.
+    var gaps: [String] = []
     /// The words a search was made with, how long it took, and when the draft had its fact, both
     /// from the moment the request was sent.
     var searched: String?
@@ -197,6 +199,8 @@ enum CommandSessionEval {
       }
       session.receiveAnswer(answer, ticket: ticket)
       result.ready = DictationClock.now() - started
+      result.gaps = CommandGap.allNew(in: session.draft ?? "", since: exchange.start)
+        .map(CommandLookupQuery.words(of:))
       if session.lookup == nil,
          let gap = session.writtenGaps.first(where: { resolver.startsByItself($0.text) }) {
         lookup.withLock { $0?.isCarriedOver = true }
@@ -303,6 +307,20 @@ enum CommandSessionEval {
         )
       }
       if all.contains(where: { $0.askedAgain != nil }) { lines.append("") }
+      let open = all.filter { !$0.gaps.isEmpty }
+      if !open.isEmpty {
+        lines.append(
+          "Turns that lacked a fact: \(open.count), of them "
+            + "\(open.filter { $0.searched != nil }.count) searched by themselves. The others wait "
+            + "for a click:"
+        )
+        for turn in open where turn.searched == nil {
+          lines.append(
+            "- \(turn.name), run \(turn.run + 1): “\(turn.gaps.joined(separator: "”, “"))”"
+          )
+        }
+        lines.append("")
+      }
       let searches = turns.filter { $0.model == model && $0.searched != nil }
       if !searches.isEmpty {
         lines.append(
