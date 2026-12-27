@@ -3,7 +3,9 @@ import Testing
 @testable import WonderWhisper
 
 /// What memory and kept sessions cost where the user waits. `TEST_RUNNER_WW_MEASURE=/path` adds the
-/// numbers to that file; without it only the generous limits are checked, on a machine that does other things.
+/// numbers to that file; without it only the generous limits are checked, on a machine that does
+/// other things. The limits are for the fastest round: something that got slower shows there too,
+/// and what else the machine is doing does not.
 @MainActor
 @Suite(.serialized)
 struct CommandMemorySpeedTests {
@@ -11,12 +13,20 @@ struct CommandMemorySpeedTests {
     .map { URL(fileURLWithPath: $0) }
   private static var isMeasuring: Bool { file != nil }
   private static let rounds = isMeasuring ? 60 : 6
+  /// A busy machine gets more rounds until each has had a quiet one.
+  private static let mostRounds = 60
+  private static let margin = 20.0
 
   private static func summary(_ values: [TimeInterval]) -> (median: Double, p95: Double) {
     let sorted = values.sorted().map { $0 * 1_000 }
     return (sorted[sorted.count / 2], sorted[min(sorted.count - 1, sorted.count * 95 / 100)])
   }
 
+  private static func fastest(_ values: [TimeInterval]?) -> Double {
+    (values?.min() ?? .infinity) * 1_000
+  }
+
+  /// Writes down the median and gives the fastest, in milliseconds.
   private static func report(_ name: String, _ values: [TimeInterval]) -> Double {
     let (median, p95) = summary(values)
     if let file {
@@ -25,7 +35,7 @@ struct CommandMemorySpeedTests {
       let old = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
       try? (old + line).write(to: file, atomically: true, encoding: .utf8)
     }
-    return median
+    return fastest(values)
   }
 
   private static func records(_ count: Int) -> [CommandMemory.Record] {
@@ -47,7 +57,11 @@ struct CommandMemorySpeedTests {
     }
     defer { fixtures.forEach { $0.2?.remove() } }
     var times: [String: [TimeInterval]] = [:]
-    for _ in 0..<Self.rounds {
+    func areAllAsFast() -> Bool {
+      let limit = Self.fastest(times[fixtures[0].0]) + Self.margin
+      return fixtures.allSatisfy { Self.fastest(times[$0.0]) < limit }
+    }
+    for round in 0..<Self.mostRounds where round < Self.rounds || !areAllAsFast() {
       for (name, fixture, _) in fixtures {
         fixture.world.holdsWriter = true
         fixture.world.answer("Yes.")
@@ -59,11 +73,8 @@ struct CommandMemorySpeedTests {
         fixture.controller.close()
       }
     }
-    var medians: [Double] = []
-    for (name, _, _) in fixtures {
-      medians.append(Self.report("key-up to request, \(name)", times[name] ?? []))
-    }
-    #expect(medians.allSatisfy { $0 < medians[0] + 20 })
+    let fastest = fixtures.map { Self.report("key-up to request, \($0.0)", times[$0.0] ?? []) }
+    #expect(areAllAsFast(), "Fastest in ms: \(fastest)")
     // On its own: what is chosen, and nothing of the turn around it.
     let use = try #require(fixtures.last?.2?.use)
     let chosen = (0..<Self.rounds).map { _ -> TimeInterval in
@@ -77,7 +88,7 @@ struct CommandMemorySpeedTests {
 
   /// A dictation ends with an entry in History, which looks for sessions to take along.
   @Test func aDictationIsSavedAsFastWithKeptSessions() async throws {
-    var medians: [Double] = []
+    var fastest: [Double] = []
     for count in [0, 200] {
       let fixture = try CommandSessionArchiveTests.Fixture(limit: 200)
       defer { fixture.remove() }
@@ -101,7 +112,7 @@ struct CommandMemorySpeedTests {
         _ = await fixture.archive.session(UUID())
         disk.append(DictationClock.now() - start)
       }
-      medians.append(Self.report("saving an entry, \(count) sessions kept", caller))
+      fastest.append(Self.report("saving an entry, \(count) sessions kept", caller))
       _ = Self.report("until it is on disk, \(count) sessions kept", disk)
       if count > 0 {
         var found: [TimeInterval] = [], listed: [TimeInterval] = []
@@ -117,7 +128,7 @@ struct CommandMemorySpeedTests {
         _ = Self.report("reading the list of \(count)", listed)
       }
     }
-    #expect(medians[1] < medians[0] + 20)
+    #expect(fastest[1] < fastest[0] + Self.margin)
   }
 
   /// At launch and before a dictation nothing of this is read: not the sessions, not the memory.

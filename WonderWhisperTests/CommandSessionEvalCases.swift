@@ -17,9 +17,10 @@ extension CommandSessionEval.Check {
     }
   }
 
-  /// A fact in a sentence: no word twice in a row, as in "330 metres tall tall".
+  /// A fact in a sentence: no word twice in a row, as in "330 metres tall tall". One that ends a
+  /// sentence can start the next.
   static let readsOn = Self(name: "has no word twice in a row") { _, after, _ in
-    after.range(of: #"(?i)\b(\w+)\W+\1\b"#, options: .regularExpression) == nil
+    after.range(of: #"(?i)\b(\w+)[^\w.!?]+\1\b"#, options: .regularExpression) == nil
   }
 
   static func lacks(_ words: String...) -> Self {
@@ -72,8 +73,9 @@ extension CommandSessionEval.Check {
       return !words.contains(where: searched.contains)
     }
   }
+  /// One to look up, or a plain "[address]" for what only the user knows or wants to fill in.
   static let leavesAGap = Self(name: "leaves a gap") { _, after, _ in
-    after.contains(CommandAnswerParser.gapStart)
+    after.range(of: #"\[[^\]]+\]"#, options: .regularExpression) != nil
   }
 
   static let changesText = Self(name: "changes the text") { before, after, _ in before != after }
