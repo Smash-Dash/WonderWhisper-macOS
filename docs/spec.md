@@ -262,6 +262,10 @@ started, only when the user says so.
     address of", "put their opening hours in"). This is recognised in English. Any other turn makes
     one request, as before. A private detail ("my address", "her number", "their home address")
     never starts one.
+  - A fact the model writes from memory instead is not used: when the turn asks for one, there are
+    no brackets, and the answer has a number or a name that is nowhere in the request, it is asked
+    once more to leave the brackets, and the search runs. A fact that is in the draft, on the
+    screen or in the notes may stay. If the second answer still has such a number it is refused.
   - When the brackets are there and no search was started, the panel offers "Look it up" (⌘R),
     also after later turns. That click is the request, in any language. It is not offered while
     lookups are off, the gateway has no search, or a search runs for another draft.
@@ -280,7 +284,8 @@ started, only when the user says so.
     its words are sent end the search. A late result changes nothing.
   - What comes back is one line of plain text of at most 300 characters, with a page the search
     itself reports. Anything else counts as not found: tags, brackets, or a link or email address
-    nobody asked for. It can lock nothing and start no other search.
+    nobody asked for. It can lock nothing and start no other search. Words the sentence already has
+    around the brackets are not put in twice ("is … tall").
   - The page is named under the draft and opens in the default browser by a click only. It must be
     https and is never pasted.
   - Nothing reliable found, a failed search, lookups switched off, or a model on Vercel or a local

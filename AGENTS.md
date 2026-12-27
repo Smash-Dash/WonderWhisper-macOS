@@ -226,7 +226,8 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   draft, through `CommandGap.filling` and the block edits. `CommandSession` says which search is
   current; the controller cancels every other one. A search belongs to a version and its
   descendants (`line(of:)`), never to `cursor`: only `isSearching` is about the search itself, all
-  the panel asks is about the draft on screen.
+  the panel asks is about the draft on screen. `CommandGuessedFact` refuses a fact the writer wrote
+  from memory in such a turn; it uses the turn's one second request.
 - Context besides the field is a `CommandReference`: `CommandSurroundings` reads it during the first
   turn (`CommandWindowTextReader`, or `CommandBeeperReader`) and is never waited for;
   `CommandNotesReader` runs when a turn asks for notes. New sources belong there: escaped, listed in
