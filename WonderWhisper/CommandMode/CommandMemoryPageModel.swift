@@ -33,11 +33,14 @@ final class CommandMemoryPageModel {
   struct FocusRequest: Equatable {
     let row: UUID
     var isCentred = false
+    /// The row is being edited: the keyboard goes to its text field.
+    var isField = false
     private let id = UUID()
 
-    init(row: UUID, isCentred: Bool = false) {
+    init(row: UUID, isCentred: Bool = false, isField: Bool = false) {
       self.row = row
       self.isCentred = isCentred
+      self.isField = isField
     }
   }
 
@@ -213,13 +216,13 @@ final class CommandMemoryPageModel {
   var keepsDraft: Bool { editor != .add && draft != CommandMemoryDraft() }
 
   func startAdding() {
-    clearEditor()
+    guard leaveEditor() else { return }
     editor = .add
   }
 
   func startEditing(_ id: UUID) {
     guard let record = record(id) else { return report(.init(text: CommandMemoryCopy.missing)) }
-    clearEditor()
+    guard leaveEditor() else { return }
     rememberOrder()
     editBase = record
     editedText = record.preference.statement
@@ -237,6 +240,18 @@ final class CommandMemoryPageModel {
     focus(row)
   }
 
+  /// Every way to another editor asks this first. An edit with changed text stays open and gets
+  /// the keyboard, because only saving or cancelling may end it. Any other editor closes.
+  private func leaveEditor() -> Bool {
+    if case .edit(let id) = editor, let base = editBase, edited(base) != base.preference {
+      report(.init(text: CommandMemoryCopy.finishEdit, isProblem: true))
+      focusRequest = FocusRequest(row: id, isCentred: true, isField: true)
+      return false
+    }
+    clearEditor()
+    return true
+  }
+
   /// No edited text stays behind, least of all that of a memory that was deleted. A new memory
   /// that is not finished does: only adding or cancelling it ends it.
   private func clearEditor() {
@@ -244,6 +259,7 @@ final class CommandMemoryPageModel {
     editBase = nil
     changedMeanwhile = nil
     editedText = ""
+    if notice?.text == CommandMemoryCopy.finishEdit { notice = nil }
   }
 
   func askToDelete(_ id: UUID) {
@@ -275,8 +291,8 @@ final class CommandMemoryPageModel {
 
   func show(_ id: UUID) {
     guard record(id) != nil else { return report(.init(text: CommandMemoryCopy.missing)) }
+    guard leaveEditor() else { return }
     notice = nil
-    clearEditor()
     openRow = id
     focusRequest = FocusRequest(row: id, isCentred: true)
   }
@@ -409,7 +425,7 @@ final class CommandMemoryPageModel {
       // A second press, after the first one was saved.
       guard status(of: record) != .active else { return }
       if editor != .use(id), !effects(ofUsing: record).isEmpty {
-        clearEditor()
+        guard leaveEditor() else { return }
         rememberOrder()
         editor = .use(id)
         return

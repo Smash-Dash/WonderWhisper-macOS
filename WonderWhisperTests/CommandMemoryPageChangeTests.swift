@@ -125,6 +125,7 @@ struct CommandMemoryPageChangeTests {
     model.editedText = "Write 14 Dec"
     let save = Task { await model.saveEdit() }
     await until("it is being saved") { fixture.gate.holdsASave }
+    model.closeEditor()
     model.startEditing(other.id)
     let focus = model.focusRequest
     fixture.gate.isClosed = false
@@ -344,6 +345,40 @@ struct CommandMemoryPageChangeTests {
     model.askToDeleteEverything()
     await model.confirm()
     #expect(isClear() && model.editor == nil && model.memory.records.isEmpty)
+  }
+
+  @Test func anUnfinishedEditStaysWhileOthersAreDeleted() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let model = try await fixture.model([Fixture.signOff, Fixture.mailDates])
+    let id = Fixture.mailDates.id
+    model.startEditing(id)
+    model.editedText = "Write 14 Dec"
+    model.askToDelete(Fixture.signOff.id)
+    await model.confirm()
+    #expect(model.memory.records.map(\.id) == [id] && model.notice?.text == Copy.deleted)
+    #expect(model.editor == .edit(id) && model.editedText == "Write 14 Dec")
+    model.askToDeleteEverything()
+    await model.confirm()
+    #expect(model.memory.records.isEmpty && model.editor == nil && model.editedText.isEmpty)
+  }
+
+  /// Nobody loses a word to a save that fails after they went on.
+  @Test func anEditThatIsBeingSavedStaysUntilItIsSaved() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let model = try await fixture.model([Fixture.signOff, Fixture.mailDates])
+    fixture.gate.isClosed = true
+    model.startEditing(Fixture.mailDates.id)
+    model.editedText = "Write 14 Dec"
+    let save = Task { await model.saveEdit() }
+    await until("it is being saved") { fixture.gate.holdsASave }
+    model.startAdding()
+    fixture.gate.failure = .fileWriteOutOfSpace
+    fixture.gate.isClosed = false
+    await save.value
+    #expect(model.notice?.text == Copy.saveFailed)
+    #expect(model.editor == .edit(Fixture.mailDates.id) && model.editedText == "Write 14 Dec")
   }
 
   @Test func aFailedUndoCanBeTriedAgain() async throws {

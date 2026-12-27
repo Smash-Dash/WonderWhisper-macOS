@@ -231,7 +231,8 @@ What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.
   a way on. All wording is in `CommandMemoryCopy`. Actions go through `inOrder`: each waits for the
   one before it and looks again at what is there, so none is dropped while another is being saved.
   `reconcile()` handles a memory that changed or went while an editor or a question is about it;
-  what the user typed is never lost to it and never overwrites it unseen.
+  what the user typed is never lost to it and never overwrites it unseen. Whatever opens another
+  editor asks `leaveEditor()` first, which keeps an edit with changed text open.
 - `CommandMemory.sideEffects` applies a change to a copy to show what it does to other memories.
 - Draw the line around anything with controls in it with `surfaceOutline`. A `strokeBorder` overlay
   takes the clicks at some heights on macOS 26 only, so tests on macOS 27 don't notice.

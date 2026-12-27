@@ -98,6 +98,7 @@ enum CommandMemoryCopy {
   }
 
   // Edit
+  static let finishEdit = "Save or cancel your change first."
   static let changedMeanwhile = "This memory changed while you were editing. It’s now:"
   static func place(of record: Record, appName: (String) -> String) -> String {
     if case .app(let id) = record.scope { return onlyIn(appName(id)) }

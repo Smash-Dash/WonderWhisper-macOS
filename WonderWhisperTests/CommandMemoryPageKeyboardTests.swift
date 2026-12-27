@@ -189,6 +189,33 @@ struct CommandMemoryPageKeyboardTests {
     }
   }
 
+  @Test func anUnfinishedEditComesBackIntoView() async throws {
+    let height = CGSize(width: 880, height: 420)
+    try await withStage(try Fixture.many(), size: height) { stage, model in
+      let rows = model.groups.flatMap(\.records).map(\.id)
+      model.startEditing(rows[0])
+      await stage.settle()
+      try await stage.type("Always sign off with “Best”", into: ID.editField)
+      let scroll = try #require(stage.views(NSScrollView.self).first { $0.documentView != nil })
+      let end = try #require(scroll.documentView).frame.height - scroll.contentSize.height
+      for step in 1...8 {
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: end * CGFloat(step) / 8))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        await stage.settle(seconds: 0.1)
+      }
+      #expect(scroll.contentView.bounds.minY > 400)
+      let other = try #require(rows.last { stage.has(ID.row(.menu, $0)) })
+      model.startEditing(other)
+      await stage.settle(seconds: 0.8)
+      #expect(model.editor == .edit(rows[0]))
+      let field = try stage.frame(ID.editField)
+      // Clear of the notice at the bottom.
+      #expect(field.minY > 70 && field.maxY < height.height, "\(field)")
+      let editor = try #require(stage.window.firstResponder as? NSTextView)
+      #expect(editor.string == "Always sign off with “Best”")
+    }
+  }
+
   @Test func theKeyboardGoesBackToTheRowOrItsNeighbour() async throws {
     let (first, second) = (Fixture.signOff, Fixture.mailDates)
     let last = Fixture.said("Use short words", topic: "words", in: .app(Fixture.safari))

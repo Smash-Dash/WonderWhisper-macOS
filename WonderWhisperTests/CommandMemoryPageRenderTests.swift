@@ -174,6 +174,11 @@ struct CommandMemoryPageRenderTests {
       model.draft.statement = "Use short words"
       model.startEditing(records[2].id)
     }
+    try await render("47-finish-edit-first", records) { model in
+      model.startEditing(records[2].id)
+      model.editedText = "Start with “Hello” and the first name"
+      model.startAdding()
+    }
     try await render("45-long-topic", records) { model in
       model.startAdding()
       model.draft.statement = "Use short words"

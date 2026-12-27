@@ -13,7 +13,7 @@ struct CommandMemoryEditCard: View {
       HStack(spacing: DesignTokens.Spacing.xSmall) {
         CommandMemoryField(
           label: Copy.statement, prompt: Copy.statementPrompt, text: $model.editedText,
-          startsFocused: true, onSubmit: save
+          startsFocused: true, focusRequest: model.focusRequest, onSubmit: save
         )
         .hitTestAnchor(ControlID.editField)
         CommandMemoryEditorButtons(
@@ -318,6 +318,7 @@ private struct CommandMemoryField: View {
   @Binding var text: String
   var size: CGFloat = 14
   var startsFocused = false
+  var focusRequest: CommandMemoryPageModel.FocusRequest?
   let onSubmit: () -> Void
 
   @FocusState private var isFocused: Bool
@@ -349,6 +350,9 @@ private struct CommandMemoryField: View {
         guard startsFocused else { return }
         await Task.yield()
         isFocused = true
+      }
+      .onChange(of: focusRequest) { _, request in
+        if request?.isField == true { isFocused = true }
       }
       .accessibilityLabel(label)
   }

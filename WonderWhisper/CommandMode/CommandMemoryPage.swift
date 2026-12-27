@@ -41,7 +41,14 @@ struct CommandMemoryPage: View {
       }
       .onChange(of: model.focusRequest) { _, request in
         guard let request else { return }
-        focus(request.row, proxy, anchor: request.isCentred ? .center : nil)
+        let anchor: UnitPoint? = request.isCentred ? .center : nil
+        if request.isField {
+          // The field takes the keyboard itself.
+          focusing?.cancel()
+          proxy.scrollTo(request.row, anchor: anchor)
+        } else {
+          focus(request.row, proxy, anchor: anchor)
+        }
       }
     }
     .disabled(model.confirmation != nil)

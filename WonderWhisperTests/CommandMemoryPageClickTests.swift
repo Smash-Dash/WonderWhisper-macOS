@@ -322,6 +322,62 @@ struct CommandMemoryPageClickTests {
     }
   }
 
+  // MARK: - An edit that isn’t finished
+
+  enum Route: CaseIterable { case add, continueAdding, edit, use, show }
+
+  @Test(arguments: Route.allCases)
+  func anUnfinishedEditStaysOpen(whenLeavingBy route: Route) async throws {
+    let edited = Fixture.mailDates
+    let everywhere = Fixture.said("Write dates as 2026-12-14", .format, topic: "dates")
+    let suspended = try Fixture.suspended()
+    let lists = Fixture.said("Use numbered lists", .format, topic: "lists",
+                             in: .app(Fixture.notes), days: 3)
+    try await withStage([edited, everywhere, suspended, lists]) { stage, model, _ in
+      if route == .continueAdding {
+        try await stage.click(ID.add)
+        try await stage.type("Use short words", into: ID.statement)
+      }
+      if route == .show {
+        try await stage.choose(Copy.useEverywhere, in: ID.row(.menu, edited.id))
+        await stage.until("refused") { model.notice?.action == .show(everywhere.id) }
+      }
+      try await stage.choose(Copy.edit, in: ID.row(.menu, edited.id))
+      try await stage.type("Write 14 Dec", into: ID.editField)
+      let draft = model.draft
+      @MainActor func leave() async throws {
+        switch route {
+        case .add, .continueAdding: try await stage.click(ID.add)
+        case .edit: try await stage.choose(Copy.edit, in: ID.row(.menu, lists.id))
+        case .use: try await stage.click(ID.row(.use, suspended.id))
+        case .show: try await stage.click(ID.show)
+        }
+      }
+      stage.window.makeFirstResponder(nil)
+      await stage.settle()
+      try await leave()
+      await stage.settle()
+      #expect(model.editor == .edit(edited.id) && model.editedText == "Write 14 Dec")
+      #expect(model.notice == .init(text: Copy.finishEdit, isProblem: true))
+      #expect(model.draft == draft && model.openRow == nil)
+      #expect(stage.window.firstResponder is NSTextView, "the field has the keyboard")
+
+      // Cancel ends the notice with the edit. An edit without a change stops nobody.
+      try await stage.click(ID.cancel)
+      #expect(model.editor == nil && model.notice == nil && model.editedText.isEmpty)
+      try await stage.choose(Copy.edit, in: ID.row(.menu, edited.id))
+      if route == .show { model.show(everywhere.id) } else { try await leave() }
+      await stage.settle()
+      switch route {
+      case .add, .continueAdding: #expect(model.editor == .add && model.draft == draft)
+      case .edit: #expect(model.editor == .edit(lists.id))
+      case .use: #expect(model.editor == .use(suspended.id))
+      case .show: #expect(model.editor == nil && model.openRow == everywhere.id)
+      }
+      #expect(model.notice == nil)
+    }
+  }
+
   // MARK: - Notices and store states
 
   @Test func showGoesToTheMemoryInTheWay() async throws {
