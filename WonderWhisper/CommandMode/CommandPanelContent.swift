@@ -4,7 +4,9 @@ import Foundation
 enum CommandPanelAction: String, CaseIterable, Sendable {
   case paste
   case escape
+  /// Shows the draft before the one on screen.
   case undo
+  /// Shows the draft after it.
   case redo
   case copy
   case retry
@@ -19,10 +21,10 @@ struct CommandPanelContent: Equatable {
   enum Text: Equatable {
     /// The words as spoken.
     case spoken(String)
-    /// A draft still being written; its end is dimmed.
-    case arriving(String)
-    /// `changed` are the lines that differ from the version before.
-    case draft(String, changed: Set<Int>, isEditable: Bool)
+    /// A draft still being written; `line` is dimmed, or its end when that is nil.
+    case arriving(String, line: Int? = nil)
+    /// `changed` are the lines that differ from the version before, `kept` the locked words.
+    case draft(String, changed: Set<Int>, kept: [NSRange] = [], isEditable: Bool)
   }
 
   struct Notice: Equatable {
@@ -30,6 +32,16 @@ struct CommandPanelContent: Equatable {
     var title: String
     var detail: String?
     var tone: Tone
+  }
+
+  /// Words that stay as they are.
+  struct Lock: Equatable {
+    var phrase: String
+    /// Whether the user can let them change now.
+    var isRemovable: Bool
+
+    /// Identifies the control that does it, by its place in the row.
+    static func controlID(_ index: Int) -> String { "command.panel.unlock.\(index)" }
   }
 
   struct Quote: Equatable {
@@ -45,13 +57,25 @@ struct CommandPanelContent: Equatable {
     var title: String
   }
 
+  /// The controls that show another draft.
+  struct Stepper: Equatable {
+    var hasPrevious: Bool
+    var hasNext: Bool
+    /// Says where the first control leads.
+    var previousTitle = CommandPanelCopy.previousDraft
+  }
+
   struct Button: Equatable {
     var title: String
     var isEnabled: Bool
   }
 
+  /// Which draft is on screen.
   var badge: String?
+  /// The two controls beside `badge`; nil while there is nowhere to go.
+  var stepper: Stepper?
   var text: Text
+  var locks: [Lock] = []
   var quote: Quote?
   var notices: [Notice] = []
   /// What is happening, when that is all the footer says.
@@ -69,18 +93,25 @@ struct CommandPanelContent: Equatable {
       action: nil, cap: shortcut,
       title: draft == nil ? CommandPanelCopy.talk : CommandPanelCopy.change
     )
-    let undo = Key(action: .undo, cap: "⌘Z", title: CommandPanelCopy.undo)
+    let copy = Key(action: .copy, cap: "⌘C", title: CommandPanelCopy.copy)
     let close = Key(action: .escape, cap: "Esc", title: CommandPanelCopy.close)
 
-    badge = session.draftNumber.map(CommandPanelCopy.draft)
-      ?? (session.currentVersion == nil ? nil : CommandPanelCopy.original)
+    badge = Self.badge(for: session)
+    if session.versions.count > 1 {
+      stepper = Stepper(
+        hasPrevious: session.canUndo, hasNext: session.canRedo,
+        previousTitle: session.hasSelection && session.draftNumber == 1
+          ? CommandPanelCopy.showOriginal : CommandPanelCopy.previousDraft
+      )
+    }
     if let draft {
       text = .draft(
         draft,
         changed: session.draftNumber == nil
           ? [] : CommandChangedLines.changed(from: session.previousText, to: draft),
-        isEditable: session.canEdit
+        kept: Self.ranges(of: session.lockedPhrases, in: draft), isEditable: session.canEdit
       )
+      locks = session.lockedPhrases.map { Lock(phrase: $0, isRemovable: session.canUnlock) }
     } else {
       text = .spoken(session.unansweredText ?? liveText)
     }
@@ -99,7 +130,7 @@ struct CommandPanelContent: Equatable {
       keys = [close]
 
     case .writing:
-      if let partial = session.partial { text = .arriving(partial) }
+      if let partial = session.partial { text = .arriving(partial, line: session.partialLine) }
       quote = draft == nil && session.partial == nil
         ? nil : session.exchanges.last?.spoken.last.map { Quote(words: $0.transcript) }
       keys = [Key(action: .escape, cap: "Esc", title: CommandPanelCopy.stop)]
@@ -109,11 +140,11 @@ struct CommandPanelContent: Equatable {
       quote = Self.quote(for: session)
       notices = Self.notices(for: session)
       if session.placeMismatch != nil, session.state == .ready {
-        keys = [Key(action: .copy, cap: "⌘C", title: CommandPanelCopy.copy), close]
+        keys = [copy, close]
       } else if session.canRetry {
         keys = [Key(action: .retry, cap: "⌘R", title: CommandPanelCopy.tryAgain), close]
       } else {
-        keys = [talkAgain] + (session.canUndo ? [undo] : []) + [close]
+        keys = [talkAgain] + (draft?.isEmpty == false ? [copy] : []) + [close]
       }
       if session.hasPaste || session.state == .ready {
         let title = session.pastesAsSpoken ? CommandPanelCopy.pasteAsSpoken : CommandPanelCopy.paste
@@ -126,11 +157,24 @@ struct CommandPanelContent: Equatable {
     case .pasted:
       if let draft { text = .draft(draft, changed: [], isEditable: false) }
       notices = [Notice(title: CommandPanelCopy.unconfirmed, tone: .attention)]
-      keys = [Key(action: .copy, cap: "⌘C", title: CommandPanelCopy.copy), close]
+      keys = [copy, close]
 
     case .closed:
       break
     }
+  }
+
+  /// The name of the draft on screen; nil without one.
+  static func badge(for session: CommandSession) -> String? {
+    if let number = session.draftNumber {
+      return CommandPanelCopy.draft(number, of: session.draftCount)
+    }
+    guard session.currentVersion != nil else { return nil }
+    return session.draftCount == 0 ? CommandPanelCopy.selection : CommandPanelCopy.original
+  }
+
+  private static func ranges(of phrases: [String], in draft: String) -> [NSRange] {
+    phrases.flatMap { CommandLockedPhrase.ranges(of: $0, in: draft) }.map { NSRange($0, in: draft) }
   }
 
   private static func quote(for session: CommandSession) -> Quote? {
@@ -156,6 +200,12 @@ struct CommandPanelContent: Equatable {
         ))
       case .noSpeech: notices.append(Notice(title: CommandPanelCopy.noSpeech, tone: .attention))
       case .writing: notices.append(Notice(title: CommandPanelCopy.writerFailed, tone: .failure))
+      case .lock(let phrases):
+        notices.append(Notice(
+          title: CommandPanelCopy.keptWordsWouldChange(phrases), tone: .attention
+        ))
+      case .outsideScope:
+        notices.append(Notice(title: CommandPanelCopy.restWouldChange, tone: .attention))
       case .stopped: notices.append(Notice(title: CommandPanelCopy.stopped, tone: .attention))
       }
     }

@@ -17,6 +17,8 @@ final class CommandPanelController: CommandPanelPresenting {
   private let orderFront: (NSPanel) -> Void
   /// Gives the panel the keyboard. Tests never take it.
   private let makeKey: (NSPanel) -> Void
+  /// Has VoiceOver say something.
+  private let announce: @MainActor (String, NSPanel) -> Void
   let window = CommandPanelWindow()
   private var clickMonitor: Any?
   private var announced: CommandSession.State?
@@ -27,13 +29,17 @@ final class CommandPanelController: CommandPanelPresenting {
     commandMode: CommandModeController, shortcut: @escaping () -> String,
     level: AnyPublisher<Float, Never>, heard: AnyPublisher<String, Never>,
     orderFront: @escaping (NSPanel) -> Void = { $0.orderFrontRegardless() },
-    makeKey: @escaping (NSPanel) -> Void = { $0.makeKey() }
+    makeKey: @escaping (NSPanel) -> Void = { $0.makeKey() },
+    announce: @escaping @MainActor (String, NSPanel) -> Void = {
+      CommandPanelController.announce($0, in: $1)
+    }
   ) {
     self.commandMode = commandMode
     self.shortcut = shortcut
     self.level = level
     self.orderFront = orderFront
     self.makeKey = makeKey
+    self.announce = announce
     window.onAction = { [weak self] in self?.perform($0) }
     commandMode.panel = self
     heard.sink { [weak commandMode] in commandMode?.hear($0) }.store(in: &cancellables)
@@ -50,6 +56,7 @@ final class CommandPanelController: CommandPanelPresenting {
           NSRunningApplication(processIdentifier: $0.processIdentifier)?.icon
         },
         onAction: { [weak self] in self?.perform($0) },
+        onUnlock: { [weak commandMode] in commandMode?.unlock($0) },
         onHeight: { [weak self] in self?.fit(height: $0) },
         onState: { [weak self] in self?.stateChanged($0) }
       ))
@@ -84,12 +91,28 @@ final class CommandPanelController: CommandPanelPresenting {
     switch action {
     case .paste: commandMode.paste()
     case .escape: commandMode.escape()
-    case .undo: commandMode.undo()
-    case .redo: commandMode.redo()
+    case .undo: step(commandMode.undo)
+    case .redo: step(commandMode.redo)
     case .copy: commandMode.copy()
     case .retry: commandMode.retry()
     case .flipReading: commandMode.flipReading()
     }
+  }
+
+  /// Shows another draft and says which one it is.
+  private func step(_ show: () -> Void) {
+    let before = commandMode.session?.currentVersion?.id
+    show()
+    guard let session = commandMode.session, session.currentVersion?.id != before,
+          let badge = CommandPanelContent.badge(for: session) else { return }
+    announce(badge, window)
+  }
+
+  static func announce(_ message: String, in window: NSPanel) {
+    NSAccessibility.post(
+      element: window, notification: .announcementRequested,
+      userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue]
+    )
   }
 
   // MARK: - Following the session
@@ -107,15 +130,14 @@ final class CommandPanelController: CommandPanelPresenting {
     switch state {
     case .ready: message = "Draft ready"
     case .failed(.writing): message = CommandPanelCopy.writerFailed
+    case .failed(.lock(let phrases)): message = CommandPanelCopy.keptWordsWouldChange(phrases)
+    case .failed(.outsideScope): message = CommandPanelCopy.restWouldChange
     case .failed(.noSpeech): message = CommandPanelCopy.noSpeech
     case .failed(.transcription(let isInHistory)):
       message = CommandPanelCopy.transcriptionFailed(isInHistory: isInHistory)
     default: return
     }
-    NSAccessibility.post(
-      element: window, notification: .announcementRequested,
-      userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue]
-    )
+    announce(message, window)
   }
 
   private func focusText() {
@@ -194,6 +216,7 @@ struct CommandPanelRoot: View {
   let maximumHeight: CGFloat
   let icon: NSImage?
   let onAction: (CommandPanelAction) -> Void
+  let onUnlock: (String) -> Void
   let onHeight: (CGFloat) -> Void
   let onState: (CommandSession.State) -> Void
 
@@ -210,7 +233,8 @@ struct CommandPanelRoot: View {
           maximumHeight: maximumHeight,
           level: level,
           onAction: onAction,
-          onEdit: { commandMode.edit($0) }
+          onEdit: { commandMode.edit($0) },
+          onUnlock: onUnlock
         )
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
         .onChange(of: session.state, initial: true) { _, state in onState(state) }

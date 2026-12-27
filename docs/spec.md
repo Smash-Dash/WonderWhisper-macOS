@@ -154,7 +154,8 @@ engine menu). Issue #23.
 
 ## Command Mode
 
-Paper page "Command Mode" (Listening, Writing, Ready, Place changed, Model failed). Issue #224.
+Paper page "Command Mode" (Listening, Writing, Ready, Locked words, Place changed, Model failed).
+Issues #224 and #225.
 
 ### Why
 
@@ -175,11 +176,74 @@ started, only when the user says so.
   that grows too long old drafts are left out until half of it remains, oldest first, never the current draft, the
   instructions or protected phrases. Rules the user edited under Command are sent as writing
   instructions; the built-in ones are not.
-- Changed paragraphs have a bar beside them. Every change and hand edit is a draft of its own that
-  Undo and Redo move between.
+- **Changing a part:** the draft goes to the model with its lines numbered. For a request about a
+  part of it the model names the lines it may change and sends only those. The app copies every
+  other line, its line end and the empty lines around it byte for byte. An answer that touches a
+  line it did not name, a line that does not exist or an older draft is refused as a whole.
+  Requests about all of the text ("shorter", "in German") get the whole text back.
+- When the user says to leave the rest alone ("don't touch the rest", "only change …") an answer
+  that still claims the whole text, in one word or line by line, is refused, whatever the model
+  says. The second answer may change only lines the first one named, whether or not the first one
+  kept to them itself. An answer without such a list, or with an empty one, names the lines its
+  edits are for; when there are none either, the second has to name its lines, and never all of
+  them. This holds for a turn that is answered together with later ones, after a failure or an
+  interruption, until one of those speaks of the whole text ("rewrite the whole thing") or starts
+  by taking it back ("never mind"). It is recognised in English; in other languages the lines the
+  model named still hold.
+- An answer with a tag that is broken, unclosed or inside the text is refused. In a text that is one
+  of the tags in capitals, whole or cut off where the text ends, and a cut or misspelt closing tag
+  where it ends ("Clean text</DRAF>"). Everything else is text, however much it looks like a tag:
+  "<PENDING>", "if (SCORE>10)", "<DRAF>" in the middle, HTML and code. So is a closing tag at the
+  end that was in the draft before or was said. A part of the answer only ends at a closing tag in
+  the same case as its opening one: "</draft>" in a "<DRAFT>" is text. Line numbers the model copied
+  along are removed only where they are the numbers of those lines; "3| " the user wrote stays.
+- A text that ends in the middle is refused too, also for a first draft: it is shown while it
+  arrives, and asked for once more when it stops there. An answer that the provider reports as cut
+  at its length limit is a failure at once, because a second one would end there too. A text is
+  not shown while nobody can tell which lines it may change. A whole new text is shown as it comes,
+  also while protected words are still missing in it. The old draft is back when it ends without
+  them.
+- **Kept words:** "Don't change …" and "Keep the word …" lock those exact words, or a whole line,
+  for the rest of the session. They must be in the draft letter for letter; otherwise nothing is
+  locked and nothing is shown. When the user does not say the words themselves ("don't change the
+  greeting") the model picks them, only from the draft as it was before the turn; a line number
+  that belongs to another draft picks nothing. The panel underlines them with dots and lists them
+  under the draft, each with a × that lets them go. "You can change it now" does the same for one
+  of them, naming the words for those, and "you can change them all" for several. Locking and
+  letting go by voice are recognised in English only.
+- Only what the user says can lock or let go of words, never the screen, the clipboard, the field,
+  a selection or the draft, and never words that are used as text.
+- Every finished answer is checked. One that is refused, because it alters kept words, changes
+  more than the user allowed or cannot be used, is asked for once more by itself; the panel goes
+  back to the draft and keeps writing. After edits that cannot be used that is a full redraft,
+  with kept words put back and only the lines the first answer named changed, unless the second
+  names its lines itself. Words the first answer was asked to keep are kept and locked, whether
+  the second one names them or not. If the second answer is refused too the draft and the words
+  stay, the panel says why, and Try again sends one more request. It is held to the lines the
+  refused answers named, as long as nothing more is said.
+- The user may change kept words by hand. A lock holds in every draft that has the words, and
+  Reopen keeps it, with two exceptions: a turn that only locked words, or only let them go, holds
+  from its own draft on, and words that are used as text lock nothing. × lets go in all
+  drafts, and Try again does not lock the words again; only saying it anew does.
+- While edits arrive the panel shows the whole draft and follows the line being written. It shows
+  only what the finished answer could still be used for: words that stay are there all the time, a
+  line with such words waits until they are written, and the start of a tag waits until it is
+  known what it is. When it turns out that the answer cannot be used, the draft is back at once.
+- Changed paragraphs have a bar beside them, compared with the draft they were made from.
+- **Drafts:** every change and every stretch of typing is a draft of its own with a fixed number.
+  From the second on the header shows "‹ Draft 2 of 3 ›"; the chevrons, ⌘[ and ⌘], and ⌘Z and ⇧⌘Z
+  all do the same: show the draft before or after. The draft on screen is the draft: Paste, Paste
+  here, Copy, typing, kept words, "Use as text" and the next spoken change all work on it. Looking
+  at another draft changes nothing. A change or typing in an older draft adds a new one at the end;
+  no draft is ever removed, and a reopened session has them all. Text that was selected at the
+  start is "Original", the step before Draft 1; it works like any draft, so a paste of it puts the
+  old text back. Before Draft 1 the selected text has no Paste. While a turn is heard, written or
+  pasted the chevrons wait. The model is told when the user went back, and which draft it starts
+  from.
 - Keys: the shortcut talks again, Return pastes, Shift-Return makes a new line, Esc cancels,
-  stops or closes, Tab uses the words the other way, ⌘Z / ⇧⌘Z undo and redo, ⌘C copies, ⌘R tries
-  again. Every one but the shortcut, Shift-Return and Redo is also a control. The app behind the
+  stops or closes, Tab uses the words the other way, ⌘[ / ⌘] and ⌘Z / ⇧⌘Z show the previous and
+  the next draft, ⌘C copies, ⌘R tries again. Every one but the shortcut and Shift-Return is also a
+  control. The app behind the
   panel stays active.
 - **Paste** checks the place again as the last thing before the insertion: app, window number,
   title, focused field, password fields and, when it replaces one, the selection. If anything
@@ -212,10 +276,13 @@ started, only when the user says so.
 - A fact the model was not given and would have to look up is left as `[look up: …]`, and the panel
   says so.
 - "Reopen Last Command" in the menu bar menu brings the last session back until the app quits. A
-  session that was pasted already is only pasted again with "Paste here".
+  session that was pasted already is only pasted again with "Paste here", which Return presses too:
+  the draft on screen, the Original included, goes to where the cursor or the selection is now, and
+  the panel says so.
 - History gets one entry per session, when it is pasted or closed, with all its words and the
-  draft as it was then. Only a later change to a reopened session adds another. History does not
-  say whether a draft was pasted.
+  draft on screen. When that is the Original or an emptied draft, a close keeps the newest draft
+  with text. A reopened session only adds an entry for something that is not there yet. History
+  does not say whether a draft was pasted.
 - The recording is kept with a session of one turn. With more turns the recordings are deleted:
   "transcribe again" in History would replace the words of the whole session with those of one.
 - English text is written in American spelling on a Mac set to the United States and in British

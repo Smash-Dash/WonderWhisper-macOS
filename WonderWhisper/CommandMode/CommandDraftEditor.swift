@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The text of the Command panel: the draft, editable when the session allows it, with a bar
-/// beside the lines that changed. As tall as its text, up to `maximumHeight`; then it scrolls.
+/// beside the lines that changed and a dotted line under words that are kept. As tall as its text, up to `maximumHeight`; then it scrolls.
 struct CommandDraftEditor: NSViewRepresentable {
   static let controlID = "command.panel.draft"
   private static let lineHeight: CGFloat = 23
@@ -54,17 +54,21 @@ struct CommandDraftEditor: NSViewRepresentable {
     var changed: Set<Int> = []
     var isEditable = false
     var isArriving = false
+    var arrivingLine: Int?
+    var kept: [NSRange] = []
     var color = NSColor(DesignTokens.Palette.primary)
     switch text {
     case .spoken(let words):
       shown = words
       color = NSColor(DesignTokens.Palette.CommandPanel.spokenText)
-    case .arriving(let draft):
+    case .arriving(let draft, let line):
       shown = draft
       isArriving = true
-    case .draft(let draft, let lines, let editable):
+      arrivingLine = line
+    case .draft(let draft, let lines, let ranges, let editable):
       shown = draft
       changed = lines
+      kept = ranges
       isEditable = editable
     }
     let isNew = textView.string != shown
@@ -72,13 +76,17 @@ struct CommandDraftEditor: NSViewRepresentable {
     textView.isEditable = isEditable
     textView.isSelectable = !isArriving
     textView.insertionPointColor = color
-    style(textView, color: color, dimsEnd: isArriving)
+    // The line being written: the one named, otherwise the last.
+    let arriving = !isArriving ? nil : Self.range(ofLine: arrivingLine, in: shown)
+    style(textView, color: color, dimmed: arriving, kept: kept)
     textView.changedLines = changed
     textView.setAccessibilityLabel(isEditable ? "Draft, editable" : "Draft")
     if isNew {
       let end = NSRange(location: (shown as NSString).length, length: 0)
       if isEditable { textView.setSelectedRange(end) }
-      if isArriving { textView.scrollRangeToVisible(end) }
+      if let arriving {
+        textView.scrollRangeToVisible(NSRange(location: NSMaxRange(arriving), length: 0))
+      }
     }
   }
 
@@ -94,7 +102,28 @@ struct CommandDraftEditor: NSViewRepresentable {
     return CGSize(width: width, height: min(height, maximumHeight))
   }
 
-  private func style(_ textView: NSTextView, color: NSColor, dimsEnd: Bool) {
+  /// The line with this number, counted by "\n"; the last one for nil.
+  static func range(ofLine line: Int?, in text: String) -> NSRange {
+    let text = text as NSString
+    var start = 0
+    var passed = 0
+    while line.map({ passed < $0 }) ?? true {
+      let end = text.range(
+        of: "\n", range: NSRange(location: start, length: text.length - start)
+      )
+      guard end.location != NSNotFound else { break }
+      start = NSMaxRange(end)
+      passed += 1
+    }
+    let end = text.range(of: "\n", range: NSRange(location: start, length: text.length - start))
+    return NSRange(
+      location: start, length: (end.location == NSNotFound ? text.length : end.location) - start
+    )
+  }
+
+  private func style(
+    _ textView: NSTextView, color: NSColor, dimmed: NSRange?, kept: [NSRange]
+  ) {
     guard let storage = textView.textStorage else { return }
     let base = Self.attributes(color: color, lineHeight: Self.lineHeight)
     let string = storage.string as NSString
@@ -108,12 +137,17 @@ struct CommandDraftEditor: NSViewRepresentable {
         storage.setAttributes(gap, range: enclosing)
       }
     }
-    if dimsEnd {
-      let start = string.range(of: "\n", options: .backwards).upperBound(or: 0)
+    if let dimmed {
       storage.addAttribute(
         .foregroundColor, value: NSColor(DesignTokens.Palette.CommandPanel.arrivingText),
-        range: NSRange(location: start, length: string.length - start)
+        range: dimmed
       )
+    }
+    for range in kept where NSMaxRange(range) <= string.length {
+      storage.addAttributes([
+        .underlineStyle: NSUnderlineStyle([.single, .patternDot]).rawValue,
+        .underlineColor: NSColor(DesignTokens.Palette.CommandPanel.secondaryText)
+      ], range: range)
     }
     storage.endEditing()
     textView.typingAttributes = base
@@ -144,11 +178,6 @@ struct CommandDraftEditor: NSViewRepresentable {
       onEdit(textView.string)
     }
   }
-}
-
-private extension NSRange {
-  /// The end of a range that was found, otherwise `start`.
-  func upperBound(or start: Int) -> Int { location == NSNotFound ? start : NSMaxRange(self) }
 }
 
 /// Draws a bar in the gutter beside changed lines.
