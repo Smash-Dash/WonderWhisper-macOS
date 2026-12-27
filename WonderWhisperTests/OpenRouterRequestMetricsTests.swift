@@ -55,6 +55,7 @@ struct OpenRouterRequestMetricsTests {
   ) -> OpenRouterRequestMetrics.Transaction {
     func after(_ milliseconds: Double) -> Date { start.addingTimeInterval(milliseconds / 1_000) }
     return .init(
+      fetchStart: after(-1),
       domainLookupStart: reused ? nil : after(0),
       domainLookupEnd: reused ? nil : after(12),
       connectStart: reused ? nil : after(12),
@@ -80,7 +81,8 @@ struct OpenRouterRequestMetricsTests {
     )
     #expect(metrics.connectionReused == false)
     #expect(metrics.logLine() == "[LLMNet] kind=chat route=openrouter status=200 proto=h2 "
-      + "reused=0 transactions=1 dnsMs=12 tcpMs=30 tlsMs=45 requestMs=2 ttfbMs=380 ttftMs=- totalMs=640")
+      + "reused=0 transactions=1 queuedMs=89 dnsMs=12 tcpMs=30 tlsMs=45 requestMs=2 ttfbMs=380 ttftMs=- totalMs=640 hedge=- provider=- firstDataMs=- "
+      + "maxGapMs=- finishMs=- ttftDelayMs=- finishDelayMs=- reasoningTokens=- cachedTokens=-")
   }
 
   @Test func reusedConnectionHasNoSetupPhases() {
@@ -93,7 +95,8 @@ struct OpenRouterRequestMetricsTests {
     )
     #expect(metrics.dns == nil && metrics.tcp == nil && metrics.tls == nil)
     #expect(metrics.logLine() == "[LLMNet] kind=stream route=vercel status=200 proto=h2 "
-      + "reused=1 transactions=1 dnsMs=- tcpMs=- tlsMs=- requestMs=2 ttfbMs=380 ttftMs=- totalMs=410")
+      + "reused=1 transactions=1 queuedMs=89 dnsMs=- tcpMs=- tlsMs=- requestMs=2 ttfbMs=380 ttftMs=- totalMs=410 hedge=- provider=- firstDataMs=- "
+      + "maxGapMs=- finishMs=- ttftDelayMs=- finishDelayMs=- reasoningTokens=- cachedTokens=-")
   }
 
   @Test func requestThatNeverConnectedStillReportsItsTotal() {
@@ -101,7 +104,8 @@ struct OpenRouterRequestMetricsTests {
       kind: .chat, route: "custom", transaction: nil, transactions: 0, total: 1.5
     )
     #expect(metrics.logLine() == "[LLMNet] kind=chat route=custom status=- proto=- reused=- "
-      + "transactions=0 dnsMs=- tcpMs=- tlsMs=- requestMs=- ttfbMs=- ttftMs=- totalMs=1500")
+      + "transactions=0 queuedMs=- dnsMs=- tcpMs=- tlsMs=- requestMs=- ttfbMs=- ttftMs=- totalMs=1500 hedge=- provider=- firstDataMs=- "
+      + "maxGapMs=- finishMs=- ttftDelayMs=- finishDelayMs=- reasoningTokens=- cachedTokens=-")
   }
 
   /// The first response byte is HTTP time to first byte. The first generated token, which a
@@ -223,5 +227,193 @@ struct OpenRouterRequestMetricsTests {
     #expect(try #require(metrics.ttfb) >= 0)
     #expect(metrics.logLine().contains(" ttfbMs="))
     #expect(!metrics.logLine().contains("overloaded"))
+  }
+
+  // MARK: - What the reader of a stream notes
+
+  private static let details = #"""
+  data: {"provider":"Together","choices":[],"usage":{"completion_tokens_details":\#
+  {"reasoning_tokens":7},"prompt_tokens_details":{"cached_tokens":512}}}
+  """#
+
+  @Test func streamDetailsAreNumbersAndAPlainProviderName() throws {
+    #expect(OpenRouterStreamParser.details(in: Self.details)
+      == .init(provider: "Together", reasoningTokens: 7, cachedTokens: 512))
+    // Text that only looks like it is not read, and neither is a chunk without any of it.
+    #expect(OpenRouterStreamParser.details(in: ServerEvents.delta("the \"provider\" said")) == nil)
+    #expect(OpenRouterStreamParser.details(in: ": OPENROUTER PROCESSING") == nil)
+    #expect(OpenRouterStreamParser.details(in: "data: [DONE]") == nil)
+    #expect(OpenRouterStreamParser.details(in: ServerEvents.usage) == nil)
+
+    #expect(OpenRouterStreamParser.providerName("Particle AI") == "Particle_AI")
+    #expect(OpenRouterStreamParser.providerName("a=1\nkey: b/c") == "a1key_bc")
+    #expect(OpenRouterStreamParser.providerName(String(repeating: "x", count: 90))?.count == 40)
+    #expect(OpenRouterStreamParser.providerName(" \n ") == nil)
+  }
+
+  private enum ServerEvents {
+    static func delta(_ text: String) -> String {
+      ChatStreamStubServer.delta(text).trimmingCharacters(in: .newlines)
+    }
+    static let usage = ChatStreamStubServer.usage.trimmingCharacters(in: .newlines)
+  }
+
+  /// Each time is measured from the request, the gap only up to the end of the answer.
+  @Test func theMarkTimesTheStream() throws {
+    let now = Now()
+    let mark = ChatStreamMark(isHedge: false, clock: { now.value })
+    for (time, isToken) in [(100.3, false), (100.5, true), (101.2, false)] {
+      now.value = time
+      mark.noteData()
+      if isToken { mark.noteFirstToken() }
+    }
+    mark.noteFinish()
+    now.value = 109
+    mark.noteData()
+    mark.noteFinish()
+    mark.note(.init(provider: "Together", reasoningTokens: 0, cachedTokens: nil))
+    mark.note(.init(provider: nil, reasoningTokens: nil, cachedTokens: 9))
+
+    let read = Read()
+    mark.whenRead { read.facts = $0 }
+    #expect(read.facts == nil, "handed over before the reader had finished")
+    mark.close()
+    let facts = try #require(read.facts)
+    func isClose(_ value: TimeInterval?, _ expected: TimeInterval) -> Bool {
+      value.map { abs($0 - expected) < 0.000_1 } ?? false
+    }
+    #expect(isClose(facts.firstData, 0.3))
+    #expect(isClose(facts.firstToken, 0.5))
+    #expect(isClose(facts.longestGap, 0.7))
+    #expect(isClose(facts.finish, 1.2))
+    #expect(facts.provider == "Together" && facts.reasoningTokens == 0 && facts.cachedTokens == 9)
+
+    // A mark nobody closes hands over at once.
+    let plain = Read()
+    ChatStreamMark().whenRead { plain.facts = $0 }
+    #expect(plain.facts == ChatStreamFacts())
+  }
+
+  /// An answer that had arrived at 0.5 s and was read at 1.2 s was 0.7 s late because of us.
+  @Test func theMarkTellsOurOwnDelay() throws {
+    let now = Now()
+    let mark = ChatStreamMark(isHedge: false, clock: { now.value })
+    now.value = 100.4
+    mark.noteOpened()
+    mark.noteOpenedRead()
+    now.value = 100.5
+    mark.noteArrival(of: 40)
+    now.value = 101.2
+    mark.noteLine(endingAt: 39)
+    mark.noteFirstToken()
+    now.value = 101.3
+    mark.noteArrival(of: 80)
+    mark.noteLine(endingAt: 79)
+    mark.noteFinish()
+    mark.close()
+    let read = Read()
+    mark.whenRead { read.facts = $0 }
+    let facts = try #require(read.facts)
+    let delay = try #require(facts.firstTokenDelay)
+    #expect(abs(delay - 0.7) < 0.000_1)
+    #expect(facts.finishDelay == 0)
+  }
+
+  /// A request that is cancelled while it opens can be closed before, while or after its task is
+  /// made. Whichever it is, nothing goes on watching the task.
+  @Test func nothingWatchesATaskOnceTheMarkIsClosed() throws {
+    let session = URLSession(configuration: .ephemeral)
+    defer { session.invalidateAndCancel() }
+    let url = try #require(URL(string: "http://127.0.0.1:9/"))
+    func opened() -> (mark: ChatStreamMark, task: URLSessionTask) {
+      (ChatStreamMark(isHedge: true), session.dataTask(with: url))
+    }
+
+    let closedFirst = opened()
+    closedFirst.mark.close()
+    closedFirst.mark.follow(closedFirst.task)
+    #expect(!closedFirst.mark.isFollowing)
+
+    // The task has ended, though its reader has not caught up yet.
+    let ended = opened()
+    ended.mark.follow(ended.task)
+    #expect(ended.mark.isFollowing)
+    ended.mark.stopFollowing()
+    #expect(!ended.mark.isFollowing)
+    ended.mark.follow(ended.task)
+    #expect(!ended.mark.isFollowing)
+
+    for _ in 0..<1_000 {
+      let raced = opened()
+      DispatchQueue.concurrentPerform(iterations: 2) { index in
+        if index == 0 { raced.mark.follow(raced.task) } else { raced.mark.close() }
+      }
+      #expect(!raced.mark.isFollowing)
+      raced.task.cancel()
+    }
+  }
+
+  /// The same with real requests, cancelled at every stage of opening.
+  @Test func cancellingWhileOpeningIsSafe() async throws {
+    let server = try ChatStreamStubServer([.stream([.send(ChatStreamStubServer.comment), .stall])])
+    let url = try await server.start()
+    defer { server.stop() }
+    let client = Self.client(Sink())
+    let deadlines = ChatStreamDeadlines(firstToken: 60, idle: 60)
+    for round in 0..<200 {
+      let request = Task {
+        await client.completeStreamedChat(to: url, body: Self.request(), deadlines: deadlines)
+      }
+      for _ in 0..<(round % 40) { await Task.yield() }
+      request.cancel()
+      let answer = await request.value
+      #expect(throws: CancellationError.self) { try answer.result.get() }
+    }
+  }
+
+  private final class Now: @unchecked Sendable { var value: TimeInterval = 100 }
+  private final class Read: @unchecked Sendable { var facts: ChatStreamFacts? }
+
+  /// The line of a cleanup request says who answered and how, though the usage comes after the
+  /// answer has already been returned. A failed one is logged too.
+  @Test func aCleanupRequestLogsItsProviderAndTokens() async throws {
+    typealias Server = ChatStreamStubServer
+    let server = try Server([
+      .stream([
+        .send(Server.delta("Clean")), .send(Server.delta(" text.") + Server.finish()),
+        .send(Self.details + "\n\n" + Server.done), .end
+      ]),
+      .error(503, #"{"error":{"message":"upstream overloaded"}}"#)
+    ])
+    let url = try await server.start()
+    defer { server.stop() }
+    let sink = Sink()
+    let client = Self.client(sink)
+    let deadlines = ChatStreamDeadlines(firstToken: 60, idle: 60)
+
+    let answer = await client.completeStreamedChat(to: url, body: Self.request(), deadlines: deadlines)
+
+    #expect(try answer.result.get() == "Clean text.")
+    let metrics = try #require(await sink.first())
+    #expect(metrics.stream.provider == "Together")
+    #expect(metrics.stream.reasoningTokens == 7 && metrics.stream.cachedTokens == 512)
+    // Only their order: how long each takes depends on the machine (`theMarkTimesTheStream`).
+    let firstData = try #require(metrics.stream.firstData)
+    let finish = try #require(metrics.stream.finish)
+    #expect(metrics.stream.longestGap != nil && firstData <= finish)
+    let line = metrics.logLine()
+    // The local server's bytes were seen arriving, before they were read.
+    let delay = try #require(metrics.stream.firstTokenDelay)
+    let firstToken = try #require(metrics.stream.firstToken)
+    #expect(delay >= 0 && delay <= firstToken)
+    #expect(metrics.stream.finishDelay != nil)
+    #expect(line.contains(" hedge=0 provider=Together ") && line.hasSuffix(" reasoningTokens=7 cachedTokens=512"))
+    Self.expectNoRequestDetails(in: line, port: UInt16(url.port ?? 0))
+
+    let failed = await client.completeStreamedChat(to: url, body: Self.request(), deadlines: deadlines)
+    #expect(throws: ProviderError.self) { try failed.result.get() }
+    #expect(await server.wait { _ in sink.all.count == 2 })
+    #expect(sink.all.last?.status == 503)
+    #expect(sink.all.last?.stream == ChatStreamFacts(isHedge: false))
   }
 }

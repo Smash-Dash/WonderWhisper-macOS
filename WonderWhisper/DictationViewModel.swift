@@ -301,6 +301,14 @@ final class DictationViewModel {
     }() {
         didSet { persistAndUpdate(openrouterReasoning.rawValue, forKey: "llm.openrouter.reasoning") }
     }
+    /// The provider chosen for each dictation model; none is automatic.
+    var dictationProviders = DictationProviderChoices(defaults: AppConfig.defaults) {
+        didSet {
+            guard dictationProviders != oldValue else { return }
+            dictationProviders.save(to: AppConfig.defaults)
+            updateProviders()
+        }
+    }
     /// Command Mode's own model choices. Requests use the resolved `commandLLMSettings`.
     var commandLLMPreferences = CommandLLMPreferences(defaults: AppConfig.defaults) {
         didSet {
@@ -609,7 +617,13 @@ final class DictationViewModel {
         let renderedInitial = promptBootstrap.activeSystem
 
         let canonicalPersistedModel = activeLLMModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        let llm = OpenRouterLLMProvider(client: OpenRouterHTTPClient(apiKeyProvider: { KeychainService().getSecret(forKey: AppConfig.llmRoute(for: canonicalPersistedModel).keyAlias) }))
+        let storedProviders = DictationProviderChoices(defaults: AppConfig.defaults)
+        let llm = OpenRouterLLMProvider(
+            client: OpenRouterHTTPClient(apiKeyProvider: {
+                KeychainService().getSecret(forKey: AppConfig.llmRoute(for: canonicalPersistedModel).keyAlias)
+            }),
+            providerChoice: { storedProviders[$0]?.tag }
+        )
         let llmSettings = LLMSettings(
             endpoint: AppConfig.openrouterChatCompletions,
             model: canonicalPersistedModel,
@@ -1601,6 +1615,14 @@ final class DictationViewModel {
         return openrouterRouting
     }
 
+    /// The only provider a request for `prompt` with a model may go to, or nil. Command Mode
+    /// has no such choice.
+    func providerChoice(for prompt: PromptConfiguration?) -> (String) -> String? {
+        guard !isCommand(prompt) else { return { _ in nil } }
+        let choices = dictationProviders
+        return { choices[$0]?.tag }
+    }
+
     func resolvedOpenRouterReasoning(for prompt: PromptConfiguration?) -> OpenRouterReasoningMode {
         if isCommand(prompt) { return commandLLMSettings.reasoning }
         return Self.resolvedOpenRouterReasoning(global: openrouterReasoning, prompt: prompt)
@@ -1876,11 +1898,13 @@ final class DictationViewModel {
         let temperature = llmTemperature
         let spellingRules = vocabSpelling
         let routing = resolvedOpenRouterRouting(for: prompt)
+        let providerTag = providerChoice(for: prompt)
 
         let requests = models.map { favorite in
             ModelComparisonRequest(
                 model: favorite,
-                reasoning: reasoningByModel[favorite.id] ?? .off
+                reasoning: reasoningByModel[favorite.id] ?? .off,
+                providerTag: providerTag(favorite.id)
             )
         }
 
@@ -2370,7 +2394,8 @@ final class DictationViewModel {
             let provider = OpenRouterLLMProvider(
                 client: OpenRouterHTTPClient(apiKeyProvider: {
                     KeychainService().getSecret(forKey: AppConfig.llmRoute(for: model).keyAlias)
-                })
+                }),
+                providerChoice: providerChoice(for: prompt)
             )
             let settings = LLMSettings(
                 endpoint: AppConfig.openrouterChatCompletions,
@@ -2614,7 +2639,8 @@ final class DictationViewModel {
             client: OpenRouterHTTPClient(apiKeyProvider: {
                 KeychainService().getSecret(forKey: AppConfig.llmRoute(for: canonicalModelForActivePrompt).keyAlias)
             }),
-            routingPrefProvider: { routingForActivePrompt }
+            routingPrefProvider: { routingForActivePrompt },
+            providerChoice: providerChoice(for: prompt)
         )
         let lSettings = LLMSettings(
             endpoint: AppConfig.openrouterChatCompletions,
@@ -2810,7 +2836,8 @@ private extension DictationViewModel {
                 client: OpenRouterHTTPClient(apiKeyProvider: {
                     KeychainService().getSecret(forKey: AppConfig.llmRoute(for: request.model.id).keyAlias)
                 }),
-                routingPrefProvider: { routing }
+                routingPrefProvider: { routing },
+                providerChoice: { _ in request.providerTag }
             )
             let settings = LLMSettings(
                 endpoint: AppConfig.openrouterChatCompletions,

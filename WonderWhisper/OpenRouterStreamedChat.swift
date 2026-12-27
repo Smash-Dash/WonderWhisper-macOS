@@ -7,8 +7,8 @@ struct ChatStreamDeadlines: Sendable, Equatable {
   var firstToken: TimeInterval
   /// The longest gap between two stream events once the answer has started.
   var idle: TimeInterval
-  /// No content token this long after the first request was sent: a second, identical request
-  /// starts (the hedge) and the first of the two to produce content is kept. Nil never hedges.
+  /// No content token this long after the first request was sent: a second request starts (the
+  /// hedge) and the first of the two to produce content is kept. Nil never hedges.
   var hedgeAfter: TimeInterval?
 
   /// How long a finished answer's stream is still read, for its usage chunk and `[DONE]`.
@@ -24,6 +24,16 @@ struct ChatStreamReport: Sendable, Equatable {
   var hedgeStartedAfter: TimeInterval?
   /// Whether the kept answer came from the second request.
   var hedgeWon = false
+  /// First request sent to the end of the kept answer; nil when there is none.
+  var finish: TimeInterval?
+  /// First request sent to the end of the whole race, whichever way it went.
+  var waited: TimeInterval?
+  /// How long the kept answer's first text and end had been here when they were read. The first
+  /// is there for an answer that broke off, too.
+  var firstTokenDelay: TimeInterval?
+  var finishDelay: TimeInterval?
+  /// The provider the gateway named for the kept answer.
+  var provider: String?
 
   var hedged: Bool { hedgeStartedAfter != nil }
 
@@ -56,6 +66,9 @@ enum ChatStreamError: Error, LocalizedError, Equatable {
 struct StreamedChat {
   let result: Result<String, Error>
   let report: ChatStreamReport
+  /// Why the first request failed before any text. The second one can fail later for a reason
+  /// of its own, which is then the `result`.
+  var firstRequestFailure: Error?
 }
 
 /// The newest stream data of one request, on the monotonic clock.
@@ -71,9 +84,10 @@ private final class ChatStreamActivity: @unchecked Sendable {
 
 private enum ChatStreamEvent {
   /// The request's first content token.
-  case token(request: Int, at: TimeInterval)
+  /// `delay`: how long the first text had been here (`StreamDelivery`).
+  case token(request: Int, at: TimeInterval, delay: TimeInterval?)
   /// The answer ended: `reason` is its `finish_reason`, nil when only `[DONE]` said so.
-  case finished(request: Int, text: String, reason: String?)
+  case finished(request: Int, text: String, reason: String?, facts: ChatStreamFacts)
   case failed(request: Int, error: Error)
   case hedgeDue
   case firstTokenDeadline
@@ -91,18 +105,21 @@ extension OpenRouterHTTPClient {
   ///   (the usage chunk and `[DONE]`), so the connection is left reusable and the gateway sees
   ///   a completed request. Nothing stops reading early, at `</OUTPUT>` or anywhere else.
   /// - `deadlines` limit silence, never the whole answer. When no content token has arrived by
-  ///   `hedgeAfter`, one more identical request starts. The first of the two to produce
-  ///   content is kept and the other is cancelled; there is never a third.
+  ///   `hedgeAfter`, one more request starts: `hedgeBody`, or the same one again without it.
+  ///   The first of the two to produce content is kept and the other is cancelled; there is
+  ///   never a third.
   func completeStreamedChat(
     to url: URL,
     body: ChatRequest,
+    hedgeBody: ChatRequest? = nil,
     deadlines: ChatStreamDeadlines,
     clock: @escaping @Sendable () -> TimeInterval = DictationClock.now
   ) async -> StreamedChat {
     let (events, sink) = AsyncStream<ChatStreamEvent>.makeStream()
     return await withTaskCancellationHandler {
       await raceStreamedChat(
-        to: url, body: body, deadlines: deadlines, clock: clock, events: events, sink: sink
+        to: url, body: body, hedgeBody: hedgeBody ?? body, deadlines: deadlines, clock: clock,
+        events: events, sink: sink
       )
     } onCancel: {
       sink.yield(.cancelled)
@@ -112,6 +129,7 @@ extension OpenRouterHTTPClient {
   private func raceStreamedChat(
     to url: URL,
     body: ChatRequest,
+    hedgeBody: ChatRequest,
     deadlines: ChatStreamDeadlines,
     clock: @escaping @Sendable () -> TimeInterval,
     events: AsyncStream<ChatStreamEvent>,
@@ -124,6 +142,7 @@ extension OpenRouterHTTPClient {
     var report = ChatStreamReport()
     var requests: [(task: Task<Void, Never>, activity: ChatStreamActivity)] = []
     var failures = 0
+    var firstRequestFailure: Error?
     var kept: Int?
     var idleWatch: Task<Void, Never>?
 
@@ -132,7 +151,7 @@ extension OpenRouterHTTPClient {
       let activity = ChatStreamActivity(at: clock())
       let task = Task {
         await self.runStreamedRequest(
-          index, to: url, body: body, timeout: requestTimeout, activity: activity,
+          index, to: url, body: index == 0 ? body : hedgeBody, timeout: requestTimeout, activity: activity,
           clock: clock, sink: sink
         )
       }
@@ -156,10 +175,11 @@ extension OpenRouterHTTPClient {
         // race already): the one hedge starts.
         if kept == nil, requests.count == 1 { startRequest() }
 
-      case .token(let index, let at):
+      case .token(let index, let at, let delay):
         guard kept == nil else { continue }
         kept = index
         report.firstToken = at - startedAt
+        report.firstTokenDelay = delay
         report.hedgeWon = index > 0
         // The slower request ends here: its answer is not needed.
         for (other, request) in requests.enumerated() where other != index { request.task.cancel() }
@@ -176,7 +196,7 @@ extension OpenRouterHTTPClient {
           }
         }
 
-      case .finished(let index, let text, let reason):
+      case .finished(let index, let text, let reason, let facts):
         guard kept == nil || kept == index else { continue }
         // A finish before any usable content must not beat an outstanding sibling.
         // A non-streaming endpoint can also finish without a token but supply a whole answer.
@@ -193,6 +213,9 @@ extension OpenRouterHTTPClient {
           result = .failure(ChatStreamError.truncated(reason: reason))
         } else {
           result = .success(text)
+          report.finish = clock() - startedAt
+          report.provider = facts.provider
+          report.finishDelay = facts.finishDelay
         }
         break loop
 
@@ -206,6 +229,7 @@ extension OpenRouterHTTPClient {
         // flight, the other request can still answer.
         failures += 1
         result = .failure(error)
+        if index == 0 { firstRequestFailure = error }
         if failures == requests.count { break loop }
 
       case .firstTokenDeadline:
@@ -223,6 +247,7 @@ extension OpenRouterHTTPClient {
       }
     }
 
+    report.waited = clock() - startedAt
     hedgeTimer?.cancel()
     firstTokenTimer.cancel()
     idleWatch?.cancel()
@@ -237,7 +262,7 @@ extension OpenRouterHTTPClient {
         finishing.cancel()
       }
     }
-    return StreamedChat(result: result, report: report)
+    return StreamedChat(result: result, report: report, firstRequestFailure: firstRequestFailure)
   }
 
   /// One streaming request. It reports its first content token, then its end or its failure,
@@ -253,29 +278,35 @@ extension OpenRouterHTTPClient {
   ) async {
     var ended = false
     do {
-      let stream = try await openStream(to: url, body: body, timeout: timeout)
+      let stream = try await openStream(to: url, body: body, timeout: timeout, isHedge: index > 0)
+      let mark = stream.mark
+      // The request is logged once its last lines, where the usage is, have been read.
+      defer { mark.close() }
       var text = ""
       var sawToken = false
       func add(_ piece: String) {
         guard !piece.isEmpty else { return }
         text += piece
         guard !sawToken else { return }
-        stream.firstToken.note()
+        mark.noteFirstToken()
         guard OpenRouterLLMProvider.hasAnswerPrefix(text) else { return }
         sawToken = true
-        sink.yield(.token(request: index, at: clock()))
+        sink.yield(.token(request: index, at: clock(), delay: mark.factsSoFar.firstTokenDelay))
       }
       func end(reason: String?) {
         guard !ended else { return }
         ended = true
+        mark.noteFinish()
         // Remembered only once the answer without the refused field has finished.
         if reason.map(OpenRouterStreamParser.isTruncation) != true { stream.remember() }
-        sink.yield(.finished(request: index, text: text, reason: reason))
+        sink.yield(.finished(request: index, text: text, reason: reason, facts: mark.factsSoFar))
       }
       // The body of an endpoint that ignored `stream` and answered in one piece.
       var plainBody = ""
       var isEventStream = false
-      for try await line in stream.bytes.lines {
+      let bytes = CountedBytes(stream.bytes)
+      for try await line in bytes.lines {
+        mark.noteLine(endingAt: bytes.count.bytes)
         guard OpenRouterStreamParser.isDataLine(line) else {
           if !isEventStream, plainBody.utf8.count < Self.plainAnswerByteLimit {
             plainBody += line + "\n"
@@ -284,6 +315,8 @@ extension OpenRouterHTTPClient {
         }
         isEventStream = true
         activity.touch(at: clock())
+        mark.noteData()
+        if let details = OpenRouterStreamParser.details(in: line) { mark.note(details) }
         // Past the end only the rest of the stream is read: usage, then `[DONE]`.
         guard !ended else { continue }
         switch OpenRouterStreamParser.event(for: line) {
@@ -326,9 +359,10 @@ extension OpenRouterHTTPClient {
 }
 
 /// How long dictation cleanup waits for a first content token before it sends the second
-/// request: measured, per gateway host and model, from the last answers' own first-token
-/// times. A model that is normally slow is not hedged on every dictation, and a fast one is
-/// hedged as soon as it is clearly late. Kept in memory only.
+/// request to the same provider or wherever the routing leads: measured, per gateway host,
+/// model and provider route, from the last answers' own first-token times. A model that is
+/// normally slow is not hedged on every dictation, and a fast one is hedged as soon as it is
+/// clearly late. Kept in memory only.
 enum ChatFirstTokenBudget {
   /// Used until `minimumSamples` answers have been timed.
   static let fallback: TimeInterval = 2.5
@@ -341,8 +375,10 @@ enum ChatFirstTokenBudget {
   private static let lock = NSLock()
   nonisolated(unsafe) private static var samples: [String: [TimeInterval]] = [:]
 
-  static func hedgeDelay(url: URL, model: String) -> TimeInterval {
-    hedgeDelay(for: lock.withLock { samples[key(url: url, model: model)] ?? [] })
+  /// `route` keeps the times of requests that ask for different providers apart
+  /// (`CleanupProviderRoute.budgetKey`).
+  static func hedgeDelay(url: URL, model: String, route: String = "") -> TimeInterval {
+    hedgeDelay(for: lock.withLock { samples[key(url: url, model: model, route: route)] ?? [] })
   }
 
   /// The 95th percentile (nearest rank) of `samples` with `margin`, never under `floor`.
@@ -353,9 +389,9 @@ enum ChatFirstTokenBudget {
     return max(floor, sorted[min(sorted.count, max(1, rank)) - 1] * margin)
   }
 
-  static func record(_ firstToken: TimeInterval, url: URL, model: String) {
+  static func record(_ firstToken: TimeInterval, url: URL, model: String, route: String = "") {
     guard firstToken >= 0 else { return }
-    let key = key(url: url, model: model)
+    let key = key(url: url, model: model, route: route)
     lock.withLock {
       var recent = samples[key] ?? []
       recent.append(firstToken)
@@ -364,7 +400,7 @@ enum ChatFirstTokenBudget {
     }
   }
 
-  private static func key(url: URL, model: String) -> String {
-    "\(url.host ?? "")|\(model.lowercased())"
+  private static func key(url: URL, model: String, route: String) -> String {
+    "\(url.host ?? "")|\(model.lowercased())|\(route)"
   }
 }

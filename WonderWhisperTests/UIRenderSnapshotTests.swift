@@ -24,6 +24,38 @@ struct UIRenderSnapshotTests {
     return schemes.isEmpty ? [.dark, .light] : schemes
   }()
 
+  /// Settings › Models with made-up providers: automatic, one chosen, one that is gone, and a
+  /// list that could not be loaded.
+  private func renderDictationProvider(_ vm: DictationViewModel, to directory: String) async throws {
+    let stored = vm.dictationProviders
+    defer { vm.dictationProviders = stored }
+    let providers: [OpenRouterModelProvider] = [
+      .init(tag: "example-one/fast", name: "Example One", inputPrice: 0.6, outputPrice: 2.4),
+      .init(tag: "example-two", name: "Example Two", inputPrice: 0.05, outputPrice: 0.3)
+    ]
+    let states: [(name: String, choice: DictationProviderChoices.Choice?, fails: Bool)] = [
+      ("automatic", nil, false),
+      ("chosen", .init(tag: "example-one/fast", name: "Example One (fast)"), false),
+      ("gone", .init(tag: "example-three", name: "Example Three"), false),
+      ("failed", nil, true)
+    ]
+    for state in states {
+      vm.dictationProviders[vm.simpleSelectedModel] = state.choice
+      let fails = state.fails
+      try await render(
+        AnyView(ModelsSettingsPane(vm: vm, loadProviders: { _ in
+          if fails { throw URLError(.notConnectedToInternet) }
+          return providers
+        })),
+        size: CGSize(
+          width: DesignTokens.Width.settingsWindow - DesignTokens.Width.settingsSidebar, height: 560
+        ),
+        to: directory,
+        name: "settings-3-models-provider-\(state.name)"
+      )
+    }
+  }
+
   @Test(.enabled(if: outputDirectory != nil))
   func renderScreens() async throws {
     let directory = try #require(Self.outputDirectory)
@@ -71,6 +103,7 @@ struct UIRenderSnapshotTests {
     for (name, view) in panes {
       try await render(view, size: settingsSize, to: directory, name: name)
     }
+    try await renderDictationProvider(vm, to: directory)
     for integration in SettingsTab.Integration.allCases {
       try await render(
         AnyView(IntegrationsSettingsPane(vm: vm, selection: .constant(integration))),
