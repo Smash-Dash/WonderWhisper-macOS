@@ -102,17 +102,14 @@ struct CommandLookupControllerTests {
     #expect(fixture.controller.session?.sources.isEmpty == false)
   }
 
-  @Test func aFactFromMemoryIsNotTakenWhenTheWriterInsists() async {
+  /// The check may be wrong, and must not cost the user the turn.
+  @Test func aFactFromMemoryIsTakenWhenTheWriterInsists() async {
     let fixture = CommandModeFixture()
     fixture.world.answer("We meet at 77 Memory Lane.")
     fixture.world.answer("We meet at 77 Memory Lane.")
     await fixture.say(Self.request)
-    await fixture.wait("two requests") { fixture.world.requests.count == 2 }
-    await fixture.wait("the refusal") {
-      if case .failed = fixture.controller.session?.state { return true }
-      return false
-    }
-    #expect(fixture.controller.session?.draft == nil)
+    await fixture.reach(.ready)
+    #expect(fixture.controller.session?.draft == "We meet at 77 Memory Lane.")
     #expect(fixture.world.requests.count == 2)
   }
 

@@ -4,18 +4,16 @@ import Foundation
 /// either looked up, with its source, or it is in something the request held. A model that is sure
 /// of itself writes "330 metres" all the same, and nothing would say that nobody checked it.
 ///
-/// It is after names, addresses, postcodes, phone numbers and figures that nobody gave. How a time,
-/// a date or an amount is written is up to the writer, and to refuse a right answer is worse than
-/// to miss a guess: when in doubt, the answer is let through.
+/// It is after names, addresses, postcodes, phone numbers and figures that nobody gave. It only
+/// asks for a second answer, which is then taken as it is: to be wrong must not cost the user the
+/// turn. How a time, a date or an amount is written is up to the writer.
 struct CommandGuessedFact: Sendable {
   private let isAsked: Bool
   private let base: String
-  /// Every word of the request, the instructions included.
+  /// Every word of the request, the user's rules included, but not our own instructions.
   private let given: Set<String>
-  /// The same without the instructions.
-  private let held: Set<String>
-  /// Whether anything but the instructions has a time or a date, and the user said an amount in
-  /// words. Then what the answer makes of them is not looked at.
+  /// Whether anything but the rules has a time or a date, and the user said an amount that figures
+  /// spell in another way. Then what the answer makes of them is not looked at.
   private let hasTime: Bool
   private let hasDate: Bool
   private let hasSpokenAmount: Bool
@@ -24,19 +22,19 @@ struct CommandGuessedFact: Sendable {
     let turns = exchange.spoken.map(\.transcript)
     isAsked = exchange.readAs != .content && CommandSpokenCue(turns: turns).asksForLookup
     base = exchange.start ?? ""
-    given = isAsked ? Set(messages.flatMap { Self.words(in: $0.text).map(\.key) }) : []
     let held = isAsked
       ? messages.filter { $0.role != .system }.map(\.text).joined(separator: "\n") : ""
-    self.held = Set(Self.words(in: held).map(\.key))
+    let rules = messages.first { $0.role == .system }?.text
+      .components(separatedBy: "<USER_RULES>\n").dropFirst().last ?? ""
+    given = isAsked ? Set(Self.words(in: held + "\n" + rules).map(\.key)) : []
     hasTime = Self.has(Self.anyTime, in: held)
     hasDate = Self.has(Self.date, in: held)
     hasSpokenAmount = Self.has(Self.amount, in: turns.joined(separator: "\n"))
   }
 
   /// Throws when `answer` leaves nothing to look up although the turn asks for it, and has a
-  /// number or a name that is nowhere in the request. In the second answer only a number counts:
-  /// a name can be one the user said and the transcript has wrong, and must not block the turn.
-  func check(_ answer: CommandAnswer, isSecond: Bool = false) throws {
+  /// number or a name that is nowhere in the request.
+  func check(_ answer: CommandAnswer) throws {
     guard isAsked, answer.lookup == nil,
           CommandGap.new(in: answer.draft, since: base) == nil else { return }
     var draft = answer.draft
@@ -45,7 +43,7 @@ struct CommandGuessedFact: Sendable {
     let isGuessed = Self.words(in: draft).contains { word in
       switch word.kind {
       case .number: return !isGiven(word.key) && !(hasSpokenAmount && Self.canBeAmount(word.key))
-      case .name: return !isSecond && !given.contains(word.key)
+      case .name: return !given.contains(word.key)
       case .other: return false
       }
     }
@@ -144,15 +142,14 @@ struct CommandGuessedFact: Sendable {
   private func hasGuessedPhoneNumber(_ draft: String) -> Bool {
     draft.matches(of: #/\d+(?:[ \-]\(?\d+\)?){2,}/#).contains { match in
       let groups = match.output.split { !$0.isNumber }.map(String.init)
-      return groups.joined().count > 6 && !groups.allSatisfy(isGiven)
+      return groups.joined().count > 6
+        && !isGiven(groups.joined()) && !groups.allSatisfy(isGiven)
     }
   }
 
-  /// A number before a name, neither of which anybody gave: "77 Memory Lane". Not "100 USD".
+  /// A number nobody gave before a name: "767 Fifth Avenue", also when the street was said.
   private func hasGuessedAddress(_ draft: String) -> Bool {
-    draft.matches(of: #/\b(\d+) (\p{Lu}\p{Ll}+)/#).contains { match in
-      !isGiven(String(match.output.1)) && !held.contains(match.output.2.lowercased())
-    }
+    draft.matches(of: #/\b(\d+) \p{Lu}\p{Ll}/#).contains { !isGiven(String($0.output.1)) }
   }
 
   private static func has(_ pattern: String, in text: String) -> Bool {
@@ -168,20 +165,22 @@ struct CommandGuessedFact: Sendable {
   /// What is between the thousands: "1,000,000", "1.000.000", "1 000 000".
   private static let thousands = #"(?<=\d)(?<!\d{4})[,.'’ \u00A0\u202F](?=\d{3}(?!\d))"#
 
+  /// "7:30", "7 pm" and "7.30 pm", but not "7.30", which can be a price.
   private static let time =
-    #"\b\d{1,2}(?:[:.]\d{2}(?!\d)(?:\s?[ap]\.?m\b)?|\s?[ap]\.?m\b)"#
-  /// The other times said in words have an amount in them.
-  private static let anyTime = time
-    + #"|\bo.?clock\b|\b(?:noon|midday|midnight)\b|\bone [ap]\.?m\b|\b(?:at|past|to|by) one\b"#
+    #"\b\d{1,2}(?::\d{2}(?!\d)(?:\s?[ap]\.?m\b)?|(?:\.\d{2})?\s?[ap]\.?m\b)"#
+  private static let hour =
+    "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+  private static let anyTime = time + #"|\bo.?clock\b|\b(?:noon|midday|midnight)\b|\b"# + hour
+    + #" (?:thirty|[ap]\.?m)\b|\b(?:at|past|to|by) "# + hour + #"\b"#
 
-  private static let month = #"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|"#
+  /// "May" is one only beside a day or a year.
+  private static let month = #"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|june?|"#
+    + #"(?<=\d(?:st|nd|rd|th|\.)? |(?:st|nd|rd|th|\d) of )may|may(?= \d)|"#
     + #"july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?"#
   private static let date = #"\b\d{4}([-/.])\d{1,2}\1\d{1,2}\b|\b\d{1,2}([-/.])\d{1,2}\2\d{2,4}\b"#
     + #"|(?:\b\d{1,2}(?:st|nd|rd|th|\.)?(?: of)? )?"# + month
     + #"(?: \d{1,2}(?:st|nd|rd|th)?\b(?!:))?(?:,? \d{4}\b)?"#
-  /// Not "one" or "a", which are said without any amount.
-  private static let amount = #"\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"#
-    + #"(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|"#
-    + #"hundred|thousand|[mb]illion|dozen|"#
-    + #"half|quarter|noon|midday|midnight)s?\b"#
+  /// The words that figures do not repeat: "a hundred" is 100, "half past" is 30.
+  private static let amount =
+    #"\b(?:hundred|thousand|[mb]illion|dozen|half|quarter)s?\b"#
 }

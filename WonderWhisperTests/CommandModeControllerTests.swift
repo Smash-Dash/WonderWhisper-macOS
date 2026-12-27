@@ -912,7 +912,7 @@ struct CommandModeControllerTests {
   }
 
   /// That is about lines only: a number from memory and a broken lock stay refused.
-  @Test func tryAgainTakesNoFactFromMemoryAndNoBrokenLock() async {
+  @Test func tryAgainTakesAFactFromMemoryButNoBrokenLock() async {
     let guess = Self.edit(1, "Before you ride 330 metres:")
     let fixture = await Self.listed(guess)
     fixture.world.failNextAnswer()
@@ -920,9 +920,9 @@ struct CommandModeControllerTests {
     await fixture.reach(.failed(.writing))
     fixture.world.answer(raw: guess)
     fixture.controller.retry()
-    await fixture.wait("last request") { fixture.world.requests.count == 4 }
-    await fixture.reach(.failed(.writing))
-    #expect(fixture.controller.session?.draft == CommandLostLineTests.list)
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 4)
+    #expect(fixture.controller.session?.draft?.contains("330 metres") == true)
 
     let locked = await Self.locked()
     locked.world.answer(raw: Self.edit(2, "We meet at 6."))

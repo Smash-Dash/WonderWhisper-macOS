@@ -180,7 +180,6 @@ enum CommandSessionEval {
               raw, refused: refusal, hasDraft: second.hasDraft, in: messages
             )
           ))
-          try slips.checkSecond(answer)
         }
       }
       if case .edits = answer.form { result.form = "edits" } else { result.form = "whole" }

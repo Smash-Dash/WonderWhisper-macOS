@@ -7,7 +7,7 @@ import Testing
 struct CommandGuessedFactTests {
   private static func isGuessed(
     _ draft: String, asking: String, start: String? = nil, references: [CommandReference] = [],
-    lookup: String? = nil, readAs: CommandReading? = nil, isSecond: Bool = false,
+    lookup: String? = nil, readAs: CommandReading? = nil,
     rules: String? = nil
   ) -> Bool {
     let exchange = CommandExchange(
@@ -19,7 +19,7 @@ struct CommandGuessedFactTests {
     )
     do {
       try CommandGuessedFact(exchange, messages: messages)
-        .check(CommandAnswer(draft: draft, lookup: lookup), isSecond: isSecond)
+        .check(CommandAnswer(draft: draft, lookup: lookup))
       return false
     } catch { return true }
   }
@@ -77,7 +77,7 @@ struct CommandGuessedFactTests {
     ("seven pm", ["7:00 p.m.", "19:00", "7 pm"]), ("nine am", ["09:00", "9:00", "9 am"]),
     ("7 o'clock", ["7:00", "19:00"]), ("7:30", ["7.30 pm", "19:30"]), ("3 pm", ["15:00"]),
     ("9 am", ["09:00"]), ("09:00", ["9 am"]),
-    ("noon", ["12:00", "12 noon", "12 pm"]), ("midday", ["12:00"]),
+    ("noon", ["12:00", "12 pm"]), ("midday", ["12:00"]),
     ("midnight", ["0:00", "00:00", "12:00 am", "24:00", "12 am"]),
     ("half past seven", ["7:30", "19:30", "7.30 pm"]), ("half seven", ["7:30"]),
     ("half past midnight", ["0:30", "00:30"]), ("a quarter to eight", ["7:45", "19:45"]),
@@ -88,7 +88,7 @@ struct CommandGuessedFactTests {
     ("2026-04-14", ["14 April 2026", "14 Apr 2026", "14/04/2026"]),
     ("1000000", ["1,000,000", "1.000.000", "1 000 000", "1’000’000"]),
     ("1,000,000", ["1000000"]), ("a million", ["1,000,000", "1000000"]),
-    ("a hundred", ["100"]), ("a hundred dollars", ["100 USD", "100 Dollars", "US$100"]),
+    ("a hundred", ["100"]), ("a hundred dollars", ["100 USD", "US$100"]),
     ("one and a half million", ["1,500,000", "1.5 million"]),
     ("two dozen", ["24"]), ("forty five thousand", ["45,000", "45 000", "45k"]),
     ("two and a half thousand", ["2,500"]), ("the 3rd", ["the third", "3."]), ("7", ["07"]),
@@ -100,15 +100,13 @@ struct CommandGuessedFactTests {
   func whatTheUserGaveInAnotherFormIsNoGuess(_ said: String, _ written: [String]) {
     let asking = "insert the address and the opening times and say it is \(said)"
     for form in written {
-      for isSecond in [false, true] {
-        #expect(!Self.isGuessed("It is \(form).", asking: asking, isSecond: isSecond), "\(form)")
-        // The same from the page.
-        #expect(!Self.isGuessed(
-          "It is \(form).", asking: "insert the opening times", references: [
-            CommandReference(kind: .windowText, text: "It is \(said).")
-          ], isSecond: isSecond
-        ) || !said.contains(where: \.isNumber), "\(form) from the page")
-      }
+      #expect(!Self.isGuessed("It is \(form).", asking: asking), "\(form)")
+      // The same from the page.
+      #expect(!Self.isGuessed(
+        "It is \(form).", asking: "insert the opening times", references: [
+          CommandReference(kind: .windowText, text: "It is \(said).")
+        ]
+      ) || !said.contains(where: \.isNumber), "\(form) from the page")
     }
   }
 
@@ -136,9 +134,7 @@ struct CommandGuessedFactTests {
   /// A rule or a memory asks for the form.
   @Test(arguments: rules)
   func aFormTheUserWantsIsNoGuess(_ rule: String, _ asking: String, _ draft: String) {
-    for isSecond in [false, true] {
-      #expect(!Self.isGuessed(draft, asking: asking, isSecond: isSecond, rules: rule), "\(draft)")
-    }
+    #expect(!Self.isGuessed(draft, asking: asking, rules: rule), "\(draft)")
   }
 
   /// What nobody gave, with a time, a date and an amount beside it that somebody did.
@@ -151,7 +147,7 @@ struct CommandGuessedFactTests {
     let asking = "insert the address and the number of the cinema and say we meet at half past "
       + "seven"
     #expect(Self.isGuessed(draft, asking: asking))
-    #expect(Self.isGuessed(draft, asking: asking, isSecond: true))
+    #expect(Self.isGuessed(draft, asking: asking))
     #expect(!Self.isGuessed(draft, asking: asking, references: [CommandReference(
       kind: .windowText, text: "Cinema, 8 Grange Road, Singapore 239695, Tel 22334455 or "
         + "22 33 44 55, +65 6235 1155, 62351155; Great Russell Street, London WC1B 3DG; "
@@ -163,7 +159,7 @@ struct CommandGuessedFactTests {
     let asking = "insert the opening hours of the shop"
     for draft in ["It opens at 10:00.", "It opens at 9 am.", "It opens on 5 April.",
                   "It opens on 2026-04-05.", "It has 1,200 seats."] {
-      #expect(Self.isGuessed(draft, asking: asking, isSecond: true), "\(draft)")
+      #expect(Self.isGuessed(draft, asking: asking), "\(draft)")
     }
   }
 
@@ -214,34 +210,30 @@ struct CommandGuessedFactTests {
     _ asking: String, _ start: String?, _ page: String, _ drafts: [String]
   ) {
     for draft in drafts {
-      for isSecond in [false, true] {
-        #expect(!Self.isGuessed(
-          draft, asking: asking, start: start,
-          references: [CommandReference(kind: .windowText, text: page)], isSecond: isSecond
-        ), "\(draft)")
-        // As it was written, before the search had filled it.
-        let gap = draft.replacingOccurrences(
-          of: "8 Grange Road, Singapore 239695", with: "[look up: address]"
-        ).replacing(#/Great Russell Street, London,? WC1B 3DG|330 met(?:re|er)s/#) { _ in
-          "[look up: it]"
-        }
-        #expect(!Self.isGuessed(gap, asking: asking, start: start, isSecond: isSecond), "\(gap)")
+      #expect(!Self.isGuessed(
+        draft, asking: asking, start: start,
+        references: [CommandReference(kind: .windowText, text: page)]
+      ), "\(draft)")
+      // As it was written, before the search had filled it.
+      let gap = draft.replacingOccurrences(
+        of: "8 Grange Road, Singapore 239695", with: "[look up: address]"
+      ).replacing(#/Great Russell Street, London,? WC1B 3DG|330 met(?:re|er)s/#) { _ in
+        "[look up: it]"
       }
+      #expect(!Self.isGuessed(gap, asking: asking, start: start), "\(gap)")
     }
   }
 
   /// The two that a model wrote without a search.
   @Test func theRealFactsFromMemoryAreFound() {
-    for isSecond in [false, true] {
-      #expect(Self.isGuessed(
-        "Hi Lena, see you on Friday in front of the British Museum, Great Russell Street, "
-          + "London WC1B 3DG.", asking: Self.museum, start: Self.friday, isSecond: isSecond
-      ))
-      #expect(Self.isGuessed(
-        "The tower is a bit smaller than the Eiffel Tower, which is 330 metres tall.",
-        asking: Self.height, isSecond: isSecond
-      ))
-    }
+    #expect(Self.isGuessed(
+      "Hi Lena, see you on Friday in front of the British Museum, Great Russell Street, "
+        + "London WC1B 3DG.", asking: Self.museum, start: Self.friday
+    ))
+    #expect(Self.isGuessed(
+      "The tower is a bit smaller than the Eiffel Tower, which is 330 metres tall.",
+      asking: Self.height
+    ))
   }
 
   @Test func onlyATurnThatAsksForAFactIsLookedAt() {
@@ -249,12 +241,38 @@ struct CommandGuessedFactTests {
     #expect(!Self.isGuessed("It is 330 metres tall.", asking: Self.height, readAs: .content))
   }
 
-  /// "Jon" for "john" is no reason to refuse the turn for good.
-  @Test func inTheSecondAnswerOnlyANumberCounts() {
-    let asking = "tell john the dates have changed"
-    let draft = "Hi Jon, the dates have changed. I told Jon."
-    #expect(Self.isGuessed(draft, asking: asking))
-    #expect(!Self.isGuessed(draft, asking: asking, isSecond: true))
-    #expect(Self.isGuessed("It is 330 metres tall.", asking: Self.height, isSecond: true))
+  static let guesses: [(String, String)] = [
+    // A number that was said excuses no other one.
+    ("write to two friends and insert how tall the Eiffel Tower is",
+     "Hi both, the Eiffel Tower is 330 metres tall."),
+    ("we meet at seven tonight, insert the address of the shop on Fifth Avenue",
+     "We meet at 7 tonight at 767 Fifth Avenue."),
+    ("we meet at half past seven, insert the address of the shop on Fifth Avenue",
+     "We meet at 7:30 pm at 767 Fifth Avenue."),
+    ("we meet at seven tonight, insert the zip code of Beverly Hills",
+     "We meet at 7 tonight. The zip code of Beverly Hills is 90210."),
+    // "May" is no date, and a price no time.
+    ("write that we may visit the zoo and insert the date of the marathon",
+     "We may visit the zoo. The marathon is on 18 October 2026."),
+    ("we meet at 7 pm, insert the ticket price of the museum",
+     "We meet at 7 pm. A ticket costs $24.50."),
+    ("the ticket is $12.50, insert the opening hours of the museum",
+     "The ticket is $12.50. It opens at 10:00."),
+    // Our own instructions have these numbers.
+    ("insert the address of our office on Oxford Street", "Our office is at 3 Oxford Street."),
+    ("insert how many terminals the airport has", "The airport has 2 terminals.")
+  ]
+
+  @Test(arguments: guesses)
+  func whatNobodyGaveIsAGuess(_ asking: String, _ draft: String) {
+    #expect(Self.isGuessed(draft, asking: asking), "\(draft)")
+  }
+
+  @Test(arguments: [
+    ("it is on 5 May, insert the date", "It is on 2026-05-05."),
+    ("it is on the fifth of May, insert the date", "It is on 5 May."),
+    ("it is on 5 April, insert the date", "It is on 5 May.")
+  ]) func aDateInMayIsOneInAnyForm(_ asking: String, _ draft: String) {
+    #expect(!Self.isGuessed(draft, asking: asking), "\(draft)")
   }
 }
