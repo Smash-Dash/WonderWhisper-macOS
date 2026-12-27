@@ -326,6 +326,10 @@ started, only when the user says so.
   session that was pasted already is only pasted again with "Paste here", which Return presses too:
   the draft on screen, the Original included, goes to where the cursor or the selection is now, and
   the panel says so.
+- Quitting, also for an update, keeps the open session as closing it does: every finished draft and
+  the words of every turn that was transcribed. While it is being written, the words come back
+  without an answer and can be tried again. What is still being spoken or transcribed is not kept.
+  The app waits up to 2 seconds for the disk. If the quit is called off, the panel goes on as it was.
 - History gets one entry per session, when it is pasted or closed, with all its words and the
   draft on screen. When that is the Original or an emptied draft, a close keeps the newest draft
   with text. A reopened session only adds an entry for something that is not there yet. History
@@ -357,11 +361,12 @@ what is learnt, suspended and removed are in `datamodel.md`.
 - **Asked for:** "always …", "never …", "remember …" and "from now on …" in a turn that is an
   instruction save that sentence at once, in the user's own words. It is used everywhere, or only in
   the app the words name: "in this app", or any app on this Mac, also one that is not in front
-  ("In Slack, never …" said in Mail). When the name is not clear or that app is not on this Mac,
-  nothing is saved and the panel points to the Memory page. What else was said about when it holds
-  stays in the words ("In emails, never …"). "In this message" saves nothing. The panel says what
-  was saved, with Undo (⌘U) until the next turn. The same words as text to write save nothing, and
-  "Use as text" takes back what was saved. English only.
+  ("In Slack, never …" said in Mail). When the name is not clear, a second one follows ("in Slack
+  and Mail") or that app is not on this Mac, nothing is saved and the panel points to the Memory
+  page. What else was said about when it holds stays in the words ("In emails, never …"). "In this
+  message" saves nothing. The panel says what was saved, with Undo (⌘U) until the next turn. The
+  same words as text to write save nothing, and "Use as text" takes back what was saved. English
+  only.
 - **Learning:** after a paste one request, apart from the session, looks for lasting preferences in
   the changes. It holds only what the user asked for and what they typed. A word they removed is
   left out when it was dictated, selected or read on the screen; so is a passage put in from there.

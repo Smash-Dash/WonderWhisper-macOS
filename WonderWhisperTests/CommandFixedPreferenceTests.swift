@@ -54,6 +54,51 @@ struct CommandFixedPreferenceTests {
     #expect(CommandMemoryTopic.learnt(statement).statement == statement)
   }
 
+  /// Words that turn a value round. What comes out must not be the value itself.
+  @Test func aReversalIsNeverTheValue() {
+    let things = [
+      "emojis", "exclamation marks", "full stops", "contractions", "dashes", "em dashes",
+      "bullet points", "numbered lists", "British spelling", "American spelling", "12-hour times",
+      "24-hour times", "figures for numbers"
+    ]
+    for thing in things {
+      let plain = CommandFixedPreference("Use \(thing)")
+      let without = CommandFixedPreference("Don’t use \(thing)")
+      for words in [
+        "Write \(thing) in full", "Spell \(thing) in full", "Write \(thing) in full form",
+        "Write \(thing) in their full form", "Write \(thing) spelt out", "Spell out \(thing)",
+        "Spell \(thing) out", "Write \(thing) out", "Write without \(thing)",
+        "Use full forms instead of \(thing)", "Use words instead of \(thing)",
+        "Use nothing instead of \(thing)"
+      ] where !words.hasSuffix("full stops in full") {
+        let found = CommandFixedPreference(words)
+        #expect(found == nil || found != plain, "\(words)")
+      }
+      for words in [
+        "Don’t write without \(thing)", "Never leave out \(thing)", "Don’t avoid \(thing)",
+        "Use \(thing) instead of words"
+      ] {
+        let found = CommandFixedPreference(words)
+        #expect(found == nil || found != without, "\(words)")
+      }
+    }
+  }
+
+  /// A memory replaces the one on its topic: "never end with a full stop" is no sign-off.
+  @Test(arguments: [
+    ("Never end messages with a full stop", "full stops"),
+    ("Never end with an exclamation mark", "exclamation marks"),
+    ("Never start messages with an emoji", "emoji"),
+    ("Always start with a numbered list", "lists"),
+    ("Always end with Sam", "sign-off"), ("Always end messages with a short thank you", "sign-off"),
+    ("Always sign off with an emoji", "sign-off"),
+    ("Always start messages with Hi", "greeting"), ("Always open with a friendly hello", "greeting")
+  ])
+  func theTopicIsWhatTheMarkIsAbout(_ statement: String, _ topic: String) {
+    #expect(CommandMemoryTopic.preference(statement).topic == topic)
+    #expect(CommandMemoryTopic.learnt(statement, suggested: topic).topic == topic)
+  }
+
   /// The prompt, the values and the topics are one list.
   @Test func thePromptAsksForTheSameWords() throws {
     var choices: [String: [String]] = [:]

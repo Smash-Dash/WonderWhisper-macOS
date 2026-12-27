@@ -1255,8 +1255,8 @@ sequenceDiagram
 
 ### 4. Command Sessions Work in Memory
 - `CommandSession` is a value; one is open at a time and the last can be opened again until quit
-- Nothing of a session is stored until it is pasted or closed, except words that would otherwise be
-  lost. Then it is kept with all its drafts beside its History entry
+- Nothing of a session is stored until it is pasted or closed, or the app quits, except words that
+  would otherwise be lost. Then it is kept with all its drafts beside its History entry
 
 ### 5. Simple/Pro Mode Abstraction
 - Simple mode generates `PromptConfiguration` internally

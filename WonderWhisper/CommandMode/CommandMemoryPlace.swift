@@ -40,14 +40,22 @@ enum CommandMemoryPlace: Equatable, Sendable {
   private struct Word {
     let text: String
     let plain: String
-    var isCapital: Bool { text.first?.isUppercase == true }
+    let followsComma: Bool
+    /// "iMessage" and "1Password" are names too.
+    var isCapital: Bool { text.contains(where: \.isUppercase) }
     /// "ISO", "UK": a form or a country rather than an app.
     var isAllCapitals: Bool { text.count > 1 && text.allSatisfy { !$0.isLowercase } }
   }
 
   private static func words(of text: String) -> [Word] {
-    text.filter { !"'’‘`".contains($0) }.split { !$0.isLetter && !$0.isNumber }
-      .map { Word(text: String($0), plain: $0.lowercased()) }
+    text.filter { !"'’‘`".contains($0) }.split(separator: ",", omittingEmptySubsequences: false)
+      .enumerated().flatMap { index, part in
+        part.split { !$0.isLetter && !$0.isNumber }.enumerated().map {
+          Word(
+            text: String($1), plain: $1.lowercased(), followsComma: index > 0 && $0 == 0
+          )
+        }
+      }
   }
 
   /// The places in `words` where the name of an app can start, each with the word before it.
@@ -78,7 +86,9 @@ enum CommandMemoryPlace: Equatable, Sendable {
       let rest = words[start...]
       let plain = rest.map(\.plain)
       if plain.starts(with: ["this", "app"]) {
-        guard let front else { return .unclear }
+        guard let front, !isFollowedByAnother(rest.dropFirst(2), known: known) else {
+          return .unclear
+        }
         found.append(front)
         continue
       }
@@ -90,6 +100,9 @@ enum CommandMemoryPlace: Equatable, Sendable {
           ?? (apps.allSatisfy { $0.bundleID == first.bundleID } ? first : nil)
         let isCalledApp = plain.dropFirst(length).first == "app"
         let name = plain.prefix(length).joined(separator: " ")
+        if isFollowedByAnother(rest.dropFirst(isCalledApp ? length + 1 : length), known: known) {
+          return .unclear
+        }
         let isName = isCalledApp || rest.first?.isCapital == true
         // "In notes" and "for numbers" can be about any note and any number.
         if !isName, ordinaryWords.contains(name) { continue }
@@ -97,6 +110,9 @@ enum CommandMemoryPlace: Equatable, Sendable {
         else { return .unclear }
         found.append(app)
       } else if isUnknownApp(rest, after: preposition) {
+        return .unclear
+      } else if preposition != "for", preposition != "with",
+                isFollowedByAnother(rest.dropFirst(), known: known) {
         return .unclear
       }
     }
@@ -109,7 +125,27 @@ enum CommandMemoryPlace: Equatable, Sendable {
     let next = words.prefix(4).map(\.plain)
     if next.contains("app") { return !["any", "every", "each", "whichever"].contains(next[0]) }
     guard preposition != "for", preposition != "with", let first = words.first else { return false }
-    return first.isCapital && !first.isAllCapitals && !properWords.contains(first.plain)
+    return isName(first)
+  }
+
+  /// Whether a second name comes next: "in Slack and Mail", "in Slack, Mail". One preposition
+  /// stands for both, and the memory would hold in the first only.
+  private static func isFollowedByAnother(
+    _ words: ArraySlice<Word>, known: [(words: [String], app: CommandInstalledApp)]
+  ) -> Bool {
+    guard let next = words.first, next.followsComma || ["and", "or"].contains(next.plain) else {
+      return false
+    }
+    let rest = words.drop { ["and", "or", "the", "my", "our"].contains($0.plain) }
+    guard let first = rest.first else { return false }
+    let plain = rest.map(\.plain)
+    return isName(first) || known.contains {
+      plain.starts(with: $0.words) && !ordinaryWords.contains($0.words.joined(separator: " "))
+    }
+  }
+
+  private static func isName(_ word: Word) -> Bool {
+    word.isCapital && !word.isAllCapitals && !properWords.contains(word.plain)
   }
 
   /// Apps called like something people write about. In small letters they are not taken for one.

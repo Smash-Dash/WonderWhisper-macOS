@@ -94,6 +94,8 @@ final class CommandModeController {
   @ObservationIgnored var cancelRecording: () -> Void = {}
   @ObservationIgnored weak var panel: (any CommandPanelPresenting)?
   @ObservationIgnored private let services: CommandModeServices
+  /// What is on its way into History.
+  @ObservationIgnored private var storing: Task<Void, Never>?
   /// How long the app behind the panel gets to have the keyboard back before it is asked where
   /// its focus is.
   @ObservationIgnored private let focusSettle: TimeInterval
@@ -288,7 +290,7 @@ final class CommandModeController {
           open.state == .transcribing else {
       // Closed or cancelled meanwhile. The session is not brought back, but the words are kept.
       if hasWords {
-        services.save(record(of: result, target: run.target))
+        store(services.save(record(of: result, target: run.target)))
       } else {
         discard(result.fileURL)
       }
@@ -299,7 +301,7 @@ final class CommandModeController {
       session = open
       var record = record(of: result, target: run.target)
       record.captureOutcome = result.isSilent ? .silent : .transcriptionFailed
-      services.save(record)
+      store(services.save(record))
       logTimings("noSpeech")
       return
     }
@@ -662,11 +664,7 @@ final class CommandModeController {
     run.notes?.cancel()
     run.pastedNotice?.cancel()
     // The session can be opened again, but not once the app has quit.
-    if !open.isPasted {
-      let draft = open.writtenDraft ?? ""
-      save(draft, as: draft.isEmpty ? "" : Self.text(draft, replacing: run.selection))
-    }
-    keepSession()
+    keepDrafts(of: open)
     session?.close()
     run.exposure.end()
     dismiss()
@@ -909,6 +907,32 @@ final class CommandModeController {
     let element: any ContextAXElement
   }
 
+  // MARK: - Quitting
+
+  /// The app may be about to quit: keeps the open session like closing it, whatever it is doing,
+  /// and leaves it as it is. The quit can still be called off.
+  func saveForQuit() {
+    if let session, session.state != .closed { keepDrafts(of: session) }
+  }
+
+  /// Keeps the open session and waits until everything on its way into History is on disk. Ends
+  /// by itself, because nothing may stop the app from quitting.
+  func flushForQuit(limit: Duration = .seconds(2)) async {
+    saveForQuit()
+    let (ends, end) = AsyncStream<Void>.makeStream()
+    Task {
+      await storing?.value
+      await services.sessions?.waitForWrites()
+      end.finish()
+    }
+    let timeout = Task {
+      try? await Task.sleep(for: limit)
+      end.finish()
+    }
+    for await _ in ends {}
+    timeout.cancel()
+  }
+
   // MARK: - Panel, History, log
 
   private func present() {
@@ -932,6 +956,16 @@ final class CommandModeController {
     }
   }
 
+  /// Keeps a session that ends, or could, with the draft a paste would have had.
+  private func keepDrafts(of open: CommandSession) {
+    if !open.isPasted {
+      // The text of a paste under way, so that the paste makes no second entry.
+      let draft = (open.state == .pasting ? open.pasteText : open.writtenDraft) ?? ""
+      save(draft, as: draft.isEmpty ? "" : Self.text(draft, replacing: run.selection))
+    }
+    keepSession()
+  }
+
   /// Keeps the session in History with `draft`, as `output` left it: pasted, or closed without a
   /// paste. A session is one entry; only a later change of its words or its text makes another.
   private func save(_ draft: String, as output: String) {
@@ -944,7 +978,7 @@ final class CommandModeController {
           !run.saved.contains(where: { $0 == values }) else { return }
     run.saved.append(values)
     run.stored = record.session
-    services.save(record)
+    store(services.save(record))
     // Its recording has moved into that entry.
     run.record.recording = nil
   }
@@ -969,7 +1003,15 @@ final class CommandModeController {
     guard let stored = storedSession, let old = run.stored, !stored.isSame(as: old) else { return }
     run.stored = stored
     // In order with `CommandModeServices.save`, which starts a task as well.
-    Task { services.sessions?.update(stored) }
+    store(Task { services.sessions?.update(stored) })
+  }
+
+  private func store(_ saving: Task<Void, Never>?) {
+    guard let saving else { return }
+    storing = Task { [before = storing] in
+      await before?.value
+      await saving.value
+    }
   }
 
   /// The learning step gets the changes of a pasted session, once each. Nothing waits for it. An

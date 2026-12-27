@@ -39,7 +39,11 @@ struct CommandMemoryPlaceTests {
     ("Always write short names in Photoshop", "test.photoshop"),
     ("Always sign off with Sam in Slack", "test.slack"),
     ("In this app, always use emojis", "com.apple.mail"),
-    ("Always use emojis in this app", "com.apple.mail"), ("Never use emojis in mail", "com.apple.mail")
+    ("Always use emojis in this app", "com.apple.mail"), ("Never use emojis in mail", "com.apple.mail"),
+    // What follows is no second app.
+    ("In Slack, always use figures for numbers and dates", "test.slack"),
+    ("Never use emojis in Slack and always sign off with Sam", "test.slack"),
+    ("Always use emojis in Slack, please", "test.slack")
   ])
   func aNamedAppOfThisMacIsFound(_ said: String, _ app: String) { #expect(Self.place(said) == app) }
 
@@ -48,7 +52,16 @@ struct CommandMemoryPlaceTests {
     "In Discord, never use full stops", "Never use emojis in the Telegram app",
     "Never use emojis in messages", "Always use bullet points in notes",
     "Never use emojis in Slack and in Messages", "Never use emojis in Twice",
-    "Never use emojis in another app", "Always use emojis in Slack. Never use emojis in Mail"
+    "Never use emojis in another app", "Always use emojis in Slack. Never use emojis in Mail",
+    // A capital letter somewhere in the name.
+    "In iMessage, never use full stops", "Never use emojis in iTerm",
+    "In 1Password, never use emojis",
+    // A second name, known or not.
+    "In Slack and Mail, never use emojis", "Never use emojis in Slack and Mail",
+    "Never use emojis in Slack or Discord", "In Slack, Mail and Notes, never use emojis",
+    "In Slack, Discord, never use emojis", "Never use emojis in the Slack app and the Mail app",
+    "Always use emojis in this app and Slack", "In emails and Slack, never use emojis",
+    "In slack and mail, never use emojis"
   ])
   func aNameThatIsNotClearIsNeverEverywhere(_ said: String) {
     #expect(Self.place(said) == "unclear")

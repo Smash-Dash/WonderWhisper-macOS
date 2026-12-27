@@ -67,6 +67,19 @@ struct CommandLearningTests {
       .map(\.words) == ["Changed a word to “Hi”"])
   }
 
+  /// What the session itself holds is still known: the selection, what was dictated or found.
+  @Test func anEarlierSessionTellsNoPassageThatWasPutIn() throws {
+    var session = try CommandSessionTests.written(
+      "Closing soon.", said: "make it one line",
+      selection: "The crimson CANARY closes on Tuesday at noon.", reading: .instruction
+    )
+    session.edit("Closing soon. The crimson CANARY closes on Tuesday")
+    for knows in [true, false] {
+      #expect(CommandLearning.changes(in: .init(session: session, knowsWhatWasRead: knows))
+        .map(\.words) == ["make it one line", "Added 6 words"])
+    }
+  }
+
   @Test func eachEditIsToldWithoutTheTextAroundIt() {
     #expect(Self.edits("Dear Sam, the CANARY is late. Regards", "Hi Sam, the CANARY is late. Thanks")
       == ["Changed “Dear” to “Hi”", "Changed “Regards” to “Thanks”"])
@@ -86,7 +99,7 @@ struct CommandLearningTests {
     #expect(Self.edits("Hi lovely canary all", "Hi blue all", withheld: screen)
       == ["Changed “lovely …” to “blue”"])
     // Nobody knows what was read for a session from an earlier day, so nothing removed is told.
-    #expect(CommandLearning.edits(from: "Hi canary all", to: "Hi all", withholding: nil)
+    #expect(CommandLearning.edits(from: "Hi canary all", to: "Hi all", withholding: .init(texts: [], isComplete: false))
       == ["Removed a word"])
   }
 
@@ -139,5 +152,31 @@ struct CommandLearningTests {
     #expect(!same("Use emojis", "Don’t use emojis"))
     #expect(!same("Keep it to 2 sentences", "Keep it to 3 sentences"))
     #expect(!same("Use British spelling", "Use American spelling"))
+  }
+
+  /// The order and the marks of a date are what the preference is about.
+  @Test(arguments: [
+    ("dates", "Write dates as 2026-12-14", "Write dates as 12/14/2026"),
+    ("dates", "Write dates as 14/12/2026", "Write dates as 14.12.2026"),
+    ("dates", "Write dates as 14 December 2026", "Write dates as December 14, 2026"),
+    ("dates", "Write the day before the month", "Write the month before the day"),
+    ("times", "Write times as 14:30", "Write times as 14.30"),
+    ("numbers", "Write numbers as 1,000", "Write numbers as 1.000")
+  ])
+  func twoFormsOfADateATimeOrANumberAreTwoPreferences(
+    _ topic: String, _ one: String, _ other: String
+  ) {
+    func known(_ statement: String) -> String {
+      var memory = CommandMemory()
+      memory.apply(
+        .say(.init(.format, topic: topic, statement: one), .everywhere), at: Date(),
+        calendar: .current
+      )
+      return CommandMemorySameness.known(
+        .init(.format, topic: topic, statement: statement), in: memory, app: "test.slack"
+      ).statement
+    }
+    #expect(known(other) == other)
+    #expect(known("  \(one.lowercased()). ") == one)
   }
 }

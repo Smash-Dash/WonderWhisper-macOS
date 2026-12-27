@@ -44,7 +44,7 @@ struct CommandModeServices {
   var discardInsertion: @Sendable () async -> Void
   /// Nil when the paste could not start because something else is being recorded or pasted.
   var insert: @Sendable (_ text: String, _ target: pid_t?) async -> DictationPasteMethod?
-  var save: (CommandHistoryRecord) -> Void
+  var save: (CommandHistoryRecord) -> Task<Void, Never>?
   /// Deletes a recording that no entry in History will keep.
   var discard: (URL) -> Void
   var copy: (String) -> Void

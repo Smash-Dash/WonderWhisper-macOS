@@ -105,8 +105,9 @@ struct CommandFixedPreference: Equatable, Sendable {
     onOff(.exclamationMarks, "exclamation marks", ["exclamation"],
           others: ["mark", "marks", "point", "points"]),
     onOff(.fullStops, "full stops", ["stop", "stops", "period", "periods"], others: ["full"]),
+    // Without "full": contractions in full are none.
     onOff(.contractions, "contractions", ["contraction", "contractions", "contracted"],
-          others: ["form", "forms", "full"]),
+          others: ["form", "forms"]),
     Rule(topic: .dashes, subject: ["dash", "dashes"], others: ["em", "en", "or"], values: [
       Value(statement: "Don’t use em dashes", marks: ["em"], isNegative: true,
             isMeant: { !$0.contains("en") }),

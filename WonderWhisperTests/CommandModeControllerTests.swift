@@ -306,6 +306,8 @@ final class CommandModeFixture {
   let world = World()
   let panel = Panel()
   private(set) var saved: [CommandHistoryRecord] = []
+  /// How long an entry is on its way before its session is queued.
+  var savingTime: Duration?
   private(set) var discarded: [URL] = []
   private(set) var clipboard: String?
   private(set) var opened: [URL] = []
@@ -369,8 +371,16 @@ final class CommandModeFixture {
         save: { [weak self] record in
           self?.saved.append(record)
           // Like the app: an entry in History, and the session beside it.
-          guard let sessions, let session = record.session else { return }
-          sessions.save(session, entry: CommandUseFixture.entry(in: sessions))
+          guard let sessions, let session = record.session else { return nil }
+          let entry = CommandUseFixture.entry(in: sessions)
+          guard let time = self?.savingTime else {
+            sessions.save(session, entry: entry)
+            return nil
+          }
+          return Task {
+            try? await Task.sleep(for: time)
+            sessions.save(session, entry: entry)
+          }
         },
         discard: { [weak self] in self?.discarded.append($0) },
         copy: { [weak self] in self?.clipboard = $0 },

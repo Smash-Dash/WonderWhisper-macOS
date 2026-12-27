@@ -19,15 +19,14 @@ struct TimelinePage: View {
   @State private var expansion: Expansion = .newest
   @State private var deletionMessage: String?
   @State private var promptEntry: HistoryEntry?
-  @State private var entryPendingDeletion: (item: HistoryEntry, copy: RecordDeleteConfirmation)?
+  @State private var entryPendingDeletion: TimelineEntryDeletion?
 
-  private func confirmation(for entry: HistoryEntry) -> RecordDeleteConfirmation {
-    RecordDeleteConfirmation(
-      .entry, recordsSyncEnabled: vm.recordsSyncEnabled,
-      isImported: history.isImported(entry),
-      hasCommandSession: entry.kind == .command && !history.isImported(entry)
-        && CommandSessionFiles(historyDirectory: history.historyDirectory).has(entry: entry.id)
-    )
+  private func askToDelete(_ entry: HistoryEntry) {
+    Task {
+      entryPendingDeletion = await TimelineEntryDeletion(
+        of: entry, in: history, recordsSyncEnabled: vm.recordsSyncEnabled
+      )
+    }
   }
 
   enum Expansion: Equatable {
@@ -108,8 +107,12 @@ struct TimelinePage: View {
     ) { pending in
       Button("Delete", role: .destructive) {
         entryPendingDeletion = nil
-        guard pending.copy == confirmation(for: pending.item) else { return }
-        Task { deletionMessage = await history.delete(entry: pending.item).message }
+        Task {
+          guard await pending.isStillTrue(
+            in: history, recordsSyncEnabled: vm.recordsSyncEnabled
+          ) else { return }
+          deletionMessage = await history.delete(entry: pending.item).message
+        }
       }
       Button("Cancel", role: .cancel) { entryPendingDeletion = nil }
     } message: { pending in
@@ -310,7 +313,7 @@ struct TimelinePage: View {
         onCompare: { onCompare(entry, backTitle) },
         onViewPrompt: { promptEntry = entry },
         onShowAudio: { history.revealInFinder(entry: entry) },
-        onDelete: { entryPendingDeletion = (entry, confirmation(for: entry)) }
+        onDelete: { askToDelete(entry) }
       )
     case .meeting(let session):
       TimelineMeetingRow(

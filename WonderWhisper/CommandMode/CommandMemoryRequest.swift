@@ -11,8 +11,12 @@ struct CommandMemoryRequest: Equatable, Sendable {
     /// The instruction itself, with a capital letter.
     let words: String
 
-    /// Everything that was said, for finding the app it names.
-    var said: String { condition.isEmpty ? words : "\(condition), \(words)" }
+    /// Everything that was said, for finding the app it names. The capital letter is not from the
+    /// user, and must not look like a name.
+    var said: String {
+      condition.isEmpty
+        ? words : "\(condition), " + words.prefix(1).lowercased() + words.dropFirst()
+    }
 
     /// As it is saved. A condition that is the app is left to the scope of the memory.
     func statement(for place: CommandMemoryPlace) -> String {
@@ -58,7 +62,8 @@ struct CommandMemoryRequest: Equatable, Sendable {
   )
   private static let condition = try? NSRegularExpression(
     pattern: #"(?:^|[,;:–—]\s*|\b"# + joiningWords + #",?\s+)("# + conditionWords
-      + #"\s+[^,;:–—]+?)(?:[\s,;:–—]|\b"# + joiningWords + #"\b)*$"#,
+      // "in Slack, Mail and Notes": names after a comma still say where.
+      + #"\s+[^,;:–—]+?(?:,\s*(?:(?:and|or)\s+)?(?-i:\p{Ll}?\p{Lu}|\d)[^,;:–—]*?)*)(?:[\s,;:–—]|\b"# + joiningWords + #"\b)*$"#,
     options: .caseInsensitive
   )
 

@@ -92,19 +92,33 @@ enum CommandMemorySameness {
     _ preference: CommandMemory.Preference, in memory: CommandMemory, app: String
   ) -> CommandMemory.Preference {
     memory.records.filter { $0.scope.includes(.app(app)) }.map(\.preference).first {
-      $0.sameTopic(as: preference) && isSame($0.statement, preference.statement)
+      $0.sameTopic(as: preference) && isSame(
+        $0.statement, preference.statement, topic: CommandMemoryTopic(rawValue: preference.topic)
+      )
     } ?? preference
   }
 
-  /// The same names, numbers and negation, and at least half of the other words that matter.
-  static func isSame(_ one: String, _ other: String) -> Bool {
+  /// The same names, numbers and negation, and at least half of the other words that matter. For
+  /// a form of dates, times or numbers every mark matters, and the order.
+  static func isSame(
+    _ one: String, _ other: String, topic: CommandMemoryTopic? = nil
+  ) -> Bool {
     if let value = CommandFixedPreference(one), let second = CommandFixedPreference(other) {
       return value == second
+    }
+    if let topic = topic ?? CommandMemoryTopic.find(in: one),
+       [.dates, .times, .numbers].contains(topic) {
+      return normalised(one) == normalised(other)
     }
     let first = parts(of: one), second = parts(of: other)
     guard first.exact == second.exact, first.isNegative == second.isNegative else { return false }
     let all = first.words.union(second.words)
     return all.isEmpty || first.words.intersection(second.words).count * 2 >= all.count
+  }
+
+  private static func normalised(_ statement: String) -> String {
+    let words = statement.lowercased().filter { !"“”\"".contains($0) }.split(separator: " ")
+    return words.joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: "."))
   }
 
   private static let negations: Set<String> = [

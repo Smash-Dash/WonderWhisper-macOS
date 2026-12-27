@@ -38,17 +38,24 @@ final class CommandMemoryUse {
   @ObservationIgnored private let learner: CommandMemoryLearner
   /// The apps on this Mac, for a memory that names one.
   @ObservationIgnored private let apps: @Sendable () -> [CommandInstalledApp]
-  /// Counts the sessions, so that a late save does not speak up in the next one.
-  @ObservationIgnored private var session = 0
+  /// What the turns of one session asked for. A save can end after its session, so it is kept
+  /// apart: it does not speak up in the next one, and can still be taken back.
+  private final class Asked {
+    /// The change each turn made, and the turn of the last one.
+    var changes: [Int: UUID] = [:]
+    var last: Int?
+    /// The turns that were text after all.
+    var texts: Set<Int> = []
+  }
+  @ObservationIgnored private var asked = Asked()
   /// What was chosen for this session. It stays, so that the start of every request does too.
   @ObservationIgnored private var chosen: [CommandMemory.Match]?
   @ObservationIgnored private var isStopped = false
   @ObservationIgnored private var hasMarkedUse = false
   /// The user reads once that memory does not work, not with every draft.
   @ObservationIgnored private var hasToldUnavailable = false
+  /// Saves and undos, one after the other: only the last save can be undone.
   @ObservationIgnored private var saving: Task<Void, Never>?
-  /// What this session saved last, and the turn that asked for it.
-  @ObservationIgnored private var saved: (turn: Int, change: UUID)?
 
   init(
     library: CommandMemoryLibrary, defaults: UserDefaults = AppConfig.defaults,
@@ -63,11 +70,10 @@ final class CommandMemoryUse {
   }
 
   func beginSession() {
-    session += 1
+    asked = Asked()
     chosen = nil
     isStopped = false
     hasMarkedUse = false
-    saved = nil
     inUse = []
     isListOpen = false
     notice = nil
@@ -140,7 +146,9 @@ final class CommandMemoryUse {
 
   /// Saves what turn `turn` asked to have remembered, and says so once it is on disk.
   func remember(_ request: CommandMemoryRequest, turn: Int, target: ContextTarget?) {
-    let session = session
+    let asked = asked
+    asked.texts.remove(turn)
+    let isWanted: @MainActor () -> Bool = { !asked.texts.contains(turn) }
     let front = target.flatMap { target in
       target.bundleID.map { CommandInstalledApp(name: target.appName ?? $0, bundleID: $0) }
     }
@@ -156,7 +164,7 @@ final class CommandMemoryUse {
       case .everywhere: app = nil
       case .app(let named): app = named
       case .unclear:
-        if session == self.session { notice = .unclearApp }
+        if asked === self.asked, isWanted() { notice = .unclearApp }
         return
       }
       let statement = request.statement(for: place)
@@ -164,18 +172,20 @@ final class CommandMemoryUse {
         CommandMemoryTopic.preference(statement), app.map { .app($0.bundleID) } ?? .everywhere
       )
       let store = await library.open()
-      var result = try? await store.submit(change).value
+      var result = try? await store.submit(change, onlyIf: isWanted).value
       if result == nil {
         // Somebody else saved in between, before this change or one that was waiting ahead of it.
         // With the file read again, this one fits after theirs.
         _ = try? await store.reload().value
-        result = try? await store.submit(change).value
+        result = try? await store.submit(change, onlyIf: isWanted).value
       }
-      guard session == self.session else { return }
+      if case .applied(let id) = result {
+        asked.changes[turn] = id
+        asked.last = turn
+      }
+      guard asked === self.asked, isWanted() else { return }
       switch result {
-      case .applied(let id):
-        saved = (turn, id)
-        notice = .saved(statement, app: app?.name)
+      case .applied: notice = .saved(statement, app: app?.name)
       case .full: notice = .full
       case .unchanged, .invalid, .occupied, .missing, nil: notice = .notSaved
       }
@@ -188,33 +198,37 @@ final class CommandMemoryUse {
     return false
   }
 
-  /// Takes back what was saved last.
+  /// Takes back what was saved last, while the panel offers it.
   @discardableResult
   func undo() -> Task<Void, Never>? {
-    guard let saved, let store = library.store else { return nil }
-    self.saved = nil
-    let session = session
-    return Task {
-      let result = try? await store.undo(saved.change).value
-      guard session == self.session else { return }
+    guard canUndo, let turn = asked.last else { return nil }
+    return takeBack(turn)
+  }
+
+  /// The user says that the words of this turn were text and not a request. What it saved goes,
+  /// and what it is about to save is not saved.
+  func reread(turn: Int) {
+    asked.texts.insert(turn)
+    takeBack(turn)
+  }
+
+  @discardableResult
+  private func takeBack(_ turn: Int) -> Task<Void, Never> {
+    let asked = asked
+    let task = Task { [library, before = saving] in
+      await before?.value
+      guard let change = asked.changes.removeValue(forKey: turn),
+            let store = library.store else { return }
+      let result = try? await store.undo(change).value
+      guard asked === self.asked else { return }
       switch result {
       case .undone: notice = .undone
       case .noLongerPossible: notice = .cannotUndo
       case nil: notice = .notUndone
       }
     }
-  }
-
-  /// The user says that the words of this turn were text and not a request. What it saved goes,
-  /// also when it is still being saved.
-  func reread(turn: Int) {
-    let session = session
-    let saving = saving
-    Task {
-      await saving?.value
-      guard session == self.session, let saved, saved.turn == turn else { return }
-      await undo()?.value
-    }
+    saving = task
+    return task
   }
 
   // MARK: - Learning

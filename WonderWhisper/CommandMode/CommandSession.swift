@@ -218,7 +218,8 @@ struct CommandSession: Equatable, Sendable {
       && !version.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
-  private var pasteText: String? {
+  /// What a paste puts in: the draft on screen, or the words as spoken without one.
+  var pasteText: String? {
     if let version = currentVersion, hasTextToPaste(version) { return version.text }
     // An emptied draft is the user's choice; the words behind it are not brought back. And next
     // to drafts, what was said last is a change to one of them.

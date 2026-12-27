@@ -37,9 +37,8 @@ enum CommandMemoryTopic: String, CaseIterable, Sendable {
     case .spelling: return "spell(?:ing|ings)?"
     case .signOff:
       return "sign(?:ing|ed)? (?:it |them |messages |emails )?off|signoff|sign offs?|closing line|"
-        + "regards|end (?:it |messages |emails |every email )?with"
-    case .greeting:
-      return "greet(?:ing|ings)?|salutation|(?:start|open|begin) (?:it |messages |emails |every email )?with"
+        + "regards"
+    case .greeting: return "greet(?:ing|ings)?|salutation"
     case .subject: return "subject(?: line)?"
     case .emoji: return "emojis?|smileys?"
     case .lists: return "bullets?|bullet points?|bulleted|numbered lists?|lists?"
@@ -57,11 +56,23 @@ enum CommandMemoryTopic: String, CaseIterable, Sendable {
     }
   }
 
+  /// In the order they are looked for. "End with" and "start with" come after the marks and forms:
+  /// "never end with a full stop" is no sign-off, and must not replace one.
+  private static let patterns: [(topic: CommandMemoryTopic, words: String)] = {
+    let what = "(?:it |messages |emails |every email )?with"
+    var patterns = allCases.map { (topic: $0, words: $0.words) }
+    let end = patterns.firstIndex { $0.topic == .length } ?? patterns.endIndex
+    patterns.insert(contentsOf: [
+      (.signOff, "end \(what)"), (.greeting, "(?:start|open|begin) \(what)")
+    ], at: end)
+    return patterns
+  }()
+
   static func find(in statement: String) -> CommandMemoryTopic? {
     let words = CommandSpokenCue.plain(statement)
-    return allCases.first {
+    return patterns.first {
       words.range(of: " (?:\($0.words)) ", options: .regularExpression) != nil
-    }
+    }?.topic
   }
 
   /// The preference `statement` stands for. Without a topic of the list it is about its own text,

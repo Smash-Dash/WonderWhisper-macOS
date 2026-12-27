@@ -157,6 +157,13 @@ struct CommandSessionArchive {
 
   func session(_ id: UUID) async -> CommandStoredSession? { await read { $0.session(id) } }
 
+  /// Whether a kept session goes with `entry`. Off the main thread: without a session named after
+  /// the entry every one of them is read.
+  func has(entry: UUID) async -> Bool { await read { $0.has(entry: entry) } }
+
+  /// Returns once everything that was on the queue is on disk.
+  func waitForWrites() async { await read { _ in } }
+
   /// The draft a turn means that asks for one like it. Empty when there is none, or when looking
   /// takes too long. Drafts that went into an app the user excluded are never used.
   func earlierDraft(for transcript: String, preferences: CommandPreferences) async -> String {

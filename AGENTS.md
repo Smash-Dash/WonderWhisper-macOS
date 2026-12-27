@@ -233,6 +233,8 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   the panel, removable, off for excluded apps, gated by `ContextPrivacyGate`, and not in History.
 - Every recording has one owner: the History entry of a session with one turn, or nobody, and then
   `CommandModeController` deletes it.
+- At quit `AppDelegate` calls `saveForQuit()` and, last, `flushForQuit()`. Whatever the controller
+  writes to History goes through `store(_:)`, or the quit does not wait for it.
 - `CommandPanelContent` decides what the panel shows, `CommandPanelCopy` holds every line of text,
   and `CommandPanelWindow` handles the keys. The panel must never activate the app or become main,
   and must be off the screen before a paste is checked.
@@ -273,6 +275,8 @@ What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.
   where the writer marked them. The topic comes from the list in `CommandMemoryTopic`.
   `CommandMemoryPlace` finds the app they name among the apps of this Mac (`CommandInstalledApp`);
   a name that is not clear saves nothing, never "everywhere".
+  Saves and undos run in one chain (`CommandMemoryUse.saving`), because the store can only undo the
+  last save.
 - `CommandFixedPreference` has the preferences with a few fixed values (spelling, emojis, times and
   so on). What is learnt comes out in those words however the model says it. Its values, the list
   in `CommandLearningPrompt` and `CommandMemoryTopic` belong together; a test compares them.
@@ -734,6 +738,7 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
 - 2026-12-27 (#227) Command Mode uses its memories, saves "always …" and "never …" at once (for the
   app they name), learns after a paste in fixed words and opens earlier sessions. Deleting a
   History entry says when a session goes with it. `eval-command-mode.sh --memory-only` tests it live.
+  Quitting keeps the open session and waits for what is on its way to History.
 - 2026-12-27 (#227) The Memory page under Set up shows what Command Mode remembers, by app, with
   the words each memory was learnt from. Memories can be added, edited, limited to an app, pinned,
   deleted and exported; "Learn from my changes" is stored for the learning step that follows

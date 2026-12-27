@@ -41,6 +41,8 @@ final class CommandUseFixture {
   let use: CommandMemoryUse
   let model = Model()
   let archive: CommandSessionArchive
+  /// The one everything about kept sessions runs on.
+  let queue = DispatchQueue(label: "CommandUseFixture")
   let command: CommandModeFixture
   var controller: CommandModeController { command.controller }
   var world: CommandModeFixture.World { command.world }
@@ -60,7 +62,7 @@ final class CommandUseFixture {
     }
     archive = CommandSessionArchive(
       historyDirectory: home.root.appendingPathComponent("History", isDirectory: true),
-      queue: DispatchQueue(label: "CommandUseFixture")
+      queue: queue
     )
     command = CommandModeFixture(noticeTime: noticeTime, memory: use, sessions: archive)
   }

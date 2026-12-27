@@ -252,6 +252,104 @@ struct CommandMemoryUseTests {
     await fixture.wait("the undo") { await fixture.onDisk().isEmpty }
   }
 
+  /// Finding the app of a request takes a moment, in which the user can do something else.
+  private static func slowUse(_ fixture: CommandUseFixture) -> CommandMemoryUse {
+    let use = CommandMemoryUse(library: fixture.library, defaults: fixture.home.defaults, apps: {
+      Thread.sleep(forTimeInterval: 0.3)
+      return CommandMemoryPlaceTests.apps
+    }, send: { _, _ in "" })
+    use.beginSession()
+    return use
+  }
+
+  private static func request(_ words: String) throws -> CommandMemoryRequest {
+    try #require(CommandMemoryRequest(turns: [words], reading: .instruction, marked: []))
+  }
+
+  /// Text after all, before its save or after it, and then the session is over.
+  @Test func textAfterAllIsNotKeptWhenTheSessionIsOver() async throws {
+    for isSaved in [false, true] {
+      let fixture = try await CommandUseFixture()
+      defer { fixture.remove() }
+      let use = Self.slowUse(fixture)
+      use.remember(try Self.request("in Slack, never use emojis"), turn: 0, target: nil)
+      if isSaved { await fixture.wait("the save") { use.canUndo } }
+      use.reread(turn: 0)
+      use.beginSession()
+      try await Task.sleep(for: .milliseconds(700))
+      #expect(await fixture.onDisk().isEmpty, "saved before: \(isSaved)")
+      #expect(use.notice == nil)
+    }
+  }
+
+  @Test func textAfterAllIsTakenBackBeforeTheNextSave() async throws {
+    let fixture = try await CommandUseFixture()
+    defer { fixture.remove() }
+    let use = Self.slowUse(fixture)
+    use.remember(try Self.request("in Slack, never use emojis"), turn: 0, target: nil)
+    use.reread(turn: 0)
+    use.remember(try Self.request("always sign off with Sam"), turn: 1, target: nil)
+    await fixture.wait("the notice") { use.canUndo }
+    #expect(await fixture.onDisk().map(\.preference.statement) == ["Always sign off with Sam"])
+    // Read as a request again, it is one again.
+    use.reread(turn: 1)
+    use.remember(try Self.request("never use emojis"), turn: 1, target: nil)
+    await fixture.wait("the new one") {
+      await fixture.onDisk().map(\.preference.statement) == ["Never use emojis"]
+    }
+  }
+
+  /// The file is being written when the user says so.
+  @Test func textAfterAllDuringTheSaveIsTakenBack() async throws {
+    let fixture = try await CommandUseFixture()
+    defer { fixture.remove() }
+    let root = fixture.home.root
+    let library = CommandMemoryLibrary(makeStore: {
+      await CommandMemoryStore(supportRoot: root, beforeReplace: {
+        try await Task.sleep(for: .milliseconds(300))
+      })
+    }, pause: {})
+    await library.open()
+    let use = CommandMemoryUse(library: library, defaults: fixture.home.defaults, apps: { [] },
+                               send: { _, _ in "" })
+    use.beginSession()
+    use.remember(try Self.request("never use emojis"), turn: 0, target: nil)
+    try await Task.sleep(for: .milliseconds(100))
+    use.reread(turn: 0)
+    use.beginSession()
+    use.remember(try Self.request("always sign off with Sam"), turn: 0, target: nil)
+    await fixture.wait("the notice") { use.canUndo }
+    #expect(await fixture.onDisk().map(\.preference.statement) == ["Always sign off with Sam"])
+  }
+
+  /// It is not saved and then taken back: that would end the undo of the memory before it.
+  @Test func textAfterAllIsNeverSaved() async throws {
+    let fixture = try await CommandUseFixture()
+    defer { fixture.remove() }
+    let use = Self.slowUse(fixture)
+    use.remember(try Self.request("always sign off with Sam"), turn: 0, target: nil)
+    await fixture.wait("the first") { use.canUndo }
+    use.remember(try Self.request("in Slack, never use emojis"), turn: 1, target: nil)
+    use.reread(turn: 1)
+    try await Task.sleep(for: .milliseconds(700))
+    #expect(use.notice == .saved("Always sign off with Sam", app: nil))
+    await use.undo()?.value
+    #expect(use.notice == .undone)
+    #expect(await fixture.onDisk().isEmpty)
+  }
+
+  /// ⌘U on the next turn, where the panel offers no Undo.
+  @Test func undoWorksOnlyWhileItIsOffered() async throws {
+    let fixture = try await CommandUseFixture()
+    defer { fixture.remove() }
+    await fixture.turn("always sign off with Sam", "Yes. Sam")
+    await fixture.wait("the notice") { fixture.use.canUndo }
+    await fixture.turn("shorter", "Yes.")
+    #expect(!fixture.use.canUndo)
+    await fixture.use.undo()?.value
+    #expect(await fixture.onDisk().count == 1 && fixture.use.notice == nil)
+  }
+
   // MARK: - Learning after a paste
 
   /// Marked words in everything that must stay on this Mac, and a request the user made.

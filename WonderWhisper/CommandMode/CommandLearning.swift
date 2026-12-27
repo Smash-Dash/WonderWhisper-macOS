@@ -34,7 +34,9 @@ enum CommandLearning {
   /// The changes behind the pasted draft, in order. Drafts it was not made from do not count.
   static func changes(in source: Source) -> [Change] {
     let session = source.session
-    let withheld = source.knowsWhatWasRead ? Withheld(texts: withheldTexts(in: source)) : nil
+    let withheld = Withheld(
+      texts: withheldTexts(in: source), isComplete: source.knowsWhatWasRead
+    )
     let changes = session.line(of: session.currentVersion?.id).reversed()
       .filter { $0.id >= source.learntVersions }
       .flatMap { version -> [Change] in
@@ -65,9 +67,12 @@ enum CommandLearning {
     var words: Set<String> = []
     /// So many of them in a row were put in with a paste and not typed.
     var runs: Set<[String]> = []
+    /// False when more was read than anybody knows now: then no removed word is told at all.
+    let isComplete: Bool
     static let runLength = 4
 
-    init(texts: [String]) {
+    init(texts: [String], isComplete: Bool = true) {
+      self.isComplete = isComplete
       for text in texts {
         let keys = CommandLearning.words(text).map(CommandLearning.key)
         words.formUnion(keys)
@@ -96,9 +101,9 @@ enum CommandLearning {
 
   // MARK: - What was typed
 
-  /// One line for each place the user changed by hand. `withheld` nil: no removed word is told.
+  /// One line for each place the user changed by hand.
   static func edits(
-    from old: String, to new: String, withholding withheld: Withheld?
+    from old: String, to new: String, withholding withheld: Withheld
   ) -> [String] {
     var old = words(old)[...], new = words(new)[...]
     while let word = old.first, word == new.first { old.removeFirst(); new.removeFirst() }
@@ -109,7 +114,7 @@ enum CommandLearning {
   }
 
   private static func line(
-    removed: [String], added: [String], withholding withheld: Withheld?
+    removed: [String], added: [String], withholding withheld: Withheld
   ) -> String? {
     // Only the punctuation of a word changed: the word itself is the rest of the draft.
     if removed.count == added.count, zip(removed, added).allSatisfy({ letters($0) == letters($1) }) {
@@ -117,20 +122,20 @@ enum CommandLearning {
       guard !marks.isEmpty else { return nil }
       return "Changed \(quoted(marks.map(\.0))) to \(quoted(marks.map(\.1)))"
     }
-    let isTyped = added.count <= addedLimit && withheld?.has(added) != true
+    let isTyped = added.count <= addedLimit && !withheld.has(added)
     let addedText = isTyped ? quoted(added) : "\(added.count) words"
     guard !removed.isEmpty else { return "Added \(addedText)" }
-    let told = removed.count > removedLimit ? nil : withholdingWords(removed, withheld?.words)
+    let told = removed.count > removedLimit ? nil : told(of: removed, withholding: withheld)
     let removedText = told.map(quoted) ?? (removed.count == 1 ? "a word" : "\(removed.count) words")
     return added.isEmpty ? "Removed \(removedText)" : "Changed \(removedText) to \(addedText)"
   }
 
   /// Nil when nothing of it may be told.
-  private static func withholdingWords(
-    _ removed: [String], _ withheld: Set<String>?
+  private static func told(
+    of removed: [String], withholding withheld: Withheld
   ) -> [String]? {
-    guard let withheld else { return nil }
-    let told = removed.map { withheld.contains(key($0)) ? "…" : $0 }
+    guard withheld.isComplete else { return nil }
+    let told = removed.map { withheld.words.contains(key($0)) ? "…" : $0 }
     guard told.contains(where: { $0 != "…" }) else { return nil }
     return told.reduce(into: []) { if !($1 == "…" && $0.last == "…") { $0.append($1) } }
   }

@@ -113,6 +113,7 @@ in [spec.md](spec.md).
 | A missing public fact is a gap in the draft | Reply only with a lookup request, as in the evaluated prompt | Without web lookup (issue #226) the user would get nothing for the rest of what they said. |
 | Command turns use the recording and transcription path of a dictation and stop there | A second recorder; the cleanup path with other prompts | Every engine, recovery and microphone fix applies to both, and dictation's requests and paste stay as they were. |
 | Closing saves the words and the draft to History | Only pasted sessions are saved | Reopening ends when the app quits, and someone who spoke for minutes must find the text again. |
+| Quitting saves the open session without closing it, and waits 2 seconds at most for the disk | Close it; wait until it is done | A quit can be called off, and then the panel has to go on. A disk that hangs must not keep the app from quitting. |
 | Only a session of one turn keeps its recording | Keep the first turn's; join them | History can transcribe an entry again, and would replace every later turn with the first. The words are in the entry. |
 | Spelling follows the Mac's region | British for everyone | The app is public. Digits and no dashes stay: the Command rules the app ships say so too. |
 | A long session is cut to half the limit, and what was left out stays out | Leave out just enough each time | The start of the request then stays the same between two cuts, so prompt caches keep working. |
