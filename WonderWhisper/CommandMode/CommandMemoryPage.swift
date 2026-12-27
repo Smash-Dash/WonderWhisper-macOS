@@ -41,14 +41,13 @@ struct CommandMemoryPage: View {
       }
       .onChange(of: model.focusRequest) { _, request in
         guard let request else { return }
-        let anchor: UnitPoint? = request.isCentred ? .center : nil
         if request.isField {
           // The field takes the keyboard itself.
           focusing?.cancel()
-          proxy.scrollTo(request.row, anchor: anchor)
         } else {
-          focus(request.row, proxy, anchor: anchor)
+          focus(request.row, proxy)
         }
+        if request.isCentred { centre(request.row, proxy) }
       }
     }
     .disabled(model.confirmation != nil)
@@ -268,11 +267,23 @@ struct CommandMemoryPage: View {
     focus(rows[index + step], proxy)
   }
 
+  /// In a long list a row far away can't be found until its group is loaded, so the page goes to
+  /// the group first.
+  private func centre(_ row: UUID, _ proxy: ScrollViewProxy) {
+    if let group = model.groups.first(where: { $0.records.contains { $0.id == row } }) {
+      proxy.scrollTo(group.id)
+    }
+    Task {
+      try? await Task.sleep(for: .milliseconds(20))
+      proxy.scrollTo(row, anchor: .center)
+    }
+  }
+
   /// A row that was an editor a moment ago, is under a question or is out of sight can't take the
   /// focus yet, and until SwiftUI notices the request reads as granted. So this asks again until
   /// the focus has held for a few turns.
-  private func focus(_ row: UUID, _ proxy: ScrollViewProxy, anchor: UnitPoint? = nil) {
-    proxy.scrollTo(row, anchor: anchor)
+  private func focus(_ row: UUID, _ proxy: ScrollViewProxy) {
+    proxy.scrollTo(row)
     focusedRow = row
     focusing?.cancel()
     focusing = Task {

@@ -189,6 +189,22 @@ struct CommandMemoryPageKeyboardTests {
     }
   }
 
+  @Test func showReachesARowFarAway() async throws {
+    let height = CGSize(width: 880, height: 420)
+    try await withStage(try Fixture.many(), size: height) { stage, model in
+      let rows = model.groups.flatMap(\.records).map(\.id)
+      for row in [rows[rows.count - 8], rows[0]] {
+        #expect(!stage.has(ID.row(.open, row)))
+        model.show(row)
+        await stage.settle(seconds: 0.8)
+        let frame = try stage.frame(ID.row(.open, row))
+        #expect(frame.minY > 0 && frame.maxY < height.height, "\(frame)")
+        await stage.press(.returnKey)
+        #expect(model.openRow == nil, "the row has the keyboard")
+      }
+    }
+  }
+
   @Test func anUnfinishedEditComesBackIntoView() async throws {
     let height = CGSize(width: 880, height: 420)
     try await withStage(try Fixture.many(), size: height) { stage, model in
