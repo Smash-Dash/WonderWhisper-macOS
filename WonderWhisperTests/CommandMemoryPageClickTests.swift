@@ -251,6 +251,22 @@ struct CommandMemoryPageClickTests {
     }
   }
 
+  /// With every place taken, the card grows by the memory that goes, before anything is saved.
+  @Test(arguments: [false, true])
+  func addShowsTheMemoryThatGoesWhenAllAreTaken(isFull: Bool) async throws {
+    let rows = (0..<(isFull ? 255 : 3)).map {
+      Fixture.said("Sample preference \($0)", topic: "sample \($0)")
+    }
+    try await withStage(rows + [Fixture.candidate()]) { stage, model, _ in
+      try await stage.click(ID.add)
+      let before = try stage.frame(ID.save)
+      try await stage.type("One more", into: ID.statement)
+      #expect(model.draftEffects.map(\.kind) == (isFull ? [.makesRoom] : []))
+      let moved = abs(try stage.frame(ID.save).midY - before.midY)
+      #expect(isFull ? moved > 30 : moved < 1, "moved by \(moved)")
+    }
+  }
+
   @Test func aLongTopicKeepsTheKeyboard() async throws {
     try await withStage([Fixture.signOff]) { stage, model, _ in
       try await stage.click(ID.add)
