@@ -195,7 +195,7 @@ struct ModelsSettingsPane: View {
       routingPicker(
         $vm.openrouterRouting,
         subtitle: hasChosenProvider
-          ? "Not used while a provider is chosen."
+          ? "Set Provider to Automatic to use this setting."
           : "Auto favours speed for each dictation."
       )
       .disabled(hasChosenProvider)

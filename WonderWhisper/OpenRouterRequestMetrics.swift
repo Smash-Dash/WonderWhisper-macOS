@@ -185,6 +185,7 @@ enum OpenRouterMetricsCollector {
     let mark: ChatStreamMark?
 
     func record(_ metrics: URLSessionTaskMetrics, for task: URLSessionTask) {
+      mark?.stopFollowing()
       let timings = OpenRouterRequestMetrics(
         kind: kind, route: route, metrics: metrics,
         taskStatus: (task.response as? HTTPURLResponse)?.statusCode

@@ -21,7 +21,7 @@ struct ProviderPickerRow: View {
 
   var body: some View {
     Picker(selection: tag) {
-      Text("Automatic (fastest)").tag("")
+      Text(Self.automatic).tag("")
       if let selection, !isListed(selection) {
         Section("Current") {
           Text(selection.name).tag(selection.tag)
@@ -36,6 +36,9 @@ struct ProviderPickerRow: View {
       }
     } label: {
       SettingsRowLabel(title: "Provider", subtitle: subtitle, info: Self.info)
+    } currentValueLabel: {
+      // Without the price, whose hint is gone once a provider is chosen.
+      Text(selection?.name ?? Self.automatic)
     }
     .pickerStyle(.menu)
     .hitTestAnchor(Self.pickerID)
@@ -46,8 +49,10 @@ struct ProviderPickerRow: View {
         Button("Try Again") { attempt += 1 }
           .hitTestAnchor(Self.retryID)
       } label: {
-        StatusBadge(.error, "Could not load the providers.")
+        StatusBadge(.error, "Couldn’t load the provider list.")
       }
+    } else if isUnavailable {
+      StatusBadge(.error, "This provider is unavailable. Choose another provider or Automatic.")
     }
   }
 
@@ -65,12 +70,15 @@ struct ProviderPickerRow: View {
     providers.contains { $0.tag == choice.tag }
   }
 
-  private var subtitle: String {
-    guard let selection else { return "Prices are for 1 million tokens, in / out." }
-    if state == .loaded, !isListed(selection) {
-      return "Not available for this model now. Choose another."
-    }
-    return "Dictations go only to this provider."
+  /// The model's list is here and the chosen provider is not in it.
+  private var isUnavailable: Bool {
+    guard state == .loaded, let selection else { return false }
+    return !isListed(selection)
+  }
+
+  private var subtitle: String? {
+    if selection != nil { return isUnavailable ? nil : "Only this provider will clean up your text." }
+    return state == .failed ? nil : "Prices per million tokens, input then output."
   }
 
   private func reload() async {
@@ -87,9 +95,10 @@ struct ProviderPickerRow: View {
     }
   }
 
-  private static let info = "Automatic uses a provider that answers quickly and moves to another "
-    + "when it cannot answer. If you choose a provider, your dictations go only there. When it "
-    + "cannot answer, the raw transcript is pasted."
+  private static let automatic = "Automatic"
+  private static let info = "For DeepSeek V4.1 Flash with Auto or Latency, Automatic starts with a "
+    + "list of providers ranked by response time. Otherwise, OpenRouter chooses. If you pick a "
+    + "provider, we won’t try another. If it fails, we paste the original transcript."
 
   /// `hitTestAnchor` names of the controls the click tests press.
   static let pickerID = "models.dictation.provider"

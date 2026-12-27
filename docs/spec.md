@@ -114,8 +114,8 @@ engine menu). Issue #23.
   providers that were quickest. One that has become slow on this Mac moves down for a while.
   OpenRouter goes on to the model's other providers when none of them can answer. When nothing has
   arrived after 550 ms, the second request goes to a different provider of the list.
-- Settings → Models → Dictation → Provider sets one provider for the dictation model. "Automatic
-  (fastest)" is the default. A chosen provider is the only one a dictation is sent to, the second
+- Settings → Models → Dictation → Provider sets one provider for the dictation model. "Automatic"
+  is the default. A chosen provider is the only one a dictation is sent to, the second
   request, Reprocess, Compare Models and Beeper cleanup included. When it cannot answer, the
   transcript is pasted as spoken. The choice is kept for each model, on each Mac.
 - With Reasoning set to "Omit" (the default), the Dictation prompt asks the model not to

@@ -28,7 +28,8 @@ struct ChatStreamReport: Sendable, Equatable {
   var finish: TimeInterval?
   /// First request sent to the end of the whole race, whichever way it went.
   var waited: TimeInterval?
-  /// How long the kept answer's first text and end had been here when they were read.
+  /// How long the kept answer's first text and end had been here when they were read. The first
+  /// is there for an answer that broke off, too.
   var firstTokenDelay: TimeInterval?
   var finishDelay: TimeInterval?
   /// The provider the gateway named for the kept answer.
@@ -65,6 +66,9 @@ enum ChatStreamError: Error, LocalizedError, Equatable {
 struct StreamedChat {
   let result: Result<String, Error>
   let report: ChatStreamReport
+  /// Why the first request failed before any text. The second one can fail later for a reason
+  /// of its own, which is then the `result`.
+  var firstRequestFailure: Error?
 }
 
 /// The newest stream data of one request, on the monotonic clock.
@@ -80,7 +84,8 @@ private final class ChatStreamActivity: @unchecked Sendable {
 
 private enum ChatStreamEvent {
   /// The request's first content token.
-  case token(request: Int, at: TimeInterval)
+  /// `delay`: how long the first text had been here (`StreamDelivery`).
+  case token(request: Int, at: TimeInterval, delay: TimeInterval?)
   /// The answer ended: `reason` is its `finish_reason`, nil when only `[DONE]` said so.
   case finished(request: Int, text: String, reason: String?, facts: ChatStreamFacts)
   case failed(request: Int, error: Error)
@@ -137,6 +142,7 @@ extension OpenRouterHTTPClient {
     var report = ChatStreamReport()
     var requests: [(task: Task<Void, Never>, activity: ChatStreamActivity)] = []
     var failures = 0
+    var firstRequestFailure: Error?
     var kept: Int?
     var idleWatch: Task<Void, Never>?
 
@@ -169,10 +175,11 @@ extension OpenRouterHTTPClient {
         // race already): the one hedge starts.
         if kept == nil, requests.count == 1 { startRequest() }
 
-      case .token(let index, let at):
+      case .token(let index, let at, let delay):
         guard kept == nil else { continue }
         kept = index
         report.firstToken = at - startedAt
+        report.firstTokenDelay = delay
         report.hedgeWon = index > 0
         // The slower request ends here: its answer is not needed.
         for (other, request) in requests.enumerated() where other != index { request.task.cancel() }
@@ -208,7 +215,6 @@ extension OpenRouterHTTPClient {
           result = .success(text)
           report.finish = clock() - startedAt
           report.provider = facts.provider
-          report.firstTokenDelay = facts.firstTokenDelay
           report.finishDelay = facts.finishDelay
         }
         break loop
@@ -223,6 +229,7 @@ extension OpenRouterHTTPClient {
         // flight, the other request can still answer.
         failures += 1
         result = .failure(error)
+        if index == 0 { firstRequestFailure = error }
         if failures == requests.count { break loop }
 
       case .firstTokenDeadline:
@@ -255,7 +262,7 @@ extension OpenRouterHTTPClient {
         finishing.cancel()
       }
     }
-    return StreamedChat(result: result, report: report)
+    return StreamedChat(result: result, report: report, firstRequestFailure: firstRequestFailure)
   }
 
   /// One streaming request. It reports its first content token, then its end or its failure,
@@ -284,7 +291,7 @@ extension OpenRouterHTTPClient {
         mark.noteFirstToken()
         guard OpenRouterLLMProvider.hasAnswerPrefix(text) else { return }
         sawToken = true
-        sink.yield(.token(request: index, at: clock()))
+        sink.yield(.token(request: index, at: clock(), delay: mark.factsSoFar.firstTokenDelay))
       }
       func end(reason: String?) {
         guard !ended else { return }

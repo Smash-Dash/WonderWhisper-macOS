@@ -18,6 +18,20 @@ struct CleanupProviderRouteTests {
     return (server, try await server.start())
   }
 
+  /// The first request of a measured model never gets an answer, any other does.
+  private static func stallingServer() async throws -> (Server, URL) {
+    let server = try Server { _, request in
+      isFirst(request) ? .stream([.send(Server.comment), .stall]) : .stream(answer)
+    }
+    return (server, try await server.start())
+  }
+
+  /// Asks for the list's own first provider; the second request ignores that one.
+  private static func isFirst(_ request: Server.Request) -> Bool {
+    let routing = try? routing(request)
+    return routing?["order"] != nil && routing?["ignore"] == nil
+  }
+
   /// Each provider gets lists of its own, so no test learns from another.
   private static func provider(
     preference: String = "auto", choice: String? = nil, list: [String] = list
@@ -140,17 +154,15 @@ struct CleanupProviderRouteTests {
   /// It asks for the rest of the list and never the provider that is already being waited for,
   /// in any of its tiers. A third request never starts.
   @Test func theHedgeGoesToAnotherProvider() async throws {
-    let (server, url) = try await Self.server(
-      .stream([.send(Server.comment), .stall]), .stream(Self.answer)
-    )
+    let (server, url) = try await Self.stallingServer()
     defer { server.stop() }
 
     let cleaned = await Self.clean(Self.provider(), url: url, model: Self.model(), hedgeAfter: 0.5)
 
     #expect(try cleaned.result.get() == "Clean text.")
     #expect(cleaned.report?.hedgeWon == true)
-    #expect(await server.wait { $0.finishedResponses == [1] })
-    let requests = server.requests
+    #expect(await server.wait { $0.finishedResponses.count == 1 && $0.requests.count == 2 })
+    let requests = server.requests.sorted { first, _ in Self.isFirst(first) }
     #expect(requests.count == 2)
     #expect(try Self.routing(requests[0]) == ["order": Self.list])
     #expect(try Self.routing(requests[1]) == ["order": ["second", "third/fast"], "ignore": ["quick"]])
@@ -200,27 +212,28 @@ struct CleanupProviderRouteTests {
       == ChatFirstTokenBudget.fallback)
   }
 
-  /// With the app's own deadlines: the second request leaves within the time it is due, though
-  /// this provider has been slow all along.
-  @Test func aSlowSpellDoesNotPutTheHedgeOff() async throws {
-    let (server, url) = try await Self.server(
-      .stream([.send(Server.comment), .stall]), .stream(Self.answer)
-    )
-    defer { server.stop() }
+  /// The app's own deadlines: the second request is due at the same time, though this model has
+  /// been slow all along.
+  @Test func aSlowSpellDoesNotPutTheHedgeOff() {
     let model = Self.model()
-    for route in ["", "measured"] {
-      for _ in 0..<20 { ChatFirstTokenBudget.record(6, url: url, model: model, route: route) }
-    }
-    let cleaned = await Self.provider().processStreamed(
-      text: "tidy this up", userPrompt: "",
-      settings: LLMSettings(endpoint: url, model: model, timeout: 60),
-      dictation: DictationCleanupRequest(transcriptWords: 12)
+    let settings = LLMSettings(
+      endpoint: AppConfig.openrouterChatCompletions, model: model, timeout: 60
     )
-    #expect(try cleaned.result.get() == "Clean text.")
-    let hedged = try #require(cleaned.report?.hedgeStartedAfter)
-    // Far under the 7.5 s the past answers would give; a busy machine may be late.
-    #expect(hedged >= 0.54 && hedged < 5)
-    #expect(server.requests.count == 2)
+    for route in ["", "measured"] {
+      for _ in 0..<20 {
+        ChatFirstTokenBudget.record(6, url: settings.endpoint, model: model, route: route)
+      }
+    }
+    func hedgeAfter(_ provider: OpenRouterLLMProvider) -> TimeInterval? {
+      let request = provider.prepare(
+        text: "text", userPrompt: "", settings: settings, imageAttachment: nil,
+        stripsThinkBlocks: true, dictation: DictationCleanupRequest(transcriptWords: 12)
+      )
+      return OpenRouterLLMProvider.deadlines(for: request, route: request.route).hedgeAfter
+    }
+    #expect(hedgeAfter(Self.provider()) == 0.55)
+    // Without a list it follows the past answers, as before.
+    #expect(hedgeAfter(Self.provider(list: [])) == 7.5)
   }
 
   @Test func theSecondRequestsAreCounted() {
@@ -254,6 +267,34 @@ struct CleanupProviderRouteTests {
       ["order": Self.list], ["sort": "latency"], ["sort": "latency"]
     ])
     #expect(try Self.json(server.requests[1])["service_tier"] == nil)
+  }
+
+  /// The refusal comes after the second request has left, which then fails for a reason of its
+  /// own. In whichever order the two fail, the dictation is still sent once without the list.
+  @Test(arguments: [true, false])
+  func aRefusalIsNotLostToTheSecondRequest(isRefusedFirst: Bool) async throws {
+    let refusal = #"{"error":{"message":"This tier is not allowed for this key"}}"#
+    let server = try Server { _, request in
+      let routing = try? Self.routing(request)
+      if routing?["sort"] != nil { return .stream(Self.answer) }
+      let isRefused = Self.isFirst(request)
+      return .error(isRefused ? 403 : 503, isRefused ? refusal : #"{"error":{"message":"Down"}}"#) {
+        // Both are under way before either fails, and then one fails after the other.
+        $0.requests.count == 2 && (isRefused == isRefusedFirst || $0.finishedResponses.count == 1)
+      }
+    }
+    let url = try await server.start()
+    defer { server.stop() }
+    let model = Self.model()
+    let provider = Self.provider()
+
+    let cleaned = await Self.clean(provider, url: url, model: model, hedgeAfter: 0.05)
+    #expect(try cleaned.result.get() == "Clean text.")
+    #expect(server.requests.count == 3)
+    #expect(try Self.routing(server.requests[2]) == ["sort": "latency"])
+
+    #expect(try await Self.clean(provider, url: url, model: model).result.get() == "Clean text.")
+    #expect(try Self.routing(server.requests[3]) == ["sort": "latency"], "not asked for again")
   }
 
   /// Any other failure is not the list's: it is reported, not sent again.
@@ -307,20 +348,23 @@ struct CleanupProviderRouteTests {
 
   /// Two dictations whose first provider stalls: the third asks another one first.
   @Test func aProviderThatKeepsStallingIsNoLongerAskedFirst() async throws {
-    let stall = Server.Response.stream([.send(Server.comment), .stall])
-    let (server, url) = try await Self.server(
-      stall, .stream(Self.answer), stall, .stream(Self.answer), .stream(Self.answer)
-    )
+    let (server, url) = try await Self.stallingServer()
     defer { server.stop() }
     let provider = Self.provider()
     let model = Self.model()
-    for hedgeAfter in [2.0, 2.0, nil] {
-      let cleaned = await Self.clean(provider, url: url, model: model, hedgeAfter: hedgeAfter)
+    func firstAsked() -> String? {
+      provider.prepare(
+        text: "text", userPrompt: "", settings: LLMSettings(endpoint: url, model: model),
+        imageAttachment: nil, stripsThinkBlocks: true,
+        dictation: DictationCleanupRequest(transcriptWords: 12)
+      ).body.provider?.order?.first
+    }
+    for _ in 0..<2 {
+      #expect(firstAsked() == Self.list.first, "one stall changes nothing")
+      let cleaned = await Self.clean(provider, url: url, model: model, hedgeAfter: 1)
       #expect(try cleaned.result.get() == "Clean text.")
     }
-    let orders = try server.requests.map { try Self.routing($0)?["order"] as? [String] }
-    #expect(orders.count == 5)
-    #expect(orders.first == Self.list && orders[2] == Self.list, "one stall changes nothing")
-    #expect(orders.last??.first == "second")
+    // Which of the others comes first depends on how quickly this machine read their answers.
+    #expect(firstAsked() != Self.list.first)
   }
 }

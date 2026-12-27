@@ -32,7 +32,7 @@ struct OpenRouterModelProviderTests {
       Self.endpoint("down", "Down", status: -2)
     ]))
     #expect(providers.map(\.tag) == ["alpha/fp4", "particle-ai/us/fast", "together"])
-    #expect(providers.map(\.title) == ["Alpha (fp4)", "Particle AI (us, fast)", "Together"])
+    #expect(providers.map(\.title) == ["Alpha (fp4)", "Particle AI (US, fast)", "Together"])
     #expect(providers.map(\.price) == ["$0.036 / $0.00", "$0.70 / $2.80", "$0.24 / $0.96"])
   }
 

@@ -69,17 +69,29 @@ final class MeasuredCleanupProviders: @unchecked Sendable {
     guard let first = asked.first else { return [] }
     var signals: [ProviderRanking.Signal] = []
     let second = CleanupProviderRoute.others(in: asked).first
-    // The first provider had not answered when the second one did, or when time ran out.
-    if report.hedgeWon, let waited = report.firstToken ?? report.finish {
-      signals.append(.init(slug: first, seconds: waited, at: now))
-    } else if let waited = report.waited, failure as? ChatStreamError == .noFirstToken
-                || failure as? ChatStreamError == .stalled {
-      signals.append(.init(slug: first, seconds: waited, at: now))
+    let hedgedAfter = report.hedgeStartedAfter ?? 0
+    // The first provider had not answered when the second one's answer arrived. What this Mac
+    // took to read that answer is not the first one's doing.
+    if report.hedgeWon, let read = report.firstToken ?? report.finish {
+      let arrived = max(hedgedAfter, read - (report.firstTokenDelay ?? 0))
+      signals.append(.init(slug: first, seconds: arrived, at: now))
+    }
+    // Silence counts against whoever was silent: the one whose answer broke off, or everyone
+    // that was asked when no answer began.
+    if let waited = report.waited {
+      let isSilent = failure as? ChatStreamError == .noFirstToken
+      let brokeOff = failure as? ChatStreamError == .stalled
+      if isSilent || (brokeOff && !report.hedgeWon) {
+        signals.append(.init(slug: first, seconds: waited, at: now))
+      }
+      if let second, (isSilent && report.hedged) || (brokeOff && report.hedgeWon) {
+        signals.append(.init(slug: second, seconds: max(0, waited - hedgedAfter), at: now))
+      }
     }
     guard failure == nil, let finish = report.finish, let firstToken = report.firstToken else {
       return signals
     }
-    let start = report.hedgeWon ? report.hedgeStartedAfter ?? 0 : 0
+    let start = report.hedgeWon ? hedgedAfter : 0
     guard let expected = report.hedgeWon ? second : first else { return signals }
     var answered: String? = expected
     if let name = report.provider, !isProvider(expected, named: name) {

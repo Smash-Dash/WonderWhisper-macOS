@@ -11,9 +11,10 @@ struct OpenRouterModelProvider: Identifiable, Equatable, Sendable {
 
   var id: String { tag }
 
-  /// The name, with what tells one offer of a provider from another: "Particle AI (us, fast)".
+  /// The name, with what tells one offer of a provider from another: "Particle AI (US, fast)".
   var title: String {
-    let variant = tag.split(separator: "/").dropFirst().joined(separator: ", ")
+    let variant = tag.split(separator: "/").dropFirst()
+      .map { $0 == "us" ? "US" : String($0) }.joined(separator: ", ")
     return variant.isEmpty ? name : "\(name) (\(variant))"
   }
 

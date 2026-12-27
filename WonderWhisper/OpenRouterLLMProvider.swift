@@ -261,12 +261,7 @@ final class OpenRouterLLMProvider {
                 to: request.endpoint,
                 body: body,
                 hedgeBody: route == request.route ? request.hedgeBody : nil,
-                deadlines: deadlines ?? Self.streamDeadlines(
-                    timeout: request.timeout,
-                    hedgeDelay: route.hedgeDelay ?? ChatFirstTokenBudget.hedgeDelay(
-                        url: request.endpoint, model: model, route: route.budgetKey
-                    )
-                )
+                deadlines: deadlines ?? Self.deadlines(for: request, route: route)
             )
         }
         var route = request.route
@@ -283,9 +278,12 @@ final class OpenRouterLLMProvider {
             )
         }
         if let plain = request.bodyWithoutList, streamed.report.firstToken == nil,
-           case .failure(let error) = streamed.result, MeasuredCleanupProviders.isRefusal(error) {
-            // Turned down for the providers it named, before any answer: sent as it would be
-            // without a list, and the list is left alone until the app is opened again.
+           case .failure(let error) = streamed.result, !(error is CancellationError),
+           [error, streamed.firstRequestFailure].compactMap({ $0 })
+               .contains(where: MeasuredCleanupProviders.isRefusal) {
+            // Turned down for the providers it named, before any answer, whatever became of the
+            // second request: sent once as it would be without a list, and the list is left
+            // alone until the app is opened again.
             route = .routing
             streamed = await stream(route, body: plain)
             if case .success = streamed.result {
@@ -311,6 +309,17 @@ final class OpenRouterLLMProvider {
                 result: .failure(report(error, for: request, since: startTime)), report: streamed.report
             )
         }
+    }
+
+    /// The deadlines of a request that was given none. The second request's time is fixed for a
+    /// measured list, and otherwise comes from the route's own past answers.
+    static func deadlines(for request: PreparedRequest, route: CleanupProviderRoute) -> ChatStreamDeadlines {
+        streamDeadlines(
+            timeout: request.timeout,
+            hedgeDelay: route.hedgeDelay ?? ChatFirstTokenBudget.hedgeDelay(
+                url: request.endpoint, model: request.body.model, route: route.budgetKey
+            )
+        )
     }
 
     /// The streamed request's deadlines for a `timeout`: the longest wait for the first token

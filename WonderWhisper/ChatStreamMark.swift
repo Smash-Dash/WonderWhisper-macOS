@@ -41,6 +41,7 @@ final class ChatStreamMark: @unchecked Sendable {
   private var firstTokenEnd: Int?
   private var finishEnd: Int?
   private var observations: [NSKeyValueObservation] = []
+  private var hasStoppedFollowing = false
 
   /// `isHedge` is given for a cleanup only, whose reader closes the mark.
   init(isHedge: Bool? = nil, clock: @escaping @Sendable () -> TimeInterval = { DictationClock.now() }) {
@@ -92,9 +93,10 @@ final class ChatStreamMark: @unchecked Sendable {
   // MARK: - Arrival
 
   /// Follows what reaches `task`. URLSession reports it on threads of its own, so the times hold
-  /// while ours are busy. For a cleanup only.
+  /// while ours are busy. For a cleanup only, and never once the mark is closed or the task has
+  /// ended: a request cancelled while it opens can be closed before its task is made.
   func follow(_ task: URLSessionTask) {
-    guard lock.withLock({ facts.isHedge != nil }) else { return }
+    guard lock.withLock({ facts.isHedge != nil && mayFollow }) else { return }
     let seen = [
       task.observe(\.response, options: [.new]) { [weak self] task, _ in
         if task.response != nil { self?.noteOpened() }
@@ -103,7 +105,27 @@ final class ChatStreamMark: @unchecked Sendable {
         self?.noteArrival(of: Int(task.countOfBytesReceived))
       }
     ]
-    lock.withLock { observations = seen }
+    let isTooLate = lock.withLock { () -> Bool in
+      if mayFollow { observations = seen }
+      return !mayFollow
+    }
+    if isTooLate { seen.forEach { $0.invalidate() } }
+  }
+
+  /// Call with the lock held.
+  private var mayFollow: Bool { isOpen && !hasStoppedFollowing }
+
+  var isFollowing: Bool { lock.withLock { !observations.isEmpty } }
+
+  /// The task has ended, or nobody wants to know any more.
+  func stopFollowing() {
+    let ended = lock.withLock { () -> [NSKeyValueObservation] in
+      hasStoppedFollowing = true
+      defer { observations = [] }
+      return observations
+    }
+    // Outside the lock, which a report under way may be waiting for.
+    ended.forEach { $0.invalidate() }
   }
 
   func noteOpened() {
@@ -130,16 +152,12 @@ final class ChatStreamMark: @unchecked Sendable {
 
   /// The reader has stopped: nothing more will be noted.
   func close() {
-    let (ready, ended) = lock.withLock { () -> ((() -> Void)?, [NSKeyValueObservation]) in
+    let ready = lock.withLock { () -> (() -> Void)? in
       isOpen = false
-      defer {
-        waiting = nil
-        observations = []
-      }
-      return (waiting, observations)
+      defer { waiting = nil }
+      return waiting
     }
-    // Outside the lock, which a report under way may be waiting for.
-    ended.forEach { $0.invalidate() }
+    stopFollowing()
     ready?()
   }
 

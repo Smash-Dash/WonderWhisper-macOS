@@ -319,6 +319,58 @@ struct OpenRouterRequestMetricsTests {
     #expect(facts.finishDelay == 0)
   }
 
+  /// A request that is cancelled while it opens can be closed before, while or after its task is
+  /// made. Whichever it is, nothing goes on watching the task.
+  @Test func nothingWatchesATaskOnceTheMarkIsClosed() throws {
+    let session = URLSession(configuration: .ephemeral)
+    defer { session.invalidateAndCancel() }
+    let url = try #require(URL(string: "http://127.0.0.1:9/"))
+    func opened() -> (mark: ChatStreamMark, task: URLSessionTask) {
+      (ChatStreamMark(isHedge: true), session.dataTask(with: url))
+    }
+
+    let closedFirst = opened()
+    closedFirst.mark.close()
+    closedFirst.mark.follow(closedFirst.task)
+    #expect(!closedFirst.mark.isFollowing)
+
+    // The task has ended, though its reader has not caught up yet.
+    let ended = opened()
+    ended.mark.follow(ended.task)
+    #expect(ended.mark.isFollowing)
+    ended.mark.stopFollowing()
+    #expect(!ended.mark.isFollowing)
+    ended.mark.follow(ended.task)
+    #expect(!ended.mark.isFollowing)
+
+    for _ in 0..<1_000 {
+      let raced = opened()
+      DispatchQueue.concurrentPerform(iterations: 2) { index in
+        if index == 0 { raced.mark.follow(raced.task) } else { raced.mark.close() }
+      }
+      #expect(!raced.mark.isFollowing)
+      raced.task.cancel()
+    }
+  }
+
+  /// The same with real requests, cancelled at every stage of opening.
+  @Test func cancellingWhileOpeningIsSafe() async throws {
+    let server = try ChatStreamStubServer([.stream([.send(ChatStreamStubServer.comment), .stall])])
+    let url = try await server.start()
+    defer { server.stop() }
+    let client = Self.client(Sink())
+    let deadlines = ChatStreamDeadlines(firstToken: 60, idle: 60)
+    for round in 0..<200 {
+      let request = Task {
+        await client.completeStreamedChat(to: url, body: Self.request(), deadlines: deadlines)
+      }
+      for _ in 0..<(round % 40) { await Task.yield() }
+      request.cancel()
+      let answer = await request.value
+      #expect(throws: CancellationError.self) { try answer.result.get() }
+    }
+  }
+
   private final class Now: @unchecked Sendable { var value: TimeInterval = 100 }
   private final class Read: @unchecked Sendable { var facts: ChatStreamFacts? }
 
@@ -328,8 +380,8 @@ struct OpenRouterRequestMetricsTests {
     typealias Server = ChatStreamStubServer
     let server = try Server([
       .stream([
-        .send(Server.delta("Clean")), .wait(0.3), .send(Server.delta(" text.") + Server.finish()),
-        .wait(0.3), .send(Self.details + "\n\n" + Server.done), .end
+        .send(Server.delta("Clean")), .send(Server.delta(" text.") + Server.finish()),
+        .send(Self.details + "\n\n" + Server.done), .end
       ]),
       .error(503, #"{"error":{"message":"upstream overloaded"}}"#)
     ])
@@ -345,10 +397,10 @@ struct OpenRouterRequestMetricsTests {
     let metrics = try #require(await sink.first())
     #expect(metrics.stream.provider == "Together")
     #expect(metrics.stream.reasoningTokens == 7 && metrics.stream.cachedTokens == 512)
-    #expect(try #require(metrics.stream.longestGap) >= 0.25)
+    // Only their order: how long each takes depends on the machine (`theMarkTimesTheStream`).
+    let firstData = try #require(metrics.stream.firstData)
     let finish = try #require(metrics.stream.finish)
-    #expect(finish >= 0.25 && finish < metrics.total)
-    #expect(try #require(metrics.stream.firstData) <= finish)
+    #expect(metrics.stream.longestGap != nil && firstData <= finish)
     let line = metrics.logLine()
     // The local server's bytes were seen arriving, before they were read.
     let delay = try #require(metrics.stream.firstTokenDelay)

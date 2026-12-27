@@ -98,15 +98,15 @@ struct ModelsSettingsClickTests {
     await stage.settle()
 
     // The first load fails: only Automatic is offered, and Try Again loads the list.
-    #expect(try await stage.choices(ProviderPickerRow.pickerID) == ["Automatic (fastest)"])
+    #expect(try await stage.choices(ProviderPickerRow.pickerID) == ["Automatic"])
     await stage.click(try stage.centre(of: ProviderPickerRow.retryID))
     await stage.settle()
     #expect(loads.models == [model, model])
     #expect(!stage.has(ProviderPickerRow.retryID))
 
-    #expect(try await stage.selected(ProviderPickerRow.pickerID) == "Automatic (fastest)")
+    #expect(try await stage.selected(ProviderPickerRow.pickerID) == "Automatic")
     #expect(try await stage.choices(ProviderPickerRow.pickerID)
-      == ["Automatic (fastest)", "Alpha (fast): $0.60 / $2.40", "Beta: $0.050 / $0.30"])
+      == ["Automatic", "Alpha (fast): $0.60 / $2.40", "Beta: $0.050 / $0.30"])
     // The control for the click further down: this one works.
     try await stage.clickSegment(1, in: ID.dictationRouting)
     #expect(vm.openrouterRouting == "latency")
@@ -123,14 +123,14 @@ struct ModelsSettingsClickTests {
     vm.simpleSelectedModel = "vendor/other"
     await stage.settle()
     #expect(loads.models.last == "vendor/other")
-    #expect(try await stage.selected(ProviderPickerRow.pickerID) == "Automatic (fastest)")
+    #expect(try await stage.selected(ProviderPickerRow.pickerID) == "Automatic")
     vm.simpleSelectedModel = "local:test-model"
     await stage.settle()
     #expect(!stage.has(ProviderPickerRow.pickerID))
     vm.simpleSelectedModel = model
     await stage.settle()
 
-    try await stage.choose("Automatic (fastest)", in: ProviderPickerRow.pickerID)
+    try await stage.choose("Automatic", in: ProviderPickerRow.pickerID)
     #expect(vm.dictationProviders[model] == nil)
     await stage.click(thirdSegment)
     #expect(vm.openrouterRouting == "throughput", "usable again with Automatic")

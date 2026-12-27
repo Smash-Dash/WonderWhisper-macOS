@@ -33,8 +33,8 @@ enum CleanupProviderRoute: Sendable, Equatable {
     }
   }
 
-  /// A provider is chosen by the price shown for it. Its bare name also stands for its flex and
-  /// priority offers, at other prices; this leaves them out unless the slug names one.
+  /// Leaves the flex and priority offers out of a provider's bare name. A tier the slug names
+  /// wins over it, checked with real requests. It does not leave out a provider's other regions.
   var serviceTier: String? {
     if case .fixed = self { return "default" }
     return nil

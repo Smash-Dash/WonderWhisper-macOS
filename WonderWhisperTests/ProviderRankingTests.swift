@@ -149,6 +149,33 @@ struct ProviderRankingTests {
     #expect(Self.signals(lost) == ["morph/fast": 0.8])
   }
 
+  /// The second one's answer had arrived at 0.8 s; this Mac read it at 1.5 s. It cannot have
+  /// arrived before that request had left.
+  @Test func ourOwnDelayDoesNotCountAgainstTheLoserEither() {
+    var won = ChatStreamReport(
+      firstToken: 1.5, hedgeStartedAfter: 0.55, hedgeWon: true, finish: 1.5, waited: 1.5,
+      firstTokenDelay: 0.7, finishDelay: 0.7, provider: "Particle AI"
+    )
+    #expect(Self.signals(won) == ["morph/fast": 0.8, "particle-ai/us/fast": 0.25])
+    won.firstTokenDelay = 1.2
+    #expect(Self.signals(won)["morph/fast"] == 0.55)
+  }
+
+  /// The second one won and then broke off: the first one lost the race, but the silence after
+  /// it is not its own. When neither began, both were silent.
+  @Test func aStallCountsAgainstWhoeverStalled() {
+    let broken = ChatStreamReport(
+      firstToken: 0.95, hedgeStartedAfter: 0.55, hedgeWon: true, waited: 10.55
+    )
+    #expect(Self.signals(broken, failure: ChatStreamError.stalled)
+      == ["morph/fast": 0.95, "particle-ai/us/fast": 10])
+    let first = ChatStreamReport(firstToken: 0.7, hedgeStartedAfter: 0.55, waited: 10)
+    #expect(Self.signals(first, failure: ChatStreamError.stalled) == ["morph/fast": 10])
+    let silent = ChatStreamReport(hedgeStartedAfter: 0.55, waited: 10.55)
+    #expect(Self.signals(silent, failure: ChatStreamError.noFirstToken)
+      == ["morph/fast": 10.55, "particle-ai/us/fast": 10])
+  }
+
   /// Silence says something about the provider. A cancelled dictation, a lost connection and a
   /// refused key do not.
   @Test func onlySilenceCountsAmongTheFailures() {
