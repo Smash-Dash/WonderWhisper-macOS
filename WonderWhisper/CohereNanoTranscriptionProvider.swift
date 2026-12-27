@@ -16,17 +16,21 @@ struct CohereNanoRuntimeSnapshot: Equatable, Sendable {
 /// One loaded Cohere Nano model: transcribes 16 kHz mono samples with an optional language.
 struct CohereNanoEngine: Sendable {
   let transcribe: @Sendable (_ samples: [Float], _ language: String?) async throws -> String
+  /// One window of up to 35 s, with whether it was cut short.
+  var transcribeWindow: (@Sendable (_ samples: [Float], _ language: String) async throws -> DictationSegmentText)?
 }
 
 enum CohereNanoError: LocalizedError {
   case frameworkMissing
   case modelsMissing
+  case segmentsUnavailable
 
   var errorDescription: String? {
     switch self {
     case .frameworkMissing: return "Cohere Nano needs FluidAudio, which this build does not include."
     case .modelsMissing:
       return "Cohere Transcribe 2 Nano isn't downloaded yet. Download it in Settings → Transcription."
+    case .segmentsUnavailable: return "Cohere Nano cannot transcribe this recording in parts."
     }
   }
 }
@@ -36,7 +40,7 @@ enum CohereNanoError: LocalizedError {
 /// no vocabulary boosting. Follows the dictation Parakeet model's idle unload: released after
 /// "Keep model in memory" without use (never while a dictation or meeting is busy), and loaded
 /// again on the next key-down.
-actor CohereNanoTranscriptionProvider: TranscriptionProvider {
+actor CohereNanoTranscriptionProvider: DictationSegmentTranscribing {
   static let shared = CohereNanoTranscriptionProvider()
   static let transcriptionModel = "cohere-nano-local"
   static let approximateDownloadSize = "About 515 MB"
@@ -57,6 +61,9 @@ actor CohereNanoTranscriptionProvider: TranscriptionProvider {
   private var idleUnloadTask: Task<Void, Never>?
   /// Bumped on every restart or cancel of the idle clock, so a stale timer never unloads.
   private var idleToken = 0
+  /// Every decode goes through it: one of a cancelled dictation can still be running when the next
+  /// dictation has its first.
+  nonisolated let decodes = SerialDecodeQueue()
   /// Bumped by `unload`, so a load that was in flight is not kept once it finishes.
   private var loadGeneration = 0
 
@@ -153,15 +160,26 @@ actor CohereNanoTranscriptionProvider: TranscriptionProvider {
       encoderDir: directory, decoderDir: directory, vocabDir: directory, model: .transcribe2Nano
     )
     let pipeline = CoherePipeline()
-    return CohereNanoEngine { samples, language in
-      let result = try await pipeline.transcribeLong(
-        audio: samples,
-        models: models,
-        language: language.flatMap(CohereAsrConfig.Language.init(rawValue:)),
-        transcriptMode: .verbatim
-      )
-      return result.text
-    }
+    return CohereNanoEngine(
+      transcribe: { samples, language in
+        let result = try await pipeline.transcribeLong(
+          audio: samples,
+          models: models,
+          language: language.flatMap(CohereAsrConfig.Language.init(rawValue:)),
+          transcriptMode: .verbatim
+        )
+        return result.text
+      },
+      transcribeWindow: { samples, language in
+        guard let known = CohereAsrConfig.Language(rawValue: language) else {
+          throw CohereNanoError.segmentsUnavailable
+        }
+        let result = try await pipeline.transcribe(
+          audio: samples, models: models, language: known, transcriptMode: .verbatim
+        )
+        return DictationSegmentText(text: result.text, isCapped: result.cappedWindows > 0)
+      }
+    )
     #else
     throw CohereNanoError.frameworkMissing
     #endif
@@ -322,13 +340,42 @@ actor CohereNanoTranscriptionProvider: TranscriptionProvider {
     guard !samples.isEmpty else { return "" }
     let engine = try await readyEngine()
     let language = Self.language(for: settings.language)
-    let started = DictationClock.now()
-    let text = try await engine.transcribe(samples, language)
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    let ms = Int((DictationClock.now() - started) * 1000)
+    let (raw, ms) = try await decodes.run {
+      let started = DictationClock.now()
+      let raw = try await engine.transcribe(samples, language)
+      return (raw, Int((DictationClock.now() - started) * 1000))
+    }
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     AppLog.dictation.log(
       "[CohereNano] transcribe samples=\(samples.count) language=\(language ?? "auto") ms=\(ms) chars=\(text.count)"
     )
     return text
+  }
+
+  /// Languages written without spaces keep the engine's own path for long audio. With the
+  /// language left to the model, a short piece could be taken for another one than the whole.
+  nonisolated func transcribesSegments(settings: TranscriptionSettings) -> Bool {
+    guard let language = Self.language(for: settings.language) else { return false }
+    return !["ja", "zh"].contains(language)
+  }
+
+  func transcribeSegment(
+    _ samples: [Float], settings: TranscriptionSettings
+  ) async throws -> DictationSegmentText {
+    cancelIdleUnload()
+    defer { scheduleIdleUnload() }
+    guard let window = try await readyEngine().transcribeWindow,
+          let language = Self.language(for: settings.language) else {
+      throw CohereNanoError.segmentsUnavailable
+    }
+    let (result, ms) = try await decodes.run {
+      let started = DictationClock.now()
+      let result = try await window(samples, language)
+      return (result, Int((DictationClock.now() - started) * 1000))
+    }
+    AppLog.dictation.log(
+      "[CohereNano] segment samples=\(samples.count) language=\(language) ms=\(ms) chars=\(result.text.count)"
+    )
+    return result
   }
 }

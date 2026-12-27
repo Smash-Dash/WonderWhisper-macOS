@@ -82,6 +82,33 @@ private final class ChatStreamActivity: @unchecked Sendable {
   func touch(at time: TimeInterval) { lock.withLock { lastAt = time } }
 }
 
+/// The request tasks of one streamed chat. Cancelling it stops the running ones there and then
+/// and lets no other start, so nothing leaves the Mac after the moment it was called off.
+private final class ChatStreamLaunches: @unchecked Sendable {
+  private let lock = NSLock()
+  private var isCancelled = false
+  private var tasks: [Task<Void, Never>] = []
+
+  /// Nil once cancelled.
+  func start(_ request: @escaping @Sendable () async -> Void) -> Task<Void, Never>? {
+    lock.withLock {
+      guard !isCancelled else { return nil }
+      let task = Task { await request() }
+      tasks.append(task)
+      return task
+    }
+  }
+
+  func cancel() {
+    let running = lock.withLock { () -> [Task<Void, Never>] in
+      isCancelled = true
+      defer { tasks = [] }
+      return tasks
+    }
+    running.forEach { $0.cancel() }
+  }
+}
+
 private enum ChatStreamEvent {
   /// The request's first content token.
   /// `delay`: how long the first text had been here (`StreamDelivery`).
@@ -116,12 +143,14 @@ extension OpenRouterHTTPClient {
     clock: @escaping @Sendable () -> TimeInterval = DictationClock.now
   ) async -> StreamedChat {
     let (events, sink) = AsyncStream<ChatStreamEvent>.makeStream()
+    let launches = ChatStreamLaunches()
     return await withTaskCancellationHandler {
       await raceStreamedChat(
         to: url, body: body, hedgeBody: hedgeBody ?? body, deadlines: deadlines, clock: clock,
-        events: events, sink: sink
+        events: events, sink: sink, launches: launches
       )
     } onCancel: {
+      launches.cancel()
       sink.yield(.cancelled)
     }
   }
@@ -133,7 +162,8 @@ extension OpenRouterHTTPClient {
     deadlines: ChatStreamDeadlines,
     clock: @escaping @Sendable () -> TimeInterval,
     events: AsyncStream<ChatStreamEvent>,
-    sink: AsyncStream<ChatStreamEvent>.Continuation
+    sink: AsyncStream<ChatStreamEvent>.Continuation,
+    launches: ChatStreamLaunches
   ) async -> StreamedChat {
     let startedAt = clock()
     // The session's own timer counts any byte, keep-alive comments included, so it is only a
@@ -149,12 +179,13 @@ extension OpenRouterHTTPClient {
     func startRequest() {
       let index = requests.count
       let activity = ChatStreamActivity(at: clock())
-      let task = Task {
+      let task = launches.start {
         await self.runStreamedRequest(
           index, to: url, body: index == 0 ? body : hedgeBody, timeout: requestTimeout, activity: activity,
           clock: clock, sink: sink
         )
       }
+      guard let task else { return }
       requests.append((task, activity))
       if index > 0 { report.hedgeStartedAfter = clock() - startedAt }
     }

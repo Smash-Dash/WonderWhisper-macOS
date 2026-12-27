@@ -19,6 +19,8 @@ struct DictationConfiguration {
     var selectedTextEnabled: Bool
     var activeTextFieldEnabled: Bool
     var autoMuteEnabled: Bool
+    /// Only the transcript is wanted (Command Mode, Beeper): the recording is transcribed whole.
+    var isTranscriptionOnly = false
 }
 
 /// What a dictation reads from the app it is dictated into. `ScreenContextService` is the live
@@ -162,6 +164,10 @@ actor DictationController {
     /// The speculative-shadow comparison, run beside the LLM request instead of ahead of it and
     /// collected into the timings when the session ends (`endSession`).
     private var speculativeHitsTask: Task<DictationSpeculativeShadow.Hits, Never>?
+    /// Transcribes the recording in progress while the user talks, for an engine that can.
+    private var segmentSession: DictationSegmentSession?
+    /// What the stop in progress has started before its release tail is over.
+    private var releaseOverlap: DictationReleaseOverlap?
     private var clipboardSnapshotForSession: String?
     private let clipboardMonitor: ClipboardContextMonitor
     private let clipboardWindowSeconds: TimeInterval = 10
@@ -196,6 +202,10 @@ actor DictationController {
     private var timingSessionCounter = 0
     /// Monotonic clock for every stage time (`DictationClock.now`); tests pass a scripted one.
     private let now: @Sendable () -> TimeInterval
+    /// The clock audio buffers are stamped with; tests pass their recording's own.
+    private let captureClock: @Sendable () -> TimeInterval
+    /// Waits out a fixed release tail instead of the clock, in tests.
+    private let fixedTailWait: (@Sendable () async throws -> Void)?
     /// Awaited before each History call a reprocess makes (its audio and image lookups and its
     /// final replacement), where the state alone can read idle. Nothing by default; tests hold
     /// it to reach those gaps.
@@ -210,7 +220,7 @@ actor DictationController {
     static let digitalSilenceNoticeSeconds: TimeInterval = 0.4
     private let releaseTail: TimeInterval
     // Tests observe cancellation of this exact wait, independent of executor latency.
-    private(set) var releaseTailTask: Task<Void, Error>?
+    private(set) var releaseTailTask: Task<DictationReleaseTail.Ending, Error>?
     /// When the release tail in progress began; nil once its length is recorded.
     private var releaseTailStartedAt: TimeInterval?
     /// Set while a stop is finishing, so repeated stop requests finalise once.
@@ -235,10 +245,14 @@ actor DictationController {
          sonioxSessionFacts: @escaping SonioxSessionFacts =
             DictationController.liveSonioxSessionFacts,
          clock: @escaping @Sendable () -> TimeInterval = DictationClock.now,
+         captureClock: @escaping @Sendable () -> TimeInterval = DictationClock.now,
+         fixedTailWait: (@Sendable () async throws -> Void)? = nil,
          reprocessHistoryStep: @escaping @Sendable () async -> Void = {}) {
         self.reprocessHistoryStep = reprocessHistoryStep
         self.recorder = recorder
         self.now = clock
+        self.captureClock = captureClock
+        self.fixedTailWait = fixedTailWait
         self.sonioxSessionFacts = sonioxSessionFacts
         self.releaseTail = releaseTail
         self.transcriber = transcriber
@@ -319,7 +333,11 @@ actor DictationController {
                 recorder.captureProfile = .standard16k
 
                 // Update state IMMEDIATELY after starting recording for instant UI feedback
-                let url = try recorder.startRecording()
+                let segments = makeSegmentSession(
+                    isTranscriptionOnly: configuration?.isTranscriptionOnly ?? false
+                )
+                let url = try recorder.startRecording(segments: segments)
+                segmentSession = segments
                 state = .recording
                 timings.recorderStarted = now()
                 stageTimings = timings
@@ -539,6 +557,8 @@ actor DictationController {
             stageTimings?.modelWarmAtASR = await modelResidency(settings: settings)
             let asrStart = now()
             defer { stageTimings?.asr = now() - asrStart }
+            // Most of it is already transcribed; any doubt ends in the whole file below.
+            if let transcript = await transcriptFromSegments(fileURL: fileURL) { return transcript }
             do {
                 return try await transcriber.transcribe(fileURL: fileURL, settings: settings)
             } catch let qwenError as QwenASRError where qwenError.shouldFallBack {
@@ -720,8 +740,10 @@ actor DictationController {
         // Shadow mode only: reads the streaming preview now and 150 ms from now, on the
         // engine's executor. Nothing here waits for it.
         var shadow = speculativeShadowAtStop()
+        let releasedAt = captureClock()
+        startReleaseOverlap(userPrompt: userPrompt, releasedAt: releasedAt)
         // Keep recording through the release tail; a cancel during it ends the session here.
-        guard await recordReleaseTail() else {
+        guard await recordReleaseTail(releasedAt: releasedAt) else {
             shadow?.cancel()
             return
         }
@@ -856,24 +878,11 @@ actor DictationController {
             if llmEnabled {
                 state = .processing
                 let promptStart = now()
-                if screenContextEnabled, let screen = preCapturedScreen {
-                    // Only what this transcript may need goes to the model.
-                    let terms = ScreenContextTermSelector.select(from: screen, transcript: transcript)
-                    screenTermsForPrompt = terms.joined(separator: ", ")
-                    screenTermsForHistory = screen.historyText(sent: terms)
-                    screenMethod = screen.method.rawValue
-                }
-                let userMsg = PromptBuilder.buildUserMessage(
-                    transcription: transcript,
-                    selectedText: selected,
-                    activeTextField: activeTextField?.text,
-                    activeTextFieldCursor: activeTextField?.cursorLocation,
-                    appName: app?.appName,
-                    screenContents: nil,
-                    screenContextTerms: screenTermsForPrompt,
-                    customVocabulary: AppConfig.defaults.string(forKey: "vocab.custom"),
-                    clipboardText: clipboardSnapshotForSession
-                )
+                let prompt = cleanupPrompt(transcript: transcript, textContext: textContext)
+                let userMsg = prompt.userMessage
+                screenTermsForPrompt = prompt.screenTerms
+                screenTermsForHistory = prompt.screenTermsForHistory
+                screenMethod = prompt.screenMethod
                 AppLog.dictation.log("Prompt context lengths: transcript=\(transcript.count) selected=\(selected?.count ?? 0) activeField=\(activeTextField?.text.count ?? 0) screen=\(screenTermsForPrompt?.count ?? 0) clipboard=\(self.clipboardSnapshotForSession?.count ?? 0)")
                 // Capture full user message for history
                 userMsgForHistory = userMsg
@@ -883,12 +892,20 @@ actor DictationController {
                 let llmStart = now()
                 let gatheredBeforePrompt = stageTimings?.contextGather ?? 0
                 stageTimings?.contextGather = gatheredBeforePrompt + (llmStart - promptStart)
+                var earlySeconds: TimeInterval?
                 do {
-                    let answer = await llm.processStreamed(
-                        text: userMsg, userPrompt: userPrompt, settings: llmSettings,
-                        dictation: Self.isDictationCleanup(currentPrompt)
-                            ? DictationCleanupRequest(transcript: transcript) : nil
+                    let call = cleanupCall(
+                        userMessage: userMsg, userPrompt: userPrompt, transcript: transcript
                     )
+                    let answer: StreamedCleanup
+                    if let early = takeEarlyCleanup(matching: call) {
+                        let result = await early.value
+                        answer = result.answer
+                        earlySeconds = result.seconds
+                        stageTimings?.overlap.llmRequest = result.seconds
+                    } else {
+                        answer = await call.send()
+                    }
                     noteCleanup(answer)
                     output = try PromptBuilder.removingCursorMarker(from: answer.result.get())
                     if Self.isDictationCleanup(currentPrompt), Self.isBlank(output),
@@ -897,14 +914,14 @@ actor DictationController {
                         output = transcript
                     }
 
-                    llmDT = now() - llmStart
-                    stageTimings?.llm = llmDT
+                    stageTimings?.llm = now() - llmStart
+                    llmDT = earlySeconds ?? (now() - llmStart)
                     AppLog.dictation.log("LLM processing done in \(llmDT, format: .fixed(precision: 3))s")
                     os_signpost(.end, log: spLog, name: "HW.llm.process", signpostID: pipeId)
                 } catch {
                     let ns = error as NSError
-                    llmDT = now() - llmStart
-                    stageTimings?.llm = llmDT
+                    stageTimings?.llm = now() - llmStart
+                    llmDT = earlySeconds ?? (now() - llmStart)
                     AppLog.dictation.error("LLM error after \(llmDT, format: .fixed(precision: 3))s: \(ns.localizedDescription) domain=\(ns.domain) code=\(ns.code)")
                     // Fallback to raw transcript on LLM failure
                     output = transcript
@@ -1058,6 +1075,7 @@ actor DictationController {
         discardSessionPreparation()
         captureStoppedCallback = nil
         speculativeHitsTask = nil
+        discardSegments()
         recorder.captureProfile = .standard16k
     }
 
@@ -1147,7 +1165,7 @@ actor DictationController {
     /// (or replaced) during the tail, in which case the caller must do nothing more.
     /// With the default tail and a recorder that reports frame levels, the tail can extend
     /// (`DictationReleaseTail`: 200 ms, up to 600 ms while speech continues); otherwise it is fixed.
-    private func recordReleaseTail() async -> Bool {
+    private func recordReleaseTail(releasedAt: TimeInterval) async -> Bool {
         let epoch = sessionEpoch
         releaseTailStartedAt = now()
         // A cancel ends the session during the tail and records the tail itself. By the time
@@ -1155,20 +1173,25 @@ actor DictationController {
         defer { if epoch == sessionEpoch { noteReleaseTailEnded() } }
         if releaseTail > 0 {
             let frames = releaseTail == Self.defaultReleaseTail ? recorder.releaseTailFrames : nil
-            // Measured from now, like the fixed tail, so it is never shorter than before even
-            // when a chord guard delayed the stop past the physical key-up.
-            let releasedAt = DictationClock.now()
-            let tail = Task { [releaseTail] in
+            // Measured from the stop reaching the controller, like the fixed tail, so it is never
+            // shorter than before even when a chord guard delayed it past the physical key-up.
+            let tail = Task { [releaseTail, fixedTailWait] in
                 guard let frames else {
-                    return try await DictationReleaseTail.waitForFixedTail(releaseTail, releasedAt: releasedAt)
+                    if let fixedTailWait {
+                        try await fixedTailWait()
+                        return DictationReleaseTail.Ending(reason: .fixed)
+                    }
+                    try await DictationReleaseTail.waitForFixedTail(releaseTail, releasedAt: releasedAt)
+                    return DictationReleaseTail.Ending(reason: .fixed)
                 }
                 // Woken by the 200 ms floor, the 600 ms cap or a new frame; never polled.
-                try await DictationReleaseTail.waitUntilFinished(frames: frames, releasedAt: releasedAt)
+                return try await DictationReleaseTail.waitUntilFinished(frames: frames, releasedAt: releasedAt)
             }
             releaseTailTask = tail
-            let completed = (try? await tail.value) != nil
+            let ending = try? await tail.value
             if releaseTailTask == tail { releaseTailTask = nil }
-            guard completed else { return false }
+            guard let ending else { return false }
+            if epoch == sessionEpoch { stageTimings?.tailEnding = ending }
         }
         return epoch == sessionEpoch && state == .recording
     }
@@ -1204,6 +1227,8 @@ actor DictationController {
         stageTimings?.llmFirstToken = answer.report?.firstToken
         stageTimings?.llmHedged = answer.report?.hedged
         stageTimings?.llmOutcome = DictationCleanupOutcome(answer.result)
+        // Only an answer that is used says anything about its provider's speed.
+        answer.learn()
     }
 
     /// Shadow mode for a speculative cleanup request (`DictationSpeculativeShadow`). Only where
@@ -1334,7 +1359,9 @@ actor DictationController {
         stopInProgress = true
         defer { stopInProgress = false }
         prewarmConnections(cleanup: false)
-        guard await recordReleaseTail() else { return nil }
+        // Never from parts, also when the start did not know that only the text is wanted.
+        discardSegments()
+        guard await recordReleaseTail(releasedAt: captureClock()) else { return nil }
         let captureStopStart = now()
         state = .transcribing
 
@@ -1446,6 +1473,7 @@ actor DictationController {
         // owns this session's timings when it resumes.
         noteReleaseTailEnded()
         sessionEpoch += 1
+        discardSegments()
         releaseTailTask?.cancel()
         releaseTailTask = nil
         // Stop live mic streaming if active
@@ -1821,12 +1849,17 @@ extension DictationController {
     /// without it: context is never worth holding up the paste.
     private func takeTextContext() -> DictationTextContext {
         guard let read = textContextRead else { return DictationTextContext() }
-        guard let context = read.result.withLock({ $0 }) else {
+        if read.result.withLock({ $0 }) == nil {
             read.task.cancel()
             textContextReadAbandoned = true
             AppLog.dictation.log("Text context not read in time; continuing without it")
-            return DictationTextContext()
         }
+        return textContextSoFar()
+    }
+
+    /// What that read has found by now; the read goes on.
+    private func textContextSoFar() -> DictationTextContext {
+        guard let context = textContextRead?.result.withLock({ $0 }) else { return DictationTextContext() }
         return DictationTextContext(
             selectedText: selectedTextEnabled ? context.selectedText : nil,
             activeTextField: activeTextFieldEnabled ? context.activeTextField : nil
@@ -1888,6 +1921,203 @@ extension DictationController {
 
     func updateActiveTextFieldEnabled(_ enabled: Bool) {
         activeTextFieldEnabled = enabled
+    }
+}
+
+// MARK: - Transcribing while recording, and working through the release tail
+extension DictationController {
+    /// What the release tail has started; it ends once its request is sent or not worth sending.
+    var earlyWork: Task<Void, Never>? { releaseOverlap?.task }
+    /// The screen capture still running, if any.
+    var screenContextCapture: Task<Void, Never>? { screenContextCaptureTask }
+    /// The read of the selection and the focused field that starts with a recording.
+    var startContextRead: Task<Void, Never>? { textContextRead?.task }
+
+    /// Nil where the recording is transcribed whole: another engine, Command Mode, a prompt that
+    /// keeps a conversation, or a recording of which only the text is wanted.
+    private func makeSegmentSession(isTranscriptionOnly: Bool) -> DictationSegmentSession? {
+        discardSegments()
+        guard !isTranscriptionOnly, currentPrompt?.conversationModeEnabled != true,
+              let engine = transcriber as? any DictationSegmentTranscribing,
+              engine.transcribesSegments(settings: transcriberSettings) else { return nil }
+        return DictationSegmentSession(engine: engine, settings: transcriberSettings)
+    }
+
+    /// Ends all of it; an early cleanup still running is cancelled and its answer never read.
+    private func discardSegments() {
+        releaseOverlap?.cancel()
+        releaseOverlap = nil
+        segmentSession?.cancel()
+        segmentSession = nil
+    }
+
+    /// Starts on the transcript and the cleanup while the release tail is still recording. A
+    /// prompt that keeps a conversation waits for the final transcript.
+    ///
+    /// `releasedAt` is when the dictation was ended: the release of a held key, or the second
+    /// press of a toggle. That press ends the dictation as a release does, so the work may start
+    /// although the key is still down.
+    private func startReleaseOverlap(userPrompt: String, releasedAt: TimeInterval) {
+        guard let segments = segmentSession, releaseTail > 0,
+              currentPrompt?.conversationModeEnabled != true else { return }
+        segments.keyReleased(at: releasedAt)
+        let epoch = sessionEpoch
+        releaseOverlap = DictationReleaseOverlap(task: Task {
+            await self.workThroughReleaseTail(segments, userPrompt: userPrompt, epoch: epoch)
+        })
+    }
+
+    /// Every step after a wait checks that this is still the same dictation and its key is still
+    /// just released: a cancelled one sends nothing, and once the tail is over the stop path
+    /// itself goes on.
+    private func workThroughReleaseTail(
+        _ segments: DictationSegmentSession, userPrompt: String, epoch: Int
+    ) async {
+        let begun = now()
+        let release = await segments.snapshotOnceQuiet()
+        guard epoch == sessionEpoch, state == .recording, releaseOverlap != nil else { return }
+        let snapshot: DictationSegmentSession.Snapshot
+        switch release {
+        case .quiet(let taken): snapshot = taken
+        case .noRoom:
+            releaseOverlap?.missed = .noRoom
+            return
+        case .sound, .stopped: return
+        }
+        let decodeStart = now()
+        stageTimings?.overlap.start = decodeStart - begun
+        let text = Task { await segments.text(upTo: snapshot) }
+        releaseOverlap?.snapshot = snapshot
+        releaseOverlap?.text = text
+        let raw = await text.value
+        guard let raw, epoch == sessionEpoch, releaseOverlap != nil, !Task.isCancelled else { return }
+        stageTimings?.overlap.asr = now() - decodeStart
+        // Nothing may leave the Mac from a recording the silence gate could still reject, and
+        // nothing is sent that is already out of date because more was said since.
+        guard state == .recording, llmEnabled, segments.passesSilenceGate,
+              segments.verdict(after: snapshot) == .quiet else { return }
+        let transcript = applyVocabularyCorrections(to: raw)
+        guard !looksEmptyOrPunctuation(transcript) else { return }
+        let prompt = cleanupPrompt(transcript: transcript, textContext: textContextSoFar())
+        let call = cleanupCall(
+            userMessage: prompt.userMessage, userPrompt: userPrompt, transcript: transcript
+        )
+        let clock = now
+        releaseOverlap?.cleanup = .init(call: call, task: Task.detached(priority: .userInitiated) {
+            let start = clock()
+            let answer = await call.send()
+            return (answer, clock() - start)
+        })
+    }
+
+    /// The finished recording's transcript from its segments, or nil to transcribe the file.
+    private func transcriptFromSegments(fileURL: URL) async -> String? {
+        guard let segments = segmentSession else { return nil }
+        if recordingFinishedCleanly, let file = try? AVAudioFile(forReading: fileURL) {
+            segments.finish(fileSamples: Int(file.length))
+        } else {
+            segments.fail(.sampleMismatch)
+        }
+        var transcript = await transcriptFromReleaseTail(segments)
+        if transcript == nil {
+            // Without a cut the file is the open segment: today's path as it is.
+            if segments.cutCount > 0 { transcript = await segments.finalText() }
+            // One decode at a time. What had not started was dropped; what is running is
+            // stopped, and waited for until it has.
+            await segments.settle()
+        }
+        stageTimings?.overlap.segments = segments.cutCount
+        if let failure = segments.failure {
+            stageTimings?.overlap.segmentFallback = failure
+            AppLog.dictation.log("Segments not used (\(failure.rawValue, privacy: .public)); transcribing the whole file")
+        }
+        return transcript
+    }
+
+    /// The transcript taken during the release tail, if the finished recording proves that only
+    /// quiet came after it. Otherwise that work is dropped, its cleanup request with it.
+    private func transcriptFromReleaseTail(_ segments: DictationSegmentSession) async -> String? {
+        guard let overlap = releaseOverlap else { return nil }
+        guard let snapshot = overlap.snapshot, let text = overlap.text else {
+            dropOverlap(segments.failure == nil ? overlap.missed ?? .noQuiet : .segments)
+            return nil
+        }
+        stageTimings?.overlap.text = .redone
+        switch segments.verdict(after: snapshot) {
+        case .sound: dropOverlap(.sound)
+        case .unproven: dropOverlap(segments.failure == nil ? .unproven : .segments)
+        case .quiet:
+            if let transcript = await text.value {
+                stageTimings?.overlap.text = .used
+                return transcript
+            }
+            dropOverlap(.segments)
+        }
+        return nil
+    }
+
+    private func dropOverlap(_ reason: DictationOverlapTimings.Reason) {
+        stageTimings?.overlap.reason = reason
+        if releaseOverlap?.cleanup != nil { stageTimings?.overlap.llm = .redone }
+        releaseOverlap?.cancel()
+        releaseOverlap = nil
+    }
+
+    /// The cleanup sent during the release tail, if `call` is the request it sent.
+    private func takeEarlyCleanup(
+        matching call: DictationCleanupCall
+    ) -> Task<(answer: StreamedCleanup, seconds: TimeInterval), Never>? {
+        guard let cleanup = releaseOverlap?.cleanup else { return nil }
+        guard cleanup.call.isIdentical(to: call) else {
+            dropOverlap(.request)
+            return nil
+        }
+        stageTimings?.overlap.llm = .used
+        return cleanup.task
+    }
+
+    private func cleanupCall(
+        userMessage: String, userPrompt: String, transcript: String
+    ) -> DictationCleanupCall {
+        DictationCleanupCall(
+            llm: llm, text: userMessage, userPrompt: userPrompt, settings: llmSettings,
+            dictation: Self.isDictationCleanup(currentPrompt)
+                ? DictationCleanupRequest(transcript: transcript) : nil,
+            sessionEpoch: sessionEpoch
+        )
+    }
+
+    private struct CleanupPrompt {
+        var userMessage: String
+        var screenTerms: String?
+        var screenTermsForHistory: String?
+        var screenMethod: String?
+    }
+
+    /// The cleanup's user message from the transcript and the context in place now.
+    private func cleanupPrompt(
+        transcript: String, textContext: DictationTextContext
+    ) -> CleanupPrompt {
+        var prompt = CleanupPrompt(userMessage: "")
+        if screenContextEnabled, let screen = preCapturedScreen {
+            // Only what this transcript may need goes to the model.
+            let terms = ScreenContextTermSelector.select(from: screen, transcript: transcript)
+            prompt.screenTerms = terms.joined(separator: ", ")
+            prompt.screenTermsForHistory = screen.historyText(sent: terms)
+            prompt.screenMethod = screen.method.rawValue
+        }
+        prompt.userMessage = PromptBuilder.buildUserMessage(
+            transcription: transcript,
+            selectedText: textContext.selectedText,
+            activeTextField: textContext.activeTextField?.text,
+            activeTextFieldCursor: textContext.activeTextField?.cursorLocation,
+            appName: contextTarget?.appName,
+            screenContents: nil,
+            screenContextTerms: prompt.screenTerms,
+            customVocabulary: AppConfig.defaults.string(forKey: "vocab.custom"),
+            clipboardText: clipboardSnapshotForSession
+        )
+        return prompt
     }
 }
 

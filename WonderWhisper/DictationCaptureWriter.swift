@@ -22,6 +22,9 @@ final class DictationCaptureWriter {
   var streamSink: ((Data) -> Void)? {
     willSet { flushStream() }
   }
+  /// Receives every sample once it is in the file, set before the first one, or nil when the
+  /// file could not be written; nothing follows that.
+  var sampleSink: ((UnsafeBufferPointer<Int16>?) -> Void)?
   private var pendingStream = Data()
   /// The converter's output buffer, reused for every tap and only replaced when a larger tap
   /// needs more room. Each fill is written out before the next one starts.
@@ -68,6 +71,7 @@ final class DictationCaptureWriter {
     if let converter { drain(converter) }
     file.close()
     streamSink = nil  // hands the attached sink its last partial chunk
+    sampleSink = nil
     finished = true
     return !failed && !fileFailed
   }
@@ -123,8 +127,13 @@ final class DictationCaptureWriter {
         framesWritten += AVAudioFramePosition(output.frameLength)
       } catch {
         fileFailed = true
+        sampleSink?(nil)
+        sampleSink = nil
         AppLog.dictation.error("Backup recording write failed: \(error.localizedDescription, privacy: .public)")
       }
+    }
+    if let sampleSink, let samples = output.int16ChannelData {
+      sampleSink(UnsafeBufferPointer(start: samples.pointee, count: Int(output.frameLength)))
     }
     if streamSink != nil, let samples = output.int16ChannelData {
       pendingStream.append(

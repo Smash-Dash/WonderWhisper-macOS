@@ -158,6 +158,146 @@ struct DictationReleaseTailTests {
     }
   }
 
+  /// One frame far below the room (a dropout) must not turn the room's own noise into speech.
+  @Test func oneStrayQuietFrameDoesNotMakeRoomNoiseSpeech() throws {
+    let noise: Float = -60
+    let all = frames([-90] + repeated(noise, 20) + repeated(speech, 50) + repeated(noise, 60),
+                     secondsBeforeRelease: 1.6)
+    let classifier = try #require(Tail.Classifier(all))
+    #expect(abs(classifier.floorDBFS - noise) < 1.1)
+    let roomFrame = Tail.Frame(start: 0, levelDBFS: noise)
+    #expect(classifier.isQuiet(roomFrame) && !classifier.isSpeech(roomFrame))
+    #expect(abs(finishTime(all) - 0.2) < 0.011)
+  }
+
+  /// A soft trailing sound well above the room is never the floor, and never quiet.
+  @Test func aSoftEndingIsNotTheFloor() throws {
+    let soft: Float = -58
+    let all = frames(repeated(room, 6) + repeated(speech, 50) + repeated(soft, 40), secondsBeforeRelease: 1.4)
+    let classifier = try #require(Tail.Classifier(all))
+    #expect(abs(classifier.floorDBFS - room) < 0.01)
+    #expect(!classifier.isQuiet(Tail.Frame(start: 0, levelDBFS: soft)))
+  }
+
+  /// Only 60 ms of room, then a voice without a break: every 100 ms has the voice in it, and
+  /// taking that for the room would end the tail in the middle of a word.
+  @Test func aShortStretchOfRoomIsStillTheFloor() throws {
+    let all = frames(repeated(room, 3) + repeated(-30, 100), secondsBeforeRelease: 1)
+    let classifier = try #require(Tail.Classifier(all))
+    #expect(classifier.floorDBFS == room)
+    #expect(classifier.isSpeech(Tail.Frame(start: 0, levelDBFS: -30)))
+    #expect(finishTime(all) >= 0.6, "still talking at 200 ms")
+  }
+
+  /// 60 ms of pause is all the room there is, and the soft word after it goes on past 200 ms.
+  @Test func aSoftWordAfterAShortPauseKeepsTheTailRunning() {
+    let all = frames(
+      repeated(-20, 97) + repeated(-80, 3) + repeated(-43, 17) + repeated(-80, 40),
+      secondsBeforeRelease: 2
+    )
+    #expect(finishTime(all) >= 0.34)
+  }
+
+  /// No room at all but the 40 ms at the end: the 100 ms dip is a sound of the voice's own, and
+  /// taking it for the room would end the tail as the word does.
+  @Test func aDipInTheVoiceIsNotTheRoom() throws {
+    let all = frames(
+      repeated(-25, 70) + repeated(-44, 5) + repeated(-42, 8) + repeated(-65, 40),
+      secondsBeforeRelease: 1.5
+    )
+    let atMark = Array(all[..<85])
+    #expect(try #require(Tail.Classifier(atMark)).floorDBFS == -65)
+    #expect(Tail.decide(frames: atMark, releasedAt: 0, now: 0.2) == .keepRecording)
+  }
+
+  /// Dips of 40 ms are all that shows the room of someone who never pauses, in a recording that
+  /// has a steady soft stretch as well.
+  @Test func shortDipsInARunOfWordsStillShowTheRoom() {
+    let words = (0..<12).flatMap { _ in repeated(-50, 6) + repeated(-75, 2) }
+    let all = frames(repeated(speech, 20) + repeated(-50, 12) + words, secondsBeforeRelease: 1.2)
+    #expect(finishTime(all) >= 0.6)
+  }
+
+  /// One pair of low frames is all that shows the room under a steady fan. Left out as a
+  /// dropout, the fan would be the floor and the soft word at the end cut off.
+  @Test func aSinglePairOfLowFramesIsTheRoom() {
+    let all = frames(
+      repeated(-50, 10) + repeated(-20, 100) + repeated(-70, 2) + repeated(-43, 17) + repeated(-70, 40),
+      secondsBeforeRelease: 2.24
+    )
+    #expect(finishTime(all) >= 0.5)
+  }
+
+  /// It was quiet at the start and a fan has run for 35 s since: the fan is the room now, and
+  /// not speech that keeps the tail running.
+  @Test func aRoomThatGotLouderDoesNotKeepTheTailRunning() {
+    let ring = DictationReleaseTailFrames()
+    let talking = (0..<34).flatMap { _ in repeated(-20, 40) + repeated(-50, 10) }
+    let all = repeated(-70, 20) + talking + repeated(-20, 50) + repeated(-50, 9)
+    frames(all, secondsBeforeRelease: 35.4).forEach(ring.append)
+    let heard = ring.snapshotAndCount()
+    #expect(heard.room.floor == -70, "early work still goes by the whole recording")
+    let decision = Tail.decide(frames: heard.frames, room: heard.room, releasedAt: 0, now: 0.2)
+    #expect(decision == .finish)
+  }
+
+  /// After 31 s without a pause the last word is soft, steady and over 200 ms long: it looks like
+  /// a room of its own. The one low frame before it, as quiet as the start, says it is not.
+  @Test func aSoftLastWordDoesNotBecomeTheRoom() {
+    let ring = DictationReleaseTailFrames()
+    let before = repeated(-60, 20) + repeated(-20, 1_550) + [-60] + repeated(-48, 2)
+    var arriving = frames(before + repeated(-48, 17) + repeated(-60, 40), secondsBeforeRelease: 31.46)[...]
+    var finished: TimeInterval?
+    for tick in 0...60 where finished == nil {
+      let now = Double(tick) / 100
+      // Each frame arrives 20 ms after it ends.
+      while let next = arriving.first, next.start + 0.04 <= now + 0.000_1 {
+        ring.append(next)
+        arriving.removeFirst()
+      }
+      let heard = ring.snapshotAndCount()
+      if Tail.decide(frames: heard.frames, room: heard.room, releasedAt: 0, now: now) == .finish {
+        finished = now
+      }
+    }
+    #expect(finished == 0.52, "the word ends at 340 ms, then 160 ms of quiet")
+  }
+
+  /// The pause was 40 s ago, longer than the levels are kept, and the user has not stopped since.
+  @Test func theRoomIsRememberedForTheWholeRecording() {
+    let ring = DictationReleaseTailFrames()
+    let voice = (0..<2_011).map { $0.isMultiple(of: 50) ? Float(-34) : -28 }
+    frames(repeated(room, 12) + voice, secondsBeforeRelease: 40.24).forEach(ring.append)
+    let heard = ring.snapshotAndCount()
+    #expect(heard.frames.allSatisfy { $0.levelDBFS > -40 }, "the pause is no longer in them")
+    #expect(ring.room.floor == room)
+    let decision = Tail.decide(frames: heard.frames, room: heard.room, releasedAt: 0, now: 0.2)
+    #expect(decision == .keepRecording)
+  }
+
+  /// Frames with a gap after every one (32 ms buffers hold one 20 ms frame) never prove a
+  /// room: the quietest frame is the floor, as before.
+  @Test func withoutAdjoiningFramesTheQuietestFrameIsTheFloor() throws {
+    let spaced = [room, -30, -64, -20, -61, -25, -62, -28, -63, -29, -66].enumerated().map {
+      Tail.Frame(start: Double($0.offset) * 0.032, levelDBFS: $0.element)
+    }
+    #expect(try #require(Tail.Classifier(spaced)).floorDBFS == room)
+  }
+
+  @Test func theEndingSaysWhyTheTailEnded() async throws {
+    func ending(_ levels: [Float], at now: TimeInterval) async throws -> Tail.Ending {
+      let ring = DictationReleaseTailFrames()
+      frames(levels, secondsBeforeRelease: 1.4).forEach(ring.append)
+      return try await Tail.waitUntilFinished(frames: ring, releasedAt: 0, clock: { now })
+    }
+    let talking = repeated(room, 20) + repeated(speech, 62)
+    let quiet = try await ending(repeated(room, 100), at: 0.2)
+    #expect(quiet.reason == .standard && abs((quiet.floorDBFS ?? 0) - room) < 0.01)
+    #expect(try await ending(talking + repeated(room, 10), at: 0.45).reason == .quiet)
+    #expect(try await ending(talking + repeated(speech, 20), at: 0.6).reason == .cap)
+    #expect(try await ending([], at: 0.2) == Tail.Ending(reason: .standard))
+  }
+
   @Test func captureHostTimeSharesTheDictationClock() {
     // Frames are stamped with the tap's host time and compared with `DictationClock` uptime.
     let hostNow = AVAudioTime.seconds(forHostTime: mach_absolute_time())

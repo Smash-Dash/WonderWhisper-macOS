@@ -396,6 +396,8 @@ struct OpenRouterHTTPClient {
         let metrics = OpenRouterMetricsCollector.delegate(
             kind: .chat, url: url, local: local, sink: metricsSink
         )
+        // Right at the launch: called off a moment ago, it is not sent.
+        try Task.checkCancellation()
         let (data, resp) = try await (customSession ?? Self.session).data(for: req, delegate: metrics)
         if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             try Self.checkFieldRejection(status: http.statusCode, body: data, request: body)
@@ -477,6 +479,8 @@ struct OpenRouterHTTPClient {
         let metrics = OpenRouterMetricsCollector.delegate(
             kind: .stream, url: url, local: false, sink: metricsSink, mark: mark
         )
+        // Right at the launch: called off a moment ago, it is not sent.
+        try Task.checkCancellation()
         let (bytes, resp) = try await (customSession ?? Self.session).bytes(for: req, delegate: metrics)
         mark.noteOpenedRead()
         if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {

@@ -142,7 +142,7 @@ enum DictationSilenceGate {
     return result
   }
 
-  private static func dcRemovedLevel(_ samples: UnsafeBufferPointer<Float>, start: Int, end: Int) -> Double {
+  static func dcRemovedLevel(_ samples: UnsafeBufferPointer<Float>, start: Int, end: Int) -> Double {
     guard let base = samples.baseAddress, end > start else { return floorDBFS }
     let pointer = base + start
     let count = vDSP_Length(end - start)

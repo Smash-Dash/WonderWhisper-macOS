@@ -145,6 +145,7 @@ extension DictationConfiguration {
     configuration.selectedTextEnabled = false
     configuration.activeTextFieldEnabled = false
     configuration.llmEnabled = true
+    configuration.isTranscriptionOnly = true
     if start == .next || !mayReadContext {
       configuration.screenContextEnabled = false
       configuration.clipboardContextEnabled = false

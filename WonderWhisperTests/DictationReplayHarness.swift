@@ -1,4 +1,5 @@
 import Foundation
+import os
 @testable import WonderWhisper
 
 /// Replays one dictation through the real `DictationController` with every edge scripted: a WAV
@@ -105,6 +106,41 @@ struct DictationReplayHarness {
     }
   }
 
+  /// Counts things that happen; a test waits for the nth of them, however long that takes.
+  final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    private var waiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
+    var count: Int { lock.withLock { value } }
+
+    func add() {
+      let due = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+        value += 1
+        defer { waiters.removeAll { $0.count <= value } }
+        return waiters.filter { $0.count <= value }.map(\.continuation)
+      }
+      due.forEach { $0.resume() }
+    }
+
+    func reaches(_ count: Int) async {
+      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        let isThere = lock.withLock { () -> Bool in
+          if value < count { waiters.append((count, continuation)) }
+          return value >= count
+        }
+        if isThere { continuation.resume() }
+      }
+    }
+  }
+
+  /// Returns once the calling task is cancelled.
+  static func untilCancelled() async {
+    let (stream, continuation) = AsyncStream<Never>.makeStream()
+    for await _ in stream {}
+    continuation.finish()
+  }
+
   /// A flag a test sets from one task and reads from another.
   final class Flag: @unchecked Sendable {
     private let lock = NSLock()
@@ -191,6 +227,34 @@ struct DictationReplayHarness {
     var pasteboard: Pasteboard?
     /// When set, each History call of a reprocess waits for this gate first.
     var reprocessHistoryGate: Gate?
+    /// When set, the engine can transcribe while recording and the recorder feeds it this audio,
+    /// which is then also what the recorded file holds.
+    var segments: SegmentScript?
+  }
+
+  /// The release tail of a recording for an engine that transcribes while it runs.
+  struct ReleaseTail: Sendable {
+    let controller: DictationController
+    let recorder: Recorder
+    let chat: ChatEndpoint
+
+    /// Returns once the work the tail started has sent its request or decided not to.
+    func earlyWorkEnds() async { await controller.earlyWork?.value }
+  }
+
+  /// A recording for an engine that transcribes while it runs.
+  struct SegmentScript: Sendable {
+    /// Heard before the stop.
+    var spoken: [Float]
+    /// What happens during the release tail, which ends when this returns. No clock is involved:
+    /// audio is as old as the samples before it.
+    var duringTail: @Sendable (ReleaseTail) async throws -> Void
+    /// Arrives as the capture stops.
+    var tail: [Float]
+    /// The text of each piece, by its place in the order they were decoded.
+    var reply: @Sendable (_ index: Int, _ samples: [Float]) throws -> DictationSegmentText
+    /// Samples of `tail` that reach the file and not the segments.
+    var lostSamples = 0
   }
 
   /// A pasteboard a test copies to, read by the real `ClipboardContextMonitor`.
@@ -235,9 +299,13 @@ struct DictationReplayHarness {
     private var current: URL?
     private var recordings: [URL] = []
     private var stops = 0
+    private let script: SegmentScript?
+    private var tape: Tape?
+    private var heardSince: [Float] = []
 
     init(fixture: URL, directory: URL, pace: Pace, stopDelay: TimeInterval,
-         tapDiagnostics: DictationTapDiagnostics?) {
+         tapDiagnostics: DictationTapDiagnostics?, segments script: SegmentScript? = nil) {
+      self.script = script
       self.fixture = fixture
       self.directory = directory
       self.pace = pace
@@ -254,6 +322,26 @@ struct DictationReplayHarness {
       lock.withLock { current = url }
       return url
     }
+
+    func startRecording(segments: DictationSegmentSession?) throws -> URL {
+      let url = try startRecording()
+      let tape = Tape(segments)
+      lock.withLock { self.tape = tape }
+      if let script { tape.play(script.spoken) }
+      return url
+    }
+
+    /// More sound between the spoken part and the tail, now.
+    func hear(_ samples: [Float]) {
+      let tape = lock.withLock { () -> Tape? in
+        heardSince += samples
+        return self.tape
+      }
+      tape?.play(samples)
+    }
+
+    /// The end of the audio so far, on the clock its buffers are stamped with.
+    var audioTime: TimeInterval { lock.withLock { tape }?.time ?? 0 }
 
     func stopRecording() -> URL? {
       lock.withLock {
@@ -272,7 +360,13 @@ struct DictationReplayHarness {
       guard let target else { return DictationCaptureStop(url: nil, finishedSuccessfully: false) }
       await pace.wait(stopDelay)
       do {
-        try FileManager.default.copyItem(at: fixture, to: target)
+        if let script {
+          let (tape, since) = lock.withLock { (self.tape, heardSince) }
+          tape?.play(script.tail.dropLast(script.lostSamples).map { $0 })
+          try DictationAudioFixtures.writeWAV(script.spoken + since + script.tail, to: target)
+        } else {
+          try FileManager.default.copyItem(at: fixture, to: target)
+        }
       } catch {
         return DictationCaptureStop(url: nil, finishedSuccessfully: false)
       }
@@ -286,7 +380,36 @@ struct DictationReplayHarness {
     func stopStreamingPCM16() {}
   }
 
-  final class Transcriber: TranscriptionProvider, @unchecked Sendable {
+  /// Hands samples to a segment session in uneven buffers, like a tap, each stamped with the time
+  /// it was captured on the recording's own clock.
+  final class Tape: @unchecked Sendable {
+    private let segments: DictationSegmentSession?
+    private let lock = NSLock()
+    private var played = 0
+    static let start: TimeInterval = 1_000
+
+    init(_ segments: DictationSegmentSession?) { self.segments = segments }
+
+    var time: TimeInterval { Self.start + Double(lock.withLock { played }) / 16_000 }
+
+    /// `buffer`: samples in one buffer. `isTimed` false: the buffers do not say when they were
+    /// captured.
+    func play(_ samples: [Float], buffer length: Int = 341, isTimed: Bool = true) {
+      let pcm = samples.map { Int16(max(-32_768, min(32_767, ($0 * 32_768).rounded()))) }
+      pcm.withUnsafeBufferPointer { all in
+        for start in stride(from: 0, to: all.count, by: length) {
+          let buffer = UnsafeBufferPointer(rebasing: all[start..<min(all.count, start + length)])
+          segments?.bufferWillArrive(
+            capturedAt: isTimed ? time : nil, seconds: Double(buffer.count) / 16_000
+          )
+          segments?.append(buffer)
+          lock.withLock { played += buffer.count }
+        }
+      }
+    }
+  }
+
+  class Transcriber: TranscriptionProvider, @unchecked Sendable {
     private let lock = NSLock()
     private let pace: Pace
     private let delay: TimeInterval
@@ -315,6 +438,30 @@ struct DictationReplayHarness {
       await gate?.wait()
       guard let text else { throw URLError(.timedOut) }
       return text
+    }
+  }
+
+  /// An engine that can also transcribe while recording.
+  final class SegmentTranscriber: Transcriber, DictationSegmentTranscribing, @unchecked Sendable {
+    private let pieces = NSLock()
+    private var heard: [[Float]] = []
+    var segmentReply: @Sendable (Int, [Float]) throws -> DictationSegmentText = { _, _ in
+      DictationSegmentText(text: "")
+    }
+
+    /// Every piece decoded so far, in order.
+    var segments: [[Float]] { pieces.withLock { heard } }
+
+    func transcribesSegments(settings: TranscriptionSettings) -> Bool { true }
+
+    func transcribeSegment(
+      _ samples: [Float], settings: TranscriptionSettings
+    ) async throws -> DictationSegmentText {
+      let index = pieces.withLock { () -> Int in
+        heard.append(samples)
+        return heard.count - 1
+      }
+      return try segmentReply(index, samples)
     }
   }
 
@@ -504,6 +651,7 @@ struct DictationReplayHarness {
     private let gate: BlockingGate?
     private var bodies: [Data] = []
     private var hosts: [String] = []
+    private var times: [TimeInterval] = []
 
     init(
       answer: String, status: Int, pace: Pace, delay: TimeInterval, ending: StreamEnding = .complete,
@@ -520,6 +668,9 @@ struct DictationReplayHarness {
     var url: URL { URL(string: "https://\(host)/api/v1/chat/completions") ?? URL(fileURLWithPath: "/") }
     var requestBodies: [Data] { lock.withLock { bodies } }
     var requestHosts: [String] { lock.withLock { hosts } }
+    /// When each request arrived (`DictationClock`).
+    var requestTimes: [TimeInterval] { lock.withLock { times } }
+    let arrivals = Counter()
     func setAnswer(_ text: String) { lock.withLock { answer = text } }
 
     /// The user messages of every request, in order.
@@ -535,8 +686,10 @@ struct DictationReplayHarness {
       let (status, answer) = lock.withLock { () -> (Int, String) in
         bodies.append(body)
         hosts.append(request.url?.host ?? "")
+        times.append(DictationClock.now())
         return (self.status, self.answer)
       }
+      arrivals.add()
       pace.spend(delay)
       gate?.wait()
       guard status == 200 else {
@@ -651,6 +804,7 @@ struct DictationReplayHarness {
   let delays: StageDelays
   /// The API key the stubbed chat client is given; it must never appear in a log line.
   static let apiKey = "replay-harness-placeholder-key"
+  static let cleanupModel = "replay/cleanup-model"
 
   static func make(_ script: Script = Script(), pace: Pace = .real) async throws -> DictationReplayHarness {
     let directory = FileManager.default.temporaryDirectory
@@ -664,11 +818,14 @@ struct DictationReplayHarness {
 
     let recorder = Recorder(
       fixture: fixture, directory: directory, pace: pace, stopDelay: script.delays.captureStop,
-      tapDiagnostics: script.tapDiagnostics
+      tapDiagnostics: script.tapDiagnostics, segments: script.segments
     )
-    let transcriber = Transcriber(
-      reply: script.transcript, pace: pace, delay: script.delays.asr, gate: script.asrGate
-    )
+    let transcriber = script.segments == nil
+      ? Transcriber(reply: script.transcript, pace: pace, delay: script.delays.asr, gate: script.asrGate)
+      : SegmentTranscriber(
+        reply: script.transcript, pace: pace, delay: script.delays.asr, gate: script.asrGate
+      )
+    if let reply = script.segments?.reply { (transcriber as? SegmentTranscriber)?.segmentReply = reply }
     let screen = ScreenContext(screen: script.screen, pace: pace, delays: script.delays)
     let inserter = Inserter(pace: pace, delay: script.delays.paste, method: script.pasteMethod)
     let chat = ChatEndpoint(
@@ -691,6 +848,23 @@ struct DictationReplayHarness {
       }
     }
     let reprocessGate = script.reprocessHistoryGate
+    // A second request after 2.5 s would be a surprise on a Mac that is busy with other tests.
+    for _ in 0..<ChatFirstTokenBudget.minimumSamples {
+      ChatFirstTokenBudget.record(100_000, url: chat.url, model: Self.cleanupModel)
+    }
+    let controllerBox = OSAllocatedUnfairLock<DictationController?>(initialState: nil)
+    var fixedTailWait: (@Sendable () async throws -> Void)?
+    if let duringTail = script.segments?.duringTail {
+      fixedTailWait = {
+        guard let controller = controllerBox.withLock({ $0 }) else { return }
+        try await duringTail(ReleaseTail(controller: controller, recorder: recorder, chat: chat))
+        try Task.checkCancellation()
+      }
+    }
+    let hasOwnClock = script.segments != nil
+    let captureClock: @Sendable () -> TimeInterval = {
+      hasOwnClock ? recorder.audioTime : DictationClock.now()
+    }
     let client = OpenRouterHTTPClient(
       apiKeyProvider: { apiKey },
       session: ChatStubProtocol.session(for: chat),
@@ -702,7 +876,7 @@ struct DictationReplayHarness {
       transcriberSettings: TranscriptionSettings(endpoint: chat.url, model: "replay-file-engine"),
       llm: OpenRouterLLMProvider(client: client, routingPrefProvider: { "auto" }),
       llmSettings: LLMSettings(
-        endpoint: chat.url, model: "replay/cleanup-model", systemPrompt: "Clean the transcript."
+        endpoint: chat.url, model: Self.cleanupModel, systemPrompt: "Clean the transcript."
       ),
       inserter: inserter,
       screenContext: screen,
@@ -712,8 +886,11 @@ struct DictationReplayHarness {
       history: history,
       releaseTail: script.releaseTail,
       clock: pace.clock,
+      captureClock: captureClock,
+      fixedTailWait: fixedTailWait,
       reprocessHistoryStep: { await reprocessGate?.wait() }
     )
+    controllerBox.withLock { $0 = controller }
     await controller.updateLLMEnabled(script.llmAnswer != nil)
     await controller.updateScreenContextEnabled(script.screen.enabled)
     await controller.updateClipboardContextEnabled(script.pasteboard != nil)
@@ -731,10 +908,16 @@ struct DictationReplayHarness {
   /// Starts a recording and, unless told not to, waits for the read of the selection and the
   /// focused field that starts with it, as a user who talks for longer than that read takes.
   /// On a scripted clock that read's time is then spent before the stop is timed.
-  func startRecording(waitForStartRead: Bool = true) async {
+  func startRecording(
+    waitForStartRead: Bool = true, prompt: PromptConfiguration? = nil,
+    configuration: DictationConfiguration? = nil
+  ) async {
     let reads = screen.textReads
-    await controller.toggle(userPrompt: "")
-    if waitForStartRead { await screen.waitForStartRead(since: reads) }
+    await controller.toggle(userPrompt: "", activePrompt: prompt, configuration: configuration)
+    guard waitForStartRead else { return }
+    await screen.waitForStartRead(since: reads)
+    // What it read is only there for the first cleanup request once the read has returned.
+    await controller.startContextRead?.value
   }
 
   /// Starts a dictation, then stops it the way a hotkey would: the key event, the chord guard,

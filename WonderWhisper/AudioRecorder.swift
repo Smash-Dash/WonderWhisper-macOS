@@ -21,6 +21,9 @@ protocol DictationAudioCapturing: AnyObject {
     /// fixed tail.
     var releaseTailFrames: DictationReleaseTailFrames? { get }
     func startRecording() throws -> URL
+    /// Starts a recording whose every sample, from the first one, also goes to `segments`. A
+    /// recorder that cannot do that hands it nothing, and the file is transcribed as a whole.
+    func startRecording(segments: DictationSegmentSession?) throws -> URL
     func stopRecording() -> URL?
     func stopRecordingAndWaitForFinish() async -> DictationCaptureStop
     func startStreamingPCM16(onFrame: @escaping (Data) -> Void) throws
@@ -29,6 +32,7 @@ protocol DictationAudioCapturing: AnyObject {
 
 extension DictationAudioCapturing {
     var releaseTailFrames: DictationReleaseTailFrames? { nil }
+    func startRecording(segments: DictationSegmentSession?) throws -> URL { try startRecording() }
 }
 
 final class AudioRecorder: NSObject, DictationAudioCapturing {
@@ -99,6 +103,8 @@ final class AudioRecorder: NSObject, DictationAudioCapturing {
     private let tailFrames = DictationReleaseTailFrames()
     /// The legacy fallback records without frame levels, so it keeps the fixed tail.
     var releaseTailFrames: DictationReleaseTailFrames? { usesLegacyCapture ? nil : tailFrames }
+    /// Transcribes the recording in progress while it runs (audio queue only).
+    private var captureSegments: DictationSegmentSession?
     private var captureStartUptime: TimeInterval = 0
     private var captureSession = 0
     /// "Keep microphone warm": built at the first hold, dropped once the setting is Off
@@ -154,6 +160,16 @@ final class AudioRecorder: NSObject, DictationAudioCapturing {
             AVLinearPCMIsFloatKey: false,
             AVLinearPCMIsBigEndianKey: false
         ])
+    }
+
+    func startRecording(segments: DictationSegmentSession?) throws -> URL {
+        audioQueue.sync { captureSegments = segments }
+        do {
+            return try startRecording()
+        } catch {
+            audioQueue.sync { captureSegments = nil }
+            throw error
+        }
     }
 
     func startRecording() throws -> URL {
@@ -735,6 +751,12 @@ extension AudioRecorder {
     /// so a warm reuse carries nothing over.
     func beginCaptureState(writer: DictationCaptureWriter, waitsForSignal: Bool) {
         captureWriter = writer
+        // Runs before the first buffer is taken off the queue, so no sample is missed.
+        writer.sampleSink = captureSegments.map { segments in
+            { samples in
+                if let samples { segments.append(samples) } else { segments.fileFailed() }
+            }
+        }
         captureRestarts = 0
         tapMonitor = DictationTapMonitor()
         monoInput = DictationMonoInput()
@@ -802,6 +824,7 @@ extension AudioRecorder {
                 appendTailFrames(samples, sampleRate: buffer.format.sampleRate, capturedAt: capturedAt)
             }
         }
+        captureSegments?.bufferWillArrive(capturedAt: capturedAt, seconds: seconds)
         writer.append(buffer)
     }
 
@@ -837,6 +860,7 @@ extension AudioRecorder {
         if let engine, microphoneLinger?.release(ifHolding: engine) == true { return }
         guard let engine, engine === captureEngine else { return }
         tapMonitor.captureInterrupted()
+        captureSegments?.captureInterrupted()
         do {
             guard captureRestarts < 3 else {
                 throw NSError(domain: "AudioRecorder", code: -8, userInfo: [
@@ -901,7 +925,10 @@ extension AudioRecorder {
         let (finished, tapDiagnostics) = audioQueue.sync { () -> (Bool, DictationTapDiagnostics) in
             firstAudioGate = nil
             setDeliveredFirstAudio(false)
-            defer { captureWriter = nil }
+            defer {
+                captureWriter = nil
+                captureSegments = nil
+            }
             return (captureWriter?.finish() ?? false, tapMonitor.diagnostics())
         }
         isRecording = false

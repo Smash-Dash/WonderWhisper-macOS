@@ -36,17 +36,28 @@ enum DictationReleaseTail {
   /// Frames needed before the noise floor is trusted.
   static let floorFrames = 10
 
-  /// Classifies frame levels against the clip's noise floor: its quietest frame with any signal.
-  /// A percentile would rise onto soft speech in a clip with little room noise; the minimum only
-  /// errs low, which makes "quiet" stricter (the extension ends later) and never cuts audio.
+  /// Classifies frame levels against the recording's noise floor (`DictationRoomLevel.floor`).
   struct Classifier {
     let floorDBFS: Float
 
-    init?(_ frames: [Frame]) {
-      guard frames.count >= DictationReleaseTail.floorFrames else { return nil }
-      // Exact-zero frames (a device's first buffer) carry no room level.
-      guard let floor = frames.map(\.levelDBFS).filter({ $0.isFinite && $0 > -150 }).min() else { return nil }
+    init?(_ room: DictationRoomLevel) {
+      guard let floor = room.floor else { return nil }
       floorDBFS = floor
+    }
+
+    init?(_ frames: [Frame]) {
+      self.init(DictationRoomLevel(frames))
+    }
+
+    /// For the length of the tail. `frames` are the last 30 s and `room` is the whole recording:
+    /// a room that they show on their own, with a voice, is the one the user is in now, however
+    /// quiet it was before. Their quietest frame counts even if it is the only one, as that room
+    /// may be a soft last word; the floor of the whole recording says whether it is a dropout.
+    /// A voice without a break shows no room, and then nothing is forgotten.
+    init?(recent frames: [Frame], room: DictationRoomLevel?) {
+      let recent = DictationRoomLevel(frames)
+      guard let floor = (room ?? recent).floor else { return nil }
+      floorDBFS = recent.isShown ? max(floor, recent.quietest ?? floor) : floor
     }
 
     func isSpeech(_ frame: Frame) -> Bool {
@@ -57,6 +68,36 @@ enum DictationReleaseTail {
     func isQuiet(_ frame: Frame) -> Bool {
       frame.levelDBFS.isFinite && frame.levelDBFS < min(floorDBFS + 6, -40)
     }
+  }
+
+  /// Why a release tail ended, for the `[Timing]` line.
+  enum EndReason: String, Sendable {
+    /// At 200 ms: nobody was talking there.
+    case standard
+    /// Extended, then 160 ms of quiet.
+    case quiet
+    /// Extended to 600 ms.
+    case cap
+    /// A fixed tail: no frame levels, or a custom length.
+    case fixed
+  }
+
+  struct Ending: Equatable, Sendable {
+    var reason: EndReason
+    /// The noise floor the last decision used; nil when there was none.
+    var floorDBFS: Float?
+  }
+
+  /// Why `decide` finished on these frames at `now`.
+  private static func ending(
+    frames: [Frame], room: DictationRoomLevel, releasedAt release: TimeInterval, now: TimeInterval
+  ) -> Ending {
+    let classifier = Classifier(recent: frames, room: room)
+    let extended = classifier.map { stillTalking(frames, at: release + standardTail, classifier: $0) } ?? false
+    let capped = elapsedNanoseconds(since: release, now: now) >= maximumTailNanoseconds
+    return Ending(
+      reason: !extended ? .standard : capped ? .cap : .quiet, floorDBFS: classifier?.floorDBFS
+    )
   }
 
   /// Whole nanoseconds, rounded down: the tail can never end before exactly 200 ms.
@@ -71,11 +112,16 @@ enum DictationReleaseTail {
     try await Task.sleep(for: .nanoseconds(nanoseconds), tolerance: .zero, clock: .suspending)
   }
 
-  static func decide(frames: [Frame], releasedAt release: TimeInterval, now: TimeInterval) -> Decision {
+  /// `room` is what the whole recording says about its noise floor; nil takes `frames` for all
+  /// of it.
+  static func decide(
+    frames: [Frame], room: DictationRoomLevel? = nil, releasedAt release: TimeInterval,
+    now: TimeInterval
+  ) -> Decision {
     let elapsed = elapsedNanoseconds(since: release, now: now)
     if elapsed >= maximumTailNanoseconds { return .finish }
     guard elapsed >= standardTailNanoseconds else { return .keepRecording }
-    guard let classifier = Classifier(frames),
+    guard let classifier = Classifier(recent: frames, room: room),
           stillTalking(frames, at: release + standardTail, classifier: classifier) else { return .finish }
     let quietSince = release + standardTail - frameSeconds
     return endsInQuiet(frames, notBefore: quietSince, classifier: classifier) ? .finish : .keepRecording
@@ -151,19 +197,22 @@ enum DictationReleaseTail {
   /// the only things that can change one: the 200 ms floor, the 600 ms cap, or a new frame. So
   /// the tail ends the moment it may, with no polling interval added on top, and it never ends
   /// before the floor because the wait before it is that full remaining time.
-  /// Throws `CancellationError` when the task is cancelled (Escape during the tail).
+  /// Returns why it ended. Throws `CancellationError` when cancelled (Escape during the tail).
+  @discardableResult
   static func waitUntilFinished(
     frames: DictationReleaseTailFrames,
     releasedAt release: TimeInterval,
     clock: @Sendable () -> TimeInterval = { DictationClock.now() },
     sleep: @Sendable (UInt64) async throws -> Void = { try await strictSleep(nanoseconds: $0) }
-  ) async throws {
+  ) async throws -> Ending {
     while true {
       try Task.checkCancellation()
       // Read before deciding: a frame that lands after this snapshot ends the wait below.
-      let (snapshot, seen) = frames.snapshotAndCount()
+      let (snapshot, seen, room) = frames.snapshotAndCount()
       let now = clock()
-      if decide(frames: snapshot, releasedAt: release, now: now) == .finish { return }
+      if decide(frames: snapshot, room: room, releasedAt: release, now: now) == .finish {
+        return ending(frames: snapshot, room: room, releasedAt: release, now: now)
+      }
       let timeout = nanosecondsUntilNextDeadline(releasedAt: release, now: now)
       if elapsedNanoseconds(since: release, now: now) < standardTailNanoseconds {
         // Before the floor no frame can end the tail, so only the clock is waited for.
@@ -190,15 +239,22 @@ final class DictationReleaseTailFrames: @unchecked Sendable {
   private var frames = Array(
     repeating: DictationReleaseTail.Frame(start: 0, levelDBFS: 0), count: capacity
   )
-  /// 30 s of frames; the floor only needs the recent past.
+  /// 30 s of frames; what they said about the noise floor is kept in `room`.
   private static let capacity = 1_500
   /// Frames appended since the last reset, including any the capacity has dropped.
   private var appended = 0
+  private var roomSoFar = DictationRoomLevel()
   private var waits: [UUID: Wait] = [:]
+
+  /// What all frames since the last reset say about the noise floor.
+  var room: DictationRoomLevel { lock.withLock { roomSoFar } }
+  /// Frames appended since the last reset.
+  var count: Int { lock.withLock { appended } }
 
   func reset() {
     wake {
       appended = 0
+      roomSoFar = DictationRoomLevel()
     }
   }
 
@@ -206,11 +262,15 @@ final class DictationReleaseTailFrames: @unchecked Sendable {
     wake {
       frames[appended % Self.capacity] = frame
       appended += 1
+      roomSoFar.note(frame)
     }
   }
 
-  /// The frames and how many have been appended so far, read together.
-  func snapshotAndCount() -> (frames: [DictationReleaseTail.Frame], appended: Int) {
+  /// The frames, how many have been appended so far and what they all say about the noise floor,
+  /// read together.
+  func snapshotAndCount() -> (
+    frames: [DictationReleaseTail.Frame], appended: Int, room: DictationRoomLevel
+  ) {
     lock.withLock {
       let count = min(appended, Self.capacity)
       let start = (appended - count) % Self.capacity
@@ -219,7 +279,7 @@ final class DictationReleaseTailFrames: @unchecked Sendable {
       ordered.reserveCapacity(count)
       ordered.append(contentsOf: frames[start..<count])
       ordered.append(contentsOf: frames[..<start])
-      return (ordered, appended)
+      return (ordered, appended, roomSoFar)
     }
   }
 
