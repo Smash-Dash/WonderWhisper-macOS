@@ -60,12 +60,13 @@ struct CommandEarlierDraftTests {
   }
 
   private static func pasted(
-    _ fixture: CommandUseFixture, _ text: String, in app: String = CommandUseFixture.app
+    _ fixture: CommandUseFixture, _ text: String, in app: String = CommandUseFixture.app,
+    from own: String? = nil
   ) throws {
     let session = try CommandSessionTests.written(text)
     fixture.archive.save(
       CommandStoredSession(
-        id: UUID(), date: Date(), appName: "Slack", bundleID: app, session: session.kept,
+        id: UUID(), date: Date(), appName: "Slack", bundleID: own ?? app, session: session.kept,
         pasted: Pasted(text: text, date: Date(), appName: "Slack", bundleID: app), learntVersions: 0
       ), entry: CommandUseFixture.entry(in: fixture.archive)
     )
@@ -88,10 +89,14 @@ struct CommandEarlierDraftTests {
     #expect(fixture.world.requests[2].contains { $0.text.contains("CANARY") } == false)
   }
 
-  @Test func draftsOfAnExcludedAppAreNotUsed() async throws {
+  /// Written there and pasted elsewhere, or the other way round.
+  @Test(arguments: [
+    ("test.bank", "test.bank"), ("test.bank", "test.slack"), ("test.slack", "test.bank")
+  ])
+  func draftsOfAnExcludedAppAreNotUsed(from own: String, pastedInto app: String) async throws {
     let fixture = try await CommandUseFixture()
     defer { fixture.remove() }
-    try Self.pasted(fixture, "CANARY update.", in: "test.bank")
+    try Self.pasted(fixture, "CANARY update.", in: app, from: own)
     fixture.command.preferences.excludedApps = ["test.bank"]
     await fixture.turn("write it like the one I sent today", "Update.", reading: "content")
     let text = fixture.world.requests.first?.last?.text ?? ""
