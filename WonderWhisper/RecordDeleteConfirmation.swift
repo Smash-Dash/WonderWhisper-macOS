@@ -8,7 +8,12 @@ struct RecordDeleteConfirmation: Equatable {
   let title: String
   let message: String
 
-  init(_ kind: Kind, recordsSyncEnabled: Bool, isImported: Bool) {
+  /// `hasCommandSession`: an earlier Command Mode session on this Mac goes with the entry.
+  init(
+    _ kind: Kind, recordsSyncEnabled: Bool, isImported: Bool, hasCommandSession: Bool = false
+  ) {
+    let session = hasCommandSession
+      ? " This also deletes its Command Mode session with all drafts." : ""
     if recordsSyncEnabled {
       title = "Delete from all Macs?"
       let item = switch kind {
@@ -17,6 +22,7 @@ struct RecordDeleteConfirmation: Equatable {
       }
       let source = isImported ? "The original Mac" : "This Mac"
       message = "This deletes \(item) from all synced Macs. \(source) will move the recording to the Bin."
+        + session
     } else {
       let localMessage: String
       switch kind {
@@ -27,7 +33,7 @@ struct RecordDeleteConfirmation: Equatable {
         title = "Delete meeting?"
         localMessage = "This removes \(name), its transcript, and its locally stored audio."
       }
-      message = isImported ? "This removes only the copy on this Mac." : localMessage
+      message = isImported ? "This removes only the copy on this Mac." : localMessage + session
     }
   }
 }

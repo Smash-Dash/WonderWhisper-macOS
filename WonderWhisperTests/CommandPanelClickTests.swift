@@ -19,21 +19,23 @@ import Testing
 @Suite(.serialized)
 struct CommandPanelClickTests {
   @MainActor
-  private final class Announcements {
+  final class Announcements {
     var said: [String] = []
     var keyboardTaken = 0
   }
 
   @MainActor
-  private final class Stage {
-    let fixture = CommandModeFixture()
+  final class Stage {
+    let fixture: CommandModeFixture
     let panel: CommandPanelController
     var cancelled = 0
     /// How often the panel asked for the keyboard.
     var keyboardTaken: Int { announcements.keyboardTaken }
     private let announcements: Announcements
 
-    init(clicks: CommandAppClicks? = nil) {
+    init(_ given: CommandModeFixture? = nil, clicks: CommandAppClicks? = nil) {
+      let fixture = given ?? CommandModeFixture()
+      self.fixture = fixture
       let announcements = Announcements()
       self.announcements = announcements
       panel = CommandPanelController(
@@ -158,7 +160,7 @@ struct CommandPanelClickTests {
       await settle()
     }
 
-    private func anchor(_ control: String) -> NSView? {
+    func anchor(_ control: String) -> NSView? {
       find(HitTestAnchor.AnchorView.self).first { $0.accessibilityIdentifier() == control }
     }
 
@@ -347,6 +349,53 @@ struct CommandPanelClickTests {
       let size = try #require(stage.size(of: action))
       #expect(size.width >= 24 && size.height >= 24)
     }
+  }
+
+  /// A paste, a drop and a service all read a pasteboard; typing does not.
+  @Test func whatIsPutIntoTheDraftIsNotTakenForTyping() async throws {
+    let stage = Stage()
+    defer { stage.close() }
+    await stage.ready("One.")
+    let text = try #require(stage.textView)
+    check(stage.window.makeFirstResponder(text))
+    stage.press(kVK_ANSI_A, "a")
+    #expect(stage.session?.currentVersion?.hasPastedText == nil)
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.setString("Two", forType: .string)
+    // Over a selection.
+    text.setSelectedRange(NSRange(location: 0, length: 3))
+    #expect(text.readSelection(from: board))
+    #expect(stage.session?.draft == "Two.a")
+    #expect(stage.session?.currentVersion?.hasPastedText == true && !text.isPasting)
+    // Typed into it, then away from it and back.
+    text.setSelectedRange(NSRange(location: 1, length: 0))
+    stage.press(kVK_ANSI_B, "b")
+    #expect(stage.session?.draft == "Tbwo.a")
+    #expect(stage.session?.currentVersion?.hasPastedText == true)
+    stage.fixture.controller.undo()
+    #expect(stage.session?.currentVersion?.hasPastedText == nil)
+    stage.fixture.controller.redo()
+    #expect(stage.session?.currentVersion?.hasPastedText == true)
+  }
+
+  @Test func whatIsDroppedIntoTheDraftIsNotTakenForTyping() async throws {
+    let stage = Stage()
+    defer { stage.close() }
+    await stage.ready("One.")
+    let text = try #require(stage.textView)
+    check(stage.window.makeFirstResponder(text))
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.setString("dropped ", forType: .string)
+    let drop = ScriptedDrop(board, at: text.convert(NSPoint(x: 14, y: 8), to: nil), in: stage.window)
+    #expect(text.draggingEntered(drop) != [])
+    _ = text.draggingUpdated(drop)
+    check(text.prepareForDragOperation(drop))
+    check(text.performDragOperation(drop))
+    text.concludeDragOperation(drop)
+    #expect(stage.session?.draft?.contains("dropped") == true)
+    #expect(stage.session?.currentVersion?.hasPastedText == true)
   }
 
   @Test func theDraftOnScreenIsCopiedTypedInAndPasted() async throws {

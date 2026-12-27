@@ -319,6 +319,22 @@ struct CommandLookupControllerTests {
     #expect(fixture.opened == [source.url])
   }
 
+  /// The gap was left to a click, and another turn that has its words does not change that.
+  @Test func aGapFromBeforeIsOnlyLookedUpOnRequest() async throws {
+    let fixture = CommandModeFixture()
+    fixture.world.find(.found(try CommandLookupSessionTests.fact()))
+    fixture.world.answer(raw: Self.answer())
+    await fixture.say("insert the address of Orchard Cineleisure but don't look it up")
+    await fixture.reach(.ready)
+    fixture.world.answer(raw: "<READING>instruction</READING><SCOPE>all</SCOPE><DRAFT>"
+      + "Hello. We meet at [look up: address of Orchard Cineleisure].</DRAFT>")
+    await fixture.say("insert hello before the address of Orchard Cineleisure")
+    await fixture.reach(.ready)
+    #expect(fixture.controller.session?.draft?.hasPrefix("Hello. ") == true)
+    #expect(fixture.world.searches.isEmpty)
+    #expect(fixture.controller.offersLookup)
+  }
+
   /// Without a cue nothing is searched for until the user says so, and then what they see.
   @Test func aGapNoCueAskedForIsLookedUpOnRequest() async throws {
     let fixture = CommandModeFixture()

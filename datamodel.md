@@ -369,14 +369,14 @@ erDiagram
 - **Dictation**: Voice-to-text formatting. Fresh installs default to Fn/Globe, screen context on, clipboard context off, selected text off, and active field context on.
 - **Command**: Opens a Command session. Fresh installs default to Right Option, screen context on, clipboard context off, and active field context on. The selected text is always read, whatever `enableSelectedText` says. `rules` are sent as the user's writing instructions when they differ from every built-in default.
 
-**CommandSession** (in memory only, `CommandMode/`): one Command Mode session. Never stored.
+**CommandSession** (`CommandMode/`): one Command Mode session. It works in memory; `CommandSession.Kept` (turns, versions, answered exchanges, locks and facts) is what is stored of it, see "Command Mode sessions" under Storage.
 - `turns`: `CommandTurn` (what was said and how it was read: content, instruction or mixed)
-- `versions` and the current one: `CommandVersion` (the text and where it came from). Version 0 is the selected text, when there was one. They are only ever added, each with the version it was made from (`base`); the current one is the one on screen. A hand edit is a version. A looked-up fact changes the text in place (`isFilled`)
+- `versions` and the current one: `CommandVersion` (the text and where it came from). Version 0 is the selected text, when there was one. They are only ever added, each with the version it was made from (`base`); the current one is the one on screen. A hand edit is a version. A looked-up fact changes the text in place (`isFilled`). `hasPastedText` marks a hand edit that was pasted or dropped in, for learning
 - `exchanges`: what was asked and answered, sent back to the model as the session's memory
 - `locks`: `CommandLock` (the exact words, the turn that locked them, the turns that let them go). `lockedPhrases` are those in force that the current draft has. Those taken off by hand are remembered with the last turn there was, and `CommandExchange.letGo` carries them, so that answering old words again does not lock them
 - `CommandAnswer.form`: the whole text, or `CommandEdit`s with the `CommandScope` they were allowed. Edits name lines of `CommandDraftBlocks` by their labels (`b4`)
 - `lookup`: `CommandLookup`, the web search of the newest answer: which gap of which version it is for, and whether it is searching, found, not found, failed or stopped. `CommandFact` holds the text and its `CommandSource` pages
-- `references`: `CommandReference` (window text, messages or notes read for the writer), at most one of each kind. Not saved in History
+- `references`: `CommandReference` (window text, messages, notes or an earlier draft for the writer), at most one of each kind. Not saved in History or with the session
 - `state`: listening, transcribing, writing, ready, pasting, pasted, failed or closed
 - `CommandPlace`: the process, window, title, focused field and selection a draft may be pasted into
 
@@ -584,6 +584,11 @@ Delete Everything ignores the loaded revision and refuses a linked directory. Af
 failure the store stays empty and blocks writes and reload until a successful retry.
 Repeated erasure is safe.
 
+A learnt preference with a few fixed values (spelling, emojis, times, numbers, exclamation marks,
+full stops, contractions, dashes, lists, "Keep it short") is stored in one fixed statement for each
+(`CommandFixedPreference`), whatever words the model used, so that the same correction counts as
+the same. Statements the user said or typed are stored as they are.
+
 Each record has a UUID, a preference (kind, topic and statement), scope (one bundle ID or
 everywhere), origin (said or learnt), status (candidate, active, suspended or dormant), pin,
 creation and change dates, optional activation and last use, optional status before dormancy
@@ -639,6 +644,23 @@ remain guessable. An explicit instruction can still restore the preference. Dele
 removes this directory including temporary files, set-aside files and fingerprints. Undo is
 in memory only. Neither History nor the user's own Markdown exports are affected.
 
+### Command Mode sessions (#227)
+
+`History/command-sessions/<session>_<entry>.json` holds one `CommandStoredSession`: `version` 1,
+`id`, `date` (of the last paste or close), `appName`, `bundleID`, `session`
+(`CommandSession.Kept`), `pasted` (text, date and app of the last paste; absent when there was
+none), `learntVersions` (how many drafts the learning step has seen) and `entries` (the History
+entries the session made). Dates use Foundation reference seconds. The second UUID in the name is the
+session's newest entry. Window text, messages, notes, clipboard, field text and memories are never
+in it.
+
+The file lives as long as that entry. Retention, a deletion on this Mac and one that arrives by sync
+remove it with the entry, a synced one to the Bin. Deleting an older entry of a session removes the
+session too, because its words are in it. A file without its entry (an older version of the app
+removed that) is never shown and is deleted when the list is next read. Files that do not decode,
+have another version or do not fit together are left out. Sessions are not synced; earlier versions
+of the app ignore the folder.
+
 ### File System Layout
 
 QA Debug builds (see Overview) use the same layout under `$WW_QA_ROOT/Application Support/HermesWhisper/`.
@@ -654,8 +676,11 @@ QA Debug builds (see Overview) use the same layout under `$WW_QA_ROOT/Applicatio
 │   ├── audio/             # M4A/WAV recordings
 │   │   ├── <uuid>.m4a
 │   │   └── ...
-│   └── images/            # PNG/JPG screen captures
-│       ├── <uuid>.png
+│   ├── images/            # PNG/JPG screen captures
+│   │   ├── <uuid>.png
+│   │   └── ...
+│   └── command-sessions/  # CommandStoredSession, one file per session
+│       ├── <session uuid>_<entry uuid>.json
 │       └── ...
 ├── ConversationHistory/   # Command Mode's old four-message memory, left in place and unread
 ├── Sync/                  # iCloud Records state (identity.json, *-state.json, *-state-imported/, deletes.log)
@@ -726,6 +751,7 @@ Qwen3-ASR 0.6B weights are not stored under Application Support. speech-swift ca
 | `command.lookup.enabled` | Bool | Command Mode may look up facts on the web (absent: on). Synced |
 | `command.context.excludedApps` | [String] | Bundle IDs of apps in which Command Mode reads selected text only (absent: none). Synced |
 | `command.memory.learning` | Bool | "Learn from my changes" on the Memory page (`CommandMemoryLearning`; absent: on). Off: no learning request is made after a Command Mode paste. Saved memories are still used. Per Mac, not synced |
+| `command.memory.learning.timesTurnedOff` | Int | How often that switch was turned off (absent: 0), so that an answer asked for before is dropped even when the switch is on again. Per Mac, not synced |
 | `llm.reasoningOff.rejectedModels` | [String] | Per Mac, not synced. `host\|model` of up to 32 models that refused `reasoning.effort = "none"`; their requests leave the field out (`ChatReasoningSupport`) |
 | `screenContext.enabled` | Bool | Screen context capture enabled |
 | `screenContext.captureMode` | String | Capture mode (image/text) |
@@ -1026,6 +1052,10 @@ struct AppConfig {
 
 ### Changelog
 
+- **v1.42 (December 27, 2026)**: Added `History/command-sessions/` (Command Mode sessions with all
+  their drafts, removed with their History entry) and `command.memory.learning.timesTurnedOff` (per
+  Mac, not synced). Sessions from before this version have no file and are not listed. Learnt
+  preferences with a few fixed values are stored in fixed words. No schema change to the memory.
 - **v1.41 (December 27, 2026)**: Added `command.memory.learning` (per Mac, not synced; absent: on)
   and the sidebar value `memory`. A dormant learnt memory is now removed 90 days after it was saved
   as dormant instead of 180 days after its last use. No schema change.
@@ -1229,9 +1259,10 @@ sequenceDiagram
 - Paginated loading (20 entries at a time)
 - Background queue for I/O operations
 
-### 4. Command Sessions Live in Memory
+### 4. Command Sessions Work in Memory
 - `CommandSession` is a value; one is open at a time and the last can be opened again until quit
-- Nothing of a session is stored until it is pasted, except words that would otherwise be lost
+- Nothing of a session is stored until it is pasted or closed, or the app quits, except words that
+  would otherwise be lost. Then it is kept with all its drafts beside its History entry
 
 ### 5. Simple/Pro Mode Abstraction
 - Simple mode generates `PromptConfiguration` internally

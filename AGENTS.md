@@ -247,21 +247,37 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   gate: `ScriptedAXElement.wasRead` tells in tests.
 - Every recording has one owner: the History entry of a session with one turn, or nobody, and then
   `CommandModeController` deletes it.
+- At quit `AppDelegate` calls `saveForQuit()` and, last, `flushForQuit()`. Whatever the controller
+  writes to History goes through `store(_:)`, or the quit does not wait for it.
 - `CommandPanelContent` decides what the panel shows, `CommandPanelCopy` holds every line of text,
   and `CommandPanelWindow` handles the keys. The panel must never activate the app or become main,
   and must be off the screen before a paste is checked.
 - Tests: `CommandModeFixture` scripts the app, writer and insertion. `CommandPanelClickTests` drives
   the real panel far off screen; `CommandPanelRenderTests` draws every state with
   `TEST_RUNNER_WW_RENDER_DIR`.
-- One `[CommandTiming]` log line per turn has key-up to panel, transcript, first text and ready, in
+- `CommandSession.Kept` is what is stored of a session. `CommandSessionArchive` keeps one file per
+  session beside its newest History entry, on History's own queue. Whatever removes an entry has to
+  remove its session too (`HistorySyncLocal.delete`, `HistoryStore.enforceMaxEntries`), and a file
+  whose entry is gone is never shown. Keep out of it what was read for the writer and the memories.
+  A change of `Kept` or of a type in it needs a new `CommandStoredSession.currentVersion` or fields
+  that old files decode without.
+- A session opened from the list has no place of its own (`CommandPlaceMismatch.earlierSession`): it
+  is only pasted with "Paste here", and nothing is read for it.
+- `CommandEarlierDraft` finds a pasted draft for a turn that asks for one like it. A turn gets one
+  extra at most: the notes, an earlier draft or a web search (`CommandSpokenCue`).
+- One `[CommandTiming]` log line per turn has key-up to panel, transcript, request, first text and ready, in
   milliseconds, whether it was answered with edits, and how many requests it took. A lookup adds
   `[CommandLookup]` and a read of the window `[CommandWindowText]`, numbers only as well. Never log
   what was said, written, read or searched for.
 - `Scripts/eval-command-mode.sh` runs the scripted sessions (`CommandSessionEvalCases`) against
   real models with `OPENROUTER_API_KEY` from the environment. It costs money and never runs in
-  `Scripts/check.sh`. Run it after changing the rules in `CommandPrompt`. Never give a key to
-  xcodebuild (`TEST_RUNNER_…`): it writes the environment of the tests into the result bundle. The
-  script hands it over through a named pipe and searches what the run left behind.
+  `Scripts/check.sh`. Run it after changing the rules in `CommandPrompt`. After changing
+  `CommandLearningPrompt` or what is remembered, `--memory-only` runs that part alone
+  (`CommandSessionEvalMemoryCases`, `CommandLearningEval`), with the time and price of a request.
+  `--edits-only` leaves out the comparison with writing the whole text. The report counts the gaps
+  that were searched for without a click and lists the others.
+  Never give a key to xcodebuild (`TEST_RUNNER_…`): it writes the environment of the tests into the
+  result bundle. The script hands it over through a named pipe and searches what the run left behind.
 
 ### Command Mode Memory
 What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.md`).
@@ -269,10 +285,28 @@ What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.
   `CommandMemoryLibrary.shared` holds the app's one store: `await open()` from anywhere gives it,
   `store` is nil until the first open has finished. It opens 5 seconds after launch, or sooner when
   somebody asks. Never create a second store and never wait for it on the way to a recording.
-- The learning step has to read `CommandMemoryLearning.isOn()` before each request and again before
-  it saves a result. The page promises what that request holds (`CommandMemoryCopy.learningOn`,
-  `learningInfo`): only the changes the user asked for or typed, never the rest of the draft, the
-  first dictation or the screen. Change the text and the request together.
+- `CommandMemoryUse` is memory as one session uses it: which memories go with a request (chosen once
+  a session, from what is loaded, never waited for), what the user asked to have remembered, Undo.
+  In a request memories are escaped text. Nothing in them may decide a lock, a scope or a search.
+- `CommandMemoryRequest` finds "always", "never" and "remember" in the user's own words. Only words
+  the user said are saved, and only from a turn that was read as an instruction or, in a mixed turn,
+  where the writer marked them. The topic comes from the list in `CommandMemoryTopic`.
+  `CommandMemoryPlace` finds the app they name among the apps of this Mac (`CommandInstalledApp`);
+  a name that is not clear saves nothing, never "everywhere".
+  Saves and undos run in one chain (`CommandMemoryUse.saving`), because the store can only undo the
+  last save.
+- A turn has one automatic second request, and memory must never cost it: `<REMEMBER>` is taken out
+  of an answer before anything is judged, and `CommandAnswerCheck` does not look at a turn that
+  saves a memory.
+- `CommandFixedPreference` has the preferences with a few fixed values (spelling, emojis, times and
+  so on). What is learnt comes out in those words however the model says it. Its values, the list
+  in `CommandLearningPrompt` and `CommandMemoryTopic` belong together; a test compares them.
+- `CommandMemoryLearner` is the learning step after a paste. Nothing waits for it. It looks at the
+  switch, the times it was turned off and `CommandMemoryStore.removals` before the request and again
+  right before each save. `CommandLearning` decides what the request holds, and the page promises it
+  (`CommandMemoryCopy.learningOn`, `learningInfo`): only the changes the user asked for or typed,
+  never the rest of the draft, the first dictation or the screen. Change the text and the request
+  together, with a canary in `CommandMemoryUseTests`. The promotion rules stay in `CommandMemory`.
 - `CommandMemoryPageModel` turns every `ChangeResult` and load status into a notice or banner with
   a way on. All wording is in `CommandMemoryCopy`. Actions go through `inOrder`: each waits for the
   one before it and looks again at what is there, so none is dropped while another is being saved.
@@ -284,7 +318,9 @@ What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.
   takes the clicks at some heights on macOS 26 only, so tests on macOS 27 don't notice.
 - A set-aside file (`setAsideFiles`) holds memories that are not in the store. Only Delete
   Everything may remove it.
-- Tests: `CommandMemoryFixture` writes made-up memories to a scratch folder, `CommandMemoryStage`
+- Tests: `CommandUseFixture` runs sessions with a real store and real session files in a scratch
+  folder. `CommandMemorySpeedTests` writes what it all costs to `TEST_RUNNER_WW_MEASURE=/path`.
+  `CommandMemoryFixture` writes made-up memories to a scratch folder, `CommandMemoryStage`
   drives the page off screen, `SaveGate` holds a save or makes it fail; `MenuCatcher` and
   `PopoverCatcher` keep menus and popovers from opening. Suites that focus a SwiftUI text field
   carry `.usesTextFields`, which gives them one turn at a time: windows share one field editor.
@@ -731,6 +767,10 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-27 (#227) Command Mode uses its memories, saves "always …" and "never …" at once (for the
+  app they name), learns after a paste in fixed words and opens earlier sessions. Deleting a
+  History entry says when a session goes with it. `eval-command-mode.sh --memory-only` tests it live.
+  Quitting keeps the open session and waits for what is on its way to History.
 - 2026-12-27 (#236) While the Command panel asks for a place, a click in another app no longer
   brings the keyboard back to the panel: it stays with that app, and only Return is claimed, to
   paste there. The claim ends with typing, a password field, a dictation, another app in front, or

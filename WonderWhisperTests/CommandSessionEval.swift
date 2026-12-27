@@ -27,6 +27,9 @@ enum CommandSessionEval {
     var context = CommandContext()
     /// What was read around the field, as the app would have added it.
     var references: [CommandReference] = []
+    var memories: [String] = []
+    /// The user's own Command rules.
+    var customRules: String?
     var selection: String?
     let steps: [Step]
   }
@@ -54,6 +57,8 @@ enum CommandSessionEval {
     var problem: String?
     var failedChecks: [String] = []
     var draft = ""
+    /// The facts the answer left open, in the words of the model.
+    var gaps: [String] = []
     /// The words a search was made with, how long it took, and when the draft had its fact, both
     /// from the moment the request was sent.
     var searched: String?
@@ -91,7 +96,7 @@ enum CommandSessionEval {
         )
         if let ticket = session.receiveTranscript(words, turn: session.currentTurn) {
           await answer(
-            ticket, in: &session, context: script.context, arm: arm, result: &turn, search: search,
+            ticket, in: &session, script: script, arm: arm, result: &turn, search: search,
             write: write
           )
         } else {
@@ -107,14 +112,14 @@ enum CommandSessionEval {
   }
 
   private static func answer(
-    _ ticket: CommandTicket, in session: inout CommandSession, context: CommandContext, arm: Arm,
+    _ ticket: CommandTicket, in session: inout CommandSession, script: Case, arm: Arm,
     result: inout Turn, search: @escaping Search, write: Write
   ) async {
     guard let exchange = session.exchanges.last else { return }
     let resolver = CommandAnswerResolver(exchange)
     var messages = CommandPrompt.messages(
-      context: context, customRules: nil, references: session.references,
-      exchanges: session.exchanges
+      context: script.context, customRules: script.customRules, memories: script.memories,
+      references: session.references, exchanges: session.exchanges
     )
     let lookup = OSAllocatedUnfairLock<Lookup?>(initialState: nil)
     /// Like the app: as soon as the gap is there, and once.
@@ -194,6 +199,8 @@ enum CommandSessionEval {
       }
       session.receiveAnswer(answer, ticket: ticket)
       result.ready = DictationClock.now() - started
+      result.gaps = CommandGap.allNew(in: session.draft ?? "", since: exchange.start)
+        .map(CommandLookupQuery.words(of:))
       if session.lookup == nil,
          let gap = session.writtenGaps.first(where: { resolver.startsByItself($0.text) }) {
         lookup.withLock { $0?.isCarriedOver = true }
@@ -300,6 +307,20 @@ enum CommandSessionEval {
         )
       }
       if all.contains(where: { $0.askedAgain != nil }) { lines.append("") }
+      let open = all.filter { !$0.gaps.isEmpty }
+      if !open.isEmpty {
+        lines.append(
+          "Turns that lacked a fact: \(open.count), of them "
+            + "\(open.filter { $0.searched != nil }.count) searched by themselves. The others wait "
+            + "for a click:"
+        )
+        for turn in open where turn.searched == nil {
+          lines.append(
+            "- \(turn.name), run \(turn.run + 1): “\(turn.gaps.joined(separator: "”, “"))”"
+          )
+        }
+        lines.append("")
+      }
       let searches = turns.filter { $0.model == model && $0.searched != nil }
       if !searches.isEmpty {
         lines.append(

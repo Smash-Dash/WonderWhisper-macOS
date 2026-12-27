@@ -12,8 +12,9 @@ enum CommandLookupQuery {
     let hidden: Set<Unicode.GeneralCategory> = [
       .control, .format, .privateUse, .unassigned, .surrogate
     ]
+    // A tab is a control character too, and stands between two words.
     let visible = CommandGap.request(of: gap).unicodeScalars.filter {
-      !hidden.contains($0.properties.generalCategory)
+      $0.properties.isWhitespace || !hidden.contains($0.properties.generalCategory)
     }
     return String(String.UnicodeScalarView(visible)).split(whereSeparator: \.isWhitespace)
       .joined(separator: " ")

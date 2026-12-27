@@ -52,6 +52,7 @@ final class CommandModeFixture {
     private var _duringInsertion: (@Sendable () -> Void)?
     private var _copies = 0
     private var _appName = "Slack"
+    private var _bundleID = "test.slack"
     private var _takingBack: TimeInterval = 0
     /// Nil while keys go straight to the app.
     private var _heldKeys: [@Sendable () -> Void]?
@@ -69,6 +70,10 @@ final class CommandModeFixture {
     var appName: String {
       get { lock.withLock { _appName } }
       set { lock.withLock { _appName = newValue } }
+    }
+    var bundleID: String {
+      get { lock.withLock { _bundleID } }
+      set { lock.withLock { _bundleID = newValue } }
     }
     var title: String {
       get { lock.withLock { _title } }
@@ -314,6 +319,8 @@ final class CommandModeFixture {
   let world = World()
   let panel = Panel()
   private(set) var saved: [CommandHistoryRecord] = []
+  /// How long an entry is on its way before its session is queued.
+  var savingTime: Duration?
   private(set) var discarded: [URL] = []
   private(set) var clipboard: String?
   private(set) var opened: [URL] = []
@@ -326,11 +333,14 @@ final class CommandModeFixture {
   var lookupClient: (@Sendable (String, CommandLLMSettings) async throws -> CommandLookupOutcome)?
   private(set) var controller: CommandModeController!
 
-  init(noticeTime: TimeInterval = 4) {
+  init(
+    noticeTime: TimeInterval = 4, memory: CommandMemoryUse? = nil,
+    sessions: CommandSessionArchive? = nil
+  ) {
     let world = world
     let target = {
       ContextTarget(
-        processIdentifier: 501, appName: world.appName, bundleID: "test.slack",
+        processIdentifier: 501, appName: world.appName, bundleID: world.bundleID,
         window: ScreenContextWindowKey(
           processIdentifier: 501, windowNumber: ScriptedAXElement.ordinaryWindow, title: nil,
           bounds: .zero
@@ -376,13 +386,27 @@ final class CommandModeFixture {
         prepareInsertion: { _ in },
         discardInsertion: {},
         insert: { text, _ in world.insert(text) },
-        save: { [weak self] in self?.saved.append($0) },
+        save: { [weak self] record in
+          self?.saved.append(record)
+          // Like the app: an entry in History, and the session beside it.
+          guard let sessions, let session = record.session else { return nil }
+          let entry = CommandUseFixture.entry(in: sessions)
+          guard let time = self?.savingTime else {
+            sessions.save(session, entry: entry)
+            return nil
+          }
+          return Task {
+            try? await Task.sleep(for: time)
+            sessions.save(session, entry: entry)
+          }
+        },
         discard: { [weak self] in self?.discarded.append($0) },
         copy: { [weak self] in self?.clipboard = $0 },
         writerSettings: { [weak self] in
           self?.writerSettings ?? CommandWriterTests.settings()
         },
-        preferences: { [weak self] in self?.preferences ?? CommandPreferences() }
+        preferences: { [weak self] in self?.preferences ?? CommandPreferences() },
+        memory: memory, sessions: sessions
       ),
       focusSettle: 0, readBackLimit: 0.2, exposureLimit: 0.2, noticeTime: noticeTime
     )
@@ -1690,7 +1714,7 @@ struct CommandModeControllerTests {
     timings.panel = 10.0204
     timings.transcript = 10.9
     #expect(timings.logLine(outcome: "ready") == "[CommandTiming] turn=2 outcome=ready "
-      + "panelMs=20 transcriptMs=900 firstTextMs=- readyMs=- form=- tries=1")
+      + "panelMs=20 transcriptMs=900 requestMs=- firstTextMs=- readyMs=- form=- tries=1")
     timings.ready = 11.5
     timings.isEdit = true
     timings.isSecondTry = true

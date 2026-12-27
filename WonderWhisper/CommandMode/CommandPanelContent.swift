@@ -11,6 +11,14 @@ enum CommandPanelAction: String, CaseIterable, Sendable {
   case copy
   case retry
   case flipReading
+  /// Opens and closes the list of earlier sessions.
+  case recent
+  /// Opens and closes the list of the memories in use.
+  case memories
+  /// Takes the memories out of the next request.
+  case stopMemories
+  /// Takes back what was just saved to memory.
+  case undoMemory
 
   /// Identifies the control, for VoiceOver and the off-screen click tests.
   var controlID: String { "command.panel.\(rawValue)" }
@@ -73,6 +81,20 @@ struct CommandPanelContent: Equatable {
     var previousTitle = CommandPanelCopy.previousDraft
   }
 
+  /// The memories the last request had.
+  struct Memories: Equatable {
+    var statements: [String]
+    var isListOpen: Bool
+    var isRemovable: Bool
+  }
+
+  /// What was just saved to memory, or why it was not.
+  struct MemoryNotice: Equatable {
+    var text: String
+    var isProblem = false
+    var canUndo = false
+  }
+
   struct Button: Equatable {
     var title: String
     var isEnabled: Bool
@@ -87,6 +109,10 @@ struct CommandPanelContent: Equatable {
   /// The pages behind looked-up facts in the draft.
   var sources: [CommandSource] = []
   var references: [Reference] = []
+  var memories: Memories?
+  var memoryNotice: MemoryNotice?
+  /// Whether the clock beside the number can be used; nil without one.
+  var canShowRecent: Bool?
   var quote: Quote?
   var notices: [Notice] = []
   /// What is happening, when that is all the footer says.
@@ -95,7 +121,9 @@ struct CommandPanelContent: Equatable {
   var keys: [Key] = []
   var button: Button?
 
-  var hasPills: Bool { !(locks.isEmpty && sources.isEmpty && references.isEmpty) }
+  var hasPills: Bool {
+    !(locks.isEmpty && sources.isEmpty && references.isEmpty && memories == nil)
+  }
 
   /// Identifies the control that opens a source, by its place in the row.
   static func sourceControlID(_ index: Int) -> String { "command.panel.source.\(index)" }
@@ -170,7 +198,8 @@ struct CommandPanelContent: Equatable {
         status = CommandPanelCopy.lookingUp
         keys = [talkAgain, Key(action: .escape, cap: "Esc", title: CommandPanelCopy.stop)]
       } else if session.placeMismatch != nil, session.state == .ready {
-        keys = [copy, close]
+        // An earlier session was opened to go on with it.
+        keys = (session.placeMismatch == .earlierSession ? [talkAgain] : []) + [copy, close]
       } else if session.canRetry {
         keys = [Key(action: .retry, cap: "⌘R", title: CommandPanelCopy.tryAgain), close]
       } else if let search = Self.search(
@@ -199,6 +228,25 @@ struct CommandPanelContent: Equatable {
 
     case .closed:
       break
+    }
+  }
+
+  /// Adds what the panel says about memory and earlier sessions, which the session itself does not
+  /// know of.
+  @MainActor
+  mutating func add(memory: CommandMemoryUse?, of session: CommandSession, canShowRecent: Bool?) {
+    self.canShowRecent = canShowRecent
+    guard let memory else { return }
+    if !memory.inUse.isEmpty {
+      memories = Memories(
+        statements: memory.inUse.map(\.statement), isListOpen: memory.isListOpen,
+        isRemovable: session.canRemoveReferences
+      )
+    }
+    memoryNotice = memory.notice.map {
+      MemoryNotice(
+        text: CommandPanelCopy.memory($0), isProblem: $0.isProblem, canUndo: memory.canUndo
+      )
     }
   }
 

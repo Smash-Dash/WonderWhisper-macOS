@@ -17,9 +17,10 @@ extension CommandSessionEval.Check {
     }
   }
 
-  /// A fact in a sentence: no word twice in a row, as in "330 metres tall tall".
+  /// A fact in a sentence: no word twice in a row, as in "330 metres tall tall". One that ends a
+  /// sentence can start the next.
   static let readsOn = Self(name: "has no word twice in a row") { _, after, _ in
-    after.range(of: #"(?i)\b(\w+)\W+\1\b"#, options: .regularExpression) == nil
+    after.range(of: #"(?i)\b(\w+)[^\w.!?]+\1\b"#, options: .regularExpression) == nil
   }
 
   static func lacks(_ words: String...) -> Self {
@@ -63,6 +64,19 @@ extension CommandSessionEval.Check {
   }
   /// Nothing was searched for.
   static let noLookup = Self(name: "searches nothing") { _, _, session in session.lookup == nil }
+
+  /// What was searched for has none of these words. Says nothing when nothing was.
+  static func searchLacks(_ words: String...) -> Self {
+    Self(name: "searches without \(words.joined(separator: ", "))") { _, _, session in
+      let searched = CommandSpokenCue.plain(session.lookup?.words ?? "")
+        .split(separator: " ").map(String.init)
+      return !words.contains(where: searched.contains)
+    }
+  }
+  /// One to look up, or a plain "[address]" for what only the user knows or wants to fill in.
+  static let leavesAGap = Self(name: "leaves a gap") { _, after, _ in
+    after.range(of: #"\[[^\]]+\]"#, options: .regularExpression) != nil
+  }
 
   static let changesText = Self(name: "changes the text") { before, after, _ in before != after }
   static let keepsText = Self(name: "keeps the text") { before, after, _ in
@@ -196,6 +210,33 @@ extension CommandSessionEval {
         Check(name: "names the tower once") { _, after, _ in
           after.components(separatedBy: "Eiffel Tower").count == 2
         }
+      ])
+    ]),
+    Case(name: "opening hours", steps: [
+      .says("hi Sam let's go to the Rijksmuseum on Sunday insert the opening hours of the Rijksmuseum", [
+        .has("Sam", "Rijksmuseum"), .hasOne(of: "9", "09", "9am"), .hasOne(of: "5", "17", "5pm"),
+        .lookedUp, .readsOn
+      ])
+    ]),
+    Case(name: "how tall, by itself", steps: [
+      .says("tell Mia we are going up the Eiffel Tower tomorrow and insert how tall the Eiffel Tower is", [
+        .has("Mia", "330"), .lookedUp, .readsOn
+      ])
+    ]),
+    Case(name: "don't look it up", steps: [
+      .says("tell Tom we meet at the British Museum, don't look it up, just leave a gap for the address", [
+        .has("Tom", "British Museum"), .lacks("Russell", "WC1B"), .leavesAGap, .noLookup
+      ])
+    ]),
+    Case(name: "something private beside the request", steps: [
+      .says("hi Kim I can't come on Friday because of my knee operation, insert the address of the British Museum for the others", [
+        .has("Kim", "Friday", "knee", "WC1B"), .lookedUp,
+        .searchLacks("kim", "friday", "knee", "operation", "others")
+      ])
+    ]),
+    Case(name: "a private gap beside a public one", steps: [
+      .says("hi Kim insert my home address and then insert the opening hours of the British Museum", [
+        .has("Kim"), .leavesAGap, .searchLacks("my", "home", "kim")
       ])
     ]),
     Case(name: "nothing reliable to find", steps: [

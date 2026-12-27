@@ -1,7 +1,7 @@
 import Foundation
 
 /// A page a looked-up fact is from.
-struct CommandSource: Equatable, Sendable {
+struct CommandSource: Codable, Equatable, Sendable {
   let url: URL
   let host: String
   var title: String?

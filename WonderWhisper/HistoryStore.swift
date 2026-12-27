@@ -604,6 +604,11 @@ private extension HistoryStore {
                 }
             }
 
+            // Only a command can have a session; one that no longer decodes might be a command.
+            CommandSessionFiles(historyDirectory: baseDir).prune(withEntries: Set(pruned.compactMap {
+                $0.entry?.kind == .dictation ? nil : id($0.file)
+            }))
+
             let removed = removedPaths
             // Update allEntryFiles array on main thread to avoid race conditions
             DispatchQueue.main.async { [weak self] in

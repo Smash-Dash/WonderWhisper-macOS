@@ -65,12 +65,12 @@ struct CommandAnswerResolver: Sendable {
   private let pieces: CommandTagPieces
 
   init(_ exchange: CommandExchange, spellingRules: String = "") {
+    spoken = exchange.spoken.map(\.transcript)
     base = exchange.start
     blocks = CommandDraftBlocks(exchange.start ?? "")
     draftNumber = exchange.draftNumber
     locks = exchange.locks
     letGo = exchange.letGo
-    spoken = exchange.spoken.map(\.transcript)
     cue = CommandSpokenCue(turns: spoken)
     saidToStay = cue.namedToStay(in: exchange.start ?? "")
     pieces = CommandTagPieces(draft: exchange.start, spoken: spoken)
@@ -231,9 +231,11 @@ struct CommandAnswerResolver: Sendable {
     return CommandGap.allNew(in: partial.text, since: base).first(where: startsByItself)
   }
 
-  /// Whether the turns being answered allow the search for `gap` to start by itself.
+  /// Whether the turns being answered allow the search for `gap` to start by itself. Never for one
+  /// that was in the draft before: it was left to a click then, or its search has ended.
   func startsByItself(_ gap: String) -> Bool {
-    mayLookUp && CommandLookupQuery.startsByItself(gap, asked: spoken)
+    mayLookUp && !CommandGap.allNew(in: gap, since: base).isEmpty
+      && CommandLookupQuery.startsByItself(gap, asked: spoken)
   }
 
   // MARK: - The finished answer
@@ -270,7 +272,12 @@ struct CommandAnswerResolver: Sendable {
     answer.reading = reading(of: parts)
     answer.locks = asked.filter { CommandLockedPhrase.contains($0, in: answer.draft) }
     answer.releases = released
+    answer.remembers = remembers(in: parts)
     return answer
+  }
+
+  private func remembers(in parts: CommandAnswerParser.Parts) -> CommandMemoryRequest? {
+    CommandMemoryRequest(turns: spoken, reading: reading(of: parts), marked: parts.remembers)
   }
 
   /// What the turn and this answer to it say about locks.
@@ -345,8 +352,9 @@ struct CommandAnswerResolver: Sendable {
     if let draft = parts.draft ?? parts.plainText {
       return try whole(draft, of: parts, keeping: kept, restoring: restoresLocked)
     }
-    // Nothing about the text was asked, or only that some of it stays.
-    if parts.scope == .nothing || settlesLocks, !isStale(parts) {
+    // Nothing about the text was asked, only that some of it stays, or something for later.
+    let isForLater = parts.scope == nil && !parts.remembers.isEmpty && remembers(in: parts) != nil
+    if parts.scope == .nothing || settlesLocks || isForLater, !isStale(parts) {
       return try edited([], of: parts, keeping: kept)
     }
     throw Refusal.unusable

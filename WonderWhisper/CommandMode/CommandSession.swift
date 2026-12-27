@@ -68,7 +68,7 @@ struct CommandSession: Equatable, Sendable {
   /// The web lookup of the newest answer that needed one, or that the user asked for.
   private(set) var lookup: CommandLookup?
   /// Facts that were put into drafts of this session.
-  private var facts: [FilledFact] = []
+  private(set) var facts: [FilledFact] = []
   /// What was read for the writer besides the session's own text, unless the user took it out.
   private(set) var references: [CommandReference] = []
   /// The session was opened again and the app does not tell its place yet.
@@ -103,14 +103,14 @@ struct CommandSession: Equatable, Sendable {
   }
 
   /// A looked-up fact and the version whose gap it filled.
-  private struct FilledFact: Equatable {
+  struct FilledFact: Codable, Equatable, Sendable {
     let fact: CommandFact
     let version: Int
     /// As it was put in. Drafts can differ in the words around the gap.
     let wordings: Set<String>
   }
 
-  private struct LetGo: Equatable {
+  struct LetGo: Codable, Equatable, Sendable {
     let phrase: String
     let turn: Int
   }
@@ -226,7 +226,8 @@ struct CommandSession: Equatable, Sendable {
       && !version.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
-  private var pasteText: String? {
+  /// What a paste puts in: the draft on screen, or the words as spoken without one.
+  var pasteText: String? {
     if let version = currentVersion, hasTextToPaste(version) { return version.text }
     // An emptied draft is the user's choice; the words behind it are not brought back. And next
     // to drafts, what was said last is a change to one of them.
@@ -768,8 +769,9 @@ struct CommandSession: Equatable, Sendable {
     move(to: cursor + 1)
   }
 
-  /// The user's own typing. One stretch of typing is one version.
-  mutating func edit(_ text: String) {
+  /// The user's own typing. One stretch of typing is one version. `pasting` when the change was
+  /// pasted or dropped in.
+  mutating func edit(_ text: String, pasting: Bool = false) {
     // Typed into a text that had not shown the fact yet.
     let text = refilled(text)
     guard canEdit, let cursor, versions[cursor].text != text else { return }
@@ -780,6 +782,7 @@ struct CommandSession: Equatable, Sendable {
       append(text, origin: .hand(base: cursor))
       canExtendHandEdit = true
     }
+    if pasting, let shown = self.cursor { versions[shown].hasPastedText = true }
     // The user typed over the gap: the fact is not wanted any more.
     if wasLookingUp, !isLookingUp { lookup = nil }
   }
@@ -853,6 +856,53 @@ struct CommandSession: Equatable, Sendable {
     pasteProblem = nil
     state = restingState
     return true
+  }
+
+  // MARK: - Keeping it for later
+
+  /// What is stored of a session: what was said and every draft. Not what was read for it, and
+  /// nothing that was under way.
+  struct Kept: Codable, Equatable, Sendable {
+    fileprivate(set) var turns: [CommandTurn]
+    fileprivate(set) var versions: [CommandVersion]
+    fileprivate(set) var exchanges: [CommandExchange]
+    fileprivate(set) var locks: [CommandLock]
+    fileprivate(set) var letGo: [LetGo]
+    fileprivate(set) var facts: [FilledFact]
+  }
+
+  var kept: Kept {
+    Kept(
+      turns: turns, versions: versions, exchanges: exchanges.filter { $0.answer != nil },
+      locks: locks, letGo: letGo, facts: facts
+    )
+  }
+
+  init() {}
+
+  /// A session from an earlier day, with its last draft on screen. Its place is gone, so it is
+  /// only pasted where the user puts the cursor. Nil when what was stored does not fit together.
+  init?(kept: Kept) {
+    let drafts = kept.versions.indices
+    let isSound = kept.versions.enumerated().allSatisfy { index, version in
+      version.id == index && version.base.map { (0..<index).contains($0) } != false
+    } && kept.exchanges.allSatisfy { $0.answer != nil && !$0.spoken.isEmpty }
+      && kept.facts.allSatisfy { drafts.contains($0.version) }
+      && kept.facts.flatMap(\.fact.sources).allSatisfy {
+        CommandSource(address: $0.url.absoluteString, title: $0.title) != nil
+      }
+    guard isSound else { return nil }
+    turns = kept.turns
+    versions = kept.versions
+    exchanges = kept.exchanges
+    locks = kept.locks
+    letGo = kept.letGo
+    facts = kept.facts
+    cursor = drafts.last
+    turnID = (kept.turns.map(\.id).max() ?? 0) + 1
+    placeMismatch = .earlierSession
+    guard let restingState else { return nil }
+    state = restingState
   }
 
   /// Where the session stands with nothing in progress; nil when it holds nothing.

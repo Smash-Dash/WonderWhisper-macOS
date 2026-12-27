@@ -124,7 +124,9 @@ struct CommandSpokenCue: Sendable {
   /// person, such as "my address": that is on no page, and no search starts for it by itself.
   /// "Don't look it up" rules it out for all that was said with it.
   var asksForLookup: Bool {
-    guard !asksForNotes, !Self.matches(words, Self.noLookup) else { return false }
+    guard !asksForNotes, !asksForEarlierDraft, !Self.matches(words, Self.noLookup) else {
+      return false
+    }
     let asked = [Self.notInserting, Self.privateFact].reduce(words) {
       $0.replacingOccurrences(
         of: $1, with: "\(Self.privateMark) ", options: .regularExpression
@@ -146,6 +148,12 @@ struct CommandSpokenCue: Sendable {
   /// Whether the turn asks to use the user's notes, and nowhere says not to.
   var asksForNotes: Bool {
     Self.matches(words, Self.notes) && !Self.matches(words, Self.noNotes)
+  }
+
+  /// Whether the turn asks for a text like one the user pasted before. A turn gets one such extra,
+  /// so asking for the notes comes first, and neither starts a search of the web by itself.
+  var asksForEarlierDraft: Bool {
+    !asksForNotes && CommandEarlierDraft.isAsked(for: words)
   }
 
   /// Whether a link is what was asked for. Without it a fact that holds one is not used.

@@ -44,12 +44,16 @@ struct CommandModeServices {
   var discardInsertion: @Sendable () async -> Void
   /// Nil when the paste could not start because something else is being recorded or pasted.
   var insert: @Sendable (_ text: String, _ target: pid_t?) async -> DictationPasteMethod?
-  var save: (CommandHistoryRecord) -> Void
+  var save: (CommandHistoryRecord) -> Task<Void, Never>?
   /// Deletes a recording that no entry in History will keep.
   var discard: (URL) -> Void
   var copy: (String) -> Void
   var writerSettings: () -> CommandLLMSettings
   var preferences: () -> CommandPreferences
+  /// What Command Mode remembers. Without it a session has no memory.
+  var memory: CommandMemoryUse?
+  /// The sessions kept with History. Without it nothing is kept or listed.
+  var sessions: CommandSessionArchive?
 }
 
 /// The user's settings that a session reads.
@@ -88,6 +92,8 @@ struct CommandHistoryRecord {
   var transcriptionSeconds: Double?
   var writerSeconds: Double?
   var captureOutcome: HistoryCaptureOutcome?
+  /// All its drafts, kept for as long as the entry.
+  var session: CommandStoredSession?
 }
 
 /// The window a session is shown in.

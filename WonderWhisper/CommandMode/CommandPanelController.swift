@@ -43,6 +43,7 @@ final class CommandPanelController: CommandPanelPresenting {
     self.announce = announce
     self.clicks = clicks ?? CommandAppClicks()
     window.onAction = { [weak self] in self?.perform($0) }
+    window.onListKey = { [weak self] in self?.listKey($0) == true }
     commandMode.panel = self
     heard.sink { [weak commandMode] in commandMode?.hear($0) }.store(in: &cancellables)
   }
@@ -56,18 +57,23 @@ final class CommandPanelController: CommandPanelPresenting {
         maximumHeight: (screen?.visibleFrame.height ?? 900) * Self.heightShare,
         icon: commandMode.target.flatMap {
           NSRunningApplication(processIdentifier: $0.processIdentifier)?.icon
+            ?? $0.bundleID.flatMap(AppIconCache.shared.icon)
         },
         onAction: { [weak self] in self?.perform($0) },
         onUnlock: { [weak commandMode] in commandMode?.unlock($0) },
         onRemoveReference: { [weak commandMode] in commandMode?.removeReference($0) },
         onOpenSource: { [weak commandMode] in commandMode?.openSource($0) },
+        onOpenRecent: { [weak commandMode] id in Task { await commandMode?.openRecent(id) } },
         onHeight: { [weak self] in self?.fit(height: $0) },
         onState: { [weak self] in self?.stateChanged($0) },
-        onLookup: { [weak self] in self?.lookupChanged($0) }
+        onLookup: { [weak self] in self?.lookupChanged($0) },
+        onMemory: { [weak self] in self?.memoryChanged($0) },
+        onSelection: { [weak self] in self?.selectionChanged() }
       ))
       host.sizingOptions = []
       window.contentView = host
-      position()
+      // An earlier session takes the place of the one it was opened from.
+      if !commandMode.isFromEarlier { position() }
       host.layoutSubtreeIfNeeded()
     }
     if !window.isVisible { orderFront(window) }
@@ -103,7 +109,43 @@ final class CommandPanelController: CommandPanelPresenting {
     case .copy: commandMode.copy()
     case .retry: commandMode.retry()
     case .flipReading: commandMode.flipReading()
+    case .recent: commandMode.toggleRecent()
+    case .memories: commandMode.memory?.toggleList()
+    case .stopMemories: commandMode.stopMemories()
+    case .undoMemory: commandMode.memory?.undo()
     }
+  }
+
+  /// Every plain key goes to the list while it is open, so that nothing is typed under it.
+  private func listKey(_ key: CommandPanelListKey?) -> Bool {
+    let recent = commandMode.recent
+    guard recent.isOpen else { return false }
+    switch key {
+    case .previous: recent.move(by: -1)
+    case .next: recent.move(by: 1)
+    case .first: recent.select(0)
+    case .last: recent.select((recent.rows?.count ?? 0) - 1)
+    case .open: if let id = recent.selected?.id { Task { await commandMode.openRecent(id) } }
+    case .close: recent.close()
+    case nil: break
+    }
+    return true
+  }
+
+  private func memoryChanged(_ notice: CommandMemoryUse.Notice?) {
+    if let notice { announce(CommandPanelCopy.memory(notice), window) }
+  }
+
+  /// Says the row the keys are on.
+  private func selectionChanged() {
+    let recent = commandMode.recent
+    guard recent.isOpen, let rows = recent.rows else { return }
+    guard let row = recent.selected else {
+      return announce(CommandPanelCopy.noRecent, window)
+    }
+    announce(
+      "\(CommandRecentList.label(row)), \(recent.selection + 1) of \(rows.count)", window
+    )
   }
 
   /// Shows another draft and says which one it is.
@@ -184,7 +226,14 @@ final class CommandPanelController: CommandPanelPresenting {
       guard let self else { return }
       // Return belongs to an input method while it is composing a word in the draft. One that was
       // left there does not count.
-      if window.isKeyWindow, window.isComposing { clicks.release() } else { perform(.paste) }
+      if window.isKeyWindow, window.isComposing {
+        clicks.release()
+      } else if commandMode.recent.isOpen {
+        // The draft is under the list. The next Return pastes it, once it can be seen.
+        commandMode.recent.close()
+      } else {
+        perform(.paste)
+      }
     }
   }
 
@@ -235,33 +284,50 @@ struct CommandPanelRoot: View {
   let onUnlock: (String) -> Void
   let onRemoveReference: (CommandReference.Kind) -> Void
   let onOpenSource: (CommandSource) -> Void
+  let onOpenRecent: (UUID) -> Void
   let onHeight: (CGFloat) -> Void
   let onState: (CommandSession.State) -> Void
   let onLookup: (CommandLookup.State?) -> Void
+  let onMemory: (CommandMemoryUse.Notice?) -> Void
+  let onSelection: () -> Void
+
+  private func content(of session: CommandSession) -> CommandPanelContent {
+    var content = CommandPanelContent(
+      session: session, liveText: commandMode.liveText, shortcut: shortcut(),
+      offersLookup: commandMode.offersLookup, canSearch: commandMode.canSearch
+    )
+    content.add(
+      memory: commandMode.memory, of: session,
+      canShowRecent: commandMode.recent.isAvailable ? commandMode.canShowRecent : nil
+    )
+    return content
+  }
 
   var body: some View {
     VStack(spacing: 0) {
       if let session = commandMode.session {
         CommandPanelView(
-          content: CommandPanelContent(
-            session: session, liveText: commandMode.liveText, shortcut: shortcut(),
-            offersLookup: commandMode.offersLookup, canSearch: commandMode.canSearch
-          ),
+          content: content(of: session),
+          recent: commandMode.recent,
           icon: icon,
           appName: commandMode.target?.appName ?? "",
           windowTitle: commandMode.windowTitle,
           maximumHeight: maximumHeight,
           level: level,
           onAction: onAction,
-          onEdit: { commandMode.edit($0) },
+          onEdit: { commandMode.edit($0, pasting: $1) },
           onUnlock: onUnlock,
           onRemoveReference: onRemoveReference,
-          onOpenSource: onOpenSource
+          onOpenSource: onOpenSource,
+          onOpenRecent: onOpenRecent
         )
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
         .onChange(of: session.state, initial: true) { _, state in onState(state) }
         .onChange(of: session.asksForPlace) { onState(session.state) }
         .onChange(of: session.lookup?.state) { _, lookup in onLookup(lookup) }
+        .onChange(of: commandMode.memory?.notice) { _, notice in onMemory(notice) }
+        .onChange(of: commandMode.recent.selection) { onSelection() }
+        .onChange(of: commandMode.recent.rows == nil) { onSelection() }
       }
       Spacer(minLength: 0)
     }

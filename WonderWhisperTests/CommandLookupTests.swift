@@ -13,6 +13,8 @@ struct CommandLookupQueryTests {
   @Test func theWordsAreThoseInTheBrackets() {
     #expect(CommandLookupQuery.words(of: "[look up:  opening hours  of St. Paul’s ]")
       == "opening hours of St. Paul’s")
+    #expect(CommandLookupQuery.words(of: "[look up: opening\thours\t of\u{B}the zoo]")
+      == "opening hours of the zoo")
     // Nobody could see these before the click.
     let hidden = "ad\u{200B}dress\u{E0043}\u{E0041} of\u{202E} the\u{7} zoo\u{F8FF}"
     #expect(CommandLookupQuery.words(of: "[look up: \(hidden)]") == "address of the zoo")

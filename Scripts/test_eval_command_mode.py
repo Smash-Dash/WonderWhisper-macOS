@@ -105,6 +105,10 @@ def check_script(work: Path) -> None:
     assert (folder / "bin-trash" / "eval.xcresult").is_dir()
     assert not list((folder / "tmp").iterdir()), "something was left in the temporary folder"
 
+    result, folder = run_eval(work, "own folder", WW_CHECK_CI="1", WW_CHECK_DERIVED_DATA="/dd")
+    seen = (folder / "seen").read_text(errors="replace")
+    assert "-derivedDataPath\n/dd\n" in seen and "\nCODE_SIGN_IDENTITY=-\n" in seen
+
     result, _ = run_eval(work, "failed turns", CODE="65")
     assert result.returncode == 65 and "key found: no" in result.stdout
 

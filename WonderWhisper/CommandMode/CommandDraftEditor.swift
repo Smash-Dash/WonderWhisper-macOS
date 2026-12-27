@@ -11,7 +11,7 @@ struct CommandDraftEditor: NSViewRepresentable {
 
   let text: CommandPanelContent.Text
   let maximumHeight: CGFloat
-  let onEdit: (String) -> Void
+  let onEdit: (String, _ isPasted: Bool) -> Void
 
   func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -194,13 +194,15 @@ struct CommandDraftEditor: NSViewRepresentable {
   }
 
   final class Coordinator: NSObject, NSTextViewDelegate {
-    var onEdit: (String) -> Void = { _ in }
+    var onEdit: (String, Bool) -> Void = { _, _ in }
 
     func textDidChange(_ notification: Notification) {
       guard let textView = notification.object as? NSTextView, !textView.hasMarkedText() else {
         return
       }
-      onEdit(textView.string)
+      let draft = textView as? CommandDraftTextView
+      onEdit(textView.string, draft?.isPasting == true)
+      draft?.isPasting = false
     }
   }
 }
@@ -213,6 +215,19 @@ final class CommandDraftTextView: NSTextView {
 
   var changedLines: Set<Int> = [] {
     didSet { if changedLines != oldValue { needsDisplay = true } }
+  }
+
+  /// Something came in from outside and the change it makes has not been told yet.
+  fileprivate(set) var isPasting = false
+
+  /// Every paste, drop and service comes through here.
+  override func readSelection(
+    from pboard: NSPasteboard, type: NSPasteboard.PasteboardType
+  ) -> Bool {
+    isPasting = true
+    let isRead = super.readSelection(from: pboard, type: type)
+    if !isRead { isPasting = false }
+    return isRead
   }
 
   /// The bars, one per run of changed lines, in the view's coordinates.

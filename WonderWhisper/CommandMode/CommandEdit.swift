@@ -1,8 +1,8 @@
 import Foundation
 
 /// One change the writer makes to the draft.
-struct CommandEdit: Equatable, Sendable {
-  enum Place: Equatable, Sendable {
+struct CommandEdit: Codable, Equatable, Sendable {
+  enum Place: Codable, Equatable, Sendable {
     case replacing(ClosedRange<Int>)
     /// New text after this block; 0 is before the first.
     case after(Int)

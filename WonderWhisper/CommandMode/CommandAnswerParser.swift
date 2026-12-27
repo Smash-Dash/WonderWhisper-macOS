@@ -25,6 +25,8 @@ enum CommandAnswerParser {
     var hasUnreadableLock = false
     var locks: [Lock] = []
     var unlocks: [String] = []
+    /// The words of the turn that ask to be remembered.
+    var remembers: [String] = []
     /// Text without any tag, from a model that left the form out.
     var plainText: String?
   }
@@ -62,13 +64,15 @@ enum CommandAnswerParser {
   static func parts(
     of raw: String, pieces: CommandTagPieces = CommandTagPieces(), isArriving: Bool = false
   ) -> Parts {
-    let text = withoutThinking(isArriving ? CommandTagPieces.settled(raw) : raw)
+    let (text, remembers) = takingOutMarks(
+      withoutThinking(isArriving ? CommandTagPieces.settled(raw) : raw)
+    )
     var (elements, outside) = elements(in: text)
     if isArriving, let last = elements.last, !last.isClosed,
        !["DRAFT", "EDIT"].contains(last.name) {
       elements.removeLast()
     }
-    var parts = Parts()
+    var parts = Parts(remembers: remembers)
     if elements.isEmpty, !pieces.isIn(text) {
       let plain = cleaned(text)
       parts.plainText = plain.isEmpty ? nil : plain
@@ -89,6 +93,14 @@ enum CommandAnswerParser {
       parts.isMalformed = true
     }
     return parts
+  }
+
+  /// What the writer marked to be remembered, and the answer without it. It only repeats words of
+  /// the turn, so it does no harm wherever it is, also in the text.
+  private static func takingOutMarks(_ text: String) -> (text: String, words: [String]) {
+    let mark = #/\s*<REMEMBER(?:\s[^<>]*)?>([^<]*)</REMEMBER\s*>/#.ignoresCase()
+    let words = text.matches(of: mark).map { cleaned(String($0.output.1)) }
+    return (text.replacing(mark, with: ""), words.filter { !$0.isEmpty })
   }
 
   private static func read(

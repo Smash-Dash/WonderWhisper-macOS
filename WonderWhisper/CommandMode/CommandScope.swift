@@ -2,7 +2,7 @@ import Foundation
 
 /// Which blocks a request may change, as the writer states it before it writes anything. A block
 /// goes by its label, "b4". A bare number is never one: it could be the number of a list item.
-enum CommandScope: Equatable, Sendable {
+enum CommandScope: Codable, Equatable, Sendable {
   case all
   /// `after`: blocks that new text may follow, which are not to be changed themselves.
   case blocks([ClosedRange<Int>], after: [Int] = [])

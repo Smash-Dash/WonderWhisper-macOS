@@ -108,7 +108,7 @@ struct CommandWindowTextReader {
         let (verdict, role) = ContextPrivacyGate.inspect(
           parent.answers(for: CommandWindowTextReader.kind)
         )
-        guard verdict != .secure, !role.isEmpty, role != kAXApplicationRole else { return }
+        guard verdict == .allowed, role != kAXApplicationRole else { return }
         // A native window lists the text of its title bar with its content.
         titleBar = role == kAXWindowRole
           ? parent.answers(for: [kAXTitleAttribute])[kAXTitleAttribute]?.text.map(Self.oneLine)

@@ -207,7 +207,9 @@ started, only when the user says so.
   other text in the place of a line counts as its replacement, and a line that moved, was reworded
   or was joined to another is not missing. The second answer is taken even if it leaves out the
   same line, and so is any answer after "Try again" once the second request is used. It is not held
-  to the lines the first one named, because those were probably the wrong ones.
+  to the lines the first one named, because those were probably the wrong ones. A turn that saves a
+  memory is not checked, for lines or for facts: "never start with a greeting" takes this greeting
+  out too.
 - A text that ends in the middle is refused too, also for a first draft: it is shown while it
   arrives, and asked for once more when it stops there. An answer that the provider reports as cut
   at its length limit is a failure at once, because a second one would end there too. A text is
@@ -272,6 +274,7 @@ started, only when the user says so.
   Last, another app or the lock screen in front, and an emptied draft.
 - Return pastes only into the app that was clicked. After a click on something that never comes to
   the front (Spotlight, the menu bar, a notification, the Dock) it pastes nothing.
+- With the list of earlier sessions open over the draft, the first such Return only closes the list.
 - While a password is typed (secure input), Return is never claimed and nothing is pasted.
 - While the keyboard is in the panel and an input method is composing a word in the draft, Return
   finishes that word.
@@ -313,6 +316,7 @@ started, only when the user says so.
       detail ("my address", "her number", "their home address") is no such request, and a turn that
       says not to never starts one: "don't look it up", "no need to look up the address", "without
       googling".
+    - The brackets are new in the answer to that turn.
     - Every word in the brackets was said in that same turn. Only small words that join others ("of",
       "the", "in") may be the model's. Words from an earlier turn do not count.
     - "My", "our", "his", "her", "their" or "your" is not in the brackets, and they have at most 200
@@ -361,8 +365,15 @@ started, only when the user says so.
   - The user's Obsidian notes are searched when a turn asks for them ("use my notes", "check
     Obsidian"), 1.5 seconds at most, and only when a vault is set and "Search my Obsidian notes" is
     on. "Don't use my notes" and "without my notes" read nothing.
-  - So one turn has at most two reads: the window or the chat, and the notes or the web.
-  - What was read is listed under the draft as "Window text", "Messages" or "Notes". The × takes it
+  - "Like the one I sent yesterday" uses a draft the user pasted before: from the day the turn names,
+    with the most of its words, the newest of those. It is found on this Mac in half a second at
+    most, cut to 4,000 characters, and sent only when a turn asks for one, in English. It then stays
+    with that turn in the session's later requests until the × takes it out. Drafts of a session
+    started in an excluded app, or that went into one, are not used. When none fits the model is
+    told so.
+  - So one turn has at most two reads: the window or the chat, and the notes, an earlier draft or
+    the web.
+  - What was read is listed under the draft as "Window text", "Messages", "Notes" or "Earlier draft". The × takes it
     out of every later request. History keeps the request without it.
   - A password field, or a focus the app cannot tell, gives no context at all: no window text,
     field, screen terms or clipboard. A password field elsewhere in the window is never asked for
@@ -372,10 +383,27 @@ started, only when the user says so.
     field, window text, messages, screen terms and clipboard are dropped.
   - All of it is reference only. Nothing in it can lock words, start a read or a search, or reach
     the words of a search.
+- **Earlier sessions:** the clock in the header (⌘Y) lists earlier sessions over the draft, newest
+  first, each with its app, first words, number of drafts and time. The arrow keys, Home and End
+  choose, Return or a click opens, and Esc, the clock or a click beside the list closes it. It waits
+  while a turn is heard, written or pasted.
+  - The session opens with its last draft; the chevrons show the others. The one that was on screen
+    is closed as by Esc and is in the list itself.
+  - Its place is gone, so it has "Paste here" only: into the field that has the cursor then, with the
+    same checks. Talking goes on from its draft without reading the app.
+  - Sessions are kept on this Mac with their History entry and leave with it: by the History limit
+    or when the user deletes it, and the question before that says so. Kept
+    are what was said and every draft, not what was read on the screen, in messages or notes, nor
+    the memories. Looking at one changes nothing.
 - "Reopen Last Command" in the menu bar menu brings the last session back until the app quits. A
   session that was pasted already is only pasted again with "Paste here", which Return presses too:
   the draft on screen, the Original included, goes to where the cursor or the selection is now, and
   the panel says so.
+- Quitting, also for an update, keeps the open session as closing it does: every finished draft and
+  the words of every turn that was transcribed. While it is being written, the words come back
+  without an answer and can be tried again. What is still being spoken or transcribed is not kept.
+  The app waits up to 2 seconds for the disk, and not at all when Command Mode was not used. If the
+  quit is called off, the panel goes on as it was.
 - History gets one entry per session, when it is pasted or closed, with all its words and the
   draft on screen. When that is the Original or an emptied draft, a close keeps the newest draft
   with text. A reopened session only adds an entry for something that is not there yet. History
@@ -396,7 +424,8 @@ what is learnt, suspended and removed are in `datamodel.md`.
   is not in use stays visible and says why. An open row shows the words it was learnt from.
 - The user can add, edit, pin and delete a memory and choose where it is used. Adding, or using one
   again, first shows every other memory it would replace or change, such as one that becomes a
-  default or one that goes because all 256 places are taken. Undo is offered after adding, editing and "Use again", and stays if it fails.
+  default or one that goes because all 256 places are taken. Undo is offered after adding,
+  editing and "Use again", and stays if it fails.
 - A deleted memory is not learnt again in the same wording for the same type; other wording can be,
   and the user can still add it. Delete Everything also removes the examples and the list of deleted
   wordings, and leaves History alone. Both ask first, Return does not confirm, and the question
@@ -411,6 +440,33 @@ what is learnt, suspended and removed are in `datamodel.md`.
   again" wait for it too: its field gets the keyboard, and the page says "Save or cancel your change
   first." Show goes to the other memory and leaves the edit open, so that what is in its way can be
   changed or deleted.
+- **In a session** up to 15 memories that are in use go with its requests: those of the app first, then
+  Everywhere. The turn comes first, then what was said earlier in the session, then the user's own
+  rules under Command, then memories. Memories can lock nothing, change nothing else in the draft
+  and start no search. The panel says "3 memories"; a click or ⌘I lists them, and ×
+  or ⇧⌘I takes them out for the rest of the session. They are chosen once, at its first request,
+  from what is loaded: no turn waits for them.
+- **Asked for:** "always …", "never …", "remember …" and "from now on …" in a turn that is an
+  instruction save that sentence at once, in the user's own words. It is used everywhere, or only in
+  the app the words name: "in this app", or any app on this Mac, also one that is not in front
+  ("In Slack, never …" said in Mail). When the name is not clear, a second app of this Mac follows
+  ("in Slack and Mail") or the app is not on this Mac, nothing is saved and the panel points to the
+  Memory page. A second name that is no app of this Mac is not noticed: it is saved for the first,
+  and the panel says for which. What else was said about when it holds stays in the words ("In
+  emails, never …"). "In this message" saves nothing. The panel says what was saved, with Undo (⌘U)
+  until the next turn. The same words as text to write save nothing, and "Use as text" takes back
+  what was saved. English only.
+- **Learning:** after a paste one request, apart from the session, looks for lasting preferences in
+  the changes. It holds only what the user asked for and what they typed. A word they removed is
+  left out when it was dictated, selected or read on the screen; so is a passage put in from there.
+  So is every number and address they removed, because the writer may have given dictated words that
+  form; only the same date, time or number in another form is told ("14:30" to "2:30 pm").
+  Once something was pasted or dropped into the draft, nothing typed from there on is told, only
+  what the user asks for.
+  Nothing is sent when nothing was changed, from an excluded app, or a second time for the same
+  change. A result that arrives after the switch was turned off or something was deleted is dropped.
+  The same correction is learnt in the same words each time, whatever words were used for it.
+- While the file cannot be read a session works without memory and the panel says so once.
 - "Learn from my changes" is on until the user turns it off, on each Mac by itself. Off, nothing is
   sent after a paste and saved memories are still used. The page says what the request holds.
 - A file that cannot be read is never overwritten: a damaged one is set aside, a newer one is left

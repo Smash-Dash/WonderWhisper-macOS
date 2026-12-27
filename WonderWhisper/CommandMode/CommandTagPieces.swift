@@ -5,7 +5,7 @@ import Foundation
 /// misspelt closing tag at the very end. Everything else is text, however much it looks like a tag:
 /// refusing what the user wants is worse than a rare slip of the writer.
 struct CommandTagPieces: Sendable {
-  static let names = ["READING", "SCOPE", "DRAFT", "EDIT", "LOCK", "UNLOCK", "LOOKUP"]
+  static let names = ["READING", "SCOPE", "DRAFT", "EDIT", "LOCK", "UNLOCK", "LOOKUP", "REMEMBER"]
 
   /// The starts of tags in the draft and in the spoken words, where whole ones are escaped.
   private let known: Set<String>

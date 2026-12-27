@@ -3,6 +3,25 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-27: Command Mode uses memory and earlier sessions (issue #227)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| Memories are chosen once a session, from what is loaded | Choose for each turn; wait for the file | The start of the messages stays the same, so the model's cache works, and no turn waits. |
+| "Always …" is recognised in the user's words, and the answer to the same turn says whether they were text | A request of its own; the model's word alone | It costs no time, text on the screen can save nothing, and dictated sentences are not saved. |
+| What is saved are the user's own words | The model's wording of them | The user reads back what they said, and Undo needs no explaining. |
+| A memory asked for is used everywhere unless the words name the app | In this app only | "Always sign off with Sam" says nothing of an app. The panel says where it is used, with Undo. |
+| An app that is named but not clear saves nothing, and the panel says so | Save it everywhere; ask | "In Slack, never use full stops" would change every app. A question would stand in the way of the draft. |
+| Learnt preferences with a few values have one fixed wording, in the prompt and again in Swift | Trust the prompt; compare meanings with a model | The store counts equal words. "Be concise" and "Make it shorter" have to be the same, at no cost, and the app cannot rely on a model for it. |
+| What the user said is not reworded, even when it is one of those values | The fixed wording for all | They read back their own words. Only its topic comes from the list. |
+| The learning request leaves out removed words that came from elsewhere, and all of them for a session from an earlier day | Send the edit as it is | A removed word can be from the dictation or the screen, and the page promises that neither is sent. |
+| A mixed turn is no evidence for learning | Send it whole | Its words are partly text. |
+| The topic is found in the preference from a fixed list | Take the model's topic | A topic decides which memory is replaced and which examples count together. |
+| Sessions are files of their own beside the History entry | Put them into the entry; a store of their own | Entries are synced and read at launch, and would grow. A store of its own would need rules for deleting that have to match those of History. |
+| A session leaves with any of its entries that the user deletes | Only with the last one | The words of that entry are in the session. |
+| An earlier session is only pasted with "Paste here" | Look for its old window | The old place can look the same and be another conversation. |
+| An earlier draft needs words such as "like the one I sent" | Any mention of a sent message | "Did you get the email I sent yesterday?" is text to write. |
+
 ## 2026-12-27: The keyboard after a click in another app (Command Mode, issue #236)
 
 | Choice | Rejected | Why |
@@ -13,14 +32,6 @@ in [spec.md](spec.md).
 | The claim also ends 30 seconds after the last click or selecting key, sleep included | No limit; listen for sleep, lock, Spaces and user switches | Not everything shows, and a list of notifications is never complete. A Return much later is hardly meant for the panel. |
 | Return pastes only while the app whose window was clicked is in front; if that app is not known, nothing is claimed | Take the app that is in front | After a click on Spotlight or a menu bar item, the draft would go to the app behind it. |
 | Esc and the ⌘ keys go to the app until the panel is clicked | Claim them too | They mean something in every app. |
-
-## 2026-12-27: Command Mode's default model (issue #226)
-
-| Choice | Rejected | Why |
-|---|---|---|
-| Default `openai/gpt-6.2-sol` with reasoning low | Stay with `moonshotai/kimi-k3.2-flash` | In runs with real models Sol had 96 of 96 turns with edits right, Kimi 82 of 90 in the last run it could finish. The draft was ready after 0.93 s against 0.80 s (medians). OpenRouter lists four companies that serve Sol and one that serves Kimi: in the second run 133 of Kimi's 162 requests were refused with HTTP 429, and nothing could take over. Sol costs more: $2 and $10 per million tokens in and out, against $0.30 and $1.20. |
-| Only where no model was chosen | Move everybody | A choice stays a choice, Kimi included. Dictation keeps its own model. |
-| After a rate limit the panel says that the model is busy | Send the turn to a second model; wait and send it again | A default with several providers rarely runs into one. Such a limit counts per minute, so a short wait would mostly end in the same answer. |
 
 ## 2026-12-27: The Memory page (issue #227)
 
@@ -37,6 +48,14 @@ in [spec.md](spec.md).
 | Outlines around controls ignore clicks (`surfaceOutline`) | A thin border as an overlay | On macOS 26 such a border takes every click inside it at some heights. Undo and Dismiss were dead there, but not on macOS 27, where the tests run. |
 | No memories are shown while the store cannot be used | Show them without their controls | The banner says that none is used, and nothing done to them could be saved. |
 | The learning switch stays on each Mac | Sync it | Memories are not synced either, and turning off a request must not depend on iCloud. |
+
+## 2026-12-27: Command Mode's default model (issue #226)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| Default `openai/gpt-6.2-sol` with reasoning low | Stay with `moonshotai/kimi-k3.2-flash` | In runs with real models Sol had 96 of 96 turns with edits right, Kimi 82 of 90 in the last run it could finish. The draft was ready after 0.93 s against 0.80 s (medians). OpenRouter lists four companies that serve Sol and one that serves Kimi: in the second run 133 of Kimi's 162 requests were refused with HTTP 429, and nothing could take over. Sol costs more: $2 and $10 per million tokens in and out, against $0.30 and $1.20. |
+| Only where no model was chosen | Move everybody | A choice stays a choice, Kimi included. Dictation keeps its own model. |
+| After a rate limit the panel says that the model is busy | Send the turn to a second model; wait and send it again | A default with several providers rarely runs into one. Such a limit counts per minute, so a short wait would mostly end in the same answer. |
 
 ## 2026-12-26: Command Mode's web lookup and context (issue #226)
 
@@ -135,6 +154,7 @@ in [spec.md](spec.md).
 | A missing public fact is a gap in the draft | Reply only with a lookup request, as in the evaluated prompt | Without web lookup (issue #226) the user would get nothing for the rest of what they said. |
 | Command turns use the recording and transcription path of a dictation and stop there | A second recorder; the cleanup path with other prompts | Every engine, recovery and microphone fix applies to both, and dictation's requests and paste stay as they were. |
 | Closing saves the words and the draft to History | Only pasted sessions are saved | Reopening ends when the app quits, and someone who spoke for minutes must find the text again. |
+| Quitting saves the open session without closing it, and waits 2 seconds at most for the disk | Close it; wait until it is done | A quit can be called off, and then the panel has to go on. A disk that hangs must not keep the app from quitting. |
 | Only a session of one turn keeps its recording | Keep the first turn's; join them | History can transcribe an entry again, and would replace every later turn with the first. The words are in the entry. |
 | Spelling follows the Mac's region | British for everyone | The app is public. Digits and no dashes stay: the Command rules the app ships say so too. |
 | A long session is cut to half the limit, and what was left out stays out | Leave out just enough each time | The start of the request then stays the same between two cuts, so prompt caches keep working. |

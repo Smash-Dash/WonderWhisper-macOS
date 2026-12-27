@@ -33,7 +33,7 @@ struct CommandPanelRenderTests {
     Sam
     """
 
-  private static func states() throws -> [(String, CommandSession, String)] {
+  static func states() throws -> [(String, CommandSession, String)] {
     let spoken = "hi priya thanks for the plan um the second phase looks right to me but the "
       + "budget is missing the training costs we agreed in march"
     var writing = CommandSession()
@@ -282,7 +282,7 @@ struct CommandPanelRenderTests {
             ? "Re: Kitchen refit, tiling, worktop and extractor fan: what is left for next week"
             : "Re: Rollout plan",
           maximumHeight: 480,
-          onAction: { _ in }, onEdit: { _ in }, onUnlock: { _ in }
+          onAction: { _ in }, onEdit: { _, _ in }, onUnlock: { _ in }
         )
         .padding(40)
         .background(Color(nsColor: .windowBackgroundColor))

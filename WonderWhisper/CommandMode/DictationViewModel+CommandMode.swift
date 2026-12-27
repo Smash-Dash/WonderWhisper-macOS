@@ -14,6 +14,7 @@ extension DictationViewModel {
     }
     let recording: DictationController = controller
     let history = history
+    let sessions = CommandSessionArchive(historyDirectory: history.historyDirectory)
     let commandMode = CommandModeController(services: CommandModeServices(
       target: { screen.keyDownTarget(sessionEpoch: 0) },
       place: { CommandPlaceReader.live.place(of: $0) },
@@ -58,7 +59,12 @@ extension DictationViewModel {
       prepareInsertion: { await recording.prepareCommandDraft(for: $0.bundleID) },
       discardInsertion: { await recording.discardCommandDraft() },
       insert: { await recording.insertCommandDraft($0, target: $1) },
-      save: { record in Task { await history.append(record) } },
+      save: { record in
+        Task {
+          let entry = await history.append(record)
+          if let session = record.session { sessions.save(session, entry: entry) }
+        }
+      },
       discard: { try? FileManager.default.removeItem(at: $0) },
       copy: { text in
         NSPasteboard.general.clearContents()
@@ -69,7 +75,11 @@ extension DictationViewModel {
           CommandLLMPreferences(), dictationModel: "", dictationTimeout: 0
         )
       },
-      preferences: { [weak self] in self?.commandPreferences ?? CommandPreferences() }
+      preferences: { [weak self] in self?.commandPreferences ?? CommandPreferences() },
+      memory: CommandMemoryUse(library: .shared) {
+        try await writer.write($0, settings: $1) { _ in }
+      },
+      sessions: sessions
     ))
     commandMode.cancelRecording = { [weak self] in self?.cancel() }
     return commandMode
@@ -153,7 +163,8 @@ extension CommandPlaceReader {
 }
 
 extension HistoryStore {
-  func append(_ record: CommandHistoryRecord) async {
+  @discardableResult
+  func append(_ record: CommandHistoryRecord) async -> UUID {
     await append(
       fileURL: record.recording,
       appName: record.target?.appName,

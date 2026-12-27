@@ -55,7 +55,7 @@ page.
 | | `outline` | #3A3A3D / #C7C7CC | The edge of an outline button |
 | | `command` | system purple | The command mark on Timeline rows |
 | | `panelCardFill`, `panelSeparator` | system fills | Cards and hairlines on floating panels (material over other apps) |
-| | `CommandPanel.*` (`surface`, `border`, `hairline`, `secondaryText`, `spokenText`, `arrivingText`, `keycap`, `disabledText`, `disabledSymbol`, `buttonSymbol`, `attention`, `failure`) | paired values from Paper | The Command panel only, an opaque surface over other apps |
+| | `CommandPanel.*` (`surface`, `border`, `hairline`, `secondaryText`, `spokenText`, `arrivingText`, `keycap`, `disabledText`, `disabledSymbol`, `buttonSymbol`, `listSurface`, `listBorder`, `listSelection`, `attention`, `failure`) | paired values from Paper | The Command panel only, an opaque surface over other apps |
 | | `recording`, `error` | red | Live recording, failures |
 | | `onError` | #1D0503 | Text on a filled red button |
 | | `success` | green | Saved, enabled |
@@ -97,7 +97,8 @@ grouped `Form` draws Settings cards; `CardSurface` draws them everywhere else.
 | `MeetingStatusLine` | `TimelinePage.swift` | What meetings are doing (recording, loading, an error) above the Meetings page |
 | `.iconOnlyLabel(_:)` | `MeetingDetailPage.swift` | Inside `ViewThatFits`, drops a row of labelled actions to icons (title kept for VoiceOver) instead of clipping |
 | `MeetingNoteChip` | `MeetingCompanionComponents.swift` | A note the live meeting panel drew on (context cards, Ask answers) |
-| `CommandPanelView` | `CommandMode/CommandPanelView.swift` | The Command panel: 560 wide, header 44, footer 52, keys as keycap and title, one filled action. Kept words: one row of 24 pt pills with a × between draft and quote; it scrolls sideways. The same row has the source of a looked-up fact (a click opens it) and what was read for the draft (a × takes it out). From two drafts on the header has "Draft 2 of 3" between two 24 pt chevrons, 2 pt apart; one that leads nowhere has no fill and `disabledSymbol` |
+| `CommandPanelView` | `CommandMode/CommandPanelView.swift` | The Command panel: 560 wide, header 44, footer 52, keys as keycap and title, one filled action. Kept words: one row of 24 pt pills with a × between draft and quote; it scrolls sideways. The same row has the source of a looked-up fact (a click opens it) and what was read for the draft (a × takes it out). From two drafts on the header has "Draft 2 of 3" between two 24 pt chevrons, 2 pt apart; one that leads nowhere has no fill and `disabledSymbol`. "3 memories" is a pill too: a click lists them below the row, two lines each. What was saved to memory is a line above the footer with Undo |
+| `CommandClockButton`, `CommandRecentList` | `CommandMode/CommandRecentList.swift` | The clock (24 pt, 10 left of the drafts) and the list it opens over the draft: 360 wide, 42 from the top, rows of 50, at most 6 and a half before it scrolls. A panel that is too short grows while it is open |
 | `CommandDraftEditor` | `CommandMode/CommandDraftEditor.swift` | Editable text 15/23 with a 2 pt bar beside changed paragraphs and a dotted line in `secondaryText` under kept words; grows, then scrolls |
 | `CommandMemoryPage` | `CommandMode/CommandMemoryPage.swift` | What Command Mode remembers: groups of rows over hairlines, one open at a time on a card |
 | `.meetingPanelSurface()` | `MeetingCompanionComponents.swift` | Material on the panel radius with a hairline, for the live meeting panel and toast |
@@ -167,7 +168,8 @@ TEST_RUNNER_WW_RENDER_DIR=/path/to/out xcodebuild -project WonderWhisper.xcodepr
 beside the Settings window. `renderPromptDetails` renders each Prompt Details section for a made-up entry and the
 empty states for one with no prompt. `renderOverlays` and `LiveMeetingRenderTests` render the floating overlays
 and each live meeting tab at its default and minimum sizes, with made-up data and no overlay
-controller running. `CommandMemoryPageRenderTests` draws every state of the Memory page.
+controller running. `CommandMemoryPageRenderTests` draws every state of the Memory page,
+`CommandPanelMemoryRenderTests` the list of earlier sessions and what the panel says of memory.
 
 `WW_RENDER_APPEARANCES=dark` (or `light`) limits the appearances. Every render draws a
 borderless window placed far off every display and reads its view directly; nothing is

@@ -19,13 +19,14 @@ struct TimelinePage: View {
   @State private var expansion: Expansion = .newest
   @State private var deletionMessage: String?
   @State private var promptEntry: HistoryEntry?
-  @State private var entryPendingDeletion: (item: HistoryEntry, copy: RecordDeleteConfirmation)?
+  @State private var deletion = TimelineDeletionQuestion()
 
-  private func confirmation(for entry: HistoryEntry) -> RecordDeleteConfirmation {
-    RecordDeleteConfirmation(
-      .entry, recordsSyncEnabled: vm.recordsSyncEnabled,
-      isImported: history.isImported(entry)
-    )
+  private func askToDelete(_ entry: HistoryEntry) {
+    deletion.ask {
+      await TimelineEntryDeletion(
+        of: entry, in: history, recordsSyncEnabled: vm.recordsSyncEnabled
+      )
+    }
   }
 
   enum Expansion: Equatable {
@@ -97,19 +98,23 @@ struct TimelinePage: View {
       PromptDetailsView(entry: entry)
     }
     .alert(
-      entryPendingDeletion?.copy.title ?? "",
+      deletion.pending?.copy.title ?? "",
       isPresented: Binding(
-        get: { entryPendingDeletion != nil },
-        set: { if !$0 { entryPendingDeletion = nil } }
+        get: { deletion.pending != nil },
+        set: { if !$0 { deletion.pending = nil } }
       ),
-      presenting: entryPendingDeletion
+      presenting: deletion.pending
     ) { pending in
       Button("Delete", role: .destructive) {
-        entryPendingDeletion = nil
-        guard pending.copy == confirmation(for: pending.item) else { return }
-        Task { deletionMessage = await history.delete(entry: pending.item).message }
+        deletion.pending = nil
+        Task {
+          guard await pending.isStillTrue(
+            in: history, recordsSyncEnabled: vm.recordsSyncEnabled
+          ) else { return }
+          deletionMessage = await history.delete(entry: pending.item).message
+        }
       }
-      Button("Cancel", role: .cancel) { entryPendingDeletion = nil }
+      Button("Cancel", role: .cancel) { deletion.pending = nil }
     } message: { pending in
       Text(pending.copy.message)
     }
@@ -308,7 +313,7 @@ struct TimelinePage: View {
         onCompare: { onCompare(entry, backTitle) },
         onViewPrompt: { promptEntry = entry },
         onShowAudio: { history.revealInFinder(entry: entry) },
-        onDelete: { entryPendingDeletion = (entry, confirmation(for: entry)) }
+        onDelete: { askToDelete(entry) }
       )
     case .meeting(let session):
       TimelineMeetingRow(
