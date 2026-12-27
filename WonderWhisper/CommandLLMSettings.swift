@@ -26,8 +26,8 @@ struct CommandLLMSettings: Equatable, Sendable {
     }
   }
 
-  static let defaultModel = "moonshotai/kimi-k3.2-flash"
-  static let defaultModelName = "Kimi K3.2 Flash"
+  static let defaultModel = "openai/gpt-6.2-sol"
+  static let defaultModelName = "GPT-6.2 Sol"
   static let defaultReasoning = OpenRouterReasoningMode.low
   static let defaultTimeout: TimeInterval = 10
   static let timeoutRange: ClosedRange<TimeInterval> = 5...120
@@ -71,14 +71,18 @@ struct CommandLLMSettings: Equatable, Sendable {
     )
   }
 
-  /// The reasoning levels that can be sent to `model`. Kimi K3.2 Flash always reasons and its
-  /// lowest level is low. Asked for less (or for nothing, which means its maximum) it would
-  /// refuse the request or think for much longer, so those levels are left out.
+  /// Models that always reason, with low as their lowest level.
+  private static let alwaysReasoning: Set<String> = [defaultModel, "moonshotai/kimi-k3.2-flash"]
+
+  /// The reasoning levels that can be sent to `model`. One that always reasons would refuse the
+  /// request when asked for less than low, and think for longer when asked for nothing: that is
+  /// medium for GPT-6.2 Sol and the maximum for Kimi K3.2 Flash. Those levels are left out.
   static func reasoningLevels(for model: String) -> [OpenRouterReasoningMode] {
     guard Gateway(model: model) == .openRouter else { return OpenRouterReasoningMode.allCases }
     // A variant such as ":nitro" is the same model.
     let base = model.split(separator: ":").first.map { $0.lowercased() }
-    return base == defaultModel ? [.low, .medium] : OpenRouterReasoningMode.allCases
+    return base.map(alwaysReasoning.contains) == true
+      ? [.low, .medium] : OpenRouterReasoningMode.allCases
   }
 
   /// `reasoning` if `model` takes it, else the default level.

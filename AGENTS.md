@@ -592,12 +592,12 @@ builds that lack them; use `isOnOrAfter` / `isOnOrBefore` (`DateOrdering.swift`)
 - Command Mode has its own model, reasoning, routing and timeout (issue #223), on the same
   gateways. `CommandLLMPreferences` holds what the user chose (`command.llm.*`, absent until
   chosen) and `CommandLLMSettings.resolve` turns it into what is sent; read
-  `DictationViewModel.commandLLMSettings`, never the keys. Defaults: `moonshotai/kimi-k3.2-flash`,
+  `DictationViewModel.commandLLMSettings`, never the keys. Defaults: `openai/gpt-6.2-sol`,
   reasoning low, routing auto (sent as `latency`), 10 s. While no Command model is chosen and
   dictation runs on a `vercel:` or `local:` model, commands use dictation's model and timeout,
   even with an OpenRouter key saved: text never moves to another provider unasked.
-  OpenRouter lists reasoning as mandatory for Kimi K3.2 Flash, low as its lowest level and its
-  maximum as the default, so the resolver never returns "omit" or a level below low for it
+  OpenRouter lists reasoning as mandatory for GPT-6.2 Sol and Kimi K3.2 Flash, low as their lowest
+  level and more as their default, so the resolver never returns "omit" or a level below low for them
   (`reasoningLevels(for:)`). Dictation never reads `command.llm.*` and Command never reads
   `llm.openrouter.*`; keep it that way (`CommandLLMSettingsTests` compares the encoded requests).
   Reprocess and Compare Models use the settings of the entry's own kind.

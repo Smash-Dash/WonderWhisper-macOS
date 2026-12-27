@@ -23,9 +23,9 @@ struct CommandLLMSettingsTests {
 
   // MARK: - Defaults, and following a dictation model that is not on OpenRouter
 
-  @Test func nothingChosenMeansKimiFlashOnLowReasoning() {
+  @Test func nothingChosenMeansSolOnLowReasoning() {
     let settings = resolve()
-    #expect(settings.model == "moonshotai/kimi-k3.2-flash")
+    #expect(settings.model == "openai/gpt-6.2-sol")
     #expect(settings.reasoning == .low)
     #expect(settings.routing == "latency")
     #expect(settings.timeout == 10)
@@ -73,13 +73,21 @@ struct CommandLLMSettingsTests {
     #expect(resolve(.init(timeout: 900)).timeout == 120)
   }
 
-  // MARK: - Kimi K3.2 Flash always reasons
+  /// Kimi was the default before. Who chose it by name keeps it, and so does any other choice.
+  @Test(arguments: ["moonshotai/kimi-k3.2-flash", "vendor/model", "vercel:vendor/model"])
+  func aChosenModelStaysWhenTheDefaultChanges(model: String) {
+    #expect(resolve(.init(model: model)).model == model)
+  }
+
+  // MARK: - GPT-6.2 Sol and Kimi K3.2 Flash always reason
 
   @Test(arguments: OpenRouterReasoningMode.allCases)
-  func kimiFlashIsNeverAskedForLessThanLow(stored: OpenRouterReasoningMode) {
+  func aModelThatAlwaysReasonsIsNeverAskedForLessThanLow(stored: OpenRouterReasoningMode) {
     let expected: OpenRouterReasoningMode = stored == .medium ? .medium : .low
     #expect(resolve(.init(reasoning: stored)).reasoning == expected)
-    #expect(resolve(.init(model: "Moonshotai/Kimi-K3.2-Flash:nitro", reasoning: stored)).reasoning == expected)
+    for model in ["OpenAI/GPT-6.2-Sol:nitro", "Moonshotai/Kimi-K3.2-Flash:nitro"] {
+      #expect(resolve(.init(model: model, reasoning: stored)).reasoning == expected)
+    }
     // Any other model is sent the level as it is stored.
     #expect(resolve(.init(model: "vendor/model", reasoning: stored)).reasoning == stored)
   }
@@ -115,7 +123,7 @@ struct CommandLLMSettingsTests {
     let body = try #require(
       try JSONSerialization.jsonObject(with: request.body) as? [String: Any]
     )
-    #expect(body["model"] as? String == "moonshotai/kimi-k3.2-flash")
+    #expect(body["model"] as? String == "openai/gpt-6.2-sol")
     #expect((body["reasoning"] as? [String: Any])?["effort"] as? String == "low")
     #expect((body["provider"] as? [String: Any])?["sort"] as? String == "latency")
   }
