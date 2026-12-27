@@ -22,13 +22,28 @@ final class DictationSegmentSession: @unchecked Sendable {
     case routeChange
     /// The samples seen are not the samples in the file.
     case sampleMismatch
+    /// A segment looked too silent to decode, and that is not certain or there is no other text.
+    case notDecoded
   }
 
   /// The recording up to a moment of quiet during the release tail.
   struct Snapshot: Sendable {
     /// Samples since the start of the recording.
     let end: Int
+    /// The level of the room, proven before the key was released.
+    fileprivate let room: Float
     fileprivate let segment: Segment
+  }
+
+  /// What the first moments after the release of the key were.
+  enum Release: Sendable {
+    case quiet(Snapshot)
+    /// The recording does not show how quiet its room is, so quiet cannot be told from a soft word.
+    case noRoom
+    /// No 60 ms of quiet soon enough for a decode to pay off.
+    case sound
+    /// The session was cancelled or cannot be used.
+    case stopped
   }
 
   /// What became of a snapshot once the recording was complete.
@@ -44,6 +59,23 @@ final class DictationSegmentSession: @unchecked Sendable {
   fileprivate struct Segment: Sendable {
     let samples: [Int16]
     let holdsSpeech: Bool
+    /// One frame or more is as loud as speech, if only a click.
+    let holdsSound: Bool
+  }
+
+  private enum Piece: Sendable {
+    case text(String)
+    /// Room noise: not decoded, which is not the same as nothing said.
+    case silent
+    /// Failed, cancelled or no longer wanted.
+    case unusable
+  }
+
+  /// The levels of the full frames captured since the key was released.
+  private struct AfterRelease {
+    /// The room as it was known at the release; nil when it was not proven.
+    let room: Float?
+    var levels: [Float] = []
   }
 
   private typealias Frame = DictationReleaseTail.Frame
@@ -51,12 +83,20 @@ final class DictationSegmentSession: @unchecked Sendable {
   /// A buffer that starts this much later or earlier than the previous one ended left audio out:
   /// half of the shortest buffer a microphone delivers.
   static let gapTolerance: TimeInterval = 0.01
-  /// Quiet frames (60 ms) that end a word for a snapshot.
+  /// A cut is looked for every 100 ms: often enough for a pause of 500 ms.
+  static let cutCheckFrames = 5
+  /// Quiet frames (60 ms) after the release that end a word for a snapshot, and the last frame
+  /// after it they may start with. A decode that starts later than 120 ms after the release ends
+  /// too little before today's to be worth the wait for it when it is not used.
   static let snapshotQuietFrames = 3
+  static let snapshotLatestFrame = 3
+  /// How far above the proven room a frame is still quiet, in dB. Far stricter than the release
+  /// tail: what is quiet here is not transcribed.
+  static let quietMargin: Float = 3
 
   private let engine: any DictationSegmentTranscribing
   private let settings: TranscriptionSettings
-  /// The levels of the last 30 s, for the noise floor and to wait on.
+  /// The levels, for the noise floor and to wait on.
   private let levels = DictationReleaseTailFrames()
 
   private let lock = NSLock()
@@ -65,17 +105,31 @@ final class DictationSegmentSession: @unchecked Sendable {
   private var openFrames: [Frame] = []
   private var openStart = 0
   private var cutsAllowed = true
+  /// Frames the open segment needs before it is looked at for a cut again.
+  private var nextCutCheck = 0
   private var cancelled = false
   private var failureReason: Failure?
-  private var texts: [String] = []
+  private var pieces: [Piece] = []
   private var cuts = 0
-  private var heardLoudSound = false
+  private var gate = DictationSilenceGateWatch(sampleRate: Double(DictationSegmenter.sampleRate))
+  /// Capture time of the first sample, by the newest buffer's own time.
+  private var firstSampleAt: TimeInterval?
+  private var arrivedSeconds: TimeInterval = 0
+  private var releasedAt: TimeInterval?
+  private var afterRelease: AfterRelease?
+  private var snapshot: Snapshot?
+  private var heardAfterSnapshot = false
   private var expectedStart: TimeInterval?
   private var receivedBuffer = false
   /// Samples seen when the recording was last not provably without a gap.
   private var unprovenAt = -1
   /// The last decode asked for. Each waits for the one before it.
-  private var lastDecode: Task<String, Never>?
+  private var lastDecode: Task<Piece, Never>?
+  private var decodes: [Task<Piece, Never>] = []
+  /// The decode of the snapshot, whose text is worth nothing once more is said.
+  private var snapshotDecode: Task<Piece, Never>?
+  /// Runs on the audio queue right after a segment was cut; for tests.
+  var onCut: (() -> Void)?
 
   init(engine: any DictationSegmentTranscribing, settings: TranscriptionSettings) {
     self.engine = engine
@@ -85,8 +139,8 @@ final class DictationSegmentSession: @unchecked Sendable {
   var failure: Failure? { lock.withLock { failureReason } }
   /// Segments cut while recording.
   var cutCount: Int { lock.withLock { cuts } }
-  /// Whether some of the audio decoded so far passes `DictationSilenceGate` whatever follows it.
-  var hasLoudSound: Bool { lock.withLock { heardLoudSound } }
+  /// Whether the finished recording passes `DictationSilenceGate`, whatever follows.
+  var passesSilenceGate: Bool { lock.withLock { gate.hasPassed } }
 
   // MARK: - From the recorder, on its audio queue
 
@@ -95,6 +149,8 @@ final class DictationSegmentSession: @unchecked Sendable {
     let hasGap = lock.withLock { () -> Bool in
       defer {
         expectedStart = capturedAt.map { $0 + seconds }
+        firstSampleAt = capturedAt.map { $0 - arrivedSeconds }
+        arrivedSeconds += seconds
         receivedBuffer = true
       }
       guard receivedBuffer else { return false }
@@ -109,10 +165,15 @@ final class DictationSegmentSession: @unchecked Sendable {
 
   func captureInterrupted() { fail(.routeChange) }
 
+  /// The recording's file could not be written: it holds less than what arrives here.
+  func fileFailed() { fail(.sampleMismatch) }
+
+  /// The next samples, once they are in the file.
   func append(_ samples: UnsafeBufferPointer<Int16>) {
-    var ready: Segment?
-    lock.withLock {
-      guard failureReason == nil, !cancelled else { return }
+    var outdated: Task<Piece, Never>?
+    let hasCut = lock.withLock { () -> Bool in
+      guard failureReason == nil, !cancelled else { return false }
+      gate.note(samples)
       open.append(contentsOf: samples)
       while (openFrames.count + 1) * DictationSegmenter.frameSamples <= open.count {
         let start = openFrames.count * DictationSegmenter.frameSamples
@@ -121,57 +182,101 @@ final class DictationSegmentSession: @unchecked Sendable {
           levelDBFS: Self.level(open[start..<start + DictationSegmenter.frameSamples])
         )
         openFrames.append(frame)
+        noteAfterRelease(frame)
         levels.append(frame)
       }
-      ready = cutIfDue()
+      if heardAfterSnapshot { outdated = snapshotDecode }
+      // Queued before the lock is let go: whatever is asked for next comes after it.
+      guard let ready = cutIfDue() else { return false }
+      enqueue(ready, isCut: true)
+      return true
     }
-    if let ready { enqueue(ready, isCut: true) }
+    outdated?.cancel()
+    if hasCut { onCut?() }
+  }
+
+  /// Under the lock, before `levels` has the frame: the room is the one known at the release.
+  private func noteAfterRelease(_ frame: Frame) {
+    guard let releasedAt, let firstSampleAt, firstSampleAt + frame.start >= releasedAt else { return }
+    if afterRelease == nil { afterRelease = AfterRelease(room: levels.room.proven) }
+    afterRelease?.levels.append(frame.levelDBFS)
+    if let snapshot, !Self.isQuiet(frame.levelDBFS, in: snapshot.room) { heardAfterSnapshot = true }
   }
 
   /// Takes a finished segment off the open one. Under the lock.
   private func cutIfDue() -> Segment? {
-    guard cutsAllowed,
-          openFrames.count >= Int(DictationSegmenter.shortestSegmentSeconds / DictationReleaseTail.frameSeconds)
-    else { return nil }
-    let classifier = DictationReleaseTail.Classifier(levels.snapshotAndCount().frames)
+    let shortest = Int(DictationSegmenter.shortestSegmentSeconds / DictationReleaseTail.frameSeconds)
+    guard cutsAllowed, openFrames.count >= max(shortest, nextCutCheck) else { return nil }
+    nextCutCheck = openFrames.count + Self.cutCheckFrames
+    let classifier = DictationReleaseTail.Classifier(levels.room)
     guard let frames = DictationSegmenter.cut(open: openFrames[...], classifier: classifier) else { return nil }
     let count = frames * DictationSegmenter.frameSamples
-    let segment = Segment(
-      samples: Array(open[..<count]),
-      holdsSpeech: DictationSegmenter.holdsSpeech(openFrames[..<frames], classifier: classifier)
+    let segment = Self.segment(
+      Array(open[..<count]), frames: openFrames[..<frames], classifier: classifier
     )
     open.removeFirst(count)
     openFrames.removeFirst(frames)
     openStart += count
+    nextCutCheck = 0
     cuts += 1
     return segment
   }
 
   // MARK: - At the stop
 
-  /// Waits until the last 60 ms are quiet, then takes the recording so far. From then on nothing
-  /// is cut any more. Nil when the task is cancelled first or the session cannot be used.
-  func snapshotOnceQuiet() async -> Snapshot? {
+  /// The key was released at `time`, on the clock of `bufferWillArrive`. Audio captured before
+  /// it never counts as quiet after it.
+  func keyReleased(at time: TimeInterval) {
+    lock.withLock { releasedAt = time }
+  }
+
+  /// Waits for the first quiet 60 ms captured after the release and takes the recording so far.
+  /// From then on nothing is cut any more. It decides by the audio, never by how late it runs.
+  func snapshotOnceQuiet() async -> Release {
     while !Task.isCancelled {
-      let (frames, seen) = levels.snapshotAndCount()
-      let last = frames.suffix(Self.snapshotQuietFrames)
-      if let classifier = DictationReleaseTail.Classifier(frames),
-         last.count == Self.snapshotQuietFrames, last.allSatisfy(classifier.isQuiet) {
-        return lock.withLock {
-          guard failureReason == nil, !cancelled else { return nil }
-          cutsAllowed = false
-          return Snapshot(end: openStart + open.count, segment: openSegment(classifier))
-        }
-      }
-      guard failure == nil else { return nil }
+      let seen = levels.count
+      if let decided = releaseSoFar() { return decided }
       await levels.waitForAppend(after: seen, timeoutNanoseconds: 100_000_000)
     }
-    return nil
+    return .stopped
+  }
+
+  /// What the audio so far says about it; nil while there is too little to tell.
+  func releaseSoFar() -> Release? { lock.withLock { decideRelease() } }
+
+  /// Whether the decode of the snapshot has been asked for.
+  var isSnapshotQueued: Bool { lock.withLock { snapshotDecode != nil } }
+
+  /// Under the lock.
+  private func decideRelease() -> Release? {
+    guard failureReason == nil, !cancelled else { return .stopped }
+    guard let afterRelease else { return nil }
+    guard let room = afterRelease.room else { return .noRoom }
+    let quiet = afterRelease.levels.map { Self.isQuiet($0, in: room) }
+    let length = Self.snapshotQuietFrames
+    let start = (0...Self.snapshotLatestFrame).first {
+      $0 + length <= quiet.count && quiet[$0..<$0 + length].allSatisfy { $0 }
+    }
+    guard let start else {
+      return quiet.count < Self.snapshotLatestFrame + length ? nil : .sound
+    }
+    guard quiet[start...].allSatisfy({ $0 }) else { return .sound }
+    cutsAllowed = false
+    let taken = Snapshot(
+      end: openStart + open.count, room: room,
+      segment: openSegment(DictationReleaseTail.Classifier(levels.room))
+    )
+    snapshot = taken
+    return .quiet(taken)
+  }
+
+  private static func isQuiet(_ levelDBFS: Float, in room: Float) -> Bool {
+    levelDBFS.isFinite && levelDBFS < room + quietMargin
   }
 
   /// The transcript up to `snapshot`; nil when the whole file is needed.
   func text(upTo snapshot: Snapshot) async -> String? {
-    await transcript(endingWith: snapshot.segment)
+    await transcript(endingWith: snapshot.segment, isSnapshot: true)
   }
 
   /// The recording is complete, with `fileSamples` samples in its file.
@@ -183,21 +288,20 @@ final class DictationSegmentSession: @unchecked Sendable {
     if !isWhole { fail(.sampleMismatch) }
   }
 
-  /// Whether the finished recording holds nothing but quiet after `snapshot`. Every sample is
-  /// looked at, the last frame reaching back to be a full one. A level between quiet and speech
-  /// is not quiet.
+  /// Whether the recording so far holds nothing but the room after `snapshot`. Every sample is
+  /// looked at, the last frame reaching back to be a full one.
   func verdict(after snapshot: Snapshot) -> TailVerdict {
-    let classifier = DictationReleaseTail.Classifier(levels.snapshotAndCount().frames)
-    return lock.withLock {
+    lock.withLock {
       guard failureReason == nil, unprovenAt < snapshot.end else { return .unproven }
       let length = DictationSegmenter.frameSamples
       var start = snapshot.end - openStart
       guard start >= 0, start <= open.count else { return .unproven }
-      guard let classifier else { return start == open.count ? .quiet : .sound }
+      // Something much quieter came: what was taken for the room was not it.
+      guard !heardAfterSnapshot, levels.room.agrees(with: snapshot.room) else { return .sound }
       while start < open.count {
         let from = max(0, min(start, open.count - length))
-        let frame = Frame(start: 0, levelDBFS: Self.level(open[from..<min(open.count, from + length)]))
-        guard classifier.isQuiet(frame) else { return .sound }
+        let level = Self.level(open[from..<min(open.count, from + length)])
+        guard Self.isQuiet(level, in: snapshot.room) else { return .sound }
         start += length
       }
       return .quiet
@@ -206,24 +310,39 @@ final class DictationSegmentSession: @unchecked Sendable {
 
   /// The whole finished recording; nil when the whole file is needed.
   func finalText() async -> String? {
-    let classifier = DictationReleaseTail.Classifier(levels.snapshotAndCount().frames)
+    let classifier = DictationReleaseTail.Classifier(levels.room)
     return await transcript(endingWith: lock.withLock { openSegment(classifier) })
   }
 
   func fail(_ reason: Failure) {
-    lock.withLock {
-      guard failureReason == nil else { return }
+    end {
+      guard failureReason == nil else { return false }
       failureReason = reason
-      dropAudio()
+      return true
     }
   }
 
   /// The dictation was cancelled: nothing more is decoded.
   func cancel() {
-    lock.withLock {
+    end {
       cancelled = true
-      dropAudio()
+      return true
     }
+  }
+
+  /// Drops the audio, and every decode that has not started with it, when `isOver` says so.
+  private func end(when isOver: () -> Bool) {
+    let dropped = lock.withLock { () -> [Task<Piece, Never>]? in
+      guard isOver() else { return nil }
+      open = []
+      openFrames = []
+      pieces = []
+      return decodes
+    }
+    guard let dropped else { return }
+    dropped.forEach { $0.cancel() }
+    // Wakes whoever waits for more audio.
+    levels.reset()
   }
 
   /// Returns once no decode is running.
@@ -233,66 +352,90 @@ final class DictationSegmentSession: @unchecked Sendable {
 
   // MARK: - Decoding
 
-  /// Queues a decode behind the ones before it: one runs at a time, and cut segments keep their
-  /// order. `isCut`: the text belongs to the transcript whatever comes after it.
+  /// Queues a decode behind the ones before it, under the lock: one runs at a time, and cut
+  /// segments keep their order. `isCut`: the text belongs to the transcript whatever comes after.
   @discardableResult
-  private func enqueue(_ segment: Segment, isCut: Bool) -> Task<String, Never> {
-    lock.withLock {
-      let previous = lastDecode
-      let task = Task.detached(priority: .userInitiated) { [self] in
-        _ = await previous?.value
-        let text = await decode(segment)
-        if isCut { lock.withLock { texts.append(text) } }
-        return text
-      }
-      lastDecode = task
-      return task
+  private func enqueue(_ segment: Segment, isCut: Bool) -> Task<Piece, Never> {
+    let previous = lastDecode
+    let task = Task.detached(priority: .userInitiated) { [self] in
+      _ = await previous?.value
+      let piece = await decode(segment)
+      if isCut { lock.withLock { pieces.append(piece) } }
+      return piece
     }
+    lastDecode = task
+    decodes.append(task)
+    return task
   }
 
-  private func transcript(endingWith last: Segment) async -> String? {
-    let decode = enqueue(last, isCut: false)
+  private func transcript(endingWith last: Segment, isSnapshot: Bool = false) async -> String? {
+    let decode = lock.withLock { () -> Task<Piece, Never> in
+      let decode = enqueue(last, isCut: false)
+      if isSnapshot { snapshotDecode = decode }
+      return decode
+    }
     let ending = await withTaskCancellationHandler { await decode.value } onCancel: { decode.cancel() }
-    return lock.withLock {
-      // A decode cancelled before it ran has no text, which is not the same as nothing said.
+    let all = lock.withLock { () -> [Piece]? in
       guard failureReason == nil, !cancelled, !decode.isCancelled else { return nil }
-      return (texts + [ending]).filter { !$0.isEmpty }.joined(separator: " ")
+      return pieces + [ending]
     }
+    guard let all else { return nil }
+    var texts: [String] = []
+    for piece in all {
+      switch piece {
+      case .text(let text): texts.append(text)
+      case .silent: continue
+      case .unusable: return nil
+      }
+    }
+    // The caller has found the recording not to be silent.
+    guard !texts.isEmpty else {
+      fail(.notDecoded)
+      return nil
+    }
+    return texts.joined(separator: " ")
   }
 
-  /// One segment's text; empty also when it failed, which `failure` then says.
-  private func decode(_ segment: Segment) async -> String {
-    guard !Task.isCancelled, !lock.withLock({ cancelled || failureReason != nil }) else { return "" }
+  private func decode(_ segment: Segment) async -> Piece {
+    guard !Task.isCancelled, !lock.withLock({ cancelled || failureReason != nil }) else { return .unusable }
     let samples = segment.samples.map { Float($0) / 32_768 }
     let analysis = DictationSilenceGate.analyze(
       samples: samples, sampleRate: Double(DictationSegmenter.sampleRate)
     )
-    if analysis.loudestWindowDBFS >= DictationSilenceGate.silenceThresholdDBFS {
-      lock.withLock { heardLoudSound = true }
-    }
     // Room noise alone makes an engine invent words, and the whole file would not show them.
-    if analysis.isSilent, !segment.holdsSpeech { return "" }
+    if analysis.isSilent, !segment.holdsSpeech {
+      guard segment.holdsSound else { return .silent }
+      fail(.notDecoded)
+      return .unusable
+    }
     do {
       let result = try await engine.transcribeSegment(samples, settings: settings)
+      guard !Task.isCancelled else { return .unusable }
       if result.isCapped { fail(.capped) }
       let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-      if text.rangeOfCharacter(from: .alphanumerics) != nil { return text }
-      if segment.holdsSpeech || !analysis.isSilent { fail(.emptySpeech) }
+      if text.rangeOfCharacter(from: .alphanumerics) != nil { return .text(text) }
+      fail(.emptySpeech)
     } catch {
+      // Stopped because nobody wants it any more: that is no fault of the engine.
+      guard !Task.isCancelled else { return .unusable }
       AppLog.dictation.error("Segment transcription failed: \(SpeechEngineLog.describe(error), privacy: .public)")
       fail(.engineError)
     }
-    return ""
+    return .unusable
   }
 
   private func openSegment(_ classifier: DictationReleaseTail.Classifier?) -> Segment {
-    Segment(samples: open, holdsSpeech: DictationSegmenter.holdsSpeech(openFrames[...], classifier: classifier))
+    Self.segment(open, frames: openFrames[...], classifier: classifier)
   }
 
-  private func dropAudio() {
-    open = []
-    openFrames = []
-    texts = []
+  private static func segment(
+    _ samples: [Int16], frames: ArraySlice<Frame>, classifier: DictationReleaseTail.Classifier?
+  ) -> Segment {
+    Segment(
+      samples: samples,
+      holdsSpeech: DictationSegmenter.holdsSpeech(frames, classifier: classifier),
+      holdsSound: classifier.map { frames.contains(where: $0.isSpeech) } ?? true
+    )
   }
 
   private static func level(_ samples: ArraySlice<Int16>) -> Float {

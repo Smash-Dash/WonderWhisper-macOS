@@ -61,6 +61,9 @@ actor CohereNanoTranscriptionProvider: DictationSegmentTranscribing {
   private var idleUnloadTask: Task<Void, Never>?
   /// Bumped on every restart or cancel of the idle clock, so a stale timer never unloads.
   private var idleToken = 0
+  /// Every decode goes through it: one of a cancelled dictation can still be running when the next
+  /// dictation has its first.
+  nonisolated let decodes = SerialDecodeQueue()
   /// Bumped by `unload`, so a load that was in flight is not kept once it finishes.
   private var loadGeneration = 0
 
@@ -337,10 +340,12 @@ actor CohereNanoTranscriptionProvider: DictationSegmentTranscribing {
     guard !samples.isEmpty else { return "" }
     let engine = try await readyEngine()
     let language = Self.language(for: settings.language)
-    let started = DictationClock.now()
-    let text = try await engine.transcribe(samples, language)
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    let ms = Int((DictationClock.now() - started) * 1000)
+    let (raw, ms) = try await decodes.run {
+      let started = DictationClock.now()
+      let raw = try await engine.transcribe(samples, language)
+      return (raw, Int((DictationClock.now() - started) * 1000))
+    }
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     AppLog.dictation.log(
       "[CohereNano] transcribe samples=\(samples.count) language=\(language ?? "auto") ms=\(ms) chars=\(text.count)"
     )
@@ -363,9 +368,11 @@ actor CohereNanoTranscriptionProvider: DictationSegmentTranscribing {
           let language = Self.language(for: settings.language) else {
       throw CohereNanoError.segmentsUnavailable
     }
-    let started = DictationClock.now()
-    let result = try await window(samples, language)
-    let ms = Int((DictationClock.now() - started) * 1000)
+    let (result, ms) = try await decodes.run {
+      let started = DictationClock.now()
+      let result = try await window(samples, language)
+      return (result, Int((DictationClock.now() - started) * 1000))
+    }
     AppLog.dictation.log(
       "[CohereNano] segment samples=\(samples.count) language=\(language) ms=\(ms) chars=\(result.text.count)"
     )

@@ -51,22 +51,23 @@ struct DictationSegmentE2ETests {
       // What was cut while speaking is decoded by the time the key is released.
       await session.settle()
       let stopped = DictationClock.now()
+      Self.place(released, before: stopped, in: session)
+      session.keyReleased(at: stopped)
       let early = Task { () -> (DictationSegmentSession.Snapshot, Task<String?, Never>)? in
-        guard let snapshot = await session.snapshotOnceQuiet() else { return nil }
+        guard case .quiet(let snapshot) = await session.snapshotOnceQuiet() else { return nil }
         return (snapshot, Task { await session.text(upTo: snapshot) })
       }
       for start in stride(from: released, to: samples.count, by: 320) {
         let due = stopped + Double(start + 320 - released) / 16_000
         try await DictationReleaseTail.strictSleep(nanoseconds: UInt64(max(0, due - DictationClock.now()) * 1e9))
-        Self.feed(samples[start..<(start + 320)], to: session)
+        Self.feed(samples[start..<(start + 320)], to: session, at: due - 0.02)
       }
       session.finish(fileSamples: samples.count)
-      early.cancel()
       var segmented: String?
       var use = "none"
       if let (snapshot, text) = await early.value {
         use = session.verdict(after: snapshot).rawValue
-        if use == "quiet" { segmented = await text.value }
+        if use == "quiet" { segmented = await text.value } else { text.cancel() }
       }
       if segmented == nil { segmented = await session.finalText() }
       let row: [String: Any] = [
@@ -102,13 +103,13 @@ struct DictationSegmentE2ETests {
     var lines: [String] = []
     for file in files {
       let all = try #require(AVAudioFile(forReading: file).int16Samples())
-      for ending in ["wordEnd", "midWord"] {
+      for ending in Ending.allCases {
+        let (samples, released) = Self.recording(all, ending: ending)
         for path in ["before", "after"] {
           let engine: any TranscriptionProvider = path == "after" ? provider : WholeFileOnly(engine: provider)
-          let released = all.count - 6_400 - (ending == "midWord" ? 4_800 : 0)
-          var row = try await Self.dictate(all, released: released, engine: engine)
+          var row = try await Self.dictate(samples, released: released, engine: engine)
           row["clip"] = file.deletingPathExtension().lastPathComponent
-          row["ending"] = ending
+          row["ending"] = ending.rawValue
           row["path"] = path
           let line = try JSONSerialization.data(withJSONObject: row, options: .sortedKeys)
           lines.append(String(decoding: line, as: UTF8.self))
@@ -117,6 +118,47 @@ struct DictationSegmentE2ETests {
       }
     }
     #expect(!lines.isEmpty)
+  }
+
+  /// What the microphone hears around the release of the key.
+  private enum Ending: String, CaseIterable {
+    /// The room, right after the last word.
+    case wordEnd
+    /// The last 300 ms of the last word.
+    case midWord
+    /// The room for 180 ms, then one more word: an early transcript is started and thrown away.
+    case lateWord
+    /// The room, a little louder from 140 ms on: the tail ends as it would without that, and the
+    /// early transcript is thrown away only then. The dearest miss there is.
+    case lateSound
+  }
+
+  /// `all` ends in 400 ms of room. The samples for `ending`, and how many of them come before
+  /// the release.
+  private static func recording(_ all: [Int16], ending: Ending) -> ([Int16], Int) {
+    let released = all.count - 6_400
+    let spoken = Array(all[..<released])
+    let room = Array(all[released...])
+    switch ending {
+    case .wordEnd: return (all, released)
+    case .midWord: return (all, released - 4_800)
+    case .lateWord:
+      let word = loudest(4_800, in: spoken)
+      return (spoken + Array(room.prefix(2_880)) + word + room, released)
+    case .lateSound:
+      let louder = room.prefix(1_280).map { Int16(max(-32_768, min(32_767, Double($0) * 1.7))) }  // +4.6 dB
+      return (spoken + Array(room.prefix(2_240)) + louder + room, released)
+    }
+  }
+
+  private static func loudest(_ count: Int, in samples: [Int16]) -> [Int16] {
+    var best = (start: 0, power: -1.0)
+    for start in stride(from: 0, through: samples.count - count, by: 320) {
+      var power = 0.0
+      for sample in samples[start..<(start + count)] { power += Double(sample) * Double(sample) }
+      if power > best.power { best = (start, power) }
+    }
+    return Array(samples[best.start..<(best.start + count)])
   }
 
   private static func dictate(
@@ -243,6 +285,7 @@ struct DictationSegmentE2ETests {
         let start = released - index * 320
         appendFrame(samples[start..<(start + 320)], at: now - Double(index) * 0.02)
       }
+      DictationSegmentE2ETests.place(released, before: now, in: segments)
       Task.detached { [self] in
         for index in 1...((samples.count - released) / 320) {
           let due = now + Double(index) * 0.02
@@ -252,7 +295,7 @@ struct DictationSegmentE2ETests {
             guard !stopped else { return false }
             let buffer = samples[fed..<(fed + 320)]
             appendFrame(buffer, at: due - 0.02)
-            DictationSegmentE2ETests.feed(buffer, to: segments)
+            DictationSegmentE2ETests.feed(buffer, to: segments, at: due - 0.02)
             fed += 320
             return true
           }
@@ -282,7 +325,20 @@ struct DictationSegmentE2ETests {
     func removeFile() { try? FileManager.default.removeItem(at: url) }
   }
 
-  fileprivate static func feed(_ samples: ArraySlice<Int16>, to session: DictationSegmentSession?) {
+  /// Says when the `count` samples fed so far were captured: up to `time`.
+  fileprivate static func place(
+    _ count: Int, before time: TimeInterval, in session: DictationSegmentSession?
+  ) {
+    let seconds = Double(count) / 16_000
+    session?.bufferWillArrive(capturedAt: time - seconds, seconds: seconds)
+  }
+
+  fileprivate static func feed(
+    _ samples: ArraySlice<Int16>, to session: DictationSegmentSession?, at time: TimeInterval? = nil
+  ) {
+    if let time {
+      session?.bufferWillArrive(capturedAt: time, seconds: Double(samples.count) / 16_000)
+    }
     samples.withUnsafeBufferPointer { all in
       for start in stride(from: 0, to: all.count, by: 320) {
         session?.append(UnsafeBufferPointer(rebasing: all[start..<min(all.count, start + 320)]))

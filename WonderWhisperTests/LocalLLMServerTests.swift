@@ -65,6 +65,26 @@ struct LocalLLMServerTests {
     #expect(LocalLLMServer.validatedBase("http://127.0.0.1:65536/v1") == nil)
   }
 
+  /// The model kept its name and moved to another server: the answer of the first is not this
+  /// request's.
+  @Test func anotherServerIsAnotherRequest() {
+    defer { AppConfig.defaults.removeObject(forKey: LocalLLMServer.baseURLKey) }
+    let provider = OpenRouterLLMProvider(
+      client: OpenRouterHTTPClient(apiKeyProvider: { nil }), routingPrefProvider: { "auto" }
+    )
+    func call(base: String) -> DictationCleanupCall {
+      AppConfig.defaults.set(base, forKey: LocalLLMServer.baseURLKey)
+      return DictationCleanupCall(
+        llm: provider, text: "hello", userPrompt: "",
+        settings: LLMSettings(endpoint: AppConfig.openrouterChatCompletions, model: "local:editor"),
+        dictation: nil, sessionEpoch: 1
+      )
+    }
+    let first = call(base: "http://127.0.0.1:11434/v1")
+    #expect(first.isIdentical(to: call(base: "http://127.0.0.1:11434/v1")))
+    #expect(!first.isIdentical(to: call(base: "http://127.0.0.1:1234/v1")))
+  }
+
   @Test func routeUsesTheConfiguredServerAndStripsThePrefix() {
     AppConfig.defaults.set("http://localhost:1234/v1", forKey: LocalLLMServer.baseURLKey)
     defer { AppConfig.defaults.removeObject(forKey: LocalLLMServer.baseURLKey) }

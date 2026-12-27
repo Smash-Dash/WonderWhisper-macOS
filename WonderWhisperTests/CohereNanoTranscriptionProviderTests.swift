@@ -57,6 +57,94 @@ struct CohereNanoTranscriptionProviderTests {
     return provider
   }
 
+  // MARK: - One decode at a time
+
+  /// A model that is in one decode until the gate opens, and says which ones it was given.
+  private final class SlowModel: @unchecked Sendable {
+    let begun = DictationReplayHarness.Counter()
+    let gate = DictationReplayHarness.Gate()
+    private let lock = NSLock()
+    private var running = 0
+    private var most = 0
+    private var lengths: [Int] = []
+
+    var mostAtOnce: Int { lock.withLock { most } }
+    var decoded: [Int] { lock.withLock { lengths } }
+
+    func decode(_ samples: [Float]) async -> String {
+      lock.withLock {
+        running += 1
+        most = max(most, running)
+        lengths.append(samples.count)
+      }
+      begun.add()
+      await gate.wait()
+      lock.withLock { running -= 1 }
+      return "text"
+    }
+
+    /// Returns once `count` decodes wait for the running one, or more than one is running.
+    func queues(_ count: Int, in provider: CohereNanoTranscriptionProvider) async {
+      while provider.decodes.waitingCount < count, mostAtOnce < 2 { await Task.yield() }
+    }
+
+    func provider() -> CohereNanoTranscriptionProvider {
+      CohereNanoTranscriptionProvider(
+        directory: CohereNanoTranscriptionProviderTests.scratch, filesPresent: { _ in true },
+        loader: { _ in
+          CohereNanoEngine(
+            transcribe: { samples, _ in await self.decode(samples) },
+            transcribeWindow: { samples, _ in .init(text: await self.decode(samples)) }
+          )
+        },
+        keepResidentSeconds: { nil }
+      )
+    }
+  }
+
+  private static let english = TranscriptionSettings(
+    endpoint: scratch, model: CohereNanoTranscriptionProvider.transcriptionModel, language: "en"
+  )
+
+  /// Escape, and at once the next dictation and a History entry, while the model is still in a
+  /// decode of the cancelled one: they wait for it, and what the cancelled one had left to do is
+  /// never done.
+  @Test func decodesNeverOverlapAcrossDictations() async throws {
+    let model = SlowModel()
+    defer { model.gate.open() }
+    let provider = model.provider()
+    let cancelled = DictationSegmentSession(engine: provider, settings: Self.english)
+    let speech = DictationSegmentSessionTests.audio([(true, 9), (false, 0.8), (true, 9), (false, 0.8)])
+    DictationReplayHarness.Tape(cancelled).play(speech)
+    #expect(cancelled.cutCount == 2)
+    await model.begun.reaches(1)
+    let leftOver = Task { try await provider.transcribeSegment([0.1, 0.1], settings: Self.english) }
+    await model.queues(1, in: provider)
+    try #require(model.mostAtOnce == 1)
+    cancelled.cancel()
+    leftOver.cancel()
+    await #expect(throws: CancellationError.self) { try await leftOver.value }
+
+    let next = DictationSegmentSession(engine: provider, settings: Self.english)
+    let ending = DictationSegmentSessionTests.audio([(true, 1)])
+    DictationReplayHarness.Tape(next).play(ending)
+    next.finish(fileSamples: ending.count)
+    let text = Task { await next.finalText() }
+    await model.queues(1, in: provider)
+    let file = try makeWAV()
+    defer { try? FileManager.default.removeItem(at: file) }
+    let again = Task { try await provider.transcribe(fileURL: file, settings: Self.english) }
+    await model.queues(2, in: provider)
+    #expect(model.begun.count == 1, "the cancelled one is still in there")
+
+    model.gate.open()
+    #expect(await text.value == "text")
+    #expect(try await again.value == "text")
+    await cancelled.settle()
+    #expect(model.mostAtOnce == 1)
+    #expect(model.decoded.count == 3 && model.decoded[1] == ending.count)
+  }
+
   private func waitUntil(_ condition: @Sendable () async -> Bool) async {
     for _ in 0..<2_000 where !(await condition()) {
       await Task.yield()

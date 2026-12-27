@@ -44,7 +44,8 @@ is logged too, but the callback runs alongside transcription, so it is not one o
 `tailEnd` (`standard`, `quiet`, `cap`, `fixed`) and `tailFloorDbfs` say why the release tail ended.
 Work that ran beside a stage has fields of its own and is in no total (`DictationOverlapTimings`,
 issue #241): `segments` (cuts made while recording), `segmentFallback`, `overlapText` and `overlapLlm`
-(`used` or `redone`), `overlapReason` (`noQuiet`, `sound`, `unproven`, `request`, `segments`),
+(`used` or `redone`), `overlapReason` (`noQuiet`, `noRoom`, `sound`, `unproven`, `request`,
+`segments`),
 `overlapStartMs` (from the stop), `overlapAsrMs` and `overlapLlmMs`. With them, `asrMs` and `llmMs`
 are only what was still waited for.
 
@@ -155,17 +156,25 @@ segment at a time. Segments never overlap and leave nothing out, so their texts 
 space and never merged. An engine error, a capped window, an empty segment that was not silent, a
 gap in the audio, a microphone change or a sample count other than the file's sets `failure`, and
 the whole file is transcribed as before. A recording without a cut, an automatic or unknown
-language, Japanese and Chinese also take that path.
+language, Japanese and Chinese also take that path. A segment that was silent was not decoded, which
+is not the same as nothing said: if no segment has text the whole file decides (`notDecoded`).
+Command Mode, conversations and transcription-only recordings (Beeper) have no segment session at
+all; that is settled as the recording starts (`makeSegmentSession`). The engine runs one decode at a
+time, whoever asked (`SerialDecodeQueue`), and drops what a cancelled dictation still had queued.
 
-At the stop, `startReleaseOverlap` works beside the release tail (`DictationReleaseOverlap`): once
-60 ms are quiet it decodes the open segment and sends the cleanup, never before the stop. The early
-text is used only when every sample after it is below the tail's quiet line and nothing is missing
-(`verdict(after:)`); the early answer only when the text and settings of the request built
+At the stop (the release of a held key, or the second press of a toggle), `startReleaseOverlap`
+works beside the release tail (`DictationReleaseOverlap`): once 60 ms captured after the stop are
+quiet it decodes the open segment and sends the cleanup. Quiet that starts later than 60 ms after
+the stop starts nothing. Quiet here is 3 dB above a room the recording has proven (below), far
+stricter than the tail's own line; without that proof nothing is done early. The early
+text is used only when every sample after it is just as quiet and nothing is missing
+(`verdict(after:)`), and its decode is cancelled by the first sound; the early answer only when the text and settings of the request built
 afterwards are the same byte for byte (`DictationCleanupCall.isIdentical`; the measured provider
-order is not compared, the user's routing and own provider are). Otherwise that part is done again,
-and the cancelled request counts in no ranking, first-token budget or hedge count. The early request
-needs audio the silence gate cannot reject, and Escape cancels it. A conversation prompt and
-transcription-only sessions do nothing early. Anything that changes the cleanup request belongs in
+order is not compared, the user's routing and own provider are, and so is the endpoint really used). Otherwise that part is done again. An answer
+counts in the ranking, first-token budget and hedge count only once it is used
+(`StreamedCleanup.learn`). The early request needs a complete window of the file that the silence
+gate cannot reject (`DictationSilenceGateWatch`), and after Escape no request leaves the Mac, a
+retry or second one included (`ChatStreamLaunches`). Anything that changes the cleanup request belongs in
 `DictationCleanupCall`, or a wrong early answer could be used.
 
 A hotkey dictation is a `DictationSessionMachine` session (starting, recording, stopping): the
@@ -175,7 +184,9 @@ recording; a release during startup stops the session once recording; repeated s
 once. Recording continues 200 ms after release or a toggle stop (`releaseTail`); with device-bound
 capture the tail can only extend (`DictationReleaseTail`, 20 ms frame levels from the tap): up
 to 600 ms while the user is still talking, ending on 160 ms of contiguous quiet. The noise floor it
-is judged by is the quietest average of 5 adjoining frames. A recorder
+is judged by (`DictationRoomLevel`, over the whole recording) is the third quietest frame, so one or
+two stray dips do not count, once 200 ms of room 20 dB below the voice were heard; until then it is
+the quietest frame, which can only keep the tail running. A recorder
 without frame levels, or a custom tail, waits a fixed tail (`waitForFixedTail`). Every wait uses
 `DictationReleaseTail.strictSleep` (zero tolerance) and checks the monotonic clock again on
 waking, so a tail is never shorter than asked for; it can still end late on a busy Mac. Escape or cancel during that tail stops at once and inserts nothing. In `finalizeTranscript`, after the recording is
@@ -822,8 +833,8 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
 - 2026-12-28 (#241) Dictation with Cohere Nano is transcribed while the user talks, cut at pauses,
   and the last part and the cleanup start during the release tail. They are used only when the
   finished recording and request prove them right; any doubt transcribes the whole file as before.
-  The release tail's noise floor is the quietest 100 ms instead of the quietest 20 ms frame, so one
-  stray dip no longer runs the tail to its cap. `[Timing]` gains `tailEnd`, `tailFloorDbfs`,
+  The release tail's noise floor leaves out one or two stray dips once the recording has shown its
+  room, so they no longer run the tail to its cap, and it is remembered for the whole recording. `[Timing]` gains `tailEnd`, `tailFloorDbfs`,
   `segments`, `segmentFallback` and the `overlap…` fields.
 - 2026-12-28 (#242) Dictation cleanup asks OpenRouter for the providers that were measured quickest
   for the model, reordered by how they answered lately on this Mac (`ProviderRanking`), and its

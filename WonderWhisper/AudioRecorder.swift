@@ -752,7 +752,11 @@ extension AudioRecorder {
     func beginCaptureState(writer: DictationCaptureWriter, waitsForSignal: Bool) {
         captureWriter = writer
         // Runs before the first buffer is taken off the queue, so no sample is missed.
-        writer.sampleSink = captureSegments.map { segments in { segments.append($0) } }
+        writer.sampleSink = captureSegments.map { segments in
+            { samples in
+                if let samples { segments.append(samples) } else { segments.fileFailed() }
+            }
+        }
         captureRestarts = 0
         tapMonitor = DictationTapMonitor()
         monoInput = DictationMonoInput()

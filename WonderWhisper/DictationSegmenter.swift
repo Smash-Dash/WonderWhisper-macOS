@@ -16,6 +16,8 @@ struct DictationSegmenter {
   static let pauseSeconds: TimeInterval = 0.5
   /// How far back a cut without a pause looks for the quietest place.
   static let forcedSearchSeconds: TimeInterval = 13
+  /// A cut is in the middle of the quietest stretch this long (100 ms).
+  private static let quietestFrames = 5
   /// Sound shorter than this (a click, a breath) is not counted as speech.
   static let speechFrames = 5
 
@@ -32,8 +34,9 @@ struct DictationSegmenter {
     if let classifier {
       let pause = frames(pauseSeconds)
       let recent = open.suffix(pause)
-      // Until something was clearly louder, the floor may be the voice itself.
-      if recent.count == pause, !recent.contains(where: classifier.isSpeech),
+      // Quiet throughout: a soft word is not speech, and no pause either. Until something was
+      // clearly louder, the floor may be the voice itself.
+      if recent.count == pause, recent.allSatisfy(classifier.isQuiet),
          holdsSpeech(open, classifier: classifier) {
         return quietestCentre(recent) - open.startIndex
       }
@@ -44,7 +47,7 @@ struct DictationSegmenter {
 
   /// The frame index in the middle of the 100 ms with the least energy.
   private static func quietestCentre(_ frames: ArraySlice<Frame>) -> Int {
-    let length = DictationReleaseTail.floorAverageFrames
+    let length = quietestFrames
     let powers = frames.map { pow(10, $0.levelDBFS / 10) }
     var best = (start: 0, power: Float.infinity)
     for start in 0...(max(0, powers.count - length)) {

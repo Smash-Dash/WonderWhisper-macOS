@@ -2311,6 +2311,7 @@ final class DictationViewModel {
         configuration.llmEnabled = false
         configuration.screenContextEnabled = false
         configuration.clipboardContextEnabled = false
+        configuration.isTranscriptionOnly = true
         await controller.toggle(userPrompt: "", activePrompt: activePrompt, trigger: trigger,
                                 configuration: configuration)
         let state = await controller.currentState()

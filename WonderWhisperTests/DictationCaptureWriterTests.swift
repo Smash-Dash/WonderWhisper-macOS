@@ -64,7 +64,7 @@ struct DictationCaptureWriterTests {
       defer { try? FileManager.default.removeItem(at: url) }
       let writer = try DictationCaptureWriter(fileURL: url, fileSettings: Self.wavSettings)
       var heard: [Int16] = []
-      writer.sampleSink = { heard.append(contentsOf: $0) }
+      writer.sampleSink = { heard.append(contentsOf: $0 ?? .init(start: nil, count: 0)) }
       for buffer in Self.hardwareBuffers(seconds: 1.0, sampleRate: rate) { writer.append(buffer) }
       #expect(writer.finish())
       let written = try Self.readFile(url).int16Samples()

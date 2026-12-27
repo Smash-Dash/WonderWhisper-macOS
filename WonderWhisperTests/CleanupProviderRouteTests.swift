@@ -300,13 +300,73 @@ struct CleanupProviderRouteTests {
     #expect(server.requests.isEmpty)
   }
 
-  /// The user's routing and own provider decide where a request goes; the measured order is
-  /// this Mac's own and changes with every answer.
-  @Test func theDestinationIsTheUsersSettingsAndNotTheOrder() {
-    let automatic = Self.provider().destination(for: "a/b")
-    #expect(automatic == Self.provider(list: Self.list.reversed()).destination(for: "a/b"))
-    #expect(automatic != Self.provider(preference: "throughput").destination(for: "a/b"))
-    #expect(automatic != Self.provider(choice: "chosen").destination(for: "a/b"))
+  /// An answer that came in full and is thrown away: only once it is used does it say anything
+  /// about its provider.
+  @Test func anAnswerTeachesOnlyOnceItIsUsed() async throws {
+    let (server, url) = try await Self.server(.stream(Self.answer))
+    defer { server.stop() }
+    let count = CleanupHedgeCount()
+    let model = Self.model()
+    let call = DictationCleanupCall(
+      llm: Self.provider(hedgeCount: count), text: "tidy this up", userPrompt: "",
+      settings: LLMSettings(endpoint: url, model: model),
+      dictation: DictationCleanupRequest(transcriptWords: 12), sessionEpoch: 1
+    )
+    let cleaned = await call.send()
+    #expect(try cleaned.result.get() == "Clean text.")
+    #expect(count.note(ChatStreamReport()) == "[LLMHedge] cleanups=1 hedges=0 won=0")
+    cleaned.learn()
+    #expect(count.note(ChatStreamReport()) == "[LLMHedge] cleanups=3 hedges=0 won=0")
+  }
+
+  /// Escape at the very last moment, as a request is about to leave: the first one, the second
+  /// one after a slow start, and the one without a list after a refusal. The request that is due
+  /// then is not sent.
+  @Test(arguments: ["first", "hedge", "retry"])
+  func nothingLeavesAfterACancellation(at moment: String) async throws {
+    let refusal = #"{"error":{"message":"This tier is not allowed for this key"}}"#
+    let server = try Server { _, _ in
+      moment == "retry" ? .error(403, refusal) : .stream([.send(Server.comment), .stall])
+    }
+    let url = try await server.start()
+    defer { server.stop() }
+    let cleanup = OSAllocatedUnfairLock<Task<StreamedCleanup, Never>?>(initialState: nil)
+    let isStored = DictationReplayHarness.BlockingGate()
+    let keysRead = DictationReplayHarness.Counter()
+    let provider = OpenRouterLLMProvider(
+      client: OpenRouterHTTPClient(
+        apiKeyProvider: {
+          // Read while a request is being put together, right before it is sent.
+          keysRead.add()
+          if keysRead.count == (moment == "first" ? 1 : 2) {
+            isStored.wait()
+            cleanup.withLock { $0 }?.cancel()
+          }
+          return "provider-route-placeholder-key"
+        },
+        session: URLSession(configuration: .ephemeral)
+      ),
+      routingPrefProvider: { "auto" }, providerChoice: { _ in nil },
+      measuredProviders: MeasuredCleanupProviders(lists: Self.lists(Self.list)),
+      hedgeCount: CleanupHedgeCount()
+    )
+    let model = Self.model()
+    let task = Task {
+      await Self.clean(provider, url: url, model: model, hedgeAfter: moment == "hedge" ? 0.01 : nil)
+    }
+    cleanup.withLock { $0 = task }
+    isStored.open()
+    let cleaned = await task.value
+    #expect(throws: CancellationError.self) { try cleaned.result.get() }
+    #expect(keysRead.count == (moment == "first" ? 1 : 2))
+    // The server answers its requests in order: this one is the last it can have seen.
+    var probe = URLRequest(url: url)
+    probe.httpMethod = "POST"
+    probe.httpBody = Data("probe".utf8)
+    let probing = Task { try await URLSession(configuration: .ephemeral).bytes(for: probe) }
+    #expect(await server.wait { $0.requests.contains { $0.body == Data("probe".utf8) } })
+    probing.cancel()
+    #expect(server.requests.count <= (moment == "first" ? 1 : 2), "the probe, and what had left before")
   }
 
   // MARK: - A list that is turned down

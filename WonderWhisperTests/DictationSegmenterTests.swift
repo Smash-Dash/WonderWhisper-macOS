@@ -41,6 +41,13 @@ struct DictationSegmenterTests {
     #expect(cut([(-60, 1), (-20, 9), (-60, 0.3), (-20, 0.1), (-60, 0.2)]) == nil)
   }
 
+  /// Too soft for speech and too loud for the room: a pause is quiet all the way through.
+  @Test func aSoftStretchIsNoPause() {
+    #expect(cut([(-60, 0.5), (-20, 9), (-52, 0.5)]) == nil)
+    #expect(cut([(-60, 0.5), (-20, 9), (-60, 0.3), (-52, 0.02), (-60, 0.18)]) == nil)
+    #expect(cut([(-60, 0.5), (-20, 9), (-55, 0.5)]) != nil)
+  }
+
   @Test func withoutAPauseItCutsAtTheQuietestPlaceByTwentyEightSeconds() throws {
     #expect(cut([(-60, 0.2), (-20, 27.7)]) == nil)
     let dip: [(level: Float, seconds: Double)] = [

@@ -12,13 +12,19 @@ in [spec.md](spec.md).
 | A pause counts only after something was clearly louder | The noise floor alone | When the user talks from the first sample the floor is the voice, and steady sound looked like a pause. |
 | Any doubt transcribes the whole file | Repairing the one segment | The whole file is the known result. It costs time, never words. |
 | No segments for an automatic or unknown language, Japanese or Chinese | Letting each segment detect its own | A short piece can be taken for another language than the whole. |
-| Work starts once 60 ms after the stop are quiet | Decoding at the stop itself | A word still being said makes that transcript wrong for certain, and one decode runs at a time. |
-| An early transcript counts only if every sample after it is below the quiet line | Below the speech line | A level in between can be the soft end of a word. |
+| Work starts once 60 ms captured after the stop are quiet | Decoding at the stop itself, or on quiet from before it | A pause before the stop says nothing about what comes after, and nothing may leave the Mac on it. |
+| No early work when that quiet starts later than 60 ms after the stop | Starting whenever it gets quiet | A decode that starts late cannot pay off, and one runs at a time, so a miss would only cost time. |
+| Early work needs a proven room: 200 ms in a row at -45 dBFS or less, 20 dB below 100 ms of voice, and nothing much quieter anywhere | The release tail's noise floor | Without a pause the floor is the voice itself, and a soft word looked like the room. A lost hit is cheap, a lost word is not. |
+| An early transcript counts only if every sample after it is within 3 dB of that room | Within the tail's 6 dB, or -40 dBFS | A soft "s" can be 5 dB above a noisy room. |
+| The second press of a toggle is the end of the dictation, as a release is | Waiting for the key to come up | That press already ends the recording. |
+| No segments for Command Mode, conversations and transcription-only recordings | Cutting them and not using it | They keep the path they had. |
+| A silent segment is "not decoded", and a recording with no other text is transcribed whole | An empty text | The gate judges the whole recording, and a part it would reject can be speech once the rest is known. |
+| One decode at a time inside the engine | One at a time inside a dictation | After Escape the next dictation started its decode beside the old one. |
 | An early answer counts only for a request whose text and settings have the same bytes | Comparing the transcripts; comparing the provider order too | Screen terms, settings or the model can change during the tail as well. The measured order follows recent answers and says nothing about the request. |
-| A cancelled cleanup is in no provider ranking, first-token budget or hedge count | Counting how long it had waited | Being thrown away is not slowness. |
-| The early request waits for audio loud enough on its own for the silence gate | Running the gate on part of the recording | The gate can pass or reject soft speech only on the whole recording, and a rejected clip must never leave the Mac. |
+| A cleanup counts in the provider ranking, first-token budget and hedge count once it is used | Counting every answer, or how long a cancelled one had waited | Being thrown away is not slowness. |
+| The early request waits for one of the gate's own complete windows that is 1 dB louder than it asks | Running the gate on part of the recording | The gate can pass or reject soft speech only on the whole recording, and a rejected clip must never leave the Mac. |
 | `asrMs` and `llmMs` are what was waited for; early work has its own fields | The full duration of each | The stages must still add up to the total. |
-| Noise floor = the quietest average of 5 adjoining frames | The quietest single frame (2026-12-08) | One stray dip put the floor far below the room, and room noise then held the tail to its 600 ms cap. |
+| Noise floor = the third quietest frame of the whole recording once its room is shown, else the quietest | The quietest single frame (2026-12-08); an average of 5 adjoining frames | One stray dip put the floor far below the room, and room noise then held the tail to its 600 ms cap. An average has the voice in it when there is little room to hear, and the tail then ended in the middle of a word. |
 
 This replaces "Speculative cleanup is measured, not run" (2026-12-10) for engines with segments.
 Streaming engines still only measure.
