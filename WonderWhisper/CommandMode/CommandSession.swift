@@ -14,6 +14,8 @@ struct CommandSession: Equatable, Sendable {
     case noSpeech
     /// The writer failed. The words are kept.
     case writing
+    /// The writer's provider takes no more requests for the moment. The words are kept.
+    case busy
     /// The writer changed these locked words twice. The words and the draft are kept.
     case lock([String])
     /// The writer changed what the user said to leave alone. The words and the draft are kept.
@@ -63,6 +65,12 @@ struct CommandSession: Equatable, Sendable {
   private(set) var placeMismatch: CommandPlaceMismatch?
   /// Why the last paste was not sent, when there is something to say about it.
   private(set) var pasteProblem: String?
+  /// The web lookup of the newest answer that needed one, or that the user asked for.
+  private(set) var lookup: CommandLookup?
+  /// Facts that were put into drafts of this session.
+  private var facts: [FilledFact] = []
+  /// What was read for the writer besides the session's own text, unless the user took it out.
+  private(set) var references: [CommandReference] = []
   /// The session was opened again and the app does not tell its place yet.
   var isWaitingForPlace = false
   /// Words the user asked to keep, also those let go again.
@@ -74,6 +82,7 @@ struct CommandSession: Equatable, Sendable {
   private var cursor: Int?
   private var turnID = 1
   private var attempt = 0
+  private var nextLookupID = 0
   private var canExtendHandEdit = false
   /// The version the running request starts from.
   private var writingBase: Int?
@@ -91,6 +100,14 @@ struct CommandSession: Equatable, Sendable {
     let reading: CommandReading
     /// The state to show there.
     var state: State
+  }
+
+  /// A looked-up fact and the version whose gap it filled.
+  private struct FilledFact: Equatable {
+    let fact: CommandFact
+    let version: Int
+    /// As it was put in. Drafts can differ in the words around the gap.
+    let wordings: Set<String>
   }
 
   private struct LetGo: Equatable {
@@ -157,7 +174,8 @@ struct CommandSession: Equatable, Sendable {
   var canFlipReading: Bool { state == .ready && currentReading != nil }
   var canRetry: Bool {
     switch state {
-    case .failed(.writing), .failed(.stopped), .failed(.lock), .failed(.outsideScope):
+    case .failed(.writing), .failed(.busy), .failed(.stopped), .failed(.lock),
+         .failed(.outsideScope):
       return unansweredText != nil || failedReread != nil
     default: return false
     }
@@ -166,7 +184,9 @@ struct CommandSession: Equatable, Sendable {
   var lockedPhrases: [String] { phrases(lockedIn: cursor) }
   var canUnlock: Bool { isAtRest }
   var canEdit: Bool { isAtRest && cursor != nil }
-  var canPaste: Bool { hasPaste && !isWaitingForPlace }
+  /// Not while a fact is on its way into this draft: a paste now would send the brackets a moment
+  /// before it.
+  var canPaste: Bool { hasPaste && !isWaitingForPlace && !isLookingUp }
   /// Whether there is something to paste, now or once the app has told where.
   var hasPaste: Bool { isAtRest && pasteText != nil }
   /// Whether the next paste goes to a place the user still has to click.
@@ -288,11 +308,15 @@ struct CommandSession: Equatable, Sendable {
     partialLine = nil
   }
 
+  /// Whether the turn still has its one automatic second request.
+  var canWriteAgain: Bool { !hasWrittenAgain }
+
   /// Whether the refused answer to `ticket` may be asked for once more without the user: once a
   /// turn, whatever the reason. Nothing of that answer stays on screen.
   mutating func writeAgain(ticket: CommandTicket) -> Bool {
     guard isCurrent(ticket), !hasWrittenAgain else { return false }
     hasWrittenAgain = true
+    lookup?.isCarriedOver = true
     dropPartial(ticket: ticket)
     return true
   }
@@ -309,6 +333,7 @@ struct CommandSession: Equatable, Sendable {
     let base = writingBase
     let held = locks.indices.filter { isInForce(locks[$0], at: base) }
     append(answer.draft, origin: .turn(ticket.turn, reading: answer.reading, base: base))
+    placeLookup(answer, ticket: ticket)
     for lock in held where answer.releases.contains(where: locks[lock].isFor) {
       locks[lock].releasedIn.insert(ticket.turn)
     }
@@ -343,14 +368,16 @@ struct CommandSession: Equatable, Sendable {
     }
   }
 
-  mutating func writingFailed(ticket: CommandTicket) {
+  /// `isBusy`: the provider refused the request because of a rate limit.
+  mutating func writingFailed(ticket: CommandTicket, isBusy: Bool = false) {
     guard isCurrent(ticket) else { return }
+    let failure = State.failed(isBusy ? .busy : .writing)
     if let failed = exchanges.last, failed.change == .reread, let reading = failed.readAs,
        let cursor {
-      failedReread = FailedReread(version: cursor, reading: reading, state: .failed(.writing))
+      failedReread = FailedReread(version: cursor, reading: reading, state: failure)
     }
     abandonExchange()
-    state = .failed(.writing)
+    state = failure
   }
 
   /// Stops the answer being written and keeps the words.
@@ -410,6 +437,8 @@ struct CommandSession: Equatable, Sendable {
     self.hint = nil
     attempt += 1
     failedReread = nil
+    // One search at a time, and this answer may need one.
+    lookup = nil
     canExtendHandEdit = false
     pasteProblem = nil
     partial = nil
@@ -424,7 +453,9 @@ struct CommandSession: Equatable, Sendable {
     let edits = line(of: cursor).prefix { $0.isHandEdit }.count
     let isLastAnswer = line(of: cursor).dropFirst(edits).first?.id == answer.id
     switch (isLastAnswer, edits > 0) {
-    case (true, _): return versions[cursor].text == answer.text ? .none : .edited
+    case (true, _):
+      guard versions[cursor].text == answer.text else { return .edited }
+      return answer.isFilled ? .filled : .none
     // Also when the text is the same: a turn can have changed only what is locked.
     case (false, false): return .wentBack
     case (false, true): return .wentBackAndEdited
@@ -438,6 +469,7 @@ struct CommandSession: Equatable, Sendable {
   private mutating func abandonExchange() {
     partial = nil
     partialLine = nil
+    lookup = nil
     attempt += 1
     // What it was told still holds for the request that takes its place.
     if exchanges.last?.answer == nil {
@@ -518,6 +550,209 @@ struct CommandSession: Equatable, Sendable {
     return found.map(\.phrase)
   }
 
+  // MARK: - Looking up a fact
+
+  // A search belongs to the version whose answer left the gap and to what was made from it, not to
+  // what is on screen: looking at another draft neither ends it nor loses its result.
+
+  /// Whether a search is under way, for whichever draft.
+  var isSearching: Bool { lookup?.state == .searching }
+
+  /// Whether a search is under way for the draft on screen, or for the one being written.
+  var isLookingUp: Bool { isSearching && lookup?.gap.map(hasOpenGap) != false }
+
+  /// Whether the fact missing in the draft on screen can be searched for once more.
+  var canLookUpAgain: Bool {
+    state == .ready && (unfilledLookup == .failed || unfilledLookup == .stopped)
+  }
+
+  /// How the search ended whose gap the draft on screen still has open.
+  var unfilledLookup: CommandLookup.State? {
+    guard let lookup, let gap = lookup.gap, hasOpenGap(gap) else { return nil }
+    switch lookup.state {
+    // Found, and still open: the same gap a second time, which can be asked for again.
+    case .searching, .found: return nil
+    case .notFound, .failed, .stopped: return lookup.state
+    }
+  }
+
+  /// The gaps the writer left that the draft on screen still has, whatever was searched for.
+  var writtenGaps: [CommandLookup.Gap] {
+    guard let draft else { return [] }
+    let line = line(of: cursor)
+    return CommandGap.all(in: draft).compactMap { gap in
+      // The first that has it; one that came with the selection or was typed is not the writer's.
+      line.last { $0.text.contains(gap) }.flatMap { version in
+        version.turn.map { _ in CommandLookup.Gap(text: gap, version: version.id) }
+      }
+    }
+  }
+
+  /// The gap a click has searched for: the first, but not again one that nothing was found for.
+  /// One search at a time, also not while there is one for another draft.
+  var gapToOffer: CommandLookup.Gap? {
+    guard state == .ready, !isSearching, !canLookUpAgain else { return nil }
+    let given = unfilledLookup == nil ? nil : lookup?.gap
+    return writtenGaps.first {
+      $0.text != given?.text && !CommandLookupQuery.words(of: $0.text).isEmpty
+    }
+  }
+
+  /// Whether the writer left a gap that the draft on screen still has.
+  var hasWrittenGap: Bool {
+    func hasGap(_ text: String) -> Bool { text.contains(CommandAnswerParser.gapStart) }
+    return draft.map(hasGap) == true
+      && line(of: cursor).contains { $0.turn != nil && hasGap($0.text) }
+  }
+
+  /// The pages behind the looked-up facts that the draft on screen still has.
+  var sources: [CommandSource] {
+    guard let draft else { return [] }
+    let filled = facts.filter {
+      isMade(cursor, from: $0.version) && $0.wordings.contains(where: draft.contains)
+    }
+    return filled.flatMap(\.fact.sources).reduce(into: []) { all, one in
+      if !all.contains(where: { $0.host == one.host }) { all.append(one) }
+    }
+  }
+
+  /// The search for `gap` starts for the answer to `ticket`, which is still arriving. One per
+  /// answer: a search that the refused answer started goes on if this one lacks the same thing,
+  /// and makes way if not.
+  mutating func beginLookup(for ticket: CommandTicket, gap: String) -> CommandLookup? {
+    guard ticket.attempt == attempt, state == .writing else { return nil }
+    if let running = lookup {
+      guard running.isCarriedOver else { return nil }
+      if CommandGap.isSame(running.words, as: CommandLookupQuery.words(of: gap)) {
+        lookup?.isCarriedOver = false
+        return nil
+      }
+    }
+    lookup = newLookup(for: ticket, gap: gap)
+    return lookup
+  }
+
+  /// The same search again, after it failed or was stopped.
+  mutating func retryLookup() -> CommandLookup? {
+    guard canLookUpAgain, let gap = lookup?.gap else { return nil }
+    return search(for: gap)
+  }
+
+  /// The search for a gap of the draft on screen.
+  mutating func beginLookup(for gap: CommandLookup.Gap) -> CommandLookup? {
+    guard state == .ready, !isSearching, writtenGaps.contains(gap) else { return nil }
+    return search(for: gap)
+  }
+
+  private mutating func search(for gap: CommandLookup.Gap) -> CommandLookup? {
+    lookup = newLookup(for: CommandTicket(turn: turnID, attempt: attempt), gap: gap.text)
+    lookup?.gap = gap
+    return lookup
+  }
+
+  private mutating func newLookup(for ticket: CommandTicket, gap: String) -> CommandLookup {
+    nextLookupID += 1
+    return CommandLookup(
+      id: nextLookupID, ticket: ticket, words: CommandLookupQuery.words(of: gap)
+    )
+  }
+
+  /// The search came to its end. What it found goes into the version with the gap and into those
+  /// made from it that still have it, on screen or not, and into no other.
+  mutating func finishLookup(_ outcome: CommandLookupOutcome, id: Int) {
+    guard var ended = lookup, ended.id == id, ended.state == .searching,
+          let gap = ended.gap else { return }
+    switch outcome {
+    case .notFound: ended.state = .notFound
+    case .failed: ended.state = .failed
+    case .found(let fact):
+      // All of them first: which words are locked in one can depend on the text of another.
+      let texts = versions.indices.compactMap { version -> (version: Int, text: String)? in
+        guard isMade(version, from: gap.version) else { return nil }
+        return filled(versions[version].text, gap: gap.text, with: fact, in: version)
+          .map { (version, $0) }
+      }
+      let wordings = texts.map {
+        CommandGap.wording(of: fact.text, for: gap.text, in: versions[$0.version].text)
+      }
+      for (version, text) in texts {
+        versions[version].text = text
+        versions[version].isFilled = true
+      }
+      ended.state = texts.isEmpty ? .notFound : .found(fact)
+      if !texts.isEmpty {
+        facts.append(FilledFact(fact: fact, version: gap.version, wordings: Set(wordings)))
+      }
+    }
+    lookup = ended
+  }
+
+  /// The user gives the search up that the draft on screen waits for.
+  mutating func stopLookup() {
+    guard state != .writing, isLookingUp else { return }
+    lookup?.state = .stopped
+  }
+
+  /// Ties the search to the gap it was started for. When the finished answer does not have that
+  /// one, the search ends: what it finds belongs nowhere else.
+  private mutating func placeLookup(_ answer: CommandAnswer, ticket: CommandTicket) {
+    guard let search = lookup, search.ticket == ticket else { return }
+    let gaps = CommandGap.allNew(in: answer.draft, since: writingBase.map { versions[$0].text })
+    if let cursor, let gap = gaps.first(where: {
+      CommandGap.isSame(search.words, as: CommandLookupQuery.words(of: $0))
+    }) {
+      lookup?.gap = CommandLookup.Gap(text: gap, version: cursor)
+    } else {
+      lookup = nil
+    }
+  }
+
+  /// `draft` with the fact in place of the gap, unless that would touch what `version` has locked.
+  private func filled(
+    _ draft: String, gap: String, with fact: CommandFact, in version: Int
+  ) -> String? {
+    CommandGap.filling(gap, with: fact.text, in: draft, keeping: phrases(lockedIn: version))
+  }
+
+  /// What was typed in the draft on screen, when that was before it had shown the fact.
+  private func refilled(_ draft: String) -> String {
+    guard let lookup, let gap = lookup.gap, case .found(let fact) = lookup.state,
+          let cursor, isMade(cursor, from: gap.version) else { return draft }
+    return filled(draft, gap: gap.text, with: fact, in: cursor) ?? draft
+  }
+
+  /// Whether the draft on screen is the one that was left with `gap`, or made from it, and still
+  /// has it.
+  private func hasOpenGap(_ gap: CommandLookup.Gap) -> Bool {
+    isMade(cursor, from: gap.version) && draft?.contains(gap.text) == true
+  }
+
+  /// Whether `version` is `origin` or was made from it.
+  private func isMade(_ version: Int?, from origin: Int) -> Bool {
+    line(of: version).contains { $0.id == origin }
+  }
+
+  // MARK: - What was read for the writer
+
+  mutating func add(_ reference: CommandReference) {
+    guard state != .closed else { return }
+    references.removeAll { $0.kind == reference.kind }
+    references.append(reference)
+  }
+
+  var canRemoveReferences: Bool {
+    switch state {
+    case .pasting, .pasted, .closed: return false
+    default: return true
+    }
+  }
+
+  /// The user takes it out: no later request has it.
+  mutating func removeReference(_ kind: CommandReference.Kind) {
+    guard canRemoveReferences else { return }
+    references.removeAll { $0.kind == kind }
+  }
+
   // MARK: - Versions
 
   /// Shows the version before the one on screen. Only looks: nothing else changes, and stepping
@@ -535,13 +770,18 @@ struct CommandSession: Equatable, Sendable {
 
   /// The user's own typing. One stretch of typing is one version.
   mutating func edit(_ text: String) {
+    // Typed into a text that had not shown the fact yet.
+    let text = refilled(text)
     guard canEdit, let cursor, versions[cursor].text != text else { return }
+    let wasLookingUp = isLookingUp
     if canExtendHandEdit, versions[cursor].isHandEdit {
       versions[cursor].text = text
     } else {
       append(text, origin: .hand(base: cursor))
       canExtendHandEdit = true
     }
+    // The user typed over the gap: the fact is not wanted any more.
+    if wasLookingUp, !isLookingUp { lookup = nil }
   }
 
   private mutating func move(to index: Int) {
@@ -576,8 +816,10 @@ struct CommandSession: Equatable, Sendable {
   mutating func finishPaste(_ outcome: PasteOutcome) {
     guard state == .pasting else { return }
     switch outcome {
-    case .confirmed: state = .pasted(confirmed: true)
-    case .unconfirmed: state = .pasted(confirmed: false)
+    case .confirmed, .unconfirmed:
+      state = .pasted(confirmed: outcome == .confirmed)
+      // One that ran for another draft.
+      if isSearching { lookup = nil }
     case .refused(let mismatch):
       placeMismatch = mismatch
       state = stateBeforePaste
@@ -591,6 +833,7 @@ struct CommandSession: Equatable, Sendable {
   mutating func close() {
     guard state != .pasting else { return }
     if state == .writing { abandonExchange() }
+    if isSearching { lookup = nil }
     turnID += 1
     canExtendHandEdit = false
     if isPasted { return }

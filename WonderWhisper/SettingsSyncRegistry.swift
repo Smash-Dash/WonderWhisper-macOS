@@ -68,6 +68,8 @@ enum SettingsSyncRegistry {
     Setting("simple.dictation.settings", .prompts, .json(.promptSettings)),
     Setting("simple.command.settings", .prompts, .json(.promptSettings)),
     Setting("simple.dictation.promptTemplates", .prompts, .json(.promptTemplates)),
+    Setting(CommandContextPreferences.Key.looksUpFacts, .prompts, .bool),
+    Setting(CommandContextPreferences.Key.excludedApps, .prompts, .strings),
 
     // Favorite and custom models
     Setting("simple.openrouter.favorites", .models, .json(.favoriteModels)),

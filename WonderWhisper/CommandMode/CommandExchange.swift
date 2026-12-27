@@ -33,8 +33,6 @@ struct CommandAnswer: Equatable, Sendable {
   var reading: CommandReading?
   /// The whole new draft, also when the answer only had edits.
   var draft: String
-  /// A public fact the model asked for instead of guessing. The draft has a visible gap there.
-  var lookup: String?
   var form = Form.whole
   /// Words this turn asked to keep, which are in the draft.
   var locks: [String] = []
@@ -43,7 +41,7 @@ struct CommandAnswer: Equatable, Sendable {
 }
 
 /// One state of the text. Versions are never removed, and never changed once another one follows
-/// them.
+/// them, except that a looked-up fact takes the place of its gap in each that has it.
 struct CommandVersion: Equatable, Sendable, Identifiable {
   enum Origin: Equatable, Sendable {
     /// The text that was selected when the session started.
@@ -58,6 +56,8 @@ struct CommandVersion: Equatable, Sendable, Identifiable {
   let id: Int
   var text: String
   let origin: Origin
+  /// Whether a looked-up fact has taken the place of a gap in it.
+  var isFilled = false
 
   /// The version it was made from; nil when there was none.
   var base: Int? {
@@ -97,6 +97,8 @@ struct CommandExchange: Equatable, Sendable {
     /// The same, and typed in it first.
     case wentBackAndEdited
     case edited
+    /// A gap the last answer left was filled in with what a search found.
+    case filled
     /// The same words again, because the user said they were read the wrong way.
     case reread
   }

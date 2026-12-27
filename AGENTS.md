@@ -192,8 +192,8 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   one exception is the cut to half the size when a session passes the character limit.
 - The writer proposes, the app decides (issue #225). `CommandAnswerParser` reads an answer,
   `CommandAnswerResolver` checks it against the draft the request was made from and gives back the
-  next draft or refuses all of it. `CommandDraftBlocks` numbers the lines and applies edits: it
-  copies every block no edit names. Never let text of an answer reach the session another way.
+  next draft or refuses all of it. `CommandDraftBlocks` labels the lines ("[b4] ") and applies edits: it
+  copies every block no edit names. Never read a bare number as a label: it can be a list number. Never let text of an answer reach the session another way.
   What the panel shows of an arriving answer (`preview(of:)`) is held to the same rules.
 - `CommandTagPieces` finds what is left of a tag in a text: the exact names in capitals, and a cut or
   misspelt closing tag at the end. Everything of an answer that becomes text goes through it before
@@ -201,6 +201,10 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
 - An answer states what it may change in `<SCOPE>` before its text. `CommandSpokenCue` reads the
   user's own words, in English, as a second check: a lock, a release and "leave the rest alone"
   count only when they were said. Never decide any of the three from the answer or context alone.
+- `CommandAnswerCheck` looks for slips in an answer that keeps every rule: `CommandLostLine` (a line
+  that is gone or doubled unasked) and `CommandGuessedFact`. They use the turn's one second request,
+  never look at an answer when none is left, and so never refuse a turn. Whatever is added there
+  must not hit an ordinary turn.
 - Locks belong to the session (`CommandSession.lockedPhrases`), are compared byte for byte and
   checked in every finished answer. Spelling rules never touch locked words.
 - A turn sends one request. A refused answer, whatever the reason, may cost one more by itself
@@ -224,6 +228,23 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   as `CommandExposure` lasts: one per opening of a session, ended when it is pasted, closed or
   cancelled and at quit. A place is read only once earlier ends are through. New browsers go in `AppAccessibilitySwitch.browsers`. Never set
   `AXEnhancedUserInterface` anywhere else, and never turn it off when it was on before.
+- A web lookup (issue #226) is a second request, only for a turn whose own words ask for a fact.
+  The gap in the draft is the request: `CommandLookupQuery` takes its words from the brackets, and
+  is the only source of them. `startsByItself` decides whether that needs a click; give it nothing
+  but the gap and the turns being answered. There is no `<LOOKUP>` tag; an echoed one is dropped. `CommandFact` is the only way of a result into a
+  draft, through `CommandGap.filling` and the block edits. `CommandSession` says which search is
+  current; the controller cancels every other one. A search belongs to a version and its
+  descendants (`line(of:)`), never to `cursor`: only `isSearching` is about the search itself, all
+  the panel asks is about the draft on screen. Its result goes only into the gap it was started
+  for; a search of a refused answer is `isCarriedOver` until the next answer turns out to lack the
+  same thing. `CommandSpokenCue.noLookup` and `noNotes` are the refusals ("don't look it up"); they
+  win over every cue. `CommandGuessedFact` asks once more for an answer with a fact from memory in such a turn; it uses the turn's one second request and never refuses.
+- Context besides the field is a `CommandReference`: `CommandSurroundings` reads it during the first
+  turn (`CommandWindowTextReader`, or `CommandBeeperReader`) and is never waited for;
+  `CommandNotesReader` runs when a turn asks for notes. New sources belong there: escaped, listed in
+  the panel, removable, off for excluded apps, gated by `ContextPrivacyGate`, and not in History.
+  Never ask an element for its value or description before its role and subrole have passed the
+  gate: `ScriptedAXElement.wasRead` tells in tests.
 - Every recording has one owner: the History entry of a session with one turn, or nobody, and then
   `CommandModeController` deletes it.
 - `CommandPanelContent` decides what the panel shows, `CommandPanelCopy` holds every line of text,
@@ -233,11 +254,14 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   the real panel far off screen; `CommandPanelRenderTests` draws every state with
   `TEST_RUNNER_WW_RENDER_DIR`.
 - One `[CommandTiming]` log line per turn has key-up to panel, transcript, first text and ready, in
-  milliseconds, whether it was answered with edits, and how many requests it took. Never log what
-  was said or written.
+  milliseconds, whether it was answered with edits, and how many requests it took. A lookup adds
+  `[CommandLookup]` and a read of the window `[CommandWindowText]`, numbers only as well. Never log
+  what was said, written, read or searched for.
 - `Scripts/eval-command-mode.sh` runs the scripted sessions (`CommandSessionEvalCases`) against
   real models with `OPENROUTER_API_KEY` from the environment. It costs money and never runs in
-  `Scripts/check.sh`. Run it after changing the rules in `CommandPrompt`.
+  `Scripts/check.sh`. Run it after changing the rules in `CommandPrompt`. Never give a key to
+  xcodebuild (`TEST_RUNNER_…`): it writes the environment of the tests into the result bundle. The
+  script hands it over through a named pipe and searches what the run left behind.
 
 ### Command Mode Memory
 What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.md`).
@@ -602,12 +626,12 @@ builds that lack them; use `isOnOrAfter` / `isOnOrBefore` (`DateOrdering.swift`)
 - Command Mode has its own model, reasoning, routing and timeout (issue #223), on the same
   gateways. `CommandLLMPreferences` holds what the user chose (`command.llm.*`, absent until
   chosen) and `CommandLLMSettings.resolve` turns it into what is sent; read
-  `DictationViewModel.commandLLMSettings`, never the keys. Defaults: `moonshotai/kimi-k3.2-flash`,
+  `DictationViewModel.commandLLMSettings`, never the keys. Defaults: `openai/gpt-6.2-sol`,
   reasoning low, routing auto (sent as `latency`), 10 s. While no Command model is chosen and
   dictation runs on a `vercel:` or `local:` model, commands use dictation's model and timeout,
   even with an OpenRouter key saved: text never moves to another provider unasked.
-  OpenRouter lists reasoning as mandatory for Kimi K3.2 Flash, low as its lowest level and its
-  maximum as the default, so the resolver never returns "omit" or a level below low for it
+  OpenRouter lists reasoning as mandatory for GPT-6.2 Sol and Kimi K3.2 Flash, low as their lowest
+  level and more as their default, so the resolver never returns "omit" or a level below low for them
   (`reasoningLevels(for:)`). Dictation never reads `command.llm.*` and Command never reads
   `llm.openrouter.*`; keep it that way (`CommandLLMSettingsTests` compares the encoded requests).
   Reprocess and Compare Models use the settings of the entry's own kind.
@@ -712,6 +736,10 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   deleted and exported; "Learn from my changes" is stored for the learning step that follows
   (`command.memory.learning`). An unused learnt memory now goes 90 days after it was saved as
   dormant, so several can be kept after a long absence.
+- 2026-12-26 (#226) Command Mode looks up a public fact on the web when a turn asks for one, with only
+  the words in the draft's brackets, and shows its source; it also knows the text around the field, the open
+  Beeper chat and, when asked, Obsidian notes. New settings: "Look up information on the web" and
+  "Excluded apps".
 - 2026-12-26 (#225) Command Mode edits only the lines a request is about: the writer names them and
   the app copies the rest byte for byte or refuses the answer. "Don't change …" keeps words until
   the user lets them go, by voice or in the panel. A refused answer is asked for once more. New `CommandDraftBlocks`, `CommandEdit`,

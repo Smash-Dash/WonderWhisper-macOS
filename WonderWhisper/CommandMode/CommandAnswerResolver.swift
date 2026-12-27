@@ -51,6 +51,10 @@ struct CommandAnswerResolver: Sendable {
   /// Words the user named to stay. An answer says so last, and its text is on screen before that.
   private let saidToStay: [String]
   private let readAs: CommandReading?
+  /// The turns being answered.
+  private let spoken: [String]
+  /// Whether they can need a search at all. Asked with every piece of an answer.
+  private let mayLookUp: Bool
   /// The request asked for the whole text because edits had failed: locked blocks are put back.
   private var restoresLocked: Bool
   /// The blocks the refused answers before this one named. A whole text that names none itself is
@@ -66,11 +70,12 @@ struct CommandAnswerResolver: Sendable {
     draftNumber = exchange.draftNumber
     locks = exchange.locks
     letGo = exchange.letGo
-    let spoken = exchange.spoken.map(\.transcript)
+    spoken = exchange.spoken.map(\.transcript)
     cue = CommandSpokenCue(turns: spoken)
     saidToStay = cue.namedToStay(in: exchange.start ?? "")
     pieces = CommandTagPieces(draft: exchange.start, spoken: spoken)
     readAs = exchange.readAs
+    mayLookUp = exchange.readAs != .content && cue.asksForLookup
     restoresLocked = exchange.hint == .wholeText
     statedBefore = exchange.named
     self.spellingRules = spellingRules
@@ -82,16 +87,25 @@ struct CommandAnswerResolver: Sendable {
   /// What judges the answer to the one automatic second request after `refusal`; nil when asking
   /// again would not help.
   func forSecondTry(after refusal: Refusal, to raw: String) -> CommandAnswerResolver? {
+    var second = forSecondTry(afterSlipIn: raw)
+    guard refusal == .unusable else { return second }
+    // Without a draft there were no edits to go wrong, only the text itself.
+    guard hasDraft || raw.contains(where: { !$0.isWhitespace }) else { return nil }
+    second.restoresLocked = true
+    return second
+  }
+
+  /// The same when `raw` had the right form and nothing was refused, but it has to be written
+  /// again. `isScopeInDoubt`: it was probably about the wrong blocks, which must not bind the next.
+  func forSecondTry(
+    afterSlipIn raw: String, isScopeInDoubt: Bool = false
+  ) -> CommandAnswerResolver {
     let parts = parts(of: raw)
     var second = self
     second.askedBefore = rules(for: parts).asked.filter {
       CommandLockedPhrase.contains($0, in: base ?? "")
     }
-    second.statedBefore = named(in: parts)
-    guard refusal == .unusable else { return second }
-    // Without a draft there were no edits to go wrong, only the text itself.
-    guard hasDraft || raw.contains(where: { !$0.isWhitespace }) else { return nil }
-    second.restoresLocked = true
+    if !isScopeInDoubt { second.statedBefore = named(in: parts) }
     return second
   }
 
@@ -178,7 +192,7 @@ struct CommandAnswerResolver: Sendable {
     guard let draft = parts.draft else { return .nothingNew }
     // Which of its lines will be used is only known at the end.
     guard parts.scope ?? .all == .all else { return .draft }
-    let text = withoutNumbers(draft)
+    let text = withoutLabels(draft)
     // Until its end the words that stay can still come.
     return parts.isDraftOpen || keepsAll(text) ? .text(Partial(text: text)) : .draft
   }
@@ -208,6 +222,18 @@ struct CommandAnswerResolver: Sendable {
     return saidToStay.filter { phrase in
       !letGo.contains { phrase.contains($0) || $0.contains(phrase) }
     }
+  }
+
+  /// The first gap of an answer that may be searched for without a click, as soon as it is there.
+  func gapToSearch(in raw: String) -> String? {
+    guard mayLookUp, raw.contains(CommandAnswerParser.gapStart),
+          case .text(let partial) = preview(of: raw) else { return nil }
+    return CommandGap.allNew(in: partial.text, since: base).first(where: startsByItself)
+  }
+
+  /// Whether the turns being answered allow the search for `gap` to start by itself.
+  func startsByItself(_ gap: String) -> Bool {
+    mayLookUp && CommandLookupQuery.startsByItself(gap, asked: spoken)
   }
 
   // MARK: - The finished answer
@@ -298,10 +324,8 @@ struct CommandAnswerResolver: Sendable {
   ) throws -> CommandAnswer {
     guard hasDraft else {
       let text = parts.draft ?? parts.plainText ?? (try? apply(parts.edits, of: parts).text)
-      guard var draft = text.map({ spelled($0, keeping: kept) })
-              ?? parts.lookup.map({ _ in "" }) else { throw Refusal.unusable }
-      if let gap = gap(for: parts, in: draft) { draft += (draft.isEmpty ? "" : " ") + gap }
-      return CommandAnswer(draft: draft, lookup: parts.lookup)
+      guard let text else { throw Refusal.unusable }
+      return CommandAnswer(draft: spelled(text, keeping: kept))
     }
     guard !parts.hasUnreadableScope else { throw Refusal.unusable }
     if claimsTooMuch(parts) { throw Refusal.outsideScope }
@@ -321,7 +345,6 @@ struct CommandAnswerResolver: Sendable {
     if let draft = parts.draft ?? parts.plainText {
       return try whole(draft, of: parts, keeping: kept, restoring: restoresLocked)
     }
-    if let lookup = parts.lookup { return try lookupAlone(lookup, of: parts) }
     // Nothing about the text was asked, or only that some of it stays.
     if parts.scope == .nothing || settlesLocks, !isStale(parts) {
       return try edited([], of: parts, keeping: kept)
@@ -332,33 +355,23 @@ struct CommandAnswerResolver: Sendable {
   private func edited(
     _ edits: [CommandEdit], of parts: CommandAnswerParser.Parts, keeping kept: [String]
   ) throws -> CommandAnswer {
-    var edits = try spelled(edits.map { edit in
-      CommandEdit(place: edit.place, text: withoutNumbers(edit.text, at: edit.place))
+    let edits = try spelled(edits.map { edit in
+      CommandEdit(place: edit.place, text: withoutLabels(edit.text, at: edit.place))
     }, of: parts, keeping: kept)
-    if let last = edits.lastIndex(where: { !$0.text.isEmpty }),
-       let gap = gap(for: parts, in: edits.map(\.text).joined(separator: "\n")) {
-      edits[last].text += " " + gap
-    }
     let draft = edits.isEmpty ? blocks.text : try apply(edits, of: parts).text
-    return CommandAnswer(
-      draft: draft, lookup: parts.lookup, form: .edits(edits, scope: parts.scope ?? .nothing)
-    )
+    return CommandAnswer(draft: draft, form: .edits(edits, scope: parts.scope ?? .nothing))
   }
 
   private func whole(
     _ draft: String, of parts: CommandAnswerParser.Parts, keeping kept: [String], restoring: Bool
   ) throws -> CommandAnswer {
-    let rewritten = CommandDraftBlocks(withoutNumbers(draft))
+    let rewritten = CommandDraftBlocks(withoutLabels(draft))
     let locked = !restoring ? [] : kept.filter {
       !CommandLockedPhrase.isKept($0, from: blocks.text, to: rewritten.text)
     }
     let scope = parts.scope ?? .all
-    func asWritten() -> CommandAnswer {
-      var text = spelled(rewritten.text, keeping: kept)
-      if let gap = gap(for: parts, in: text) { text += " " + gap }
-      return CommandAnswer(draft: text, lookup: parts.lookup)
-    }
-    guard scope != .all || !locked.isEmpty else { return asWritten() }
+    let asWritten = CommandAnswer(draft: spelled(rewritten.text, keeping: kept))
+    guard scope != .all || !locked.isEmpty else { return asWritten }
     let protected = locked.reduce(into: Set<Int>()) { $0.formUnion(blocks.numbers(containing: $1)) }
     do {
       let edits = try blocks.edits(toward: rewritten, within: scope, keeping: protected)
@@ -374,26 +387,8 @@ struct CommandAnswerResolver: Sendable {
     } catch is CommandEditError {
       // With everything allowed only the locks are in the way, and those are checked next.
       guard scope == .all else { throw Refusal.outsideScope }
-      return asWritten()
+      return asWritten
     }
-  }
-
-  /// A request for a fact that came without a text: its gap goes to the end of the last block
-  /// that may change.
-  private func lookupAlone(
-    _ lookup: String, of parts: CommandAnswerParser.Parts
-  ) throws -> CommandAnswer {
-    let scope = parts.scope ?? .all
-    guard let number = (1...blocks.blocks.count).last(where: scope.allows(block:)),
-          let text = blocks.text(of: number...number) else { throw Refusal.unusable }
-    var parts = parts
-    parts.scope = scope
-    let separator = text.last?.isWhitespace == true ? "" : " "
-    let edit = CommandEdit(
-      place: .replacing(number...number), text: text + separator + gap(lookup)
-    )
-    guard let applied = try? apply([edit], of: parts) else { throw Refusal.unusable }
-    return CommandAnswer(draft: applied.text, lookup: lookup)
   }
 
   private func apply(
@@ -425,22 +420,14 @@ struct CommandAnswerResolver: Sendable {
 
   // MARK: - Text
 
-  /// `text` without the block numbers the writer copied along, going by where it belongs.
-  private func withoutNumbers(_ text: String, at place: CommandEdit.Place? = nil) -> String {
+  /// `text` without the block labels the writer copied along, going by where it belongs.
+  private func withoutLabels(_ text: String, at place: CommandEdit.Place? = nil) -> String {
     switch place {
-    case .replacing(let range): return blocks.withoutNumbers(text, startingIn: range)
-    case .after(let block): return blocks.withoutNumbers(text, startingIn: block...(block + 1))
-    case nil: return blocks.withoutNumbers(text)
+    case .replacing(let range): return blocks.withoutLabels(text, startingIn: range)
+    case .after(let block): return blocks.withoutLabels(text, startingIn: block...(block + 1))
+    case nil: return blocks.withoutLabels(text)
     }
   }
-
-  /// The gap for a fact that has to be looked up, when the text has none.
-  private func gap(for parts: CommandAnswerParser.Parts, in text: String) -> String? {
-    guard let lookup = parts.lookup, !text.contains(CommandAnswerParser.gapStart) else { return nil }
-    return gap(lookup)
-  }
-
-  private func gap(_ lookup: String) -> String { "\(CommandAnswerParser.gapStart) \(lookup)]" }
 
   /// `text` with the user's spelling rules applied, except to lines where that would change
   /// words that stay as they are.

@@ -3,6 +3,14 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-27: Command Mode's default model (issue #226)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| Default `openai/gpt-6.2-sol` with reasoning low | Stay with `moonshotai/kimi-k3.2-flash` | In runs with real models Sol had 96 of 96 turns with edits right, Kimi 82 of 90 in the last run it could finish. The draft was ready after 0.93 s against 0.80 s (medians). OpenRouter lists four companies that serve Sol and one that serves Kimi: in the second run 133 of Kimi's 162 requests were refused with HTTP 429, and nothing could take over. Sol costs more: $2 and $10 per million tokens in and out, against $0.30 and $1.20. |
+| Only where no model was chosen | Move everybody | A choice stays a choice, Kimi included. Dictation keeps its own model. |
+| After a rate limit the panel says that the model is busy | Send the turn to a second model; wait and send it again | A default with several providers rarely runs into one. Such a limit counts per minute, so a short wait would mostly end in the same answer. |
+
 ## 2026-12-27: The Memory page (issue #227)
 
 | Choice | Rejected | Why |
@@ -18,6 +26,40 @@ in [spec.md](spec.md).
 | Outlines around controls ignore clicks (`surfaceOutline`) | A thin border as an overlay | On macOS 26 such a border takes every click inside it at some heights. Undo and Dismiss were dead there, but not on macOS 27, where the tests run. |
 | No memories are shown while the store cannot be used | Show them without their controls | The banner says that none is used, and nothing done to them could be saved. |
 | The learning switch stays on each Mac | Sync it | Memories are not synced either, and turning off a request must not depend on iCloud. |
+
+## 2026-12-26: Command Mode's web lookup and context (issue #226)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| A lookup is a request of its own, with the fixed rules and the search words only | Give the writer the search tool | The writer has read the screen, messages and notes. With the tool it could send any of that to a search. It would also cost every turn time. |
+| The words in the brackets are what is searched for, and the result goes there only | A search request beside the brackets (`<LOOKUP>`); the spoken sentence when the wording cannot be used | Two things can say different things: opening hours landed in the gap for the address, and a sentence took along what else was said in it. The user sees the brackets, so they see what is sent. |
+| By itself a search starts only for words of that very turn | Words of the whole session | A page on the screen could name a town the user had spoken of earlier, and the search went there. |
+| A search needs a cue in the words of that turn, or a click on "Look it up" | Search whenever the writer asks; a longer list of cues in every language | The same reason: the writer's wish can come from the screen. A click is a clear yes and needs no list. |
+| "Don't look it up" rules out a search for the whole turn, and "don't use my notes" the notes | Drop only the words after "don't"; a longer grammar | "Don't look it up, just leave a gap for the address" names the address again. When in doubt nothing is sent or read, and "Look it up" is one click away. Only small words may stand between the "don't" and the cue, so "don't forget to look it up" still asks. |
+| A search of a refused answer goes on only for the same words | Its result goes into the first new gap of the accepted answer | A refused answer can have started a search for something else. A second search costs less than an address in the place of the opening hours. |
+| What an element is gets read before its text, in a request of its own | Ask for all of it at once and drop a password | An app should never be asked for a password. It costs one more round trip for each piece of text, inside the same 1.5 seconds. |
+| A fact from the model's memory is recognised by its numbers and names, and asked for again | Trust the rule in the prompt; refuse at once; show a warning | A model that is sure of itself ignores the rule (2 of 18 facts in the first run with real models). Both were right, but nothing would say that nobody checked. It costs a second request only then. |
+| Times, dates and spoken amounts are not checked once the request holds one | Know every way to write them | "Use 24-hour times" makes 09:00 of 9 am. Asking again for a right answer costs time in a turn where nothing was wrong. |
+| The check for facts from memory only asks once more and never refuses a turn | Refuse a second answer that still has the fact | It can be wrong, and the model that is now the default wrote no such fact in either run. A turn that ends with nothing is worse than a guess that gets through. |
+| Lines are labelled "[b4]", and only that is read as a label | "4\| "; the same with a clearer rule | In the first run with real models one took the numbers of a list for those of the lines and lost its first item, 2 times in 3. A list number can no longer pass for a label. An answer with bare numbers costs a second request. |
+| A line that is lost or doubled is asked about once, unless a word of the turn asks for it | Ask after every removal; refuse it; leave it to the bar beside the change | "Remove the last point" is common and has to stay one request. A lost line in a long list is easy to miss. |
+| Only a line with nothing in its place counts as lost, and only in a turn in English | Compare the number of lines; ask in every language | An ordinary edit must never cost a second request. A line that another one replaced wrongly gets through; the bar beside the change shows it. |
+| The second answer is taken when it leaves the line out again | Refuse it | No list of words is complete. Twice the same answer most likely means that it was asked for. |
+| "My address" and "her number" start no search by themselves, said in the turn or in the brackets | Treat them like any address | No page has them, and a private person's details are not looked up unasked. |
+| "Look it up" sends the words in the brackets as they are | Only words that were spoken; the turn that left the brackets | The user sees them and says yes. Nothing they cannot see goes along, not even invisible characters. |
+| Exa by name, five results, one use | OpenRouter's choice of engine | OpenRouter documents the limit on searches for Exa; a provider's own search mostly ignores it. |
+| The answer is not streamed | Fill the gap as it arrives | OpenRouter documents the source pages for whole answers only, and a fact without its page is not used. |
+| The model names its page, and it counts only when the search reports the same one | Take every page; take the model's word | The search can report pages the answer does not rest on, and a model can invent an address. |
+| Return waits for the search | Paste with the brackets; paste as soon as the fact arrives | Someone who presses Return too early would send "[look up: …]" to a person. A paste by itself later could land when the user is elsewhere. Esc frees Return at once. |
+| The fact is put into the same draft | A draft of its own | A draft nobody asked for between two turns would only be in the way. |
+| A search belongs to the draft with the brackets and those made from it | End it when another draft is shown; fill the draft on screen | Looking at another draft changes nothing, a search included. Drafts keep their numbers, so a later one need not come from the one with the brackets, and the same words there can mean something else. |
+| One search at a time in a session | One for each draft | It has 8 seconds at most, and the panel has one line for it. |
+| A new turn ends the search when its words are sent | Fill the gap in the answer to the new turn | That answer is a new draft, in which the gap may mean something else. |
+| Window text is read outwards from the field, backwards from the end of long lists | The whole window from the top; more OCR | The message being answered is next to the field. Of a list of thousands only the last page is asked for. |
+| Window text is read after the selection and the field, and dropped when it is late | Wait for it; add it to a later turn | The main worry is speed. What the paste guard needs comes first. |
+| A chat in Beeper needs exactly one chat with the title of the window | The most recent chat; a partial match | Beeper does not say which chat is open. Another person's messages in a reply are worse than none. |
+| History keeps the request without window text, messages and notes | Keep all that was sent | Other people's words would be copied into every entry, and with sync to every Mac. |
+| Excluded apps still have their selection read | Read nothing there | Selecting text and asking for a change is an explicit act, and without it Command Mode would do nothing in these apps. |
 
 ## 2026-12-26: Command Mode's enforced edits and kept words (issue #225)
 
@@ -92,7 +134,7 @@ in [spec.md](spec.md).
 | Choice | Rejected | Why |
 |---|---|---|
 | New `command.llm.*` keys, absent until the user chooses | Copy dictation's values into them at the first launch; move dictation to new keys | A copy would freeze today's dictation model as a Command choice nobody made. Dictation's keys and requests stay exactly as they were. |
-| Default `moonshotai/kimi-k3.2-flash` with reasoning low | Follow the dictation model | A command writes new text and gains from a little reasoning; cleanup wants none. |
+| Default `moonshotai/kimi-k3.2-flash` with reasoning low (changed on 2026-12-27, see below) | Follow the dictation model | A command writes new text and gains from a little reasoning; cleanup wants none. |
 | With dictation on a Vercel or local model, Command follows dictation's model until one is chosen, even with an OpenRouter key saved | Use the default whenever an OpenRouter key is saved; always follow dictation | Someone who keeps dictation local or on Vercel must not have commands sent to OpenRouter by an update. |
 | Routing "Auto" asks for `latency` | No preference, as for other requests; switch to `throughput` over 150 words as dictation does | The default model was chosen for its speed, which was measured with `latency`. The length is not known when a session resolves its settings, and commands are mostly short. |
 | While it follows dictation, an unchosen timeout is dictation's too | Always 10 s | A user who raised the timeout for a slow local model needs it for commands on that model as well. |

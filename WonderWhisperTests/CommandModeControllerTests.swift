@@ -42,6 +42,13 @@ final class CommandModeFixture {
     private var _probed = SelectionCopyFallback.Answer.nothing
     private var _duringFieldRead: (@Sendable () -> Void)?
     private var _duringCopy: (@Sendable () -> Void)?
+    private var _windowText: String?
+    private var _windowReads = 0
+    private var _holdsWindowText = false
+    private var _findings: [Result<CommandLookupOutcome, Error>] = []
+    private var _searches: [String] = []
+    private var _abandonedSearches = 0
+    private var _holdsSearch = false
     private var _duringInsertion: (@Sendable () -> Void)?
     private var _copies = 0
     private var _appName = "Slack"
@@ -168,6 +175,46 @@ final class CommandModeFixture {
       act?()
       return copied
     }
+    /// The text around the field, and whether reading it takes longer than the turn.
+    var windowText: String? {
+      get { lock.withLock { _windowText } }
+      set { lock.withLock { _windowText = newValue } }
+    }
+    var holdsWindowText: Bool {
+      get { lock.withLock { _holdsWindowText } }
+      set { lock.withLock { _holdsWindowText = newValue } }
+    }
+    var windowReads: Int { lock.withLock { _windowReads } }
+    func readWindow() -> CommandWindowTextReader.Report {
+      lock.withLock { _windowReads += 1 }
+      while holdsWindowText, !Task.isCancelled { usleep(10_000) }
+      return CommandWindowTextReader.Report(text: windowText)
+    }
+    /// What the web says, one result for each search.
+    func find(_ outcome: CommandLookupOutcome) {
+      lock.withLock { _findings.append(.success(outcome)) }
+    }
+    func failNextSearch() { lock.withLock { _findings.append(.failure(URLError(.timedOut))) } }
+    var holdsSearch: Bool {
+      get { lock.withLock { _holdsSearch } }
+      set { lock.withLock { _holdsSearch = newValue } }
+    }
+    /// The words of every search, as they would leave the Mac.
+    var searches: [String] { lock.withLock { _searches } }
+    var abandonedSearches: Int { lock.withLock { _abandonedSearches } }
+    func search(_ words: String) async throws -> CommandLookupOutcome {
+      let finding = lock.withLock { () -> Result<CommandLookupOutcome, Error> in
+        _searches.append(words)
+        return _findings.isEmpty ? .success(.notFound) : _findings.removeFirst()
+      }
+      do {
+        while holdsSearch { try await Task.sleep(nanoseconds: 10_000_000) }
+      } catch {
+        lock.withLock { _abandonedSearches += 1 }
+        throw error
+      }
+      return try finding.get()
+    }
     var inserted: [String] { lock.withLock { _inserted } }
     var requests: [[CommandPrompt.Message]] { lock.withLock { _requests } }
     var placeReads: Int { lock.withLock { _placeReads } }
@@ -269,7 +316,14 @@ final class CommandModeFixture {
   private(set) var saved: [CommandHistoryRecord] = []
   private(set) var discarded: [URL] = []
   private(set) var clipboard: String?
+  private(set) var opened: [URL] = []
   var preferences = CommandPreferences()
+  var writerSettings = CommandWriterTests.settings()
+  /// The connected messaging app and the user's notes, when a test has them.
+  var chat: CommandBeeperReader?
+  var notes: CommandNotesReader?
+  /// The real request in place of the scripted result.
+  var lookupClient: (@Sendable (String, CommandLLMSettings) async throws -> CommandLookupOutcome)?
   private(set) var controller: CommandModeController!
 
   init(noticeTime: TimeInterval = 4) {
@@ -299,6 +353,15 @@ final class CommandModeFixture {
             mayPaste: { world.keysAreSafe }, handOver: { world.handOverKeys() }
           )
         },
+        windowText: { _ in world.readWindow() },
+        messages: { [weak self] _ in self?.chat },
+        notes: { [weak self] in self?.notes },
+        lookUp: { [weak self] words, settings in
+          let outcome = try await world.search(words)
+          guard let client = await self?.lookupClient else { return outcome }
+          return try await client(words, settings)
+        },
+        openPage: { [weak self] in self?.opened.append($0) },
         write: { messages, _, onText in
           let answer = world.nextAnswer(for: messages)
           let parts = (try? answer.get())?.components(separatedBy: "§") ?? []
@@ -316,7 +379,9 @@ final class CommandModeFixture {
         save: { [weak self] in self?.saved.append($0) },
         discard: { [weak self] in self?.discarded.append($0) },
         copy: { [weak self] in self?.clipboard = $0 },
-        writerSettings: { CommandWriterTests.settings() },
+        writerSettings: { [weak self] in
+          self?.writerSettings ?? CommandWriterTests.settings()
+        },
         preferences: { [weak self] in self?.preferences ?? CommandPreferences() }
       ),
       focusSettle: 0, readBackLimit: 0.2, exposureLimit: 0.2, noticeTime: noticeTime
@@ -338,12 +403,14 @@ final class CommandModeFixture {
   }
 
   /// One whole spoken turn, up to the writer's request.
-  func say(_ words: String) async {
+  /// `slowly`: the user speaks until everything around the field was read.
+  func say(_ words: String, slowly: Bool = false) async {
     guard controller.beginTurn() != nil else {
       Issue.record("The turn could not start")
       return
     }
     controller.recordingStarted()
+    if slowly { await controller.readingSurroundings?.value }
     controller.recordingStopped(keyUp: DictationClock.now())
     await controller.receive(Self.result(words), turn: controller.currentTurn)
   }
@@ -606,6 +673,27 @@ struct CommandModeControllerTests {
     #expect(fixture.world.requests[0] == fixture.world.requests[1])
   }
 
+  /// One request, and the panel says that waiting helps. Any other status is a plain failure.
+  @Test(arguments: [(429, CommandSession.Failure.busy), (500, .writing), (402, .writing)])
+  func aRateLimitReadsAsBusy(_ status: Int, _ failure: CommandSession.Failure) async throws {
+    let fixture = CommandModeFixture()
+    fixture.world.failNextAnswer(ProviderError.http(status: status, body: "CANARY"))
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.failed(failure))
+    #expect(fixture.world.requests.count == 1)
+    let content = CommandPanelContent(
+      session: try #require(fixture.controller.session), liveText: "", shortcut: ""
+    )
+    #expect(content.notices.map(\.title) == [status == 429
+      ? "The model is busy. Try again in a moment." : "Couldn’t write a draft. Try again."])
+    #expect(content.keys.first?.title == "Try again")
+    #expect(content.button == .init(title: "Paste as spoken", isEnabled: true))
+    fixture.controller.retry()
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 2)
+  }
+
   @Test func wordsCanBePastedAsSpokenWhenTheWriterFails() async {
     let fixture = CommandModeFixture()
     fixture.world.failNextAnswer()
@@ -623,7 +711,7 @@ struct CommandModeControllerTests {
     + "<LOCK>before the film</LOCK>"
 
   private static func edit(_ block: Int, _ text: String) -> String {
-    "<READING>instruction</READING><SCOPE>\(block)</SCOPE><EDIT block=\"\(block)\">\(text)</EDIT>"
+    "<READING>instruction</READING><SCOPE>b\(block)</SCOPE><EDIT block=\"b\(block)\">\(text)</EDIT>"
   }
 
   /// A session with "before the film" locked by its second turn.
@@ -651,7 +739,7 @@ struct CommandModeControllerTests {
     let draft = Self.mail.replacingOccurrences(of: "Hi", with: "Hello")
     #expect(fixture.controller.session?.draft == draft)
     #expect(fixture.world.requests.count == 2)
-    #expect(fixture.world.requests[1].last?.text.contains("3| Sam") == true)
+    #expect(fixture.world.requests[1].last?.text.contains("[b3] Sam") == true)
     fixture.controller.paste()
     await fixture.reach(.pasted(confirmed: true))
     #expect(fixture.world.inserted == [draft])
@@ -765,13 +853,106 @@ struct CommandModeControllerTests {
     #expect(fixture.controller.session?.draft == Self.mail)
   }
 
+  /// A session about a list, with the raw `answers` to its next turn.
+  private static func listed(_ answers: String...) async -> CommandModeFixture {
+    let fixture = CommandModeFixture()
+    fixture.world.answer(CommandLostLineTests.list)
+    await fixture.say("write the list")
+    await fixture.reach(.ready)
+    for answer in answers { fixture.world.answer(raw: answer) }
+    return fixture
+  }
+
+  @Test func aLineThatWentMissingIsAskedForOnceMore() async {
+    let fixture = await Self.listed(CommandLostLineTests.shifted, CommandLostLineTests.right)
+    await fixture.say(CommandLostLineTests.asking)
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 3)
+    #expect(fixture.world.requests[2].last?.text.contains("nothing in place of b2,") == true)
+    #expect(fixture.controller.session?.draft == CommandLostLineTests.list.replacingOccurrences(
+      of: "3. Test the brakes\n4.", with: "3. Check the tyres\n4. Test the brakes\n5."
+    ))
+    #expect(fixture.controller.session?.versions.count == 2)
+  }
+
+  /// The first answer was about the wrong lines, so the second one may name others, also when the
+  /// rest is to stay.
+  @Test func theLinesOfAnAnswerThatLostOneDoNotBindTheNext() async {
+    let fixture = await Self.listed(
+      Self.edit(3, ""), Self.edit(4, "3. Test both brakes")
+    )
+    await fixture.say("only change the third step to test both brakes, leave the rest alone")
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 3)
+    #expect(fixture.controller.session?.draft == CommandLostLineTests.list.replacingOccurrences(
+      of: "Test the", with: "Test both"
+    ))
+  }
+
+  @Test func theSecondAnswerMayLeaveTheLineOutAgain() async {
+    let fixture = await Self.listed(CommandLostLineTests.shifted, CommandLostLineTests.shifted)
+    await fixture.say(CommandLostLineTests.asking)
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 3)
+    #expect(fixture.controller.session?.draft?.contains("Charge") == false)
+  }
+
+  /// No request is left after a loss and a broken connection, so the same answer is taken.
+  @Test func tryAgainMayLeaveTheLineOut() async {
+    let fixture = await Self.listed(CommandLostLineTests.shifted)
+    fixture.world.failNextAnswer()
+    await fixture.say(CommandLostLineTests.asking)
+    await fixture.reach(.failed(.writing))
+    #expect(fixture.world.requests.count == 3)
+    fixture.world.answer(raw: CommandLostLineTests.shifted)
+    fixture.controller.retry()
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 4)
+    #expect(fixture.controller.session?.draft?.contains("Check the tyres") == true)
+  }
+
+  /// That is about lines only: a number from memory and a broken lock stay refused.
+  @Test func tryAgainTakesAFactFromMemoryButNoBrokenLock() async {
+    let guess = Self.edit(1, "Before you ride 330 metres:")
+    let fixture = await Self.listed(guess)
+    fixture.world.failNextAnswer()
+    await fixture.say("insert the address of the shed")
+    await fixture.reach(.failed(.writing))
+    fixture.world.answer(raw: guess)
+    fixture.controller.retry()
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 4)
+    #expect(fixture.controller.session?.draft?.contains("330 metres") == true)
+
+    let locked = await Self.locked()
+    locked.world.answer(raw: Self.edit(2, "We meet at 6."))
+    locked.world.failNextAnswer()
+    let count = locked.world.requests.count
+    await locked.say("make it six")
+    await locked.wait("both") { locked.world.requests.count == count + 2 }
+    await locked.reach(.failed(.lock(["before the film"])))
+    locked.world.answer(raw: Self.edit(2, "We meet at 6."))
+    locked.controller.retry()
+    await locked.wait("last request") { locked.world.requests.count == count + 3 }
+    await locked.reach(.failed(.lock(["before the film"])))
+    #expect(locked.controller.session?.draft == Self.mail)
+  }
+
+  @Test func removingALineStaysOneRequest() async {
+    let fixture = await Self.listed(Self.edit(5, ""))
+    await fixture.say("remove the last point")
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 2)
+    #expect(fixture.controller.session?.draft?.contains("Lock the shed") == false)
+  }
+
   /// Two slips in the form, then a whole text that says it is about everything.
   @Test func tryAgainHoldsTheAnswerToWhatTheUserProtected() async {
     let fixture = CommandModeFixture()
     fixture.world.answer(Self.mail)
     await fixture.say("write to priya")
     await fixture.reach(.ready)
-    fixture.world.answer(raw: Self.edit(3, "a") + "<EDIT block=\"3\">b</EDIT>")
+    fixture.world.answer(raw: Self.edit(3, "a") + "<EDIT block=\"b3\">b</EDIT>")
     fixture.world.answer(raw: Self.edit(9, "x"))
     await fixture.say("write my whole name, leave the rest alone")
     await fixture.reach(.failed(.writing))
@@ -781,7 +962,7 @@ struct CommandModeControllerTests {
     await fixture.reach(.ready)
     #expect(fixture.world.requests.count == 4)
     let last = fixture.world.requests.last?.last?.text ?? ""
-    #expect(last.contains(CommandPrompt.redraftHint) && last.hasSuffix("these blocks: 3."), "\(last)")
+    #expect(last.contains(CommandPrompt.redraftHint) && last.hasSuffix("these blocks: b3."), "\(last)")
     #expect(fixture.controller.session?.draft == Self.mail.replacingOccurrences(of: "Sam", with: "Samuel"))
   }
 
@@ -815,8 +996,8 @@ struct CommandModeControllerTests {
   @Test func draftIsBackWhenAnArrivingAnswerBreaksARule() async {
     let fixture = await Self.locked()
     fixture.world.partsSent = 1
-    fixture.world.answer(raw: "<READING>instruction</READING><SCOPE>2-3</SCOPE>"
-      + "<EDIT block=\"3\">Samuel</EDIT>§<EDIT block=\"2\">We met.</EDIT>§")
+    fixture.world.answer(raw: "<READING>instruction</READING><SCOPE>b2-b3</SCOPE>"
+      + "<EDIT block=\"b3\">Samuel</EDIT>§<EDIT block=\"b2\">We met.</EDIT>§")
     fixture.world.answer(raw: Self.edit(3, "Samuel"))
     await fixture.say("write my whole name")
     await fixture.wait("the first edit") {

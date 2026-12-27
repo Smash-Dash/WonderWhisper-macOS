@@ -186,6 +186,19 @@ struct OpenRouterHTTPClient {
             }
         }
 
+        /// A tool OpenRouter runs itself, such as `openrouter:web_search`.
+        struct ServerTool: Encodable {
+            struct Parameters: Encodable {
+                let engine: String
+                let mode: String?
+                let max_results: Int
+                let max_uses: Int
+            }
+
+            let type: String
+            let parameters: Parameters
+        }
+
         let model: String
         let messages: [Message]
         /// Left out of the JSON when nil: newer reasoning models reject any `temperature`.
@@ -195,6 +208,8 @@ struct OpenRouterHTTPClient {
         /// Only set for `streamChat`; left out of the JSON otherwise, so existing requests are
         /// unchanged.
         let stream: Bool?
+        /// Only a web lookup of Command Mode sets it; left out of the JSON otherwise.
+        let tools: [ServerTool]?
 
         init(
             model: String,
@@ -202,7 +217,8 @@ struct OpenRouterHTTPClient {
             temperature: Double?,
             provider: ProviderOptions?,
             reasoning: ReasoningOptions? = nil,
-            stream: Bool? = nil
+            stream: Bool? = nil,
+            tools: [ServerTool]? = nil
         ) {
             self.model = model
             self.messages = messages
@@ -210,6 +226,7 @@ struct OpenRouterHTTPClient {
             self.provider = provider
             self.reasoning = reasoning
             self.stream = stream
+            self.tools = tools
         }
 
         func with(temperature: Double?, stream: Bool?) -> ChatRequest {
@@ -219,7 +236,8 @@ struct OpenRouterHTTPClient {
                 temperature: temperature,
                 provider: provider,
                 reasoning: reasoning,
-                stream: stream
+                stream: stream,
+                tools: tools
             )
         }
     }

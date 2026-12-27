@@ -40,6 +40,8 @@ struct CommandPanelRenderTests {
     let ticket = try need(writing.receiveTranscript(spoken, turn: 1))
     var failed = writing
     failed.writingFailed(ticket: ticket)
+    var busy = writing
+    busy.writingFailed(ticket: ticket, isBusy: true)
     writing.receivePartial(String(first.prefix(110)), ticket: ticket)
     var transcribing = CommandSession()
     transcribing.endRecording(turn: 1)
@@ -70,12 +72,9 @@ struct CommandPanelRenderTests {
 
     var gap = CommandSession()
     let gapTicket = try need(gap.receiveTranscript("add their opening hours", turn: 1))
-    let lookup = "opening hours of the library"
+    let hours = "[look up: opening hours of the library]"
     check(gap.receiveAnswer(
-      CommandAnswer(
-        reading: .content, draft: "The library is open [look up: \(lookup)].", lookup: lookup
-      ),
-      ticket: gapTicket
+      CommandAnswer(reading: .content, draft: "The library is open \(hours)."), ticket: gapTicket
     ))
     // Paper frame "Locked words and lookup", then the states around it.
     let kept = "before the film"
@@ -157,6 +156,59 @@ struct CommandPanelRenderTests {
     var olderListening = middle
     check(olderListening.beginTurn())
 
+    // Paper frame "Locked words and lookup" with its source, and the states of a search.
+    let address = "[look up: address of Orchard Cineleisure]"
+    let meeting = "Hi Lena,\n\nLet’s meet before the film on Saturday, at \(address).\n\nSam"
+    var (searching, search) = try CommandLookupSessionTests.searching(meeting, locks: [kept])
+    searching.add(CommandReference(kind: .windowText, text: "Lena: where?"))
+    var missing = searching
+    missing.finishLookup(.notFound, id: search.id)
+    // Two gaps: what the click is for has to be said.
+    let twoGaps = try CommandSessionTests.written(
+      "The library is at [look up: address of the library].\n\nIt is open \(hours)."
+    )
+    var (nextGap, firstSearch) = try CommandLookupSessionTests.searching(try need(twoGaps.draft))
+    nextGap.finishLookup(.notFound, id: firstSearch.id)
+    var broken = searching
+    broken.finishLookup(.failed, id: search.id)
+    func found(_ pages: [(String, String)]) throws -> CommandSession {
+      let sources = pages.compactMap { CommandSource(address: $0.0, title: $0.1) }
+      let fact = try need(CommandFact(
+        "8 Grange Road, Singapore 239695", sources: sources, cue: CommandSpokenCue("")
+      ))
+      var session = searching
+      session.finishLookup(.found(fact), id: search.id)
+      return session
+    }
+    let sourced = try found([("https://www.example.com/contact", "Orchard Cineleisure")])
+    var crowded = try found([
+      ("https://example.com/a", "A"), ("https://example.org/b", "B"), ("https://example.net/c", "C")
+    ])
+    crowded.add(CommandReference(kind: .messages, text: "Lena: where?"))
+    crowded.add(CommandReference(kind: .notes, text: "Lena likes films.", turn: 1))
+    var read = ready
+    for kind in CommandReference.Kind.allCases { read.add(CommandReference(kind: kind, text: "x")) }
+
+    // The same search while the user looks at the other draft, and back at the filled one.
+    var searchingSecond = try CommandSessionTests.written(
+      "Hi Lena,\n\nLet’s meet before the film on Saturday.\n\nSam"
+    )
+    let secondTicket = try CommandSessionTests.say("Insert the address", in: &searchingSecond)
+    let secondSearch = try need(searchingSecond.beginLookup(
+      for: secondTicket, gap: address
+    ))
+    CommandSessionTests.answer(meeting, ticket: secondTicket, in: &searchingSecond)
+    var searchingElsewhere = searchingSecond
+    searchingElsewhere.undo()
+    var filledAway = searchingElsewhere
+    let cinema = try need(CommandSource(
+      address: "https://www.example.com/contact", title: "Orchard Cineleisure"
+    ))
+    filledAway.finishLookup(.found(try need(CommandFact(
+      "8 Grange Road, Singapore 239695", sources: [cinema], cue: CommandSpokenCue("")
+    ))), id: secondSearch.id)
+    filledAway.redo()
+
     let long = (1...30).map { "\($0). A line of the list that is long enough to be read." }
     return [
       ("01-listening", CommandSession(), spoken),
@@ -191,7 +243,20 @@ struct CommandPanelRenderTests {
       ("30-draft-\(narrowTitle)", middle, ""),
       ("31-draft-listening", olderListening, "make it a bit"),
       ("32-draft-writing", olderWriting, ""),
-      ("33-draft-first-of-all", firstOfAll, "")
+      ("33-draft-first-of-all", firstOfAll, ""),
+      ("34-looking-up", searching, ""),
+      ("35-source", sourced, ""),
+      ("36-sources-and-context", crowded, ""),
+      ("37-nothing-found", missing, ""),
+      ("38-search-failed", broken, ""),
+      ("39-context", read, ""),
+      ("41-look-it-up", gap, ""),
+      ("42-looking-up-second-draft", searchingSecond, ""),
+      ("43-looking-up-another-on-screen", searchingElsewhere, ""),
+      ("44-filled-while-away", filledAway, ""),
+      ("45-model-busy", busy, ""),
+      ("46-look-it-up-two-gaps", twoGaps, ""),
+      ("47-nothing-found-next-gap", nextGap, "")
     ]
   }
 
@@ -210,7 +275,8 @@ struct CommandPanelRenderTests {
         window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
         let host = NSHostingView(rootView: CommandPanelView(
           content: CommandPanelContent(
-            session: session, liveText: liveText, shortcut: "Right ⌥"
+            session: session, liveText: liveText, shortcut: "Right ⌥",
+            offersLookup: ["41", "46", "47"].contains(name.prefix(2))
           ),
           icon: icon, appName: "Mail", windowTitle: name.hasSuffix(Self.narrowTitle)
             ? "Re: Kitchen refit, tiling, worktop and extractor fan: what is left for next week"
@@ -237,6 +303,39 @@ struct CommandPanelRenderTests {
         try rep.representation(using: .png, properties: [:])?
           .write(to: directory.appendingPathComponent("\(name)-\(suffix).png"))
       }
+    }
+  }
+
+  /// The settings for lookups and excluded apps.
+  @Test(.enabled(if: outputDirectory != nil))
+  func renderCommandContextSettings() async throws {
+    let directory = URL(fileURLWithPath: try #require(Self.outputDirectory))
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    var preferences = CommandContextPreferences()
+    preferences.exclude("com.apple.Notes")
+    preferences.exclude("com.example.bank")
+    for scheme in [ColorScheme.dark, .light] {
+      let window = NSWindow(
+        contentRect: NSRect(x: -20_000, y: -20_000, width: 700, height: 400),
+        styleMask: .borderless, backing: .buffered, defer: false
+      )
+      window.isReleasedWhenClosed = false
+      window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+      let host = NSHostingView(rootView: SettingsPage {
+        CommandContextSettings(preferences: .constant(preferences), chooseApp: { nil })
+      }
+      .background(Color(nsColor: .windowBackgroundColor))
+      .preferredColorScheme(scheme))
+      window.contentView = host
+      window.orderFrontRegardless()
+      window.alphaValue = 0.01
+      try await Task.sleep(nanoseconds: 700_000_000)
+      let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+      host.cacheDisplay(in: host.bounds, to: rep)
+      window.close()
+      let suffix = scheme == .dark ? "dark" : "light"
+      try rep.representation(using: .png, properties: [:])?
+        .write(to: directory.appendingPathComponent("40-settings-\(suffix).png"))
     }
   }
 }

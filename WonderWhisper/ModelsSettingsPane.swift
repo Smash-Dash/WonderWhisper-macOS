@@ -225,7 +225,8 @@ struct ModelsSettingsPane: View {
       reasoningPicker(
         Binding(get: { resolved.reasoning }, set: { vm.commandLLMPreferences.reasoning = $0 }),
         levels: CommandLLMSettings.reasoningLevels(for: resolved.model),
-        info: "How much reasoning the model uses. For Kimi K3.2 Flash, choose Low or Medium."
+        info: "How much reasoning the model uses. For GPT-6.2 Sol and Kimi K3.2 Flash, choose Low "
+          + "or Medium."
       )
       .hitTestAnchor(ControlID.commandReasoning)
       NumberStepperRow(

@@ -309,6 +309,13 @@ final class DictationViewModel {
             updateProviders()
         }
     }
+    /// What Command Mode may look up, and the apps it reads nothing but the selection from.
+    var commandContextPreferences = CommandContextPreferences(defaults: AppConfig.defaults) {
+        didSet {
+            guard commandContextPreferences != oldValue, !isApplyingSyncedSettings else { return }
+            commandContextPreferences.save(to: AppConfig.defaults, changedFrom: oldValue)
+        }
+    }
     /// The settings Command Mode sends its requests with now.
     var commandLLMSettings: CommandLLMSettings { resolvedCommandLLM(commandLLMPreferences) }
 
@@ -977,7 +984,11 @@ final class DictationViewModel {
         }
         let prompt = prompts.prompt(withID: promptID)
         var configuration = makeConfiguration(using: prompt)
-        if let commandTurn { configuration = configuration.forCommandTurn(commandTurn) }
+        if let commandTurn {
+            configuration = configuration.forCommandTurn(
+                commandTurn, mayReadContext: commandMode.mayReadContext
+            )
+        }
         // A pending debounced update must not land mid-session with another prompt's settings.
         providerUpdateTimer?.invalidate()
         providerUpdateTimer = nil

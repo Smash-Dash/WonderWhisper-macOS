@@ -157,5 +157,7 @@ struct CommandDictationPathTests {
     #expect(!next.screenContextEnabled && !next.clipboardContextEnabled)
     #expect(!next.selectedTextEnabled && !next.activeTextFieldEnabled)
     #expect(next.autoMuteEnabled)
+    let excluded = configuration.forCommandTurn(.first, mayReadContext: false)
+    #expect(!excluded.screenContextEnabled && !excluded.clipboardContextEnabled)
   }
 }

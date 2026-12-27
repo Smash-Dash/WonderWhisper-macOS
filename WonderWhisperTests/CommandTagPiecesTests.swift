@@ -7,7 +7,7 @@ struct CommandTagPiecesTests {
   private typealias Base = CommandAnswerResolverTests
 
   static let tags = CommandTagPieces.names.flatMap { ["<\($0)>", "</\($0)>"] }
-    + ["<EDIT block=\"2\">", "<EDIT after=\"1\">", "<LOCK block=\"2\"/>", "<SCOPE draft=\"4\">"]
+    + ["<EDIT block=\"b2\">", "<EDIT after=\"b1\">", "<LOCK block=\"b2\"/>", "<SCOPE draft=\"4\">"]
 
   /// Pieces of a tag that only count where the text ends: an opening tag broken off, and a closing
   /// one that is cut or has one letter lost, doubled, wrong or swapped with its neighbour.
@@ -44,7 +44,7 @@ struct CommandTagPiecesTests {
         #expect((try? first.answer(in: raw)) == nil, "\(raw)")
       }
       for raw in ["<SCOPE>all</SCOPE><DRAFT>\(text)\n</DRAFT>",
-                  "<SCOPE draft=\"4\">2</SCOPE><EDIT block=\"2\">\(text)</EDIT>"] {
+                  "<SCOPE draft=\"4\">b2</SCOPE><EDIT block=\"b2\">\(text)</EDIT>"] {
         #expect((try? later.answer(in: raw)) == nil, "\(raw)")
       }
     }
@@ -83,7 +83,7 @@ struct CommandTagPiecesTests {
     "Example <EDTI> is literal text.", "The <LOKC> token", "Display <SCOP> on the page.", "Press <exit>.",
     "Use <DRAFTS> for pending mail.", "if (LOCKED>0) return false;", "if (LOOKUPS>5) pause();",
     "Use </DRAF> here", "The </EDTI> token, and </D> too", "FILE>EDIT>UNDO", "EDIT>", "/DRAFT> x",
-    "block=\"2\">", "<div draft=\"2\">", "a <lock timeout=3> b", "<edit>x</edit> in lower case",
+    "block=\"b2\">", "<div draft=\"2\">", "a <lock timeout=3> b", "<edit>x</edit> in lower case",
     "<EDIT THIS> and <DRAFT 2>", "WIDTH <EDITH", "a <e", "R&D &l &lt", "x<"
   ]
   static let ordinary = signs + lookalikes + elements.flatMap { name in
@@ -96,7 +96,7 @@ struct CommandTagPiecesTests {
     for text in Self.ordinary {
       let raw = "<DRAFT>\(text)</DRAFT>"
       #expect(try Base.resolver(base: nil).answer(in: raw).draft == text)
-      let edit = "<SCOPE>2</SCOPE><EDIT block=\"2\">\(text)</EDIT>"
+      let edit = "<SCOPE>b2</SCOPE><EDIT block=\"b2\">\(text)</EDIT>"
       #expect(try Base.resolver().answer(in: edit).draft.contains(text))
     }
     // Only these begin like one of the tags, so that there is something to wait for.
@@ -169,7 +169,7 @@ struct CommandTagPiecesTests {
     for piece in Self.tags + Self.brokenEnds {
       let isWhole = Self.tags.contains(piece)
       for raw in ["<SCOPE>all</SCOPE><DRAFT>New note\(piece)\(isWhole ? " Wind" : "")</DRAFT>"]
-        + (isWhole ? ["<SCOPE>2</SCOPE><EDIT block=\"2\">New note \(piece) Wind</EDIT>"] : []) {
+        + (isWhole ? ["<SCOPE>b2</SCOPE><EDIT block=\"b2\">New note \(piece) Wind</EDIT>"] : []) {
         guard let start = raw.range(of: "note")?.upperBound else { continue }
         for end in raw[start...].indices { arrived.insert(String(raw[...end])) }
       }
@@ -192,7 +192,7 @@ struct CommandTagPiecesTests {
     ]
     for text in texts {
       let draft = "<READING>content</READING><DRAFT>" + text
-      let edit = "<SCOPE draft=\"4\">2</SCOPE><EDIT block=\"2\">" + text
+      let edit = "<SCOPE draft=\"4\">b2</SCOPE><EDIT block=\"b2\">" + text
       #expect(throws: CommandAnswerResolver.Refusal.unusable) { try first.answer(in: draft) }
       #expect(throws: CommandAnswerResolver.Refusal.unusable) { try later.answer(in: edit) }
       Self.expectSteady(draft + "</DRAFT>", in: first, showing: text, lag: 10)
@@ -227,7 +227,7 @@ struct CommandTagPiecesTests {
   @Test func misspeltScopeDoesNotOpenWhatTheUserProtected() {
     let resolver = Base.resolver(said: "fix the second line, leave the rest alone")
     for raw in ["<SCOP>2</SCOP><DRAFT>All new.</DRAFT>", "<SCPOE>2</SCOPE><DRAFT>All new.</DRAFT>",
-                "<SCOPE>2</SCOP><DRAFT>All new.</DRAFT>"] {
+                "<SCOPE>b2</SCOP><DRAFT>All new.</DRAFT>"] {
       #expect((try? resolver.answer(in: raw)) == nil, "\(raw)")
       #expect(resolver.partial(of: raw) == nil, "\(raw)")
     }
