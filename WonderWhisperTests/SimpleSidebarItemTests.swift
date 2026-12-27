@@ -11,10 +11,12 @@ struct SimpleSidebarItemTests {
       .meetings,
       .dictation,
       .command,
-      .vocabulary
+      .vocabulary,
+      .memory
     ])
     #expect(SimpleSidebarItem.displayOrder.map(\.title) == [
-      "All", "Dictations", "Commands", "Meetings", "Dictation", "Command", "Vocabulary"
+      "All", "Dictations", "Commands", "Meetings", "Dictation", "Command", "Vocabulary",
+      "Memory"
     ])
     #expect(SimpleSidebarItem.Group.allCases.map(\.title) == [nil, "Set up"])
     // Retired or moved pages stay reachable from the header's More menu, not the sidebar.

@@ -497,7 +497,7 @@ erDiagram
     }
     
     SimpleSidebarItem {
-        String value "meetings, history, comparison, dictation, command, vocabulary, microphone, permissions, settings"
+        String value "history, dictations, commands, meetings, dictation, command, vocabulary, memory, comparison, recovery"
     }
     
     SimpleVoiceEngine {
@@ -606,14 +606,19 @@ and exception.
 
 After 90 unused calendar days, unpinned candidates and their evidence are removed and
 other unpinned records become dormant.
-After 180 unused days unpinned learnt rows can be removed only if already saved as dormant.
+An unpinned learnt row is removed 90 days after it was saved as dormant (`changed` holds that
+date; ending an exception of a dormant row leaves it alone), however long it was unused before.
+Somebody who comes back after half a year finds every row dormant and can pin or use several of
+them; the first save does not remove the others.
 A clock jump or unpinning first saves dormancy so the row can be recovered by pinning or
-correcting the clock. At capacity, an explicit instruction can evict the oldest unpinned
-candidate, then the oldest unpinned learnt row already saved as dormant. Other rows are
-protected. Without an eligible slot the caller receives `full`.
+correcting the clock. The rows themselves need no migration. At capacity, an explicit
+instruction can evict the oldest unpinned candidate, then the oldest unpinned learnt row already
+saved as dormant. Other rows are protected. Without an eligible slot the caller receives `full`.
 An active preference in two apps widens the learnt row unless its fingerprint was deleted.
 An explicit app instruction stays local. Add replaces rows matching the kind, normalised
-topic and exact scope. The page can preview them with `recordsReplaced(by:in:)`.
+topic and exact scope (`recordsReplaced(by:in:)`). Before saving, the page shows these and every
+other row that would change, among them the one evicted at capacity
+(`CommandMemory.sideEffects`).
 An edit changes text and scope together, preserving the ID and pin. It makes the row
 explicit and keeps only evidence for the same statement and
 an app in the new scope. An active row for that topic already in the destination scope blocks
@@ -622,11 +627,14 @@ Moving a matching statement to Everywhere merges into the existing row, retainin
 either pin and supporting evidence. Pinning cannot revive a competing active row. Undo
 replays background votes, including a vote blocked by the instruction being undone.
 
-Deleting one ID preserves independent instructions. It removes recovery copies and blocks
-learning the same kind and statement across apps. The SHA-256 digest covers kind, a newline
+Deleting one ID preserves independent instructions and blocks learning the same kind and
+statement across apps. It keeps the damaged files that were set aside (`unreadable-*`): they can
+hold other memories, which the user can still recover. The deleted text can be in one of them too,
+so the question says that when such a file exists (`CommandMemoryStore.setAsideFiles`).
+The SHA-256 digest covers kind, a newline
 and the lowercased statement with spaces normalised and Unicode precomposed. Common statements
 remain guessable. An explicit instruction can still restore the preference. Delete Everything
-removes this directory including temporary files, recovery copies and fingerprints. Undo is
+removes this directory including temporary files, set-aside files and fingerprints. Undo is
 in memory only. Neither History nor the user's own Markdown exports are affected.
 
 ### File System Layout
@@ -713,6 +721,7 @@ Qwen3-ASR 0.6B weights are not stored under Application Support. speech-swift ca
 | `command.llm.reasoning` | String | Command Mode's reasoning level (an `OpenRouterReasoningMode`; absent: `low`). Kimi K3.2 Flash takes `low` and `medium`; anything else is sent to it as `low` |
 | `command.llm.routing` | String | Command Mode's OpenRouter routing priority (auto/latency/throughput; absent: `auto`, which sends `latency`) |
 | `command.llm.timeout` | Double | Command Mode's LLM timeout in seconds, 5 to 120. Absent: 10, or dictation's while Command follows dictation's model |
+| `command.memory.learning` | Bool | "Learn from my changes" on the Memory page (`CommandMemoryLearning`; absent: on). Off: no learning request is made after a Command Mode paste. Saved memories are still used. Per Mac, not synced |
 | `llm.reasoningOff.rejectedModels` | [String] | Per Mac, not synced. `host\|model` of up to 32 models that refused `reasoning.effort = "none"`; their requests leave the field out (`ChatReasoningSupport`) |
 | `screenContext.enabled` | Bool | Screen context capture enabled |
 | `screenContext.captureMode` | String | Capture mode (image/text) |
@@ -745,7 +754,7 @@ Qwen3-ASR 0.6B weights are not stored under Application Support. speech-swift ca
 | `simple.dictation.settings` | Data | Dictation prompt settings. On load, rules that exactly match an earlier default are upgraded once to the current default and saved; any other rules text is left as is |
 | `simple.command.settings` | Data | Command prompt settings |
 | `simple.dictation.promptTemplates` | Data | Custom dictation prompt templates |
-| `simple.sidebar.selection` | String | Selected sidebar item. Defaults to `history` (the All Timeline); `dictations`, `commands` and `meetings` are the other Timeline filters |
+| `simple.sidebar.selection` | String | Selected sidebar item. Defaults to `history` (the All Timeline); `dictations`, `commands` and `meetings` are the other Timeline filters. An older version reads `memory` (#227) as `history` |
 | `qa.meetings.forceFullRecovery` | Bool | Debug QA builds only (compiled out of Release): rebuild the whole meeting transcript from retained audio at Stop |
 | `qa.insertion.targetBundle` | String | Debug QA builds only (compiled out of Release): the only bundle id a QA build may paste into |
 | `qa.meetings.failSonioxAsyncRecovery` | Bool | Debug QA builds only (compiled out of Release): make Soniox async recovery fail so local recovery runs |
@@ -1013,6 +1022,9 @@ struct AppConfig {
 
 ### Changelog
 
+- **v1.40 (December 27, 2026)**: Added `command.memory.learning` (per Mac, not synced; absent: on)
+  and the sidebar value `memory`. A dormant learnt memory is now removed 90 days after it was saved
+  as dormant instead of 180 days after its last use. No schema change.
 - **v1.39 (December 26, 2026)**: Added Command Mode's own LLM keys, `command.llm.model` (per Mac,
   not synced), `command.llm.reasoning`, `command.llm.routing` and `command.llm.timeout` (synced).
   All are absent until the user chooses; nothing is migrated and dictation's keys are unchanged.

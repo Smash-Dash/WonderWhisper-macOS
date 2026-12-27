@@ -239,6 +239,33 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   real models with `OPENROUTER_API_KEY` from the environment. It costs money and never runs in
   `Scripts/check.sh`. Run it after changing the rules in `CommandPrompt`.
 
+### Command Mode Memory
+What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.md`).
+- `CommandMemory` has the rules as a pure value, `CommandMemoryStore` the file.
+  `CommandMemoryLibrary.shared` holds the app's one store: `await open()` from anywhere gives it,
+  `store` is nil until the first open has finished. It opens 5 seconds after launch, or sooner when
+  somebody asks. Never create a second store and never wait for it on the way to a recording.
+- The learning step has to read `CommandMemoryLearning.isOn()` before each request and again before
+  it saves a result. The page promises what that request holds (`CommandMemoryCopy.learningOn`,
+  `learningInfo`): only the changes the user asked for or typed, never the rest of the draft, the
+  first dictation or the screen. Change the text and the request together.
+- `CommandMemoryPageModel` turns every `ChangeResult` and load status into a notice or banner with
+  a way on. All wording is in `CommandMemoryCopy`. Actions go through `inOrder`: each waits for the
+  one before it and looks again at what is there, so none is dropped while another is being saved.
+  `reconcile()` handles a memory that changed or went while an editor or a question is about it;
+  what the user typed is never lost to it and never overwrites it unseen. Whatever opens another
+  editor asks `leaveEditor()` first, which keeps an edit with changed text open.
+- `CommandMemory.sideEffects` applies a change to a copy to show what it does to other memories.
+- Draw the line around anything with controls in it with `surfaceOutline`. A `strokeBorder` overlay
+  takes the clicks at some heights on macOS 26 only, so tests on macOS 27 don't notice.
+- A set-aside file (`setAsideFiles`) holds memories that are not in the store. Only Delete
+  Everything may remove it.
+- Tests: `CommandMemoryFixture` writes made-up memories to a scratch folder, `CommandMemoryStage`
+  drives the page off screen, `SaveGate` holds a save or makes it fail; `MenuCatcher` and
+  `PopoverCatcher` keep menus and popovers from opening. Suites that focus a SwiftUI text field
+  carry `.usesTextFields`, which gives them one turn at a time: windows share one field editor.
+  `CommandMemoryPageRenderTests` draws every state with `TEST_RUNNER_WW_RENDER_DIR`.
+
 ### MCP Server
 A read-only MCP server for meetings (`MCP*.swift`, guide in `docs/mcp.md`), off by default,
 switched on in Settings › Integrations › MCP server. It binds 127.0.0.1 only (tailnet access is
@@ -344,7 +371,7 @@ builds that lack them; use `isOnOrAfter` / `isOnOrBefore` (`DateOrdering.swift`)
 
 ## Feature Scope & Providers
 - The main window sidebar holds the Timeline filters (All, Dictations, Commands, Meetings) and
-  "Set up" (Dictation, Command, Vocabulary). Compare Models is in the header's
+  "Set up" (Dictation, Command, Vocabulary, Memory). Compare Models is in the header's
   More menu; a meeting or Compare opened from the Timeline shows a Back link.
   Configuration lives in a native Settings window (Cmd+, / menu bar "Settings…") with a
   sidebar of pages (`SettingsTab.sidebarGroups`): General; Transcription, Models, Audio;
@@ -686,6 +713,11 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   30 seconds after the last click.
   New `CommandAppClicks` and `CommandReturnKey`. The panel's outline takes no clicks
   (`surfaceOutline`): as a plain overlay it can take those for the buttons on macOS 26.
+- 2026-12-27 (#227) The Memory page under Set up shows what Command Mode remembers, by app, with
+  the words each memory was learnt from. Memories can be added, edited, limited to an app, pinned,
+  deleted and exported; "Learn from my changes" is stored for the learning step that follows
+  (`command.memory.learning`). An unused learnt memory now goes 90 days after it was saved as
+  dormant, so several can be kept after a long absence.
 - 2026-12-26 (#225) Command Mode edits only the lines a request is about: the writer names them and
   the app copies the rest byte for byte or refuses the answer. "Don't change …" keeps words until
   the user lets them go, by voice or in the panel. A refused answer is asked for once more. New `CommandDraftBlocks`, `CommandEdit`,

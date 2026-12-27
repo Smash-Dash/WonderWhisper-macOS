@@ -146,6 +146,8 @@ struct ContentView: View {
         SimplePromptEditorView(vm: vm, kind: .command)
       case .vocabulary:
         VocabularyView(vm: vm)
+      case .memory:
+        CommandMemoryPage()
       case .comparison:
         ModelComparisonView(
           vm: vm,
