@@ -76,7 +76,7 @@ grouped `Form` draws Settings cards; `CardSurface` draws them everywhere else.
 | `SettingsToggleRow` | `SettingsRow.swift` | The same with a switch |
 | `SettingsSectionTitle` | `SettingsSectionTitle.swift` | Form section header with optional info and an accessory (Refresh, Clear) |
 | `InfoButton` | `InfoButton.swift` | Longer help in a popover; VoiceOver reads "About <title>" |
-| `NumberStepperRow`, `APIKeyRow`, `ModelPickerRow`, `FolderPickerRow` | own files | Numeric, key, model and folder rows |
+| `NumberStepperRow`, `APIKeyRow`, `ModelPickerRow`, `ProviderPickerRow`, `FolderPickerRow` | own files | Numeric, key, model, provider and folder rows |
 | `StatusBadge` (and `ExperimentalBadge`) | `StatusBadge.swift`, `ExperimentalBadge.swift` | The only status chip: symbol and colour together |
 | `CardSurface` / `.cardSurface()` | `CardSurface.swift` | A card outside a `Form` |
 | `.surfaceOutline(_:_:lineWidth:)` | `CardSurface.swift` | The hairline around any surface that holds controls. Never an overlay with `strokeBorder` there: on macOS 26 it can take every click inside it |

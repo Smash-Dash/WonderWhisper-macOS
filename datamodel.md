@@ -744,6 +744,7 @@ Qwen3-ASR 0.6B weights are not stored under Application Support. speech-swift ca
 | `llm.systemPrompt` | String | Last-selected system prompt text |
 | `llm.userMessage` | String | Last-selected user prompt text |
 | `llm.openrouter.routing` | String | OpenRouter routing priority (auto/latency/throughput). `auto` sorts by speed for dictation cleanup and sends no preference otherwise |
+| `llm.dictation.providers` | Data (JSON) | The OpenRouter provider chosen for each dictation model (`DictationProviderChoices`: model ID to slug and shown name). Absent, or no entry for the model: automatic. Per Mac, not synced |
 | `command.llm.model` | String | Command Mode's model, `vercel:` or `local:` prefix included. Absent: `openai/gpt-6.2-sol`, or dictation's model when that is a Vercel or local model. Per Mac, not synced |
 | `command.llm.reasoning` | String | Command Mode's reasoning level (an `OpenRouterReasoningMode`; absent: `low`). GPT-6.2 Sol and Kimi K3.2 Flash take `low` and `medium`; anything else is sent to them as `low` |
 | `command.llm.routing` | String | Command Mode's OpenRouter routing priority (auto/latency/throughput; absent: `auto`, which sends `latency`) |
@@ -838,7 +839,7 @@ When iCloud settings sync is on, the keys listed in `SettingsSyncRegistry.synced
 `~/Library/Mobile Documents/com~apple~CloudDocs/WonderWhisper/settings.json` (iCloud Drive →
 WonderWhisper), including the bool `parakeet.vocabularyBoosting.enabled`. Added models, prompt
 templates and the prompts in use sync; which model each Mac has selected (`simple.model.selected`,
-`llm.model`, `command.llm.model`, `simple.voice.engine`, `transcription.model`, `transcription.openrouter.model`,
+`llm.model`, `llm.dictation.providers`, `command.llm.model`, `simple.voice.engine`, `transcription.model`, `transcription.openrouter.model`,
 `parakeet.version`, `meeting.transcription.engine`, `meeting.notes.model`, `meeting.context.model`)
 stays on each Mac. Keychain values are never read. Format (`SettingsSyncDocument`, schema 3;
 `lastWriteAt` is display-only, integer milliseconds since 1970):
@@ -1052,6 +1053,8 @@ struct AppConfig {
 
 ### Changelog
 
+- **v1.43 (December 28, 2026)**: Added `llm.dictation.providers` (per Mac, not synced; absent until
+  the user chooses a provider).
 - **v1.42 (December 27, 2026)**: Added `History/command-sessions/` (Command Mode sessions with all
   their drafts, removed with their History entry) and `command.memory.learning.timesTurnedOff` (per
   Mac, not synced). Sessions from before this version have no file and are not listed. Learnt

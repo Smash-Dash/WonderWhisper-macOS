@@ -110,10 +110,18 @@ engine menu). Issue #23.
   dictation that keeps arriving is never cut off.
 - When the first token is later than this model normally takes, one second request is sent and
   whichever answers first is used. A request that fails outright is not retried.
+- For a model that was measured, dictation cleanup on "Auto" or "Latency" asks OpenRouter for the
+  providers that were quickest. One that has become slow on this Mac moves down for a while.
+  OpenRouter goes on to the model's other providers when none of them can answer. When nothing has
+  arrived after 550 ms, the second request goes to a different provider of the list.
+- Settings → Models → Dictation → Provider sets one provider for the dictation model. "Automatic"
+  is the default. A chosen provider is the only one a dictation is sent to, the second
+  request, Reprocess, Compare Models and Beeper cleanup included. When it cannot answer, the
+  transcript is pasted as spoken. The choice is kept for each model, on each Mac.
 - With Reasoning set to "Omit" (the default), the Dictation prompt asks the model not to
   reason. A level chosen in Settings, or on the prompt itself, is sent as chosen. A model that
   refuses the field is asked again without it and remembered on this Mac.
-- With provider routing on "Auto" (the default), dictation cleanup asks OpenRouter for the
+- With provider routing on "Auto" (the default) and any other model, dictation cleanup asks OpenRouter for the
   provider with the lowest latency for transcripts up to 150 words and the highest throughput
   above. "Latency" and "Throughput" are sent as chosen. Commands on "Auto" always ask for the
   lowest latency. Other requests on "Auto" send no preference.

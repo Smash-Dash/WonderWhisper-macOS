@@ -96,12 +96,21 @@ interrupted writes its tail only while its own session is still the current one
 
 Each chat request (`OpenRouterHTTPClient.postChat` and `streamChat`) also logs one `[LLMNet]` line
 (`OpenRouterRequestMetrics`, from `URLSessionTaskMetrics` through a per-task delegate that only
-reads timings): `dnsMs`, `tcpMs`, `tlsMs`, `requestMs`, `ttfbMs` (HTTP time to first byte: request
+reads timings): `queuedMs` (start of the exchange to sending the request: waiting for a
+connection or opening it), `dnsMs`, `tcpMs`, `tlsMs`, `requestMs`, `ttfbMs` (HTTP time to first byte: request
 start to first response byte, which an error response has too), `totalMs`, `reused`, protocol,
 status and the gateway class (`openrouter`, `vercel`, `local`, `custom`). It never carries the
 URL, host, headers, key or any text. `ttftMs` is the first generated token of a streamed answer
-(`ChatFirstTokenMark`, monotonic, from the request being sent); it is `-` for a request that is
-not streamed or produced no token.
+(`ChatStreamMark`, monotonic, from the request being sent); it is `-` for a request that is
+not streamed or produced no token. A streamed dictation cleanup also fills `provider` (the name
+OpenRouter gives, reduced to plain characters), `firstDataMs` (first stream event of any kind),
+`maxGapMs` (longest silence between events up to the end of the answer), `finishMs`
+(`finish_reason`), `ttftDelayMs` and `finishDelayMs` (how long the first text and the end had been
+on this Mac when our code read them, `StreamDelivery`: a high number is our own delay, one near 0
+means the wait was the service's), `reasoningTokens` and `cachedTokens`, and `hedge` (1 for the second request);
+they are `-` elsewhere. Its line is written once the reader has read the stream to its end, because
+the usage comes last. After each cleanup `[LLMHedge]` counts the cleanups, second requests and those
+that won since the app was opened (`CleanupHedgeCount`).
 
 Dictation cleanup is streamed (issue #166): `OpenRouterLLMProvider.processStreamed` →
 `OpenRouterHTTPClient.completeStreamedChat` (`OpenRouterStreamedChat.swift`). The answer is
@@ -110,12 +119,26 @@ returned at `finish_reason` and the stream is read on to `[DONE]` (at most
 silence only: `firstToken` and `idle` are both the cleanup timeout, and only a `data:` line
 counts as activity. The shared session's whole-request backstop
 (`OpenRouterHTTPClient.sessionResourceLimit`, one hour) is the only limit on a stream that
-keeps arriving. `hedgeAfter` (`ChatFirstTokenBudget`, measured per host and model) starts at
-most one second request; the first to produce a token is kept and the other cancelled. A stream
+keeps arriving. `hedgeAfter` (`ChatFirstTokenBudget`, measured per host, model and provider route)
+starts at most one second request; the first to produce a token is kept and the other cancelled. A stream
 that ends without a finish, or finishes with `length` or `content_filter`, is a failure
 (`ChatStreamError`), so the raw transcript is pasted; partial text never is. A 400 that names
 `temperature` or `reasoning` is resent once without that field (`ChatTemperatureSupport`,
 `ChatReasoningSupport`). History reprocess and Beeper cleanup still use `postChat`.
+
+Which provider a cleanup asks for is a `CleanupProviderRoute` (issue #242), decided in
+`OpenRouterLLMProvider.prepare`: the user's own choice (`DictationProviderChoices`, per model, sent
+as `provider.only`), else the measured list of that exact model (`MeasuredCleanupProviders`, sent as
+`provider.order` for routing Auto and Latency, live dictations only), else the routing setting's
+`sort` as before. `order` and `sort` are never sent together. `ProviderRanking` (pure) puts the list
+in order from the measured times and this Mac's recent results; feed it another kind of result as a
+`Signal` with a weight. With a list the hedge asks for the others in it, ignores the first provider
+and is due after a fixed 550 ms: never derive that delay from past answers. With a chosen provider
+it asks for the same one. A list that is refused before any token (400, 403,
+404) is dropped for that model until relaunch and the same dictation is sent with the sort. A chosen
+provider holds for everything that sends a dictation with that model (live, Reprocess, Beeper
+cleanup, Compare Models), never for Command Mode or meetings. When a model gets a new revision,
+measure again before giving it a list.
 
 For a streaming engine with cleanup on, `DictationSpeculativeShadow` reads the live transcript
 (`DictationPreviewTranscriptProviding`: Soniox, xAI streaming) at the stop, 150 ms later if the
@@ -137,8 +160,10 @@ language, Japanese and Chinese also take that path.
 At the stop, `startReleaseOverlap` works beside the release tail (`DictationReleaseOverlap`): once
 60 ms are quiet it decodes the open segment and sends the cleanup, never before the stop. The early
 text is used only when every sample after it is below the tail's quiet line and nothing is missing
-(`verdict(after:)`); the early answer only when the request built afterwards is the same byte for
-byte (`DictationCleanupCall.isIdentical`). Otherwise that part is done again. The early request
+(`verdict(after:)`); the early answer only when the text and settings of the request built
+afterwards are the same byte for byte (`DictationCleanupCall.isIdentical`; the measured provider
+order is not compared, the user's routing and own provider are). Otherwise that part is done again,
+and the cancelled request counts in no ranking, first-token budget or hedge count. The early request
 needs audio the silence gate cannot reject, and Escape cancels it. A conversation prompt and
 transcription-only sessions do nothing early. Anything that changes the cleanup request belongs in
 `DictationCleanupCall`, or a wrong early answer could be used.
@@ -800,6 +825,12 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   The release tail's noise floor is the quietest 100 ms instead of the quietest 20 ms frame, so one
   stray dip no longer runs the tail to its cap. `[Timing]` gains `tailEnd`, `tailFloorDbfs`,
   `segments`, `segmentFallback` and the `overlap…` fields.
+- 2026-12-28 (#242) Dictation cleanup asks OpenRouter for the providers that were measured quickest
+  for the model, reordered by how they answered lately on this Mac (`ProviderRanking`), and its
+  second request goes to another one of them after 550 ms. Settings › Models has a Provider row for
+  the dictation model with live prices (`ProviderPickerRow`, `OpenRouterProviderCatalog`); the
+  choice is `llm.dictation.providers`, per Mac. `[LLMNet]` says which provider answered, with first
+  data, longest gap, finish, reasoning and cached tokens; `[LLMHedge]` counts second requests.
 - 2026-12-27 (#227) Command Mode uses its memories, saves "always …" and "never …" at once (for the
   app they name), learns after a paste in fixed words and opens earlier sessions. Deleting a
   History entry says when a session goes with it. `eval-command-mode.sh --memory-only` tests it live.

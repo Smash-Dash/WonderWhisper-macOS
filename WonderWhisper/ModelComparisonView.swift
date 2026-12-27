@@ -4,6 +4,8 @@ import AppKit
 struct ModelComparisonRequest {
   let model: FavoriteOpenRouterModel
   let reasoning: OpenRouterReasoningMode
+  /// The only provider this model's request may go to, when one was chosen for dictation.
+  var providerTag: String?
 }
 
 struct ModelComparisonResult: Identifiable, Equatable {

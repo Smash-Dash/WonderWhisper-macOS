@@ -85,6 +85,102 @@ struct ModelsSettingsClickTests {
     await stage.settle()
   }
 
+  /// The providers of the dictation model: chosen, given up, kept per model, and loaded again
+  /// after a failure.
+  @Test func theProviderRowChoosesWhereDictationsGo() async throws {
+    defer { AppConfig.defaults.removeObject(forKey: DictationProviderChoices.defaultsKey) }
+    let vm = CommandLLMSettingsTests.viewModel()
+    let model = vm.simpleSelectedModel
+    let command = vm.commandLLMSettings
+    let loads = Loads()
+    let stage = Stage(ModelsSettingsPane(vm: vm, loadProviders: { try loads.next($0) }))
+    defer { stage.close() }
+    await stage.settle()
+
+    // The first load fails: only Automatic is offered, and Try Again loads the list.
+    #expect(try await stage.choices(ProviderPickerRow.pickerID) == ["Automatic"])
+    await stage.click(try stage.centre(of: ProviderPickerRow.retryID))
+    await stage.settle()
+    #expect(loads.models == [model, model])
+    #expect(!stage.has(ProviderPickerRow.retryID))
+
+    #expect(try await stage.selected(ProviderPickerRow.pickerID) == "Automatic")
+    #expect(try await stage.choices(ProviderPickerRow.pickerID)
+      == ["Automatic", "Alpha (fast): $0.60 / $2.40", "Beta: $0.050 / $0.30"])
+    // The control for the click further down: this one works.
+    try await stage.clickSegment(1, in: ID.dictationRouting)
+    #expect(vm.openrouterRouting == "latency")
+    let thirdSegment = try stage.centre(ofSegment: 2, in: ID.dictationRouting)
+
+    try await stage.choose("Beta: $0.050 / $0.30", in: ProviderPickerRow.pickerID)
+    #expect(vm.dictationProviders[model] == .init(tag: "beta", name: "Beta"))
+    #expect(try await stage.selected(ProviderPickerRow.pickerID) == "Beta: $0.050 / $0.30")
+    // The routing priority has nothing to decide now, and a click on it changes nothing.
+    await stage.click(thirdSegment)
+    #expect(vm.openrouterRouting == "latency")
+
+    // Another model has its own choice, and a local one has no providers.
+    vm.simpleSelectedModel = "vendor/other"
+    await stage.settle()
+    #expect(loads.models.last == "vendor/other")
+    #expect(try await stage.selected(ProviderPickerRow.pickerID) == "Automatic")
+    vm.simpleSelectedModel = "local:test-model"
+    await stage.settle()
+    #expect(!stage.has(ProviderPickerRow.pickerID))
+    vm.simpleSelectedModel = model
+    await stage.settle()
+
+    try await stage.choose("Automatic", in: ProviderPickerRow.pickerID)
+    #expect(vm.dictationProviders[model] == nil)
+    await stage.click(thirdSegment)
+    #expect(vm.openrouterRouting == "throughput", "usable again with Automatic")
+    vm.openrouterRouting = "auto"
+    #expect(vm.commandLLMSettings == command)
+    #expect(!stage.window.isKeyWindow && !NSApp.isActive)
+  }
+
+  /// A chosen provider that the model no longer has stays selected until the user changes it.
+  @Test func aProviderThatIsGoneStaysSelected() async throws {
+    defer { AppConfig.defaults.removeObject(forKey: DictationProviderChoices.defaultsKey) }
+    let vm = CommandLLMSettingsTests.viewModel()
+    let model = vm.simpleSelectedModel
+    vm.dictationProviders[model] = .init(tag: "gone/fast", name: "Gone (fast)")
+    let loads = Loads(failures: 0)
+    let stage = Stage(ModelsSettingsPane(vm: vm, loadProviders: { try loads.next($0) }))
+    defer { stage.close() }
+    await stage.settle()
+
+    #expect(try await stage.selected(ProviderPickerRow.pickerID) == "Gone (fast)")
+    #expect(vm.dictationProviders[model]?.tag == "gone/fast")
+    try await stage.choose("Alpha (fast): $0.60 / $2.40", in: ProviderPickerRow.pickerID)
+    #expect(vm.dictationProviders[model]?.tag == "alpha/fast")
+    #expect(try await stage.choices(ProviderPickerRow.pickerID).count == 3, "Gone is offered no more")
+  }
+
+  /// A scripted provider list that fails first.
+  private final class Loads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var failures: Int
+    private var asked: [String] = []
+    var models: [String] { lock.withLock { asked } }
+
+    init(failures: Int = 1) { self.failures = failures }
+
+    func next(_ model: String) throws -> [OpenRouterModelProvider] {
+      try lock.withLock {
+        asked.append(model)
+        if failures > 0 {
+          failures -= 1
+          throw URLError(.notConnectedToInternet)
+        }
+        return [
+          .init(tag: "alpha/fast", name: "Alpha", inputPrice: 0.6, outputPrice: 2.4),
+          .init(tag: "beta", name: "Beta", inputPrice: 0.05, outputPrice: 0.3)
+        ]
+      }
+    }
+  }
+
   /// With a local dictation model, the unchosen model says what it follows.
   @Test func theUnchosenModelSaysWhenItFollowsDictation() async throws {
     let vm = CommandLLMSettingsTests.viewModel(dictationModel: "local:test-model")
@@ -277,6 +373,16 @@ private final class Stage {
     return frame(try #require(anchor, "No control \(id)"))
   }
 
+  func has(_ id: String) -> Bool {
+    views(HitTestAnchor.AnchorView.self).contains { $0.accessibilityIdentifier() == id }
+  }
+
+  func centre(ofSegment index: Int, in id: String) throws -> CGPoint {
+    let control = try control(NSSegmentedControl.self, in: id)
+    let width = frame(control).width / CGFloat(control.segmentCount)
+    return CGPoint(x: frame(control).minX + width * (CGFloat(index) + 0.5), y: frame(control).midY)
+  }
+
   func centre(of id: String) throws -> CGPoint {
     let frame = try anchorFrame(id)
     return CGPoint(x: frame.midX, y: frame.midY)
@@ -332,10 +438,7 @@ private final class Stage {
   }
 
   func clickSegment(_ index: Int, in id: String) async throws {
-    let control = try control(NSSegmentedControl.self, in: id)
-    let frame = frame(control)
-    let width = frame.width / CGFloat(control.segmentCount)
-    await click(CGPoint(x: frame.minX + width * (CGFloat(index) + 0.5), y: frame.midY))
+    await click(try centre(ofSegment: index, in: id))
   }
 
   func clickStepper(up: Bool, in id: String) async throws {

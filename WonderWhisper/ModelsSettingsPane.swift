@@ -4,6 +4,8 @@ import SwiftUI
 /// Command Mode, favourite models and gateway keys.
 struct ModelsSettingsPane: View {
   @Bindable var vm: DictationViewModel
+  /// Where the providers of the dictation model come from. Tests and renders pass their own.
+  var loadProviders: OpenRouterProviderCatalog.Loader = OpenRouterProviderCatalog.live
   @State private var showModelBrowser = false
   @State private var localURL = AppConfig.defaults.string(forKey: LocalLLMServer.baseURLKey)
     ?? LocalLLMServer.defaultBaseURL
@@ -183,9 +185,20 @@ struct ModelsSettingsPane: View {
         favoriteModels: vm.favoriteOpenRouterModels
       )
       .hitTestAnchor(ControlID.dictationModel)
+      if usesOpenRouterForDictation {
+        ProviderPickerRow(
+          model: vm.simpleSelectedModel,
+          selection: $vm.dictationProviders[vm.simpleSelectedModel],
+          load: loadProviders
+        )
+      }
       routingPicker(
-        $vm.openrouterRouting, subtitle: "Auto favours speed for each dictation."
+        $vm.openrouterRouting,
+        subtitle: hasChosenProvider
+          ? "Set Provider to Automatic to use this setting."
+          : "Auto favours speed for each dictation."
       )
+      .disabled(hasChosenProvider)
       .hitTestAnchor(ControlID.dictationRouting)
       reasoningPicker(
         $vm.openrouterReasoning, levels: OpenRouterReasoningMode.allCases,
@@ -199,6 +212,15 @@ struct ModelsSettingsPane: View {
           + "OpenRouter models only."
       )
     }
+  }
+
+  /// Only OpenRouter offers a choice of providers.
+  private var usesOpenRouterForDictation: Bool {
+    AppConfig.llmRoute(for: vm.simpleSelectedModel).keyAlias == AppConfig.openrouterAPIKeyAlias
+  }
+
+  private var hasChosenProvider: Bool {
+    usesOpenRouterForDictation && vm.dictationProviders[vm.simpleSelectedModel] != nil
   }
 
   private var commandSection: some View {

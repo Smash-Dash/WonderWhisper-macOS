@@ -14,13 +14,49 @@ in [spec.md](spec.md).
 | No segments for an automatic or unknown language, Japanese or Chinese | Letting each segment detect its own | A short piece can be taken for another language than the whole. |
 | Work starts once 60 ms after the stop are quiet | Decoding at the stop itself | A word still being said makes that transcript wrong for certain, and one decode runs at a time. |
 | An early transcript counts only if every sample after it is below the quiet line | Below the speech line | A level in between can be the soft end of a word. |
-| An early answer counts only for a request with the same bytes | Comparing the transcripts | Screen terms, settings or the model can change during the tail as well. |
+| An early answer counts only for a request whose text and settings have the same bytes | Comparing the transcripts; comparing the provider order too | Screen terms, settings or the model can change during the tail as well. The measured order follows recent answers and says nothing about the request. |
+| A cancelled cleanup is in no provider ranking, first-token budget or hedge count | Counting how long it had waited | Being thrown away is not slowness. |
 | The early request waits for audio loud enough on its own for the silence gate | Running the gate on part of the recording | The gate can pass or reject soft speech only on the whole recording, and a rejected clip must never leave the Mac. |
 | `asrMs` and `llmMs` are what was waited for; early work has its own fields | The full duration of each | The stages must still add up to the total. |
 | Noise floor = the quietest average of 5 adjoining frames | The quietest single frame (2026-12-08) | One stray dip put the floor far below the room, and room noise then held the tail to its 600 ms cap. |
 
 This replaces "Speculative cleanup is measured, not run" (2026-12-10) for engines with segments.
 Streaming engines still only measure.
+
+## 2026-12-28: A fast, steady provider for the cleanup of a dictation (issue #242)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| A measured model has a short list of its quickest providers, sent as `provider.order` | OpenRouter's `sort: latency` | The sort drew 14 different offers in 168 requests. Whole answers took 558 ms at the median and 1,105 at the 90th percentile. |
+| DeepSeek V4.1 Flash 1214 starts with Morph, Particle AI and Wafer, each in its fast tier | Fireworks ultrafast first; the bare provider names | 449, 486 and 512 ms at the median, 695, 862 and 794 at the 90th percentile, 120 made-up dictations each, with the same text quality. A bare name is a provider's slower standard offer. One night's 26 minutes: to be checked again in the daytime. |
+| The order changes with what this Mac saw lately: the last 4 results of each provider, halved every 20 minutes, against the measured time | A list that never changes | The gateway moves on when a provider fails, not when it is slow. Fireworks was the quickest and ten minutes later took more than twice as long, once 38.9 s. |
+| Results are compared by their weighted median, and an earlier provider keeps its place until another is over 25% quicker | The mean; always the quickest one | One stall must not turn the order over, and small differences would change the provider, and lose its prompt cache, every time. A provider that turned slow is left after 2 or 3 slow answers and tried again later. |
+| A result is a time for a typical answer with a weight, whatever it came from | Only finished cleanups | Another sign of a provider's speed can be added without a change to the ordering. |
+| A lost race, silence and being passed over count against the provider that was asked | Count answers only | The slowest requests are the ones that never give an answer of their own. |
+| The time this Mac took to read an answer that had arrived is left out of a result | Count what the user waited | A busy Mac would push the quickest provider down. |
+| No test request to find the quickest provider while the user speaks | Send one to each provider | Over 89 rounds its time said nothing about the next request (rank correlation -0.16 to 0.27), and choosing by it gave 487 / 849 ms (median / 90th percentile) against 467 / 608 for Morph first. |
+| Results are kept in memory | On disk | They are worth nothing after an hour. |
+| Fallbacks stay on for the list | `provider.only` | A provider that is down or gone is passed over, so an old list never costs a dictation. |
+| A list belongs to one exact revision. The `~…-latest` alias has the list of the revision it stood for when it was measured | Lists for a model family | Another revision runs on other machines. When the alias moves on, the list still only orders, and is to be measured again. |
+| No other model has a list yet | Lists from the first pass | It had 9 answers per provider, too few to rank them. |
+| The list is for Auto and Latency at any length. An explicit Throughput keeps its sort, and a model without a list is asked for as before | Replace every routing | Throughput is the user's own choice. The listed providers are the quickest for long dictations too. |
+| A list the gateway refuses (400, 403, 404 before any token) is dropped until the app is opened again, and the same dictation is sent as before | Fail; remember for good | An account can forbid a fast tier, and OpenRouter then refuses the whole request. |
+| The first request's refusal is remembered when the second one fails later without any text, and the dictation is sent once more without the list | Go by the last failure | The refusal says that the plain request would work. Otherwise the raw transcript was pasted for nothing. |
+| A stall counts against the provider that stalled | Always the first one | The second one may have won and then broken off. |
+| With a list, the second request goes to another provider after 550 ms without a first token, always | A delay measured from past answers; the same request again; two requests every time | A measured delay grows with the slowness it is there for. The same request often meets the same slow provider. Two every time gained under 30 ms for twice the price. There is still one at most, and `[LLMHedge]` counts them. |
+| A provider the user chooses is the only one (`provider.only`), for the second request, Reprocess, Compare Models and Beeper cleanup too. When it fails, the raw transcript is pasted | Prefer it and fall back to another | Whoever picks one provider may do so for where the text goes, and a dictation must not leave for another company unasked and unseen. Automatic is there for whoever wants the text cleaned up above all. The dictation itself is never lost. |
+| With a chosen provider the request carries `service_tier: default` | Leave the tier open | A bare name can stand for flex and priority offers too. A tier named in the choice wins: 24 of 24 real requests to fast tiers with the field were served in that tier, at its price and no slower. The measured list names its tiers and is sent as it was measured, without this field. |
+| The choice is kept per model and per Mac | One choice for all models; sync it | The names differ from model to model, and which model is used stays on each Mac. |
+| Settings says "Automatic", not "fastest", and shows prices in the menu only | "Automatic (fastest)"; the price in the closed control | For most models OpenRouter chooses. Two prices without the hint that names them say nothing. |
+| A chosen provider that is gone stays selected and Settings says so | Go back to automatic | The text would go somewhere else without being asked. |
+| `[LLMNet]` names the provider, reduced to letters, digits, `-`, `.` and `_`, 40 at most | Log what the gateway sends | The field comes from outside and must not carry anything else into the log. |
+| `[LLMNet]` says how long the first text and the end had been on this Mac before they were read. The arrival is what URLSession reports of the task (`countOfBytesReceived`, the metrics' response end) | Only the times our code read them; a stream reader of our own | With Swift's task threads blocked for a second, an answer that arrived at 312 ms was read at 1,007 ms and looked like a slow provider. The reports kept the right time. The reader itself is as quick as another client's, so it stays. |
+| URLSession's reports are followed until the request's metrics arrive or its reader stops, and never after | Until the reader stops | A request cancelled while it opens can be closed before its task exists, and a watched task must not outlive its watcher. |
+| Text held back behind an unread part counts from that part's arrival | Its own arrival | URLSession hands over the next part only when the last one has been read, so its own arrival looks like no delay at all. The number can be a little high, but a delay of ours is never hidden. |
+| Reasoning stays off with `effort: none` | Another way to turn it off | No DeepSeek provider wrote a reasoning token in 2,331 answers. |
+| The default header and footer stay as they are | Two shorter versions | They saved no time that could be measured, and missed names and @mentions more often (9 of 40 mentions, now none). |
+| The answer is still taken at `finish_reason`, never at `</OUTPUT>` | Stop at the closing tag | The finish came 0.2 ms after the last text at the median and 17 ms at the 90th percentile (2,731 answers). A dictation can contain the tag, and a cut-off answer would look complete. |
+| No `session_id` | Send one, to stay with a provider that has the prompt cached | OpenRouter does not use it with `provider.order`. |
 
 ## 2026-12-27: Command Mode uses memory and earlier sessions (issue #227)
 

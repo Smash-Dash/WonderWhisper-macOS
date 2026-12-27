@@ -25,10 +25,15 @@ final class ChatStreamStubServer: @unchecked Sendable {
     var steps: [Step] = []
     /// The JSON body of an answer that is not a stream (an error status).
     var body = ""
+    /// Holds the answer to an error back until this is true (`Step.waitUntil` for a stream).
+    var holdUntil: @Sendable (ChatStreamStubServer) -> Bool = { _ in true }
 
     static func stream(_ steps: [Step]) -> Response { Response(steps: steps) }
-    static func error(_ status: Int, _ body: String) -> Response {
-      Response(status: status, body: body)
+    static func error(
+      _ status: Int, _ body: String,
+      holdUntil: @escaping @Sendable (ChatStreamStubServer) -> Bool = { _ in true }
+    ) -> Response {
+      Response(status: status, body: body, holdUntil: holdUntil)
     }
   }
 
@@ -55,7 +60,7 @@ final class ChatStreamStubServer: @unchecked Sendable {
   private let lock = NSLock()
   private let queue = DispatchQueue(label: "ChatStreamStubServer")
   private let listener: NWListener
-  private let responses: [Response]
+  private let respond: @Sendable (Int, Request) -> Response
   private var connections: [Connection] = []
   private var received: [Request] = []
   private var finished: Set<Int> = []
@@ -69,8 +74,14 @@ final class ChatStreamStubServer: @unchecked Sendable {
   /// Requests whose connection the client closed before the response had ended.
   var abandonedRequests: Set<Int> { lock.withLock { abandoned } }
 
-  init(_ responses: [Response]) throws {
-    self.responses = responses
+  convenience init(_ responses: [Response]) throws {
+    try self.init { index, _ in responses[min(index, responses.count - 1)] }
+  }
+
+  /// Answers by what a request asks for, not by when it got here: on a busy machine two requests
+  /// that race can arrive in either order.
+  init(respond: @escaping @Sendable (_ index: Int, _ request: Request) -> Response) throws {
+    self.respond = respond
     let parameters = NWParameters.tcp
     parameters.requiredInterfaceType = .loopback
     listener = try NWListener(using: parameters, on: .any)
@@ -185,18 +196,26 @@ final class ChatStreamStubServer: @unchecked Sendable {
       return received.count - 1
     }
     connection.answering = index
-    let response = responses[min(index, responses.count - 1)]
-    guard response.status == 200 else {
-      let head = "HTTP/1.1 \(response.status) Status\r\nContent-Type: application/json\r\n"
-        + "Content-Length: \(response.body.utf8.count)\r\n\r\n"
-      send(Data((head + response.body).utf8), on: connection) { self.ended(index, on: connection) }
-      return
-    }
+    let response = respond(index, request)
+    guard response.status == 200 else { return sendError(response, to: index, on: connection) }
     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
       + "Cache-Control: no-cache\r\nTransfer-Encoding: chunked\r\n\r\n"
     send(Data(head.utf8), on: connection) {
       self.run(response.steps[...], request: index, on: connection)
     }
+  }
+
+  private func sendError(_ response: Response, to request: Int, on connection: Connection) {
+    guard !connection.closed else { return }
+    guard response.holdUntil(self) else {
+      queue.asyncAfter(deadline: .now() + 0.01) {
+        self.sendError(response, to: request, on: connection)
+      }
+      return
+    }
+    let head = "HTTP/1.1 \(response.status) Status\r\nContent-Type: application/json\r\n"
+      + "Content-Length: \(response.body.utf8.count)\r\n\r\n"
+    send(Data((head + response.body).utf8), on: connection) { self.ended(request, on: connection) }
   }
 
   private func run(_ steps: ArraySlice<Step>, request: Int, on connection: Connection) {
