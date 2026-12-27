@@ -26,7 +26,7 @@ in [spec.md](spec.md).
 | The early request waits for one of the gate's own complete windows that is 1 dB louder than it asks | Running the gate on part of the recording | The gate can pass or reject soft speech only on the whole recording, and a rejected clip must never leave the Mac. |
 | `asrMs` and `llmMs` are what was waited for; early work has its own fields | The full duration of each | The stages must still add up to the total. |
 | Noise floor = the second quietest frame once a room is shown, else the quietest | The quietest single frame (2026-12-08); an average of 5 adjoining frames | One stray dip put the floor far below the room, and room noise then held the tail to its 600 ms cap. An average has the voice in it when there is little room to hear, and the tail then ended in the middle of a word. Two low frames can be all the room there is between words. |
-| The tail's floor comes from the last 30 s if they show a room and a voice on their own, else from the whole recording | Always the whole recording; always 30 s | A room that got louder ran every tail to its cap. A voice without a break for 30 s became the floor itself. |
+| If the last 30 s show a room and a voice on their own, the tail's floor is the louder of their quietest frame and the whole recording's floor; else it is the latter | Always the whole recording; always 30 s; the second quietest frame of the 30 s | A room that got louder ran every tail to its cap. A voice without a break for 30 s became the floor itself, and so did a soft last word after it. |
 
 This replaces "Speculative cleanup is measured, not run" (2026-12-10) for engines with segments.
 Streaming engines still only measure.

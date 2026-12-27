@@ -51,10 +51,13 @@ enum DictationReleaseTail {
 
     /// For the length of the tail. `frames` are the last 30 s and `room` is the whole recording:
     /// a room that they show on their own, with a voice, is the one the user is in now, however
-    /// quiet it was before. A voice without a break shows none, and then nothing is forgotten.
+    /// quiet it was before. Their quietest frame counts even if it is the only one, as that room
+    /// may be a soft last word; the floor of the whole recording says whether it is a dropout.
+    /// A voice without a break shows no room, and then nothing is forgotten.
     init?(recent frames: [Frame], room: DictationRoomLevel?) {
       let recent = DictationRoomLevel(frames)
-      self.init(recent.isShown ? recent : room ?? recent)
+      guard let floor = (room ?? recent).floor else { return nil }
+      floorDBFS = recent.isShown ? max(floor, recent.quietest ?? floor) : floor
     }
 
     func isSpeech(_ frame: Frame) -> Bool {

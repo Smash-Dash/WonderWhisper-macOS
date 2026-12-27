@@ -241,6 +241,28 @@ struct DictationReleaseTailTests {
     #expect(decision == .finish)
   }
 
+  /// After 31 s without a pause the last word is soft, steady and over 200 ms long: it looks like
+  /// a room of its own. The one low frame before it, as quiet as the start, says it is not.
+  @Test func aSoftLastWordDoesNotBecomeTheRoom() {
+    let ring = DictationReleaseTailFrames()
+    let before = repeated(-60, 20) + repeated(-20, 1_550) + [-60] + repeated(-48, 2)
+    var arriving = frames(before + repeated(-48, 17) + repeated(-60, 40), secondsBeforeRelease: 31.46)[...]
+    var finished: TimeInterval?
+    for tick in 0...60 where finished == nil {
+      let now = Double(tick) / 100
+      // Each frame arrives 20 ms after it ends.
+      while let next = arriving.first, next.start + 0.04 <= now + 0.000_1 {
+        ring.append(next)
+        arriving.removeFirst()
+      }
+      let heard = ring.snapshotAndCount()
+      if Tail.decide(frames: heard.frames, room: heard.room, releasedAt: 0, now: now) == .finish {
+        finished = now
+      }
+    }
+    #expect(finished == 0.52, "the word ends at 340 ms, then 160 ms of quiet")
+  }
+
   /// The pause was 40 s ago, longer than the levels are kept, and the user has not stopped since.
   @Test func theRoomIsRememberedForTheWholeRecording() {
     let ring = DictationReleaseTailFrames()

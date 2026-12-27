@@ -65,6 +65,9 @@ struct DictationRoomLevel: Equatable, Sendable {
     }
   }
 
+  /// The quietest frame of all, a dropout included.
+  var quietest: Float? { lowest.first }
+
   /// The noise floor to tell speech from the room by. One frame far below everything else is a
   /// dropout and left out, but only once the recording shows its room beyond doubt; until then
   /// the quietest frame of all is the floor, which can only keep a recording running for longer.

@@ -188,8 +188,8 @@ capture the tail can only extend (`DictationReleaseTail`, 20 ms frame levels fro
 to 600 ms while the user is still talking, ending on 160 ms of contiguous quiet. The noise floor it
 is judged by (`DictationRoomLevel`) is the second quietest frame, so one stray dip does not count,
 once 200 ms of room 20 dB below the voice were heard; until then it is the quietest frame, which
-can only keep the tail running. The tail takes it from the last 30 s if they show a room and a
-voice, else from the whole recording; early work always takes the whole recording. A recorder
+can only keep the tail running. If the last 30 s show a room and a voice of their own, the tail
+takes the louder of their quietest frame and that floor; early work always takes the floor. A recorder
 without frame levels, or a custom tail, waits a fixed tail (`waitForFixedTail`). Every wait uses
 `DictationReleaseTail.strictSleep` (zero tolerance) and checks the monotonic clock again on
 waking, so a tail is never shorter than asked for; it can still end late on a busy Mac. Escape or cancel during that tail stops at once and inserts nothing. In `finalizeTranscript`, after the recording is
