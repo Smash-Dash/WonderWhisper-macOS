@@ -44,8 +44,12 @@ extension DictationViewModel {
       lookUp: { try await lookup.search($0, settings: $1) },
       openPage: { page in
         // Asked with the page's own address, macOS could name another app that claims it.
-        guard page.scheme == "https", let anyPage = URL(string: "https://"),
-              let browser = NSWorkspace.shared.urlForApplication(toOpen: anyPage) else { return }
+        guard page.scheme == "https" else { return }
+        guard let anyPage = URL(string: "https://"),
+              let browser = NSWorkspace.shared.urlForApplication(toOpen: anyPage) else {
+          NSWorkspace.shared.open(page)
+          return
+        }
         NSWorkspace.shared.open(
           [page], withApplicationAt: browser, configuration: NSWorkspace.OpenConfiguration()
         )
