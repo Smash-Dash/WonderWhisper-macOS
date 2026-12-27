@@ -368,6 +368,18 @@ struct CommandSurroundingsTests {
     #expect(fixture.world.requests.count == 2)
   }
 
+  @Test func notesAreNotReadWhenTheUserSaysNo() async throws {
+    let (reader, end) = try CommandNotesReaderTests.reader(["Berlin": "Berlin is on 4 May."])
+    defer { end() }
+    let fixture = CommandModeFixture()
+    fixture.notes = reader
+    fixture.world.answer("We go to Berlin.")
+    await fixture.say("write that we go to Berlin, don't use my notes about Berlin")
+    await fixture.reach(.ready)
+    #expect(fixture.controller.session?.references.isEmpty == true)
+    #expect(fixture.world.requests.last?.contains { $0.text.contains("4 May") } == false)
+  }
+
   @Test func closingWhileNotesAreReadKeepsTheWordsAndWritesNothing() async throws {
     let (reader, end) = try CommandNotesReaderTests.reader(["Berlin": "4 May"])
     defer { end() }
