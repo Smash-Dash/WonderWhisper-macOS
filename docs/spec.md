@@ -292,11 +292,12 @@ started, only when the user says so.
   - A fact the model writes from memory instead is not used: when the turn asks for one, there are
     no brackets, and the answer has a number or a name that is nowhere in the request, it is asked
     once more to leave the brackets, and the search runs. A fact that is in the draft, on the
-    screen or in the notes may stay. If the second answer still has such a number it is refused.
-    Numbers are compared by value ("1,000,000" is 1000000, "09" is 9). Times are not checked when
-    the user or the page gave any time, dates when they gave any date, and amounts when the user
-    said one in words, because the writer may put them in another form. Postcodes, phone
-    numbers and a house number before a name nobody gave are always checked.
+    screen, in the notes or in the user's rules may stay. The second answer is taken as it is, and
+    so is any answer after "Try again" once the second request is used, so this check never costs
+    the user the turn. Numbers are compared by value ("1,000,000" is 1000000, "09" is 9). Times are
+    not checked when the user or the page gave any time, dates when they gave any date, and amounts
+    when the user said one like "a hundred" or "half", because the writer may put them in another
+    form. Phone numbers and a house number before a street are always checked.
   - When the brackets are there and no search was started, the panel offers "Look it up" (⌘R),
     also after later turns. That click is the request, in any language. It is not offered while
     lookups are off, the gateway has no search, or a search runs for another draft.

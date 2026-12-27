@@ -202,7 +202,8 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   count only when they were said. Never decide any of the three from the answer or context alone.
 - `CommandAnswerCheck` looks for slips in an answer that keeps every rule: `CommandLostLine` (a line
   that is gone or doubled unasked) and `CommandGuessedFact`. They use the turn's one second request,
-  so whatever is added there must not hit an ordinary turn.
+  never look at an answer when none is left, and so never refuse a turn. Whatever is added there
+  must not hit an ordinary turn.
 - Locks belong to the session (`CommandSession.lockedPhrases`), are compared byte for byte and
   checked in every finished answer. Spelling rules never touch locked words.
 - A turn sends one request. A refused answer, whatever the reason, may cost one more by itself
@@ -232,8 +233,8 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   draft, through `CommandGap.filling` and the block edits. `CommandSession` says which search is
   current; the controller cancels every other one. A search belongs to a version and its
   descendants (`line(of:)`), never to `cursor`: only `isSearching` is about the search itself, all
-  the panel asks is about the draft on screen. `CommandGuessedFact` refuses a fact the writer wrote
-  from memory in such a turn; it uses the turn's one second request.
+  the panel asks is about the draft on screen. `CommandGuessedFact` asks once more for an answer
+  with a fact from memory in such a turn; it uses the turn's one second request and never refuses.
 - Context besides the field is a `CommandReference`: `CommandSurroundings` reads it during the first
   turn (`CommandWindowTextReader`, or `CommandBeeperReader`) and is never waited for;
   `CommandNotesReader` runs when a turn asks for notes. New sources belong there: escaped, listed in
