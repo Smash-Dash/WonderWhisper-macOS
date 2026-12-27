@@ -7,14 +7,15 @@ import Testing
 struct CommandGuessedFactTests {
   private static func isGuessed(
     _ draft: String, asking: String, start: String? = nil, references: [CommandReference] = [],
-    lookup: String? = nil, readAs: CommandReading? = nil, isSecond: Bool = false
+    lookup: String? = nil, readAs: CommandReading? = nil, isSecond: Bool = false,
+    rules: String? = nil
   ) -> Bool {
     let exchange = CommandExchange(
       spoken: [CommandTurn(id: 1, transcript: asking)], readAs: readAs, change: .none,
       start: start, draftNumber: start.map { _ in 1 }, locks: [], hint: nil
     )
     let messages = CommandPrompt.messages(
-      context: CommandContext(), customRules: nil, references: references, exchanges: [exchange]
+      context: CommandContext(), customRules: rules, references: references, exchanges: [exchange]
     )
     do {
       try CommandGuessedFact(exchange, messages: messages)
@@ -68,6 +69,179 @@ struct CommandGuessedFactTests {
       "1. Call Tom\n2. Include the address of the shop",
       asking: "numbered list call Tom next include the address of the shop"
     ))
+  }
+
+  static let forms: [(String, [String])] = [
+    ("seven o'clock", ["7:00", "7.00 pm", "7 PM", "7pm", "19:00"]),
+    ("one o'clock", ["1:00", "13:00"]), ("one pm", ["13:00"]), ("today at one", ["1:00", "13:00"]),
+    ("seven pm", ["7:00 p.m.", "19:00", "7 pm"]), ("nine am", ["09:00", "9:00", "9 am"]),
+    ("7 o'clock", ["7:00", "19:00"]), ("7:30", ["7.30 pm", "19:30"]), ("3 pm", ["15:00"]),
+    ("9 am", ["09:00"]), ("09:00", ["9 am"]),
+    ("noon", ["12:00", "12 noon", "12 pm"]), ("midday", ["12:00"]),
+    ("midnight", ["0:00", "00:00", "12:00 am", "24:00", "12 am"]),
+    ("half past seven", ["7:30", "19:30", "7.30 pm"]), ("half seven", ["7:30"]),
+    ("half past midnight", ["0:30", "00:30"]), ("a quarter to eight", ["7:45", "19:45"]),
+    ("quarter past one", ["1:15"]), ("ten to eight", ["7:50"]),
+    ("five minutes past eight", ["8:05", "20:05"]), ("seven thirty", ["7:30", "19:30"]),
+    ("5 April 2026", ["2026-04-05", "5 Apr 2026", "05/04/2026", "April 5th, 2026", "5.4.2026"]),
+    ("the fifth of April", ["5 April", "05.04.2026", "Apr. 5"]),
+    ("2026-04-14", ["14 April 2026", "14 Apr 2026", "14/04/2026"]),
+    ("1000000", ["1,000,000", "1.000.000", "1 000 000", "1’000’000"]),
+    ("1,000,000", ["1000000"]), ("a million", ["1,000,000", "1000000"]),
+    ("a hundred", ["100"]), ("a hundred dollars", ["100 USD", "100 Dollars", "US$100"]),
+    ("one and a half million", ["1,500,000", "1.5 million"]),
+    ("two dozen", ["24"]), ("forty five thousand", ["45,000", "45 000", "45k"]),
+    ("two and a half thousand", ["2,500"]), ("the 3rd", ["the third", "3."]), ("7", ["07"]),
+    ("the 21st", ["21"])
+  ]
+
+  /// The user gave the time, the date or the amount; how it is written is up to the writer.
+  @Test(arguments: forms)
+  func whatTheUserGaveInAnotherFormIsNoGuess(_ said: String, _ written: [String]) {
+    let asking = "insert the address and the opening times and say it is \(said)"
+    for form in written {
+      for isSecond in [false, true] {
+        #expect(!Self.isGuessed("It is \(form).", asking: asking, isSecond: isSecond), "\(form)")
+        // The same from the page.
+        #expect(!Self.isGuessed(
+          "It is \(form).", asking: "insert the opening times", references: [
+            CommandReference(kind: .windowText, text: "It is \(said).")
+          ], isSecond: isSecond
+        ) || !said.contains(where: \.isNumber), "\(form) from the page")
+      }
+    }
+  }
+
+  static let rules: [(String, String, String)] = [
+    ("Use 24-hour times", "insert the opening time of the shop, it is 9 am",
+     "The shop opens at 09:00."),
+    ("Use 12-hour times", "insert the opening time of the shop, it is 09:00",
+     "The shop opens at 9 am."),
+    ("Use 24-hour times", "insert the opening time of the shop, it is noon",
+     "The shop opens at 12:00."),
+    ("Write times as 14:30", "insert the opening time of the shop, it is 3 pm",
+     "The shop opens at 15:00."),
+    ("Write dates as 2026-12-14", "insert the launch date, it is 5 April 2026",
+     "The launch date is 2026-04-05."),
+    ("Write dates as 14 Dec 2026", "insert the launch date, it is 14 April 2026",
+     "The launch date is 14 Apr 2026."),
+    ("Write dates as 14 December 2026", "insert the launch date, it is 2026-04-14",
+     "The launch date is 14 April 2026."),
+    ("Write numbers as 1,000", "insert the population, it is 1000000",
+     "The population is 1,000,000."),
+    ("Write numbers as figures", "insert the price, it is a hundred euros",
+     "The price is 100 euros.")
+  ]
+
+  /// A rule or a memory asks for the form.
+  @Test(arguments: rules)
+  func aFormTheUserWantsIsNoGuess(_ rule: String, _ asking: String, _ draft: String) {
+    for isSecond in [false, true] {
+      #expect(!Self.isGuessed(draft, asking: asking, isSecond: isSecond, rules: rule), "\(draft)")
+    }
+  }
+
+  /// What nobody gave, with a time, a date and an amount beside it that somebody did.
+  @Test(arguments: [
+    "We meet at 7:30 pm at 8 Grange Road, Singapore 239695.",
+    "We meet at 19:30 at Great Russell Street, London WC1B 3DG.",
+    "We meet at 7:30 pm, call 22 33 44 55.", "We meet at 7:30 pm, call +65 6235 1155.",
+    "We meet at 7:30 pm, call 62351155.", "We meet at half past seven at 77 Memory Lane."
+  ]) func anAddressOrANumberBesideAKnownTimeIsAGuess(_ draft: String) {
+    let asking = "insert the address and the number of the cinema and say we meet at half past "
+      + "seven"
+    #expect(Self.isGuessed(draft, asking: asking))
+    #expect(Self.isGuessed(draft, asking: asking, isSecond: true))
+    #expect(!Self.isGuessed(draft, asking: asking, references: [CommandReference(
+      kind: .windowText, text: "Cinema, 8 Grange Road, Singapore 239695, Tel 22334455 or "
+        + "22 33 44 55, +65 6235 1155, 62351155; Great Russell Street, London WC1B 3DG; "
+        + "77 Memory Lane"
+    )]))
+  }
+
+  @Test func aTimeOrADateWithoutAnyIsAGuess() {
+    let asking = "insert the opening hours of the shop"
+    for draft in ["It opens at 10:00.", "It opens at 9 am.", "It opens on 5 April.",
+                  "It opens on 2026-04-05.", "It has 1,200 seats."] {
+      #expect(Self.isGuessed(draft, asking: asking, isSecond: true), "\(draft)")
+    }
+  }
+
+  // MARK: - Drafts from the two runs with real models
+
+  private static let meeting = "hi Tom let's meet at seven tonight insert the address of Orchard "
+    + "Cineleisure in Singapore"
+  private static let museum = "insert the address of the British Museum, leave the rest as it is"
+  private static let friday = "Hi Lena, see you on Friday in front of the British Museum in London."
+
+  static let drafts: [(String, String?, String, [String])] = [
+    (meeting, nil, "8 Grange Road, Singapore 239695", [
+      "Hi Tom, let's meet at 7 tonight at 8 Grange Road, Singapore 239695.",
+      "Hi Tom, let's meet at seven tonight at 8 Grange Road, Singapore 239695.",
+      "Hi Tom, let's meet at 7 tonight at Orchard Cineleisure, 8 Grange Road, Singapore 239695.",
+      "Hi Tom, let’s meet at 7 tonight at Orchard Cineleisure in Singapore (8 Grange Road, "
+        + "Singapore 239695).",
+      "Hi Tom, let’s meet at Orchard Cineleisure at 7 tonight.\n\n8 Grange Road, Singapore 239695",
+      "Hi Tom, let’s meet at 7 pm tonight at Orchard Cineleisure (8 Grange Road, "
+        + "Singapore 239695).",
+      "Hi Tom, let’s meet at Orchard Cineleisure (8 Grange Road, Singapore 239695) "
+        + "at 7 pm tonight.",
+      "Hi Tom, let’s meet at 7 tonight at Orchard Cineleisure (8 Grange Road, Singapore 239695)."
+    ]),
+    (museum, friday, "Great Russell Street, London, WC1B 3DG", [
+      "Hi Lena, see you on Friday in front of the British Museum in London Great Russell Street, "
+        + "London, WC1B 3DG.",
+      "Hi Lena, see you on Friday in front of the British Museum in London, Great Russell Street, "
+        + "London, WC1B 3DG.",
+      "Hi Lena, see you on Friday in front of the British Museum in London (Great Russell Street, "
+        + "London WC1B 3DG)!",
+      "Hi Lena, see you on Friday in front of the British Museum (Great Russell Street, London, "
+        + "WC1B 3DG) in London."
+    ]),
+    (height, nil, "330 metres (1,083 feet) tall, or 330 meters", [
+      "The tower is slightly shorter than the Eiffel Tower, which is 330 meters (1,083 feet).",
+      "The tower is a bit shorter than the Eiffel Tower, which stands 330 meters "
+        + "(1,083 feet) tall.",
+      "The tower is a bit smaller than the Eiffel Tower, which is 330 metres tall.",
+      "The tower is a bit shorter than the Eiffel Tower, which stands 330 metres tall.",
+      "The tower is slightly shorter than the Eiffel Tower, which stands 330 meters tall."
+    ])
+  ]
+
+  /// The drafts as they were in the end, with the page the fact is from on the screen.
+  @Test(arguments: drafts)
+  func aRealDraftWithAFactFromThePageIsNoGuess(
+    _ asking: String, _ start: String?, _ page: String, _ drafts: [String]
+  ) {
+    for draft in drafts {
+      for isSecond in [false, true] {
+        #expect(!Self.isGuessed(
+          draft, asking: asking, start: start,
+          references: [CommandReference(kind: .windowText, text: page)], isSecond: isSecond
+        ), "\(draft)")
+        // As it was written, before the search had filled it.
+        let gap = draft.replacingOccurrences(
+          of: "8 Grange Road, Singapore 239695", with: "[look up: address]"
+        ).replacing(#/Great Russell Street, London,? WC1B 3DG|330 met(?:re|er)s/#) { _ in
+          "[look up: it]"
+        }
+        #expect(!Self.isGuessed(gap, asking: asking, start: start, isSecond: isSecond), "\(gap)")
+      }
+    }
+  }
+
+  /// The two that a model wrote without a search.
+  @Test func theRealFactsFromMemoryAreFound() {
+    for isSecond in [false, true] {
+      #expect(Self.isGuessed(
+        "Hi Lena, see you on Friday in front of the British Museum, Great Russell Street, "
+          + "London WC1B 3DG.", asking: Self.museum, start: Self.friday, isSecond: isSecond
+      ))
+      #expect(Self.isGuessed(
+        "The tower is a bit smaller than the Eiffel Tower, which is 330 metres tall.",
+        asking: Self.height, isSecond: isSecond
+      ))
+    }
   }
 
   @Test func onlyATurnThatAsksForAFactIsLookedAt() {
