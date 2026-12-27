@@ -9,8 +9,8 @@ struct CommandFixedPreferenceTests {
                               "Write in British English", "Use British spelling, not American"]),
     ("Use American spelling", ["Use US spelling", "Use American English"]),
     ("Use emojis", ["Add emojis", "Always include emoji in messages"]),
-    ("Don’t use emojis", ["Don't use emoji", "Never use emojis", "Avoid emojis", "Do not add any emojis",
-                          "Leave out the emojis", "Write without emojis", "No emojis"]),
+    ("Don’t use emojis", ["Don't use emoji", "Never use emojis", "Avoid emojis",
+                          "Do not add any emojis", "Leave out the emojis", "Write without emojis", "No emojis"]),
     ("Use 24-hour times", ["Use the 24-hour clock", "Write times in 24-hour format",
                            "Use 24-hour times instead of 12-hour"]),
     ("Use 12-hour times", ["Use the 12 hour clock", "Write times with am and pm"]),
@@ -46,7 +46,8 @@ struct CommandFixedPreferenceTests {
     "Don’t use en dashes", "Use em dashes", "Use dashes for lists", "Keep sentences short",
     "Use short words", "Don’t keep it short", "Keep it to 3 sentences", "Sign off with “Thanks”",
     "Write numbers under ten as words", "Don’t use bullet points", "Use a friendly tone",
-    "Don’t write in British English", "Use British and American spelling", ""
+    "Don’t write in British English", "Use British and American spelling", "",
+    "Don’t write without full stops", "Use emojis, not exclamation marks"
   ])
   func anythingElseStaysAsItIs(_ statement: String) {
     #expect(CommandFixedPreference(statement) == nil)

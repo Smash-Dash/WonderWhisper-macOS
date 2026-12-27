@@ -179,6 +179,29 @@ struct CommandMemoryUseTests {
     #expect(fixture.sentMemories == nil)
   }
 
+  /// Looking for the app of the first one takes longer than the whole second one.
+  @Test func twoRequestsAreSavedInTheirOrder() async throws {
+    let fixture = try await CommandUseFixture()
+    defer { fixture.remove() }
+    let use = CommandMemoryUse(library: fixture.library, defaults: fixture.home.defaults, apps: {
+      Thread.sleep(forTimeInterval: 0.3)
+      return CommandMemoryPlaceTests.apps
+    }, send: { _, _ in "" })
+    use.beginSession()
+    for (turn, words) in ["in Slack, never use emojis", "always sign off with Sam"].enumerated() {
+      use.remember(try #require(CommandMemoryRequest(
+        turns: [words], reading: .instruction, marked: []
+      )), turn: turn, target: nil)
+    }
+    await fixture.wait("both") { await fixture.onDisk().count == 2 }
+    await fixture.wait("the last notice") {
+      use.notice == .saved("Always sign off with Sam", app: nil)
+    }
+    // Undo is for the last one.
+    await use.undo()?.value
+    #expect(await fixture.onDisk().map(\.preference.statement) == ["Never use emojis"])
+  }
+
   @Test func anAppThatIsNotClearSavesNothingAndSaysSo() async throws {
     let fixture = try await CommandUseFixture()
     defer { fixture.remove() }
