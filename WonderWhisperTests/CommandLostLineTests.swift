@@ -70,6 +70,15 @@ struct CommandLostLineTests {
     #expect(try Self.slip(Self.edits("b5", ""), asking: asking) != nil)
   }
 
+  /// "Always" in the text of a step is nothing to remember, so the list is still looked at.
+  @Test func onlyATurnThatIsRememberedIsNotLookedAt() throws {
+    let asking = "add a step after the second one: always check the tyres"
+    let mixed = Self.shifted.replacing(">instruction<", with: ">mixed<")
+    #expect(try Self.slip(mixed, asking: asking)?.name == "lostLine")
+    let marked = "<REMEMBER>always check the tyres</REMEMBER>"
+    #expect(try Self.slip(mixed + marked, asking: asking) == nil)
+  }
+
   @Test func ordinaryEditsAreLeftAlone() throws {
     for (scope, text) in [
       // Another text, a move with new numbers, a split, one line that takes in the other.

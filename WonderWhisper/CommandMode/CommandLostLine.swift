@@ -10,20 +10,16 @@ struct CommandLostLine: Sendable {
   private let base: String
 
   init(_ exchange: CommandExchange) {
-    let turns = exchange.spoken.map(\.transcript)
-    // "Never start with a greeting" is for this draft too, and takes its greeting out.
-    let forLater = CommandMemoryRequest(turns: turns, reading: .instruction, marked: [])
-    isExpected = CommandSpokenCue(turns: turns).asksForOtherLines
-      || forLater?.instructions.contains {
-        CommandSpokenCue.plain($0.words).contains(#/ (?:never|no|without) /#)
-      } == true
+    isExpected = CommandSpokenCue(turns: exchange.spoken.map(\.transcript)).asksForOtherLines
     base = exchange.start ?? ""
   }
 
   /// Throws when the edits of `answer` leave nothing in the place of a line, or repeat the line
   /// next to one. Lines that moved, or that were joined to another, are still there.
   func check(_ answer: CommandAnswer) throws {
-    guard !isExpected, case .edits = answer.form else { return }
+    // "From now on, don't start with a greeting" is for this draft too, and takes its greeting
+    // out. What is remembered must not cost the turn its second request.
+    guard !isExpected, answer.remembers == nil, case .edits = answer.form else { return }
     let old = Self.lines(of: base), new = Self.lines(of: answer.draft)
     let lost = Self.lost(from: old, to: new)
     guard !lost.isEmpty || Self.repeats(new, since: old) else { return }

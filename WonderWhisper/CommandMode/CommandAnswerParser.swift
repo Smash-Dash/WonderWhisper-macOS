@@ -91,7 +91,7 @@ enum CommandAnswerParser {
   /// What the writer marked to be remembered, and the answer without it. It only repeats words of
   /// the turn, so it does no harm wherever it is, also in the text.
   private static func takingOutMarks(_ text: String) -> (text: String, words: [String]) {
-    let mark = #/\s*<REMEMBER\s*>([^<]*)</REMEMBER\s*>/#.ignoresCase()
+    let mark = #/\s*<REMEMBER(?:\s[^<>]*)?>([^<]*)</REMEMBER\s*>/#.ignoresCase()
     let words = text.matches(of: mark).map { cleaned(String($0.output.1)) }
     return (text.replacing(mark, with: ""), words.filter { !$0.isEmpty })
   }

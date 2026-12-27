@@ -159,13 +159,24 @@ struct CommandMemoryUseTests {
     ("never start with a greeting",
      "<SCOPE>b1</SCOPE><EDIT block=\"b1\"></EDIT>", "See you at noon.",
      "Never start with a greeting"),
+    ("from now on, don't start with a greeting",
+     "<SCOPE>b1</SCOPE><EDIT block=\"b1\"></EDIT>", "See you at noon.",
+     "Don't start with a greeting"),
+    ("remember to avoid greetings",
+     "<SCOPE>b1</SCOPE><EDIT block=\"b1\"></EDIT>", "See you at noon.", "Avoid greetings"),
     // Nothing about this draft.
     ("in Mail never use exclamation marks",
      "<REMEMBER>in Mail never use exclamation marks</REMEMBER>", "Hi Ann,\nSee you at noon.",
      "Never use exclamation marks"),
+    ("in Mail never use exclamation marks",
+     "<REMEMBER app=\"Mail\">in Mail never use exclamation marks</REMEMBER>",
+     "Hi Ann,\nSee you at noon.", "Never use exclamation marks"),
     // Marked in the wrong place.
     ("always sign off with Sam", "<SCOPE>all</SCOPE><DRAFT>Hi Ann,\nSee you at noon.\nSam\n"
       + "<REMEMBER>always sign off with Sam</REMEMBER></DRAFT>",
+     "Hi Ann,\nSee you at noon.\nSam", "Always sign off with Sam"),
+    ("always sign off with Sam", "<SCOPE>all</SCOPE><DRAFT>Hi Ann,\nSee you at noon.\nSam\n"
+      + "<REMEMBER app=\"Mail\" kind='sign-off'>always sign off with Sam</REMEMBER ></DRAFT>",
      "Hi Ann,\nSee you at noon.\nSam", "Always sign off with Sam")
   ])
   func rememberingCostsNoSecondRequest(

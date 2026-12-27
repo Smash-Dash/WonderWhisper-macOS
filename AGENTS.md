@@ -287,8 +287,8 @@ What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.
   Saves and undos run in one chain (`CommandMemoryUse.saving`), because the store can only undo the
   last save.
 - A turn has one automatic second request, and memory must never cost it: `<REMEMBER>` is taken out
-  of an answer before anything is judged, and `CommandLostLine` and `CommandGuessedFact` know what
-  a memory or a "never …" can change.
+  of an answer before anything is judged, `CommandLostLine` does not look at a turn that saves a
+  memory, and `CommandGuessedFact` knows what a memory can change.
 - `CommandFixedPreference` has the preferences with a few fixed values (spelling, emojis, times and
   so on). What is learnt comes out in those words however the model says it. Its values, the list
   in `CommandLearningPrompt` and `CommandMemoryTopic` belong together; a test compares them.

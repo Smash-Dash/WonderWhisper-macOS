@@ -199,8 +199,9 @@ started, only when the user says so.
   row, and no word of the turn asks for that, the answer is asked for once more. Words for removing,
   shortening, merging, rewriting or repeating count as asking ("remove the last point", "shorter",
   "in one line"), so such a turn stays one request. They are recognised in English; in other
-  languages a removal takes the second request. A line that moved or was joined to another is not
-  missing. The second answer is taken even if it leaves out the same line. It is not held to the
+  languages a removal takes the second request. A turn that saves a memory is not checked: "from now
+  on, don't start with a greeting" takes this greeting out too. A line that moved or was joined to
+  another is not missing. The second answer is taken even if it leaves out the same line. It is not held to the
   lines the first one named, because those were probably the wrong ones.
 - A text that ends in the middle is refused too, also for a first draft: it is shown while it
   arrives, and asked for once more when it stops there. An answer that the provider reports as cut
