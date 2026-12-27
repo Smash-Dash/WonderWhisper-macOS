@@ -31,9 +31,13 @@ struct CommandTagPieces: Sendable {
     return !said.contains(end.word.lowercased()) && Self.isMisspelt(end.word)
   }
 
-  /// Which tags are opened, or closed, in `text`, in any case.
-  static func names(openedIn text: String) -> Set<String> { Patterns.opened.words(in: text) }
-  static func names(closedIn text: String) -> Set<String> { Patterns.closed.words(in: text) }
+  /// Which tags are opened in `text`, in any case.
+  static func names(openedIn text: String) -> Set<String> {
+    Set(Patterns.opened.words(in: text).map { $0.uppercased() })
+  }
+
+  /// Which are closed in it, as they are written there.
+  static func tags(closedIn text: String) -> Set<String> { Patterns.closed.words(in: text) }
 
   // MARK: - While an answer arrives
 
@@ -119,7 +123,7 @@ struct CommandTagPieces: Sendable {
     func words(in text: String) -> Set<String> {
       let range = NSRange(text.startIndex..., in: text)
       let matches = expression?.matches(in: text, range: range) ?? []
-      return Set(matches.map { Self.word(of: $0, in: text).uppercased() })
+      return Set(matches.map { Self.word(of: $0, in: text) })
     }
 
     private static func word(of match: NSTextCheckingResult, in text: String) -> String {

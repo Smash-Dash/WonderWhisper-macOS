@@ -39,10 +39,13 @@ enum CommandAnswerParser {
   static let gapStart = "[look up:"
 
   private struct Element {
-    let name: String
+    /// As the answer wrote it. It only ends at a closing tag written the same way.
+    let tag: String
     let attributes: [String: String]
     let content: String
     let isClosed: Bool
+
+    var name: String { tag.uppercased() }
   }
 
   private static let names = CommandTagPieces.names
@@ -77,8 +80,10 @@ enum CommandAnswerParser {
     if unread.contains("SCOPE") { parts.hasUnreadableScope = true }
     if unread.contains("EDIT") { parts.isMalformed = true }
     if unread.contains("LOCK") { parts.hasUnreadableLock = true }
-    // An end too many: the text went on after the first one.
-    let ended = CommandTagPieces.names(closedIn: outside)
+    // An end too many: the text went on after the first one. In another case it is no end.
+    let written = Set(names + elements.map(\.tag))
+    let ended = CommandTagPieces.tags(closedIn: outside).filter(written.contains)
+      .map { $0.uppercased() }
     if ended.contains("DRAFT") { parts.draft = nil }
     if ended.contains("DRAFT") || ended.contains("EDIT") {
       parts.plainText = nil
@@ -162,41 +167,33 @@ enum CommandAnswerParser {
     var start = text.startIndex
     while let match = opening.firstMatch(in: text, range: NSRange(start..., in: text)),
           let whole = Range(match.range, in: text), let name = Range(match.range(at: 1), in: text) {
-      let tag = text[name].uppercased()
+      let tag = String(text[name])
       outside += text[start..<whole.lowerBound] + "\n"
       let attributes = Range(match.range(at: 2), in: text).map { attributes(in: text[$0]) } ?? [:]
       if match.range(at: 3).length > 0 {
-        elements.append(Element(name: tag, attributes: attributes, content: "", isClosed: true))
+        elements.append(Element(tag: tag, attributes: attributes, content: "", isClosed: true))
         start = whole.upperBound
-      } else if let close = end(of: text[name], in: text, from: whole.upperBound) {
+      } else if let close = text.range(
+        of: "</\(tag)>", range: whole.upperBound..<text.endIndex
+      ) {
         elements.append(Element(
-          name: tag, attributes: attributes,
+          tag: tag, attributes: attributes,
           content: String(text[whole.upperBound..<close.lowerBound]), isClosed: true
         ))
         start = close.upperBound
-      } else if tag == "DRAFT" || tag == "EDIT" {
+      } else if ["DRAFT", "EDIT"].contains(tag.uppercased()) {
         // Still arriving: the rest is its text.
         elements.append(Element(
-          name: tag, attributes: attributes, content: String(text[whole.upperBound...]),
+          tag: tag, attributes: attributes, content: String(text[whole.upperBound...]),
           isClosed: false
         ))
         return (elements, outside)
       } else {
-        elements.append(Element(name: tag, attributes: attributes, content: "", isClosed: false))
+        elements.append(Element(tag: tag, attributes: attributes, content: "", isClosed: false))
         start = whole.upperBound
       }
     }
     return (elements, outside + text[start...])
-  }
-
-  /// Where an element ends. `</edit>` in the text of an `<EDIT>` is only its end when there is no
-  /// other one.
-  private static func end(
-    of name: Substring, in text: String, from start: String.Index
-  ) -> Range<String.Index>? {
-    let tag = "</\(name)>", rest = start..<text.endIndex
-    return text.range(of: tag, range: rest)
-      ?? text.range(of: tag, options: .caseInsensitive, range: rest)
   }
 
   private static func attributes(in text: Substring) -> [String: String] {

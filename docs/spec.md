@@ -194,8 +194,9 @@ started, only when the user says so.
   of the tags in capitals, whole or cut off where the text ends, and a cut or misspelt closing tag
   where it ends ("Clean text</DRAF>"). Everything else is text, however much it looks like a tag:
   "<PENDING>", "if (SCORE>10)", "<DRAF>" in the middle, HTML and code. So is a closing tag at the
-  end that was in the draft before or was said. Line numbers the model copied along are removed only where they are the numbers of
-  those lines; "3| " the user wrote stays.
+  end that was in the draft before or was said. A part of the answer only ends at a closing tag in
+  the same case as its opening one: "</draft>" in a "<DRAFT>" is text. Line numbers the model copied
+  along are removed only where they are the numbers of those lines; "3| " the user wrote stays.
 - A text that ends in the middle is refused too, also for a first draft: it is shown while it
   arrives, and asked for once more when it stops there. An answer that the provider reports as cut
   at its length limit is a failure at once, because a second one would end there too. A text is

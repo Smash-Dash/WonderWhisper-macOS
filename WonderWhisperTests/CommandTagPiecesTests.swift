@@ -176,6 +176,48 @@ struct CommandTagPiecesTests {
     }
   }
 
+  /// An element ends only where its closing tag is written like its opening one. Until then a tag
+  /// in another case is text that grows, and an answer that breaks off after it is not whole.
+  @Test func closingTagInAnotherCaseIsNoEnd() throws {
+    let first = Base.resolver(base: nil), later = Base.resolver(base: "Oak\nRain\nRiver")
+    let texts = [
+      "Use <draft>x</draft> and the rest broke off", "Use <edit>x</edit> and the rest broke off",
+      "Use <draft>x</draft> in the document so everyone sees it.", "Use <edit>x</edit> in lower case",
+      "Compare <draft>a</draft> and <draft>b</draft> carefully."
+    ]
+    for text in texts {
+      let draft = "<READING>content</READING><DRAFT>" + text
+      let edit = "<SCOPE draft=\"4\">2</SCOPE><EDIT block=\"2\">" + text
+      #expect(throws: CommandAnswerResolver.Refusal.unusable) { try first.answer(in: draft) }
+      #expect(throws: CommandAnswerResolver.Refusal.unusable) { try later.answer(in: edit) }
+      Self.expectSteady(draft + "</DRAFT>", in: first, showing: text, lag: 10)
+      #expect(try first.answer(in: draft + "</DRAFT>").draft == text)
+      #expect(try later.answer(in: edit + "</EDIT>").draft == "Oak\n\(text)\nRiver")
+      // Character by character, also in the middle of a draft.
+      var shown = 0
+      let raw = edit + "</EDIT>"
+      for (index, end) in raw.indices.enumerated() {
+        let arrived = min(text.count, index + 1 - (raw.count - text.count - 7))
+        guard arrived > 10 else { continue }
+        let count = later.partial(of: String(raw[...end]))?.text.count ?? 0
+        #expect(count >= shown && count >= arrived - 10 + "Oak\n\nRiver".count, "\(raw[...end])")
+        shown = count
+      }
+    }
+    // One in the wrong case is no end either, and the answer is asked for once more.
+    for raw in ["<DRAFT>All new.</draft>", "<draft>All new.</DRAFT>"] {
+      #expect(throws: CommandAnswerResolver.Refusal.unusable) { try first.answer(in: raw) }
+      #expect(first.forSecondTry(after: .unusable, to: raw) != nil)
+    }
+    #expect(try first.answer(in: "<draft>All new.</draft>").draft == "All new.")
+    #expect((try? first.answer(in: "<draft>All new.</draft> And more.</draft>")) == nil)
+    // After the end, and in an answer without tags, only one in the same case is one too many.
+    #expect(try first.answer(in: "<DRAFT>All new.</DRAFT></draft>").draft == "All new.")
+    #expect((try? first.answer(in: "<DRAFT>All new.</DRAFT></DRAFT>")) == nil)
+    let plain = "Put </draft> after the text and </edit> after the change."
+    #expect(try first.answer(in: plain).draft == plain)
+  }
+
   /// A rule with a slip in its tag is no rule. What the user said still holds.
   @Test func misspeltScopeDoesNotOpenWhatTheUserProtected() {
     let resolver = Base.resolver(said: "fix the second line, leave the rest alone")
