@@ -7,10 +7,10 @@ in [spec.md](spec.md).
 
 | Choice | Rejected | Why |
 |---|---|---|
-| The panel takes the keyboard back once no click can follow any more: `NSEvent.doubleClickInterval` after the last one | A fixed 150 ms after each click | It took the keyboard between the clicks of a triple click, and from whoever typed right after one: of 6 letters 3 to 5 went into the draft, in TextEdit and in Safari. The time is the user's own setting. |
-| Return and Enter are claimed as a system shortcut from the first click until the keyboard is back | Let the app have them; an event tap | A Return right after the click would put a new line into the app. A shortcut catches only the keys it names, a tap sees them all. |
-| A typed key that is no part of selecting leaves the keyboard with the app until the next click | Take it back after the wait anyway | The rest of the word would end up in the draft. |
-| The wait does not end while Shift is held | Only follow the clicks | A Shift-click may come long after the click it belongs to. |
+| The panel never takes the keyboard back because of a click | 150 ms after each click; once the double-click time has passed | The first took it from whoever typed right after a click: of 6 letters 3 to 5 went into the draft. The second needs to see the keys, and while a password is typed the system shows them to nobody: the rest of the password would have gone into the draft. |
+| Only Return and Enter are claimed, as a system shortcut, from the click on | Let the app have them; an event tap | A Return after the click would put a new line into the app. A shortcut catches only the keys it names, a tap sees them all. |
+| The claim ends with the first sign that Return is meant for something else, and with secure input | Keep it until the paste | It has no time limit, so a Return in another app, a form or a dictation would paste the draft there. |
+| Esc and the ⌘ keys go to the app until the panel is clicked | Claim them too | They mean something in every app. |
 
 ## 2026-12-26: Command Mode's enforced edits and kept words (issue #225)
 

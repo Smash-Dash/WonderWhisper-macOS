@@ -26,6 +26,9 @@ final class CommandPanelWindow: NSPanel {
     animationBehavior = .none
   }
 
+  /// An input method is composing a word in the draft. Return and Escape belong to it then.
+  var isComposing: Bool { (firstResponder as? NSTextView)?.hasMarkedText() == true }
+
   override var canBecomeKey: Bool { takesKeyboard }
   override var canBecomeMain: Bool { false }
 
@@ -41,9 +44,7 @@ final class CommandPanelWindow: NSPanel {
 
   private func handle(_ event: NSEvent) -> Bool {
     let textView = firstResponder as? NSTextView
-    // Return and Escape belong to an input method while it is composing a word.
-    guard textView?.hasMarkedText() != true,
-          let press = CommandPanelKeyPress(event) else { return false }
+    guard !isComposing, let press = CommandPanelKeyPress(event) else { return false }
     switch press {
     // A held Return can be left over from the app the panel took the keyboard from.
     case .action(.paste) where event.isARepeat: break

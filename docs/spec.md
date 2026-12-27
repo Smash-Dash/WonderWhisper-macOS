@@ -252,13 +252,15 @@ started, only when the user says so.
   confirmed only when the text is seen in the field that was checked; in any other case, and in an
   app that does not show its fields, the panel says the paste could not be confirmed.
 - While the panel asks for a place, a click into another app is the answer. The keyboard stays with
-  that app until the person has stopped clicking and selecting: the double-click time of System
-  Settings after the last click, and not while the button or Shift is held. So a double or triple
-  click, a drag and a Shift-click select as they always do. Then the panel takes the keyboard back.
-  Return and Enter belong to the panel from the first click on, so Return pastes at any moment
-  (during a drag it does nothing). Every other key goes to the app. ⌘A, the arrow keys, Home, End
-  and the page keys still select, so the wait begins again; after any other key the person works in
-  the app, which keeps the keyboard, and Return, until the next click.
+  that app: the panel never takes it back because of a click, however the place is selected and
+  whatever is typed. Only Return and Enter belong to the panel from the click on, so Return pastes
+  there, at once or much later (during a drag it does nothing). Esc and the ⌘ keys belong to the
+  app until the panel is clicked. ⌘A, the arrow keys, Home, End and the page keys still select. Any
+  other key means that the person works in the app, and gives Return back to it until the next
+  click. So do a window of WonderWhisper that gets the keyboard, an ordinary dictation or Paste
+  Last, another app that comes to the front without a click, and an emptied draft.
+- While a password is typed (secure input), Return is never claimed and nothing is pasted.
+- While an input method is composing a word in the draft, Return finishes that word.
 - Keys typed after Return belong after the text: they are held until it is in, for a fraction of a
   second and never longer than 1.5 seconds, and then go to the app in the order they were typed. A
   second Return straight after the first is dropped. Nothing is held at any other time. If the

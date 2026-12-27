@@ -1,21 +1,25 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// Follows the clicks into other apps while the panel asks for a place, and says when the
-/// keyboard can come back to the panel: once the person has stopped clicking and selecting.
-/// Earlier it would come between two clicks, or take letters typed right after one.
+/// While the panel asks for a place, a click into another app is the answer: from then on Return
+/// belongs to the panel and pastes there. The keyboard itself stays with the app, whatever is
+/// typed, and the panel never takes it back because of a click.
 ///
-/// Return belongs to the panel from the first click on. Every other key goes to the app, and one
-/// that is no part of selecting means that the person works there: the keyboard then stays with
-/// the app until the next click.
+/// The claim on Return ends as soon as it could be meant for something else: a key that is no part
+/// of selecting, a password, a window of WonderWhisper, a dictation, or another app in front. The
+/// next click elsewhere makes a new one.
 @MainActor
 final class CommandAppClicks {
   enum Event: Equatable {
-    /// The left mouse button went down or up in another app.
-    case mouse
+    /// The left mouse button went down in another app.
+    case mouseDown
     /// A key that moves or widens a selection.
     case selectingKey
     case otherKey
+    /// A window of WonderWhisper got the keyboard, a click or a key.
+    case ownWindow
+    /// Another app came to the front.
+    case otherApp
 
     init(key event: NSEvent) {
       let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
@@ -32,53 +36,72 @@ final class CommandAppClicks {
 
   /// Calls back after a time, unless what it returns is called before.
   typealias Timer = @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> () -> Void
-  /// Catches Return in every app until what it returns is called.
-  typealias ReturnKey = @MainActor (@escaping @MainActor () -> Void) -> () -> Void
+  /// Catches Return in every app until what it returns is called or let go. Nil when it cannot.
+  typealias ReturnKey = @MainActor (@escaping @MainActor () -> Void) -> (() -> Void)?
 
-  /// How soon to look again while the button or Shift is held.
-  private static let recheck: TimeInterval = 0.05
+  /// A click takes effect a moment later: only then the app is in front, and a password field has
+  /// turned secure input on. So it is looked at this often after each one.
+  static let looks = 5
+  static let lookInterval: TimeInterval = 0.1
 
-  /// The time in which another click still belongs to the one before, as set in System Settings.
-  private let interval: () -> TimeInterval
   private let isButtonDown: () -> Bool
-  /// Shift is held between the two clicks that select what is between them.
-  private let isShiftDown: () -> Bool
+  /// On while a password is typed. The system then tells nobody of the keys.
+  private let isSecureInputOn: () -> Bool
   private let timer: Timer
   private let returnKey: ReturnKey
+  /// Tells which window got the keyboard, and that the app quits.
+  private let windows: NotificationCenter
+  /// Tells which app came to the front.
+  private let apps: NotificationCenter
 
   private var monitors: [Any] = []
-  private var cancelTimer: (() -> Void)?
-  private var releaseReturn: (() -> Void)?
-  private var onSettled: (() -> Void)?
+  private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
   private var onReturn: (() -> Void)?
+  private var releaseReturn: (() -> Void)?
+  private var cancelLook: (() -> Void)?
 
   init(
-    interval: @escaping () -> TimeInterval = { NSEvent.doubleClickInterval },
     isButtonDown: @escaping () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 },
-    isShiftDown: @escaping () -> Bool = { NSEvent.modifierFlags.contains(.shift) },
+    isSecureInputOn: @escaping () -> Bool = { IsSecureEventInputEnabled() },
     timer: @escaping Timer = CommandAppClicks.wait,
-    returnKey: @escaping ReturnKey = CommandReturnKey.claim
+    returnKey: @escaping ReturnKey = CommandReturnKey.claim,
+    windows: NotificationCenter = .default,
+    apps: NotificationCenter = NSWorkspace.shared.notificationCenter
   ) {
-    self.interval = interval
     self.isButtonDown = isButtonDown
-    self.isShiftDown = isShiftDown
+    self.isSecureInputOn = isSecureInputOn
     self.timer = timer
     self.returnKey = returnKey
+    self.windows = windows
+    self.apps = apps
   }
 
-  /// `onSettled`: the keyboard can come back. `onReturn`: Return was pressed before it did.
-  func start(onSettled: @escaping () -> Void, onReturn: @escaping () -> Void) {
-    guard self.onSettled == nil else { return }
-    self.onSettled = onSettled
+  deinit {
+    monitors.forEach(NSEvent.removeMonitor)
+    for (center, token) in observers { center.removeObserver(token) }
+    cancelLook?()
+    releaseReturn?()
+  }
+
+  /// Follows the clicks until `stop`. `onReturn`: Return was pressed after one.
+  func start(onReturn: @escaping () -> Void) {
+    guard self.onReturn == nil else { return }
     self.onReturn = onReturn
+    observe(NSWindow.didBecomeKeyNotification, in: windows) { $0.receive(.ownWindow) }
+    observe(NSApplication.willTerminateNotification, in: windows) { $0.stop() }
+    observe(NSWorkspace.didActivateApplicationNotification, in: apps) { $0.receive(.otherApp) }
     guard !AppConfig.runsHeadless else { return }
-    // Both only tell of events that went to other apps, and cannot hold any back.
+    // The first two only tell of events that went to other apps, and cannot hold any back.
     monitors = [
-      NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] _ in
-        MainActor.assumeIsolated { self?.receive(.mouse) }
+      NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
+        MainActor.assumeIsolated { self?.receive(.mouseDown) }
       },
       NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
         MainActor.assumeIsolated { self?.receive(Event(key: event)) }
+      },
+      NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak self] event in
+        MainActor.assumeIsolated { self?.receive(.ownWindow) }
+        return event
       }
     ].compactMap { $0 }
   }
@@ -86,48 +109,63 @@ final class CommandAppClicks {
   func stop() {
     monitors.forEach(NSEvent.removeMonitor)
     monitors = []
-    onSettled = nil
+    for (center, token) in observers { center.removeObserver(token) }
+    observers = []
     onReturn = nil
-    finish()
+    release()
+  }
+
+  /// Gives Return back until the next click.
+  func release() {
+    cancelLook?()
+    cancelLook = nil
+    releaseReturn?()
+    releaseReturn = nil
   }
 
   func receive(_ event: Event) {
-    guard onSettled != nil else { return }
+    guard onReturn != nil else { return }
     switch event {
-    case .mouse:
+    case .mouseDown:
+      guard !isSecureInputOn() else { return release() }
       if releaseReturn == nil { releaseReturn = returnKey { [weak self] in self?.returnPressed() } }
-      wait(interval())
-    case .selectingKey:
-      // Without a click before it the panel has the keyboard, or the person works in the app.
-      if cancelTimer != nil { wait(interval()) }
-    case .otherKey: finish()
+      if releaseReturn != nil { look(times: Self.looks) }
+    case .selectingKey: break
+    case .otherKey, .ownWindow: release()
+    case .otherApp:
+      // While it is looked at, this is the app that was clicked.
+      if cancelLook == nil { release() }
     }
   }
 
-  private func wait(_ time: TimeInterval) {
-    cancelTimer?()
-    cancelTimer = timer(time) { [weak self] in self?.timePassed() }
-  }
-
-  private func timePassed() {
-    guard !isButtonDown(), !isShiftDown() else { return wait(Self.recheck) }
-    finish()
-    onSettled?()
+  private func look(times: Int) {
+    cancelLook?()
+    cancelLook = timer(Self.lookInterval) { [weak self] in
+      guard let self else { return }
+      cancelLook = nil
+      if isSecureInputOn() {
+        release()
+      } else if times > 1 {
+        look(times: times - 1)
+      }
+    }
   }
 
   private func returnPressed() {
+    guard releaseReturn != nil else { return }
+    guard !isSecureInputOn() else { return release() }
     // In the middle of a drag nobody knows yet what will be selected.
-    // One pressed just as the keyboard came back still counts: no app was given it.
-    guard !isButtonDown() else { return }
-    finish()
-    onReturn?()
+    if !isButtonDown() { onReturn?() }
   }
 
-  private func finish() {
-    cancelTimer?()
-    cancelTimer = nil
-    releaseReturn?()
-    releaseReturn = nil
+  private func observe(
+    _ name: Notification.Name, in center: NotificationCenter,
+    _ act: @escaping @MainActor (CommandAppClicks) -> Void
+  ) {
+    let token = center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+      MainActor.assumeIsolated { if let self { act(self) } }
+    }
+    observers.append((center, token))
   }
 
   private static func wait(

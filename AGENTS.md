@@ -680,9 +680,10 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
-- 2026-12-27 (#236) While the Command panel asks for a place it takes the keyboard back only when the
-  clicking in the other app is over, so what is typed right after a click goes to that app. Return
-  works meanwhile. New `CommandAppClicks` and `CommandReturnKey`. Its outline takes no clicks
+- 2026-12-27 (#236) While the Command panel asks for a place, a click in another app no longer
+  brings the keyboard back to the panel: it stays with that app, and only Return is claimed, to
+  paste there. The claim ends with typing, a password field, a dictation or another app in front.
+  New `CommandAppClicks` and `CommandReturnKey`. The panel's outline takes no clicks
   (`surfaceOutline`): as a plain overlay it can take those for the buttons on macOS 26.
 - 2026-12-26 (#225) Command Mode edits only the lines a request is about: the writer names them and
   the app copies the rest byte for byte or refuses the answer. "Don't change …" keeps words until

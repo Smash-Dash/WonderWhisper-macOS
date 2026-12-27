@@ -4,88 +4,6 @@ import Foundation
 import Testing
 @testable import WonderWhisper
 
-/// Another app's window, a mouse, a keyboard and a clock moved by hand. Nothing is posted and no
-/// key is claimed.
-@MainActor
-final class CommandAppClicksDesk {
-  /// The double-click time of this Mac.
-  static let interval: TimeInterval = 0.8
-
-  private(set) var clicks: CommandAppClicks!
-  private(set) var settled: [TimeInterval] = []
-  private(set) var returns = 0
-  private(set) var now: TimeInterval = 0
-  var isShiftDown = false
-  private var isButtonDown = false
-  private var due: (time: TimeInterval, act: @MainActor () -> Void, id: Int)?
-  private var timers = 0
-  private var claimed: (@MainActor () -> Void)?
-
-  var isReturnClaimed: Bool { claimed != nil }
-
-  init() {
-    clicks = CommandAppClicks(
-      interval: { Self.interval },
-      isButtonDown: { [unowned self] in isButtonDown },
-      isShiftDown: { [unowned self] in isShiftDown },
-      timer: { [unowned self] time, act in
-        timers += 1
-        let id = timers
-        due = (now + time, act, id)
-        return { [weak self] in if self?.due?.id == id { self?.due = nil } }
-      },
-      returnKey: { [unowned self] press in
-        claimed = press
-        return { [weak self] in self?.claimed = nil }
-      }
-    )
-  }
-
-  func start() {
-    clicks.start(
-      onSettled: { [unowned self] in settled.append(now) },
-      onReturn: { [unowned self] in returns += 1 }
-    )
-  }
-
-  func pass(_ time: TimeInterval) {
-    let end = now + time
-    while let next = due, next.time <= end + 1e-9 {
-      now = max(now, next.time)
-      due = nil
-      next.act()
-    }
-    now = end
-  }
-
-  func press() {
-    isButtonDown = true
-    clicks.receive(.mouse)
-  }
-  func release() {
-    isButtonDown = false
-    clicks.receive(.mouse)
-  }
-  /// Clicks that begin `every` seconds apart. Ends with the last release.
-  func click(times: Int = 1, every: TimeInterval = 0.2) {
-    for time in 1...times {
-      press()
-      pass(0.06)
-      release()
-      if time < times { pass(every - 0.06) }
-    }
-  }
-  /// The app gets the key when it is not claimed.
-  @discardableResult func pressReturn() -> Bool {
-    guard let claimed else {
-      clicks.receive(.otherKey)
-      return false
-    }
-    claimed()
-    return true
-  }
-}
-
 @MainActor
 struct CommandAppClicksTests {
   private typealias Desk = CommandAppClicksDesk
@@ -96,69 +14,29 @@ struct CommandAppClicksTests {
     return desk
   }
 
-  /// `act` is one way to select; the keyboard comes back once, a double-click time after it.
-  private static func expectOneReturn(
-    _ name: String, sourceLocation: SourceLocation = #_sourceLocation, _ act: (Desk) -> Void
-  ) {
-    let desk = desk()
-    act(desk)
-    #expect(desk.settled.isEmpty, "\(name): too early", sourceLocation: sourceLocation)
-    let end = desk.now
-    desk.pass(10)
-    #expect(desk.settled.count == 1, "\(name)", sourceLocation: sourceLocation)
-    #expect(
-      desk.settled.allSatisfy { $0 >= end && $0 <= end + Desk.interval + 0.06 }, "\(name)",
-      sourceLocation: sourceLocation
-    )
-    #expect(!desk.isReturnClaimed, "\(name)", sourceLocation: sourceLocation)
-  }
-
-  @Test func theKeyboardComesBackOnceTheClickingIsOver() {
-    Self.expectOneReturn("click") { $0.click() }
-    Self.expectOneReturn("double click") { $0.click(times: 2) }
-    Self.expectOneReturn("triple click") { $0.click(times: 3) }
-    Self.expectOneReturn("as slow as a double click can be") {
-      $0.click(times: 3, every: Desk.interval)
-    }
-    Self.expectOneReturn("long drag") { desk in
-      desk.press()
-      desk.pass(5)
-      desk.release()
-    }
-    Self.expectOneReturn("double click held and dragged") { desk in
-      desk.click()
-      desk.pass(0.1)
-      desk.press()
-      desk.pass(3)
-      desk.release()
-    }
-    Self.expectOneReturn("Shift held from one click to the next") { desk in
-      desk.isShiftDown = true
-      desk.click()
-      desk.pass(4)
-      desk.click()
-      desk.isShiftDown = false
-    }
-    Self.expectOneReturn("click, then Command-A or Shift and an arrow") { desk in
-      desk.click()
-      desk.pass(0.5)
-      desk.clicks.receive(.selectingKey)
-      desk.pass(0.5)
-      desk.clicks.receive(.selectingKey)
-    }
-  }
-
-  @Test func returnRightAfterAClickReachesThePanel() {
-    for times in 1...3 {
-      let desk = Self.desk()
-      #expect(!desk.isReturnClaimed)
-      desk.click(times: times)
-      desk.pass(0.02)
-      #expect(desk.pressReturn() && desk.returns == 1)
-      // It is given back at once, and the keyboard has come with it.
-      #expect(!desk.isReturnClaimed)
-      desk.pass(10)
-      #expect(desk.settled.isEmpty && desk.returns == 1)
+  /// However the place is selected, and however long ago.
+  @Test func returnPastesAtAnyTimeAfterAClick() {
+    let ways: [(String, (Desk) -> Void)] = [
+      ("click", { $0.click() }), ("triple click", { $0.click(times: 3) }),
+      ("long drag", { desk in
+        desk.press()
+        desk.pass(5)
+        desk.release()
+      }),
+      ("click, then Command-A or an arrow", { desk in
+        desk.click()
+        desk.pass(2)
+        desk.clicks.receive(.selectingKey)
+      })
+    ]
+    for (name, select) in ways {
+      for time in [0.02, 0.3, 600] {
+        let desk = Self.desk()
+        #expect(!desk.isReturnClaimed)
+        select(desk)
+        desk.pass(time)
+        #expect(desk.pressReturn() && desk.returns == 1, "\(name), \(time) s")
+      }
     }
   }
 
@@ -171,31 +49,95 @@ struct CommandAppClicksTests {
     #expect(desk.pressReturn() && desk.returns == 1)
   }
 
-  @Test func whoTypesInTheAppKeepsTheKeyboardThere() {
-    let desk = Self.desk()
-    desk.click()
-    desk.pass(0.3)
-    desk.clicks.receive(.otherKey)
-    #expect(!desk.isReturnClaimed)
-    desk.pass(10)
-    #expect(!desk.pressReturn())
-    desk.clicks.receive(.selectingKey)
-    desk.pass(10)
-    #expect(desk.settled.isEmpty && desk.returns == 0)
-    // The next click asks for the place again.
-    desk.click()
-    desk.pass(Desk.interval)
-    #expect(desk.settled.count == 1)
+  /// Each of them ends the claim, soon after the click or late, until the next click.
+  @Test func returnIsGivenBackAsSoonAsItCanBeMeantForSomethingElse() {
+    let ends: [(String, (Desk) -> Void)] = [
+      ("typing", { $0.clicks.receive(.otherKey) }),
+      ("a window of WonderWhisper", { $0.ownWindowGetsTheKeyboard() }),
+      ("a click or key in one", { $0.clicks.receive(.ownWindow) }),
+      ("a dictation", { $0.clicks.release() })
+    ]
+    for (name, end) in ends {
+      for time in [0.05, 60] {
+        let desk = Self.desk()
+        desk.click()
+        desk.pass(time)
+        #expect(desk.isReturnClaimed, "\(name)")
+        end(desk)
+        #expect(!desk.isReturnClaimed, "\(name)")
+        desk.clicks.receive(.selectingKey)
+        desk.pass(10)
+        #expect(!desk.pressReturn() && desk.returns == 0, "\(name)")
+        desk.click()
+        #expect(desk.pressReturn() && desk.returns == 1, "\(name): a new click")
+      }
+    }
   }
 
-  @Test func nothingIsLeftClaimedWhenThePanelStopsAsking() {
+  /// The click itself brings its app to the front. Any other way there is no answer.
+  @Test func anotherAppInFrontGivesReturnBack() {
     let desk = Self.desk()
     desk.click()
-    desk.clicks.stop()
+    desk.pass(0.2)
+    desk.appComesToTheFront()
+    #expect(desk.isReturnClaimed)
+    desk.pass(1)
+    desk.appComesToTheFront()
     #expect(!desk.isReturnClaimed)
-    desk.pass(10)
+  }
+
+  /// While a password is typed no key is seen, so nothing would end the claim.
+  @Test func returnOfAPasswordIsNeverClaimed() {
+    let already = Self.desk()
+    already.isSecureInputOn = true
+    already.click()
+    #expect(!already.isReturnClaimed)
+    // A click from an ordinary field into a password field.
+    let desk = Self.desk()
     desk.click()
-    #expect(!desk.isReturnClaimed && desk.settled.isEmpty)
+    desk.isSecureInputOn = true
+    desk.click()
+    #expect(!desk.isReturnClaimed)
+    // The field turns it on a moment after the click.
+    for time in [0.05, 0.15, 0.35] {
+      let field = Self.desk()
+      field.click()
+      field.pass(time)
+      field.isSecureInputOn = true
+      field.pass(CommandAppClicks.lookInterval)
+      #expect(!field.isReturnClaimed, "\(time)")
+    }
+    // Later still: that Return pastes nothing, and the next one is the field's.
+    let late = Self.desk()
+    late.click()
+    late.pass(60)
+    late.isSecureInputOn = true
+    #expect(late.pressReturn() && late.returns == 0)
+    #expect(!late.pressReturn() && late.returns == 0)
+  }
+
+  @Test func nothingIsLeftClaimedAtTheEnd() {
+    let ends: [(String, (Desk) -> Void)] = [
+      ("no longer asked", { $0.clicks.stop() }), ("quit", { $0.quit() }),
+      ("let go", { $0.letGo() })
+    ]
+    for (name, end) in ends {
+      let desk = Self.desk()
+      desk.click()
+      end(desk)
+      #expect(!desk.isReturnClaimed, "\(name)")
+      desk.pass(10)
+      desk.clicks?.receive(.mouseDown)
+      #expect(!desk.isReturnClaimed && desk.returns == 0, "\(name)")
+    }
+  }
+
+  @Test func returnThatCannotBeClaimedStaysWithTheApp() {
+    let desk = Self.desk()
+    desk.canClaimReturn = false
+    desk.click()
+    desk.pass(10)
+    #expect(!desk.pressReturn() && desk.returns == 0)
   }
 
   @Test func onlyKeysThatSelectCountAsSelecting() throws {

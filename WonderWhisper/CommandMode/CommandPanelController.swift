@@ -78,6 +78,8 @@ final class CommandPanelController: CommandPanelPresenting {
   }
 
   func releaseKeyboard() {
+    // Return as well: what needs the keyboard, such as a dictation, goes to the app in front.
+    clicks.release()
     guard window.isKeyWindow else { return }
     // Only a window that leaves the screen gives the keyboard back to the app behind it.
     window.orderOut(nil)
@@ -156,16 +158,14 @@ final class CommandPanelController: CommandPanelPresenting {
     return nil
   }
 
-  /// While the panel asks for a place, a click into another app is the answer. The keyboard then
-  /// comes back here, so that Return pastes there. Return pressed before that does it too.
+  /// While the panel asks for a place, a click into another app is the answer, and Return pastes
+  /// there. The keyboard stays with that app, before and after.
   private func watchClicks() {
-    clicks.start(
-      onSettled: { [weak self] in self?.takeKeyboard() },
-      onReturn: { [weak self] in
-        self?.takeKeyboard()
-        self?.perform(.paste)
-      }
-    )
+    clicks.start { [weak self] in
+      guard let self else { return }
+      // Return belongs to an input method while it is composing a word in the draft.
+      if window.isComposing { clicks.release() } else { perform(.paste) }
+    }
   }
 
   // MARK: - Place on screen
@@ -234,7 +234,7 @@ struct CommandPanelRoot: View {
         )
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
         .onChange(of: session.state, initial: true) { _, state in onState(state) }
-        .onChange(of: session.placeMismatch) { onState(session.state) }
+        .onChange(of: session.asksForPlace) { onState(session.state) }
       }
       Spacer(minLength: 0)
     }

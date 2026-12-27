@@ -1,60 +1,78 @@
-import Carbon.HIToolbox
 import Foundation
+import Carbon.HIToolbox
 
-/// Return and Enter without modifiers, claimed from every app for a moment. Registered as a
-/// system shortcut, so no other key can be caught, held or delayed by it.
+/// Return and Enter without modifiers, claimed from every app for a while. Registered as a system
+/// shortcut, so no other key can be caught, held or delayed by it.
 @MainActor
 final class CommandReturnKey {
-  nonisolated private static let signature = OSType(0x5757_5254)  // 'WWRT'
+  /// What is asked of the system. Tests script it, so that no key is ever claimed there.
+  struct System {
+    var install: (_ key: UnsafeMutableRawPointer) -> EventHandlerRef?
+    var remove: (EventHandlerRef) -> Void
+    var register: (_ code: Int, _ id: UInt32) -> EventHotKeyRef?
+    var unregister: (EventHotKeyRef) -> Void
+  }
+
+  nonisolated fileprivate static let signature = OSType(0x5757_5254)  // 'WWRT'
   /// The handlers of the shortcuts look at the number only.
   private static let firstID: UInt32 = 0x5254_0000
 
+  private let system: System
   private let onPress: @MainActor () -> Void
   private var keys: [EventHotKeyRef] = []
   private var handler: EventHandlerRef?
 
-  /// Claims the key until the returned closure is called.
-  static func claim(_ onPress: @escaping @MainActor () -> Void) -> () -> Void {
-    guard !AppConfig.runsHeadless else { return {} }
-    let key = CommandReturnKey(onPress)
-    key.register()
-    return { key.unregister() }
+  /// Claims the keys until the returned closure is called or let go. Nil when it is not possible;
+  /// they then stay with the app.
+  static func claim(_ onPress: @escaping @MainActor () -> Void) -> (() -> Void)? {
+    AppConfig.runsHeadless ? nil : claim(from: .live, onPress)
   }
 
-  private init(_ onPress: @escaping @MainActor () -> Void) { self.onPress = onPress }
+  static func claim(
+    from system: System, _ onPress: @escaping @MainActor () -> Void
+  ) -> (() -> Void)? {
+    let key = CommandReturnKey(system, onPress)
+    return key.register() ? { key.unregister() } : nil
+  }
 
-  private func register() {
-    var pressed = EventTypeSpec(
-      eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)
-    )
-    // The handler added last is asked first. What is not this key goes on to the others.
-    let callback: EventHandlerUPP = { _, event, info in
-      guard let info, CommandReturnKey.isOurs(event) else { return OSStatus(eventNotHandledErr) }
-      let key = Unmanaged<CommandReturnKey>.fromOpaque(info).takeUnretainedValue()
-      // Unregistering while its own handler runs would free what is in use.
-      DispatchQueue.main.async { key.onPress() }
-      return noErr
+  private init(_ system: System, _ onPress: @escaping @MainActor () -> Void) {
+    self.system = system
+    self.onPress = onPress
+  }
+
+  /// The handler knows this object by its address, so it never outlives it.
+  deinit {
+    keys.forEach(system.unregister)
+    handler.map(system.remove)
+  }
+
+  private func register() -> Bool {
+    // Without a handler the keys would be dead in every app.
+    handler = system.install(Unmanaged.passUnretained(self).toOpaque())
+    guard handler != nil else { return false }
+    keys = [kVK_Return, kVK_ANSI_KeypadEnter].enumerated().compactMap { id, code in
+      system.register(code, Self.firstID + UInt32(id))
     }
-    InstallEventHandler(
-      GetApplicationEventTarget(), callback, 1, &pressed,
-      Unmanaged.passUnretained(self).toOpaque(), &handler
-    )
-    for (id, code) in [kVK_Return, kVK_ANSI_KeypadEnter].enumerated() {
-      var key: EventHotKeyRef?
-      let status = RegisterEventHotKey(
-        UInt32(code), 0, EventHotKeyID(signature: Self.signature, id: Self.firstID + UInt32(id)),
-        GetApplicationEventTarget(), 0, &key
-      )
-      if let key { keys.append(key) }
-      if status != noErr { AppLog.hotkeys.error("Command panel: Return not claimed: \(status)") }
-    }
+    return !keys.isEmpty
   }
 
   private func unregister() {
-    keys.forEach { UnregisterEventHotKey($0) }
+    keys.forEach(system.unregister)
     keys = []
-    if let handler { RemoveEventHandler(handler) }
+    handler.map(system.remove)
     handler = nil
+  }
+
+  private func pressed() { if handler != nil { onPress() } }
+
+  nonisolated fileprivate static func handle(
+    _ event: EventRef?, _ info: UnsafeMutableRawPointer?
+  ) -> OSStatus {
+    guard let info, isOurs(event) else { return OSStatus(eventNotHandledErr) }
+    let key = Unmanaged<CommandReturnKey>.fromOpaque(info).takeUnretainedValue()
+    // Unregistering while its own handler runs would free what is in use.
+    DispatchQueue.main.async { key.pressed() }
+    return noErr
   }
 
   nonisolated private static func isOurs(_ event: EventRef?) -> Bool {
@@ -65,4 +83,33 @@ final class CommandReturnKey {
     )
     return status == noErr && id.signature == signature
   }
+}
+
+extension CommandReturnKey.System {
+  fileprivate static let live = Self(
+    install: { key in
+      var pressed = EventTypeSpec(
+        eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)
+      )
+      var handler: EventHandlerRef?
+      // The handler added last is asked first. What is not this key goes on to the others.
+      let status = InstallEventHandler(
+        GetApplicationEventTarget(), { CommandReturnKey.handle($1, $2) }, 1, &pressed, key,
+        &handler
+      )
+      if status != noErr { AppLog.hotkeys.error("Command panel: no handler for Return: \(status)") }
+      return status == noErr ? handler : nil
+    },
+    remove: { RemoveEventHandler($0) },
+    register: { code, id in
+      var key: EventHotKeyRef?
+      let status = RegisterEventHotKey(
+        UInt32(code), 0, EventHotKeyID(signature: CommandReturnKey.signature, id: id),
+        GetApplicationEventTarget(), 0, &key
+      )
+      if status != noErr { AppLog.hotkeys.error("Command panel: Return not claimed: \(status)") }
+      return status == noErr ? key : nil
+    },
+    unregister: { UnregisterEventHotKey($0) }
+  )
 }
