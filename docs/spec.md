@@ -176,8 +176,9 @@ started, only when the user says so.
   that grows too long old drafts are left out until half of it remains, oldest first, never the current draft, the
   instructions or protected phrases. Rules the user edited under Command are sent as writing
   instructions; the built-in ones are not.
-- **Changing a part:** the draft goes to the model with its lines numbered. For a request about a
-  part of it the model names the lines it may change and sends only those. The app copies every
+- **Changing a part:** the draft goes to the model with a label before every line,
+  "[b4] ". A bare number is never read as a label, because it could be the one of a list item: such
+  an answer is refused. For a request about a part of the draft the model names the lines it may change and sends only those. The app copies every
   other line, its line end and the empty lines around it byte for byte. An answer that touches a
   line it did not name, a line that does not exist or an older draft is refused as a whole.
   Requests about all of the text ("shorter", "in German") get the whole text back.
@@ -192,8 +193,15 @@ started, only when the user says so.
 - An answer with a tag that is broken, unclosed or inside the text is refused, so that no tag
   becomes part of a draft, nor a cut or misspelt piece of one ("</DRAF>"). HTML, code and any
   other "<" are text. So is a word that only resembles a tag when it was in the draft before or
-  was said. Line numbers the model copied along are removed only where they are the numbers of
-  those lines; "3| " the user wrote stays.
+  was said. Labels the model copied along are removed only where they are the labels of those
+  lines; "[b3] " the user wrote stays.
+- **Lines that go missing:** when edits leave nothing in place of a line, or write a line twice in a
+  row, and no word of the turn asks for that, the answer is asked for once more. Words for removing,
+  shortening, merging, rewriting or repeating count as asking ("remove the last point", "shorter",
+  "in one line"), so such a turn stays one request. They are recognised in English; in other
+  languages a removal takes the second request. A line that moved or was joined to another is not
+  missing. The second answer is taken even if it leaves out the same line. It is not held to the
+  lines the first one named, because those were probably the wrong ones.
 - A text that ends in the middle is refused too, also for a first draft: it is shown while it
   arrives, and asked for once more when it stops there. An answer that the provider reports as cut
   at its length limit is a failure at once, because a second one would end there too. A text is
@@ -201,7 +209,7 @@ started, only when the user says so.
 - **Kept words:** "Don't change …" and "Keep the word …" lock those exact words, or a whole line,
   for the rest of the session. They must be in the draft letter for letter; otherwise nothing is
   locked and nothing is shown. When the user does not say the words themselves ("don't change the
-  greeting") the model picks them, only from the draft as it was before the turn; a line number
+  greeting") the model picks them, only from the draft as it was before the turn; a label
   that belongs to another draft picks nothing. The panel underlines them with dots and lists them
   under the draft, each with a × that lets them go. "You can change it now" does the same for one
   of them, naming the words for those, and "you can change them all" for several. Locking and

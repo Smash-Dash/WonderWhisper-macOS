@@ -119,6 +119,12 @@ struct CommandSpokenCue: Sendable {
     return asked.range(of: Self.lookingUp, options: .regularExpression) != nil
   }
 
+  /// Whether the turn asks for something that can take lines out, join them or repeat one:
+  /// removing, shortening, merging or rewriting.
+  var asksForOtherLines: Bool {
+    words.range(of: Self.otherLines, options: .regularExpression) != nil
+  }
+
   /// Whether the turn asks to use the user's notes.
   var asksForNotes: Bool { words.range(of: Self.notes, options: .regularExpression) != nil }
 
@@ -128,6 +134,24 @@ struct CommandSpokenCue: Sendable {
   var asksForEmailAddress: Bool {
     words.range(of: #" (?:e ?mail|mail address) "#, options: .regularExpression) != nil
   }
+
+  private static let otherLines = #" (?<! dont )(?<! not )(?<! never )(?<! without )(?:"# + [
+    "remov(?:e|es|ed|ing)", "delet(?:e|es|ed|ing)", "drop(?:s|ped|ping)?", "cut(?:s|ting)?",
+    "eras(?:e|ing)", "omit(?:ting)?", "skip(?:ping)?", "los(?:e|ing)", "strike", "scratch", "scrap",
+    "forget", "never ?mind", "(?:tak|leav)(?:e|ing) (?:\\w+ ){0,6}(?:out|off|away)",
+    "get(?:ting)? rid", "do without", "(?:dont|no longer) (?:need|want)", "do not (?:need|want)",
+    "(?:not|isnt|arent) needed",
+    "short(?:er|en|ens|ening)?", "brief(?:er|ly)?", "concise", "condens(?:e|ed|ing)", "compact",
+    "compress", "tight(?:er|en)", "trim(?:med|ming)?", "fewer", "simpl(?:er|ify)",
+    "summar(?:y|ise|ize|ising|izing)", "sum up", "boil (?:\\w+ ){0,3}down",
+    "merg(?:e|es|ed|ing)", "combin(?:e|es|ed|ing)", "join(?:ed|ing)?",
+    "(?:put|bring) (?:\\w+ ){0,6}together", "(?:as|into) one",
+    "(?:in|into|to|as) (?:one|a single|two|three) "
+      + "(?:lines?|sentences?|paragraphs?|points?|items?|steps?|bullets?)",
+    "rewrit(?:e|es|ing)", "rewritten", "rephras(?:e|ing)", "reword(?:ing)?", "rework", "redo",
+    "restructur(?:e|ing)", "reorgani[sz]e", "clean (?:\\w+ ){0,4}up", "tidy", "translate",
+    "start over", "start again", "from scratch", "repeat(?:ed|ing)?", "twice", "duplicate"
+  ].joined(separator: "|") + ") "
 
   private static let lookingUp = [
     " (?:look(?:ing)? (?:\\w+ ){0,3}up|search (?:for|the web|the internet|online)|google|find out) "

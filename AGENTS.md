@@ -192,14 +192,17 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   one exception is the cut to half the size when a session passes the character limit.
 - The writer proposes, the app decides (issue #225). `CommandAnswerParser` reads an answer,
   `CommandAnswerResolver` checks it against the draft the request was made from and gives back the
-  next draft or refuses all of it. `CommandDraftBlocks` numbers the lines and applies edits: it
-  copies every block no edit names. Never let text of an answer reach the session another way.
+  next draft or refuses all of it. `CommandDraftBlocks` labels the lines ("[b4] ") and applies edits: it
+  copies every block no edit names. Never read a bare number as a label: it can be a list number. Never let text of an answer reach the session another way.
   What the panel shows of an arriving answer (`preview(of:)`) is held to the same rules.
 - `CommandTagPieces` tells a cut or misspelt tag from HTML and code. Everything of an answer that
   becomes text goes through it before its escaped tags are put back.
 - An answer states what it may change in `<SCOPE>` before its text. `CommandSpokenCue` reads the
   user's own words, in English, as a second check: a lock, a release and "leave the rest alone"
   count only when they were said. Never decide any of the three from the answer or context alone.
+- `CommandAnswerCheck` looks for slips in an answer that keeps every rule: `CommandLostLine` (a line
+  that is gone or doubled unasked) and `CommandGuessedFact`. They use the turn's one second request,
+  so whatever is added there must not hit an ordinary turn.
 - Locks belong to the session (`CommandSession.lockedPhrases`), are compared byte for byte and
   checked in every finished answer. Spelling rules never touch locked words.
 - A turn sends one request. A refused answer, whatever the reason, may cost one more by itself

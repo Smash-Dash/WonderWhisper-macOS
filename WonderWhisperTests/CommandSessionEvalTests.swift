@@ -43,8 +43,8 @@ struct CommandSessionEvalTests {
       try Self.script("Windows line ends and emoji"), arm: .edits,
       write: Self.canned("""
         <READING>instruction</READING>
-        <SCOPE draft="0">2</SCOPE>
-        <EDIT block="2">We meet on Sunday 🇳🇱 at noon.</EDIT>
+        <SCOPE draft="0">b2</SCOPE>
+        <EDIT block="b2">We meet on Sunday 🇳🇱 at noon.</EDIT>
         """)
     )
     #expect(turns.map(\.failedChecks) == [[]])
@@ -79,10 +79,10 @@ struct CommandSessionEvalTests {
   @Test func countsTheSecondTryAfterABrokenLock() async throws {
     let answers = [
       "<SCOPE>none</SCOPE>\n<LOCK>before the film</LOCK>",
-      "<SCOPE draft=\"1\">3</SCOPE>\n<EDIT block=\"3\">We could eat first.</EDIT>",
-      "<SCOPE draft=\"1\">3</SCOPE>\n<EDIT block=\"3\">We could eat before the film.</EDIT>",
+      "<SCOPE draft=\"1\">b3</SCOPE>\n<EDIT block=\"b3\">We could eat first.</EDIT>",
+      "<SCOPE draft=\"1\">b3</SCOPE>\n<EDIT block=\"b3\">We could eat before the film.</EDIT>",
       "<SCOPE>none</SCOPE>",
-      "<SCOPE draft=\"3\">3</SCOPE>\n<EDIT block=\"3\">We eat after the film.</EDIT>\n"
+      "<SCOPE draft=\"3\">b3</SCOPE>\n<EDIT block=\"b3\">We eat after the film.</EDIT>\n"
         + "<UNLOCK>before the film</UNLOCK>"
     ]
     let calls = CallCounter()
@@ -90,8 +90,19 @@ struct CommandSessionEvalTests {
       answers[min(calls.next(), answers.count - 1)]
     }
     #expect(turns.map(\.tries) == [1, 2, 1, 1])
+    #expect(turns.map(\.askedAgain) == [nil, "brokenLock", nil, nil])
     #expect(turns.map(\.failedChecks) == [[], [], ["is shorter"], []])
     #expect(turns.allSatisfy { $0.problem == nil })
+  }
+
+  @Test func aLostLineIsAskedForAgainAsInTheApp() async throws {
+    let answers = [CommandLostLineTests.shifted, CommandLostLineTests.right]
+    let calls = CallCounter()
+    let turns = await Eval.run(try Self.script("numbered list"), arm: .edits) { _, _ in
+      answers[min(calls.next(), answers.count - 1)]
+    }
+    #expect(turns.first?.askedAgain == "lostLine" && turns.first?.passes == true)
+    #expect(Eval.report(turns).contains("asked again (lostLine): numbered list, turn 1"))
   }
 
   @Test func aLookupIsSearchedOnceFilledAndReported() async throws {

@@ -85,16 +85,25 @@ struct CommandAnswerResolver: Sendable {
   /// What judges the answer to the one automatic second request after `refusal`; nil when asking
   /// again would not help.
   func forSecondTry(after refusal: Refusal, to raw: String) -> CommandAnswerResolver? {
+    var second = forSecondTry(afterSlipIn: raw)
+    guard refusal == .unusable else { return second }
+    // Without a draft there were no edits to go wrong, only the text itself.
+    guard hasDraft || raw.contains(where: { !$0.isWhitespace }) else { return nil }
+    second.restoresLocked = true
+    return second
+  }
+
+  /// The same when `raw` had the right form and nothing was refused, but it has to be written
+  /// again. `isScopeInDoubt`: it was probably about the wrong blocks, which must not bind the next.
+  func forSecondTry(
+    afterSlipIn raw: String, isScopeInDoubt: Bool = false
+  ) -> CommandAnswerResolver {
     let parts = parts(of: raw)
     var second = self
     second.askedBefore = rules(for: parts).asked.filter {
       CommandLockedPhrase.contains($0, in: base ?? "")
     }
-    second.statedBefore = named(in: parts)
-    guard refusal == .unusable else { return second }
-    // Without a draft there were no edits to go wrong, only the text itself.
-    guard hasDraft || raw.contains(where: { !$0.isWhitespace }) else { return nil }
-    second.restoresLocked = true
+    if !isScopeInDoubt { second.statedBefore = named(in: parts) }
     return second
   }
 
@@ -185,7 +194,7 @@ struct CommandAnswerResolver: Sendable {
     guard let draft = parts.draft else { return .nothingNew }
     // Which of its lines will be used is only known at the end.
     guard parts.scope ?? .all == .all else { return .draft }
-    let text = withoutNumbers(draft)
+    let text = withoutLabels(draft)
     return keepsAll(text) ? .text(Partial(text: text)) : .draft
   }
 
@@ -350,7 +359,7 @@ struct CommandAnswerResolver: Sendable {
     _ edits: [CommandEdit], of parts: CommandAnswerParser.Parts, keeping kept: [String]
   ) throws -> CommandAnswer {
     var edits = try spelled(edits.map { edit in
-      CommandEdit(place: edit.place, text: withoutNumbers(edit.text, at: edit.place))
+      CommandEdit(place: edit.place, text: withoutLabels(edit.text, at: edit.place))
     }, of: parts, keeping: kept)
     if let last = edits.lastIndex(where: { !$0.text.isEmpty }),
        let gap = gap(for: parts, in: edits.map(\.text).joined(separator: "\n")) {
@@ -365,7 +374,7 @@ struct CommandAnswerResolver: Sendable {
   private func whole(
     _ draft: String, of parts: CommandAnswerParser.Parts, keeping kept: [String], restoring: Bool
   ) throws -> CommandAnswer {
-    let rewritten = CommandDraftBlocks(withoutNumbers(draft))
+    let rewritten = CommandDraftBlocks(withoutLabels(draft))
     let locked = !restoring ? [] : kept.filter {
       !CommandLockedPhrase.isKept($0, from: blocks.text, to: rewritten.text)
     }
@@ -442,12 +451,12 @@ struct CommandAnswerResolver: Sendable {
 
   // MARK: - Text
 
-  /// `text` without the block numbers the writer copied along, going by where it belongs.
-  private func withoutNumbers(_ text: String, at place: CommandEdit.Place? = nil) -> String {
+  /// `text` without the block labels the writer copied along, going by where it belongs.
+  private func withoutLabels(_ text: String, at place: CommandEdit.Place? = nil) -> String {
     switch place {
-    case .replacing(let range): return blocks.withoutNumbers(text, startingIn: range)
-    case .after(let block): return blocks.withoutNumbers(text, startingIn: block...(block + 1))
-    case nil: return blocks.withoutNumbers(text)
+    case .replacing(let range): return blocks.withoutLabels(text, startingIn: range)
+    case .after(let block): return blocks.withoutLabels(text, startingIn: block...(block + 1))
+    case nil: return blocks.withoutLabels(text)
     }
   }
 

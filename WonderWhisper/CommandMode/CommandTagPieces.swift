@@ -227,7 +227,7 @@ struct CommandTagPieces: Sendable {
     /// With something else among its letters.
     static let broken = make(#"<(?!/?[A-Z]+/?>)(?=[^<>]*[A-Z])[^<>\sa-z]{3,14}>"#)
     static let bareAttribute = make(
-      #"\b(?:block|after|draft)\s*=\s*["'][0-9][0-9, +-]*["']\s*/?>"#
+      #"\b(?:block|after|draft)\s*=\s*["']\[?b?[0-9][0-9b, +\[\]-]*["']\s*/?>"#
     )
     static let bareName = make(
       #"(?:(?<![<;])(?<!<\s)(/)|(?<![A-Z0-9_<;/])(?<!<\s))"#

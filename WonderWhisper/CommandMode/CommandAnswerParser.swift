@@ -144,7 +144,7 @@ enum CommandAnswerParser {
   private static func place(of element: Element) -> CommandEdit.Place? {
     switch (element.attributes["block"], element.attributes["after"]) {
     case (let block?, nil): return CommandScope.range(block).map(CommandEdit.Place.replacing)
-    case (nil, let after?): return CommandScope.number(after).map(CommandEdit.Place.after)
+    case (nil, let after?): return CommandScope.block(after).map(CommandEdit.Place.after)
     default: return nil
     }
   }

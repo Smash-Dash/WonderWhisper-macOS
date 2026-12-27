@@ -48,6 +48,8 @@ enum CommandSessionEval {
     var tries = 0
     /// Its answers as they came, one for each try.
     var raw: [String] = []
+    /// Why it was asked again.
+    var askedAgain: String?
     var form: String?
     var problem: String?
     var failedChecks: [String] = []
@@ -160,20 +162,25 @@ enum CommandSessionEval {
       case .whole: answer = try asWritten(raw, exchange: exchange, resolver: resolver)
       case .edits:
         // As `CommandModeController` does it.
-        let facts = CommandGuessedFact(exchange, messages: messages)
+        let slips = CommandAnswerCheck(exchange, messages: messages)
         do {
           let first = try resolver.answer(in: raw)
-          try facts.check(first)
+          try slips.check(first)
           answer = first
-        } catch where error is CommandAnswerResolver.Refusal || error is CommandGuessedFact.Guess {
-          let refusal = error as? CommandAnswerResolver.Refusal
-          guard let second = resolver.forSecondTry(after: refusal ?? .outsideScope, to: raw),
-                session.writeAgain(ticket: ticket) else { throw refusal ?? .unusable }
-          let correction = refusal.map {
-            CommandPrompt.correcting(raw, refused: $0, hasDraft: second.hasDraft, in: messages)
-          } ?? CommandGuessedFact.correcting(raw, in: messages)
-          answer = try second.answer(in: try await ask(correction))
-          try facts.check(answer, isSecond: true)
+        } catch where error is CommandAnswerResolver.Refusal || error is CommandAnswerSlip {
+          let refusal = error as? CommandAnswerResolver.Refusal ?? .unusable
+          let slip = error as? CommandAnswerSlip
+          result.askedAgain = slip?.name ?? refusal.name
+          let next = slip.map {
+            resolver.forSecondTry(afterSlipIn: raw, isScopeInDoubt: $0.isScopeInDoubt)
+          } ?? resolver.forSecondTry(after: refusal, to: raw)
+          guard let second = next, session.writeAgain(ticket: ticket) else { throw refusal }
+          answer = try second.answer(in: try await ask(
+            slip?.correcting(raw, in: messages) ?? CommandPrompt.correcting(
+              raw, refused: refusal, hasDraft: second.hasDraft, in: messages
+            )
+          ))
+          try slips.checkSecond(answer)
         }
       }
       if case .edits = answer.form { result.form = "edits" } else { result.form = "whole" }
@@ -196,8 +203,8 @@ enum CommandSessionEval {
         result.problem = "answered with edits"
       }
       session.refuseAnswer(refusal, ticket: ticket)
-    } catch is CommandGuessedFact.Guess {
-      result.problem = "guessedFact"
+    } catch let slip as CommandAnswerSlip {
+      result.problem = slip.name
       session.refuseAnswer(.unusable, ticket: ticket)
     } catch {
       // The type only: an error of the connection may quote the request.
@@ -232,7 +239,7 @@ enum CommandSessionEval {
     let checked = try? resolver.answer(in: raw)
     return CommandAnswer(
       reading: parts.reading,
-      draft: CommandDraftBlocks(exchange.start ?? "").withoutNumbers(draft),
+      draft: CommandDraftBlocks(exchange.start ?? "").withoutLabels(draft),
       lookup: parts.lookup, locks: checked?.locks ?? [], releases: checked?.releases ?? []
     )
   }
@@ -271,6 +278,13 @@ enum CommandSessionEval {
           + "\(all.filter { $0.tries > 1 }.count) second tries. Characters sent "
           + "\(all.reduce(0) { $0 + $1.sent }), written \(all.reduce(0) { $0 + $1.written }).", ""
       ]
+      for turn in all where turn.askedAgain != nil {
+        lines.append(
+          "- asked again (\(turn.askedAgain ?? "")): \(turn.name), turn \(turn.turn), "
+            + "run \(turn.run + 1), \(turn.passes ? "passed" : "failed")"
+        )
+      }
+      if all.contains(where: { $0.askedAgain != nil }) { lines.append("") }
       let searches = turns.filter { $0.model == model && $0.searched != nil }
       if !searches.isEmpty {
         lines.append(

@@ -690,7 +690,7 @@ struct CommandModeControllerTests {
     + "<LOCK>before the film</LOCK>"
 
   private static func edit(_ block: Int, _ text: String) -> String {
-    "<READING>instruction</READING><SCOPE>\(block)</SCOPE><EDIT block=\"\(block)\">\(text)</EDIT>"
+    "<READING>instruction</READING><SCOPE>b\(block)</SCOPE><EDIT block=\"b\(block)\">\(text)</EDIT>"
   }
 
   /// A session with "before the film" locked by its second turn.
@@ -718,7 +718,7 @@ struct CommandModeControllerTests {
     let draft = Self.mail.replacingOccurrences(of: "Hi", with: "Hello")
     #expect(fixture.controller.session?.draft == draft)
     #expect(fixture.world.requests.count == 2)
-    #expect(fixture.world.requests[1].last?.text.contains("3| Sam") == true)
+    #expect(fixture.world.requests[1].last?.text.contains("[b3] Sam") == true)
     fixture.controller.paste()
     await fixture.reach(.pasted(confirmed: true))
     #expect(fixture.world.inserted == [draft])
@@ -832,13 +832,65 @@ struct CommandModeControllerTests {
     #expect(fixture.controller.session?.draft == Self.mail)
   }
 
+  /// A session about a list, with the raw `answers` to its next turn.
+  private static func listed(_ answers: String...) async -> CommandModeFixture {
+    let fixture = CommandModeFixture()
+    fixture.world.answer(CommandLostLineTests.list)
+    await fixture.say("write the list")
+    await fixture.reach(.ready)
+    for answer in answers { fixture.world.answer(raw: answer) }
+    return fixture
+  }
+
+  @Test func aLineThatWentMissingIsAskedForOnceMore() async {
+    let fixture = await Self.listed(CommandLostLineTests.shifted, CommandLostLineTests.right)
+    await fixture.say(CommandLostLineTests.asking)
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 3)
+    #expect(fixture.world.requests[2].last?.text.contains("nothing in place of b2,") == true)
+    #expect(fixture.controller.session?.draft == CommandLostLineTests.list.replacingOccurrences(
+      of: "3. Test the brakes\n4.", with: "3. Check the tyres\n4. Test the brakes\n5."
+    ))
+    #expect(fixture.controller.session?.versions.count == 2)
+  }
+
+  /// The first answer was about the wrong lines, so the second one may name others, also when the
+  /// rest is to stay.
+  @Test func theLinesOfAnAnswerThatLostOneDoNotBindTheNext() async {
+    let fixture = await Self.listed(
+      Self.edit(3, "2. Test the brakes"), Self.edit(4, "3. Test both brakes")
+    )
+    await fixture.say("only change the third step to test both brakes, leave the rest alone")
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 3)
+    #expect(fixture.controller.session?.draft == CommandLostLineTests.list.replacingOccurrences(
+      of: "Test the", with: "Test both"
+    ))
+  }
+
+  @Test func theSecondAnswerMayLeaveTheLineOutAgain() async {
+    let fixture = await Self.listed(CommandLostLineTests.shifted, CommandLostLineTests.shifted)
+    await fixture.say(CommandLostLineTests.asking)
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 3)
+    #expect(fixture.controller.session?.draft?.contains("Charge") == false)
+  }
+
+  @Test func removingALineStaysOneRequest() async {
+    let fixture = await Self.listed(Self.edit(5, ""))
+    await fixture.say("remove the last point")
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 2)
+    #expect(fixture.controller.session?.draft?.contains("Lock the shed") == false)
+  }
+
   /// Two slips in the form, then a whole text that says it is about everything.
   @Test func tryAgainHoldsTheAnswerToWhatTheUserProtected() async {
     let fixture = CommandModeFixture()
     fixture.world.answer(Self.mail)
     await fixture.say("write to priya")
     await fixture.reach(.ready)
-    fixture.world.answer(raw: Self.edit(3, "a") + "<EDIT block=\"3\">b</EDIT>")
+    fixture.world.answer(raw: Self.edit(3, "a") + "<EDIT block=\"b3\">b</EDIT>")
     fixture.world.answer(raw: Self.edit(9, "x"))
     await fixture.say("write my whole name, leave the rest alone")
     await fixture.reach(.failed(.writing))
@@ -848,7 +900,7 @@ struct CommandModeControllerTests {
     await fixture.reach(.ready)
     #expect(fixture.world.requests.count == 4)
     let last = fixture.world.requests.last?.last?.text ?? ""
-    #expect(last.contains(CommandPrompt.redraftHint) && last.hasSuffix("these blocks: 3."), "\(last)")
+    #expect(last.contains(CommandPrompt.redraftHint) && last.hasSuffix("these blocks: b3."), "\(last)")
     #expect(fixture.controller.session?.draft == Self.mail.replacingOccurrences(of: "Sam", with: "Samuel"))
   }
 
@@ -882,8 +934,8 @@ struct CommandModeControllerTests {
   @Test func draftIsBackWhenAnArrivingAnswerBreaksARule() async {
     let fixture = await Self.locked()
     fixture.world.partsSent = 1
-    fixture.world.answer(raw: "<READING>instruction</READING><SCOPE>2-3</SCOPE>"
-      + "<EDIT block=\"3\">Samuel</EDIT>§<EDIT block=\"2\">We met.</EDIT>§")
+    fixture.world.answer(raw: "<READING>instruction</READING><SCOPE>b2-b3</SCOPE>"
+      + "<EDIT block=\"b3\">Samuel</EDIT>§<EDIT block=\"b2\">We met.</EDIT>§")
     fixture.world.answer(raw: Self.edit(3, "Samuel"))
     await fixture.say("write my whole name")
     await fixture.wait("the first edit") {

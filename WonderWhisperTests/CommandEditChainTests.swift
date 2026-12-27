@@ -45,6 +45,18 @@ struct CommandEditChainTests {
       asksToKeep = first.asksToKeep
     }
 
+    /// Whether the first answer can be used, and lost no line.
+    var isDoneAtOnce: Bool {
+      let exchange = CommandExchange(
+        spoken: [CommandTurn(id: 1, transcript: said)], readAs: nil, change: .none,
+        start: draft.text, draftNumber: 0, locks: [], hint: nil
+      )
+      guard let answer = try? CommandAnswerResolver(exchange).answer(in: answers[0]) else {
+        return false
+      }
+      return (try? CommandLostLine(exchange).check(answer)) != nil
+    }
+
     /// The scopes one of which has to explain what changed after `requests` requests; nil when
     /// anything may.
     private func allowed(after requests: Int, isHeld: Bool) -> [CommandScope]? {
@@ -120,7 +132,7 @@ struct CommandEditChainTests {
     /// The places its edits are for, when it has no scope that can be read.
     var edited: CommandScope? {
       guard scope == nil else { return nil }
-      let places = raw.matches(of: #/(?i)<EDIT (block|after)=["']([-0-9]+)["']/#).map {
+      let places = raw.matches(of: #/(?i)<EDIT (block|after)=["']([-b0-9]+)["']/#).map {
         String($0.output.2) + ($0.output.1.lowercased() == "after" ? "+" : "")
       }
       return places.isEmpty ? nil : CommandScope(places.joined(separator: ", "))
@@ -140,12 +152,12 @@ struct CommandEditChainTests {
 
     private static let pieces = [
       "<READING>instruction</READING>", "<READING>content</READING>", "<READING>", "<reading>mixed",
-      "<SCOPE draft=\"0\">", "<SCOPE draft=\"7\">1</SCOPE>", "<SCOPE>", "<scope>", "<SCOPE 2>", "</SCOPE>",
-      "<SCOPE>1</SCOPE>", "<SCOPE>all</SCOPE>", "1", "2", "2-3", "all", "none", "1+", "9", ", ",
-      "<EDIT block=\"1\">", "<edit block='2'>", "<EDIT block=\"2-9\">", "<EDIT after=\"1\">", "<EDIT>",
-      "<EDIT block=\"2\" !>", "</EDIT>", "</edit>", "<DRAFT>", "<DRAFT x>", "</DRAFT>", "<DRAFT/>",
-      "text", "\n", "\n\n", "keep me", "2| text", "<UNLOCK>keep me</UNLOCK>", "<UNLOCK>",
-      "<LOCK>text</LOCK>", "<LOCK>", "<LOCK block=\"1\"/>", "<LOOKUP>x</LOOKUP>", "<LOOKUP>",
+      "<SCOPE draft=\"0\">", "<SCOPE draft=\"7\">b1</SCOPE>", "<SCOPE>", "<scope>", "<SCOPE 2>", "</SCOPE>",
+      "<SCOPE>b1</SCOPE>", "<SCOPE>all</SCOPE>", "b1", "b2", "b2-b3", "all", "none", "b1+", "b9", ", ",
+      "<EDIT block=\"b1\">", "<edit block='b2'>", "<EDIT block=\"b2-b9\">", "<EDIT after=\"b1\">", "<EDIT>",
+      "<EDIT block=\"b2\" !>", "</EDIT>", "</edit>", "<DRAFT>", "<DRAFT x>", "</DRAFT>", "<DRAFT/>",
+      "text", "\n", "\n\n", "keep me", "[b2] text", "<UNLOCK>keep me</UNLOCK>", "<UNLOCK>",
+      "<LOCK>text</LOCK>", "<LOCK>", "<LOCK block=\"b1\"/>", "<LOOKUP>x</LOOKUP>", "<LOOKUP>",
       "<LOOKUP><DRAFT>x</LOOKUP>", "<think>", "</think>", "👩‍👩‍👧‍👦", "\r\n", "&lt;EDIT>"
     ]
 
@@ -171,7 +183,7 @@ struct CommandEditChainTests {
       isStated = stated != .all
       if random.chance(12) {
         let broken = ["<SCOPE>\(stated.text)", "<SCOPE 2>", "<SCOPE>the first</SCOPE>",
-                      "<SCOPE>2</SCOPE><SCOPE>\(stated.text)</SCOPE>"]
+                      "<SCOPE>b2</SCOPE><SCOPE>\(stated.text)</SCOPE>"]
         raw += broken.randomElement(using: &random) ?? ""
         hasUnreadableScope = true
         isStated = false
@@ -207,7 +219,7 @@ struct CommandEditChainTests {
           case .replacing(let range):
             raw += "<EDIT block=\"\(CommandScope.text(range))\">"
           case .after(let number):
-            raw += "<EDIT after=\"\(number)\">"
+            raw += "<EDIT after=\"b\(number)\">"
           }
           raw += withPiece(edit.text) + "</EDIT>"
         }
@@ -310,8 +322,10 @@ struct CommandEditChainTests {
   @MainActor @Test func aTurnIsNeverMoreThanTwoRequests() async throws {
     var random = CommandFuzzGenerator(seed: 226)
     var counts: Set<Int> = []
-    for _ in 0..<20 {
-      let script = Script(&random)
+    for count in 0..<20 {
+      var script = Script(&random)
+      // Few random answers are used at once, so some that are get picked.
+      while count.isMultiple(of: 5), !script.isDoneAtOnce { script = Script(&random) }
       let fixture = CommandModeFixture()
       let text = script.draft.text
       fixture.world.field.setText(text, caret: 0, selected: text.utf16.count)
@@ -323,8 +337,10 @@ struct CommandEditChainTests {
       }
       let draft = try #require(fixture.controller.session?.draft)
       counts.insert(fixture.world.requests.count)
+      // An answer that lost a line was about the wrong ones, which do not bind the next.
+      let isInDoubt = fixture.world.requests.last?.last?.text.contains("Check the labels") == true
       script.check(
-        draft, requests: fixture.world.requests.count, isHeld: script.holdsFirstScope
+        draft, requests: fixture.world.requests.count, isHeld: script.holdsFirstScope && !isInDoubt
       )
       fixture.controller.close()
     }

@@ -599,7 +599,7 @@ struct CommandPanelClickTests {
     stage.fixture.world.answer(raw: Self.lockAnswer("before the film"))
     await stage.fixture.say("don't change before the film")
     await stage.fixture.reach(.ready)
-    let change = "<SCOPE>1</SCOPE><EDIT block=\"1\">Meet at 6.</EDIT>"
+    let change = "<SCOPE>b1</SCOPE><EDIT block=\"b1\">Meet at 6.</EDIT>"
     for _ in 1...3 { stage.fixture.world.answer(raw: change) }
     await stage.fixture.say("say at 6")
     await stage.fixture.reach(.failed(.lock(["before the film"])))

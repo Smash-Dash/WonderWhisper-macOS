@@ -4,9 +4,6 @@ import Foundation
 /// either looked up, with its source, or it is in something the request held. A model that is sure
 /// of itself writes "330 metres" all the same, and nothing would say that nobody checked it.
 struct CommandGuessedFact: Sendable {
-  /// What an answer with such a fact is refused with.
-  struct Guess: Error, Equatable {}
-
   private let isAsked: Bool
   private let base: String
   /// Every word of the request, the instructions included.
@@ -32,23 +29,15 @@ struct CommandGuessedFact: Sendable {
       case .other: return false
       }
     }
-    if isGuessed { throw Guess() }
+    if isGuessed { throw Self.guess }
   }
 
-  /// `messages` once more, with the answer and what was wrong with it after them.
-  static func correcting(
-    _ answer: String, in messages: [CommandPrompt.Message]
-  ) -> [CommandPrompt.Message] {
-    messages + [
-      CommandPrompt.Message(role: .assistant, text: answer),
-      CommandPrompt.Message(role: .user, text: """
-        That answer holds a fact you were not given. Never write one from memory, even when you \
-        are sure of it. Answer the turn again in the same form, with the gap \
-        [look up: what is needed] in place of the fact and the <LOOKUP> after it. Only a fact that \
-        is in the draft, the turns, the <CONTEXT> or the <NOTES> may stay.
-        """)
-    ]
-  }
+  private static let guess = CommandAnswerSlip(name: "guessedFact", correction: """
+    That answer holds a fact you were not given. Never write one from memory, even when you are \
+    sure of it. Answer the turn again in the same form, with the gap [look up: what is needed] in \
+    place of the fact and the <LOOKUP> after it. Only a fact that is in the draft, the turns, the \
+    <CONTEXT> or the <NOTES> may stay.
+    """)
 
   // MARK: - Words
 

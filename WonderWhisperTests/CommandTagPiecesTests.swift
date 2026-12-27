@@ -7,7 +7,7 @@ struct CommandTagPiecesTests {
   private typealias Base = CommandAnswerResolverTests
 
   static let tags = CommandTagPieces.names.flatMap { ["<\($0)>", "</\($0)>"] }
-    + ["<EDIT block=\"2\">", "<EDIT after=\"1\">", "<LOCK block=\"2\"/>", "<SCOPE draft=\"4\">"]
+    + ["<EDIT block=\"b2\">", "<EDIT after=\"b1\">", "<LOCK block=\"b2\"/>", "<SCOPE draft=\"4\">"]
 
   /// Every tag with one letter lost, doubled or swapped with its neighbour, and cut at either end
   /// for as long as three letters of its name are left.
@@ -44,7 +44,7 @@ struct CommandTagPiecesTests {
           #expect((try? first.answer(in: raw)) == nil, "\(raw)")
         }
         for raw in ["<SCOPE>all</SCOPE><DRAFT>\(text)</DRAFT>",
-                    "<SCOPE draft=\"4\">2</SCOPE><EDIT block=\"2\">\(text)</EDIT>"] {
+                    "<SCOPE draft=\"4\">b2</SCOPE><EDIT block=\"b2\">\(text)</EDIT>"] {
           #expect((try? later.answer(in: raw)) == nil, "\(raw)")
         }
       }
@@ -88,7 +88,7 @@ struct CommandTagPiecesTests {
     for text in Self.ordinary + ["<heading>Title</heading>"] {
       let raw = "<DRAFT>\(text)</DRAFT>"
       #expect(try Base.resolver(base: nil).answer(in: raw).draft == text)
-      let edit = "<SCOPE>2</SCOPE><EDIT block=\"2\">\(text)</EDIT>"
+      let edit = "<SCOPE>b2</SCOPE><EDIT block=\"b2\">\(text)</EDIT>"
       #expect(try Base.resolver().answer(in: edit).draft.contains(text))
     }
     for text in Self.signs + Self.elements.map({ "Put <\($0)>x</\($0)> here" }) {
@@ -145,7 +145,7 @@ struct CommandTagPiecesTests {
       // `less than <` may be the end of a text, `text<` may not.
       let gap = piece.hasPrefix("<</") ? "" : " "
       for raw in ["<SCOPE>all</SCOPE><DRAFT>New note\(gap)\(piece) Wind</DRAFT>",
-                  "<SCOPE>2</SCOPE><EDIT block=\"2\">New note\(piece)</EDIT>"] {
+                  "<SCOPE>b2</SCOPE><EDIT block=\"b2\">New note\(piece)</EDIT>"] {
         // Of the text only the piece matters, and what comes right after it.
         guard let start = raw.range(of: "note")?.upperBound else { continue }
         for end in raw[start...].indices.prefix(piece.count + 2) {
@@ -160,8 +160,8 @@ struct CommandTagPiecesTests {
   @Test func misspeltRulesAreNotPassedOver() {
     let resolver = Base.resolver(said: "shorter, don't change the plan")
     for raw in ["<SCOP>2</SCOP><DRAFT>All new.</DRAFT>", "<SCPOE>2</SCOPE><DRAFT>All new.</DRAFT>",
-                "<SCOPE>2</SCOPE><EDIT block=\"2\">X</EDIT><EDTI block=\"3\">Y</EDTI>",
-                "<SCOPE>2</SCOPE><EDIT block=\"2\">X</EDIT><LOK>The plan</LOK>"] {
+                "<SCOPE>b2</SCOPE><EDIT block=\"b2\">X</EDIT><EDTI block=\"b3\">Y</EDTI>",
+                "<SCOPE>b2</SCOPE><EDIT block=\"b2\">X</EDIT><LOK>The plan</LOK>"] {
       #expect(throws: CommandAnswerResolver.Refusal.unusable, "\(raw)") { try resolver.answer(in: raw) }
       #expect(resolver.partial(of: raw) == nil, "\(raw)")
     }

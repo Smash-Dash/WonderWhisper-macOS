@@ -256,7 +256,7 @@ struct CommandSurroundingsTests {
     selected.preferences.excludedApps = ["test.slack"]
     selected.world.field.setText("Hello there", caret: 0, selected: 5)
     await Self.whole(selected)
-    #expect(Self.sent(selected).contains("1| Hello"))
+    #expect(Self.sent(selected).contains("[b1] Hello"))
   }
 
   /// The app is excluded after its field, window and screen were read and sent once.

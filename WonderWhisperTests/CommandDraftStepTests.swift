@@ -152,7 +152,7 @@ struct CommandDraftStepTests {
     #expect(session.exchanges.last?.change == .wentBack)
     let request = try #require(Self.messages(session).last?.text)
     #expect(request.hasPrefix(
-      "The user went back to an earlier draft.\n<CURRENT_DRAFT draft=\"2\">\n1| Two."
+      "The user went back to an earlier draft.\n<CURRENT_DRAFT draft=\"2\">\n[b1] Two."
     ))
     #expect(!request.contains("undid"))
 

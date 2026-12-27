@@ -1,6 +1,6 @@
 import Foundation
 
-/// A draft as numbered blocks. A block is one line with text in it: a paragraph, a list item, a
+/// A draft as labelled blocks. A block is one line with text in it: a paragraph, a list item, a
 /// line of a signature. The line ends and empty lines between them belong to the app, so the
 /// blocks always join to the same bytes again and an edit only ever replaces what it names.
 struct CommandDraftBlocks: Equatable, Sendable {
@@ -43,13 +43,13 @@ struct CommandDraftBlocks: Equatable, Sendable {
     blocks.reduce(into: lead) { $0 += change($1.text) + $1.gap }
   }
 
-  // MARK: - Numbers
+  // MARK: - Labels
 
-  /// The draft as the writer sees it, each block behind its number.
-  var numbered: String {
+  /// The draft as the writer sees it, each block behind its label: "[b4] 3. Test the brakes".
+  var labelled: String {
     var lines = ""
     for (index, block) in blocks.enumerated() {
-      lines += "\(index + 1)| \(block.text)"
+      lines += "[\(CommandScope.label(index + 1))] \(block.text)"
       if index < blocks.count - 1 {
         lines += String(repeating: "\n", count: max(1, Self.lineBreaks(in: block.gap)))
       }
@@ -57,14 +57,14 @@ struct CommandDraftBlocks: Equatable, Sendable {
     return lines
   }
 
-  /// `text` without the block numbers a writer copied along. They count as copied only when the
-  /// draft was sent with numbers and has no such lines itself, every line of `text` has one, they
+  /// `text` without the block labels a writer copied along. They count as copied only when the
+  /// draft was sent with labels and has no such lines itself, every line of `text` has one, they
   /// go up, and they fit: from a block in `range` for an edit; for a whole text from 1, or with a
   /// line that is still the block of its number. Otherwise they are text like any other.
-  func withoutNumbers(_ text: String, startingIn range: ClosedRange<Int>? = nil) -> String {
+  func withoutLabels(_ text: String, startingIn range: ClosedRange<Int>? = nil) -> String {
     func split(_ line: String) -> (number: Int, text: String)? {
-      guard let prefix = line.range(of: #"^[0-9]+\| ?"#, options: .regularExpression),
-            let number = CommandScope.number(String(line[prefix].prefix { $0 != "|" })) else {
+      guard let prefix = line.range(of: #"^\[b[0-9]+\] ?"#, options: .regularExpression),
+            let number = CommandScope.block(line[prefix].trimmingCharacters(in: .whitespaces)) else {
         return nil
       }
       return (number, String(line[prefix.upperBound...]))

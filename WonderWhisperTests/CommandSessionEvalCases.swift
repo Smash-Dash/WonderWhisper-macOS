@@ -109,6 +109,15 @@ extension CommandSessionEval {
         .has("1. Charge the battery", "2. Pump up", "3. Check the tyres", "4. Test the brakes",
              "5. Lock the shed"),
         .has("Before you ride:", "Have fun!"), .lineCount(7)
+      ]),
+      // The list and the lines count differently.
+      .says("change step four to test both brakes", [
+        .has("4. Test both brakes"), .onlyLinesChange(5), .lineCount(7)
+      ]),
+      .says("remove step two", [
+        .has("1. Charge the battery", "2. Check the tyres", "3. Test both brakes",
+             "4. Lock the shed"),
+        .lacks("Pump up"), .lineCount(6)
       ])
     ]),
     Case(name: "nested list with blank lines", selection: nestedText, steps: [
