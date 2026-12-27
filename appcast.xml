@@ -5,6 +5,49 @@
     <description>Most recent updates to WonderWhisper</description>
     <language>en</language>
     <item>
+      <title>2026-12-27.1</title>
+      <pubDate>Sun, 27 Dec 2026 11:55:00 +0000</pubDate>
+      <sparkle:version>2026122701</sparkle:version>
+      <sparkle:shortVersionString>2026-12-27.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.5</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>Hold Right Option and speak to see a draft in a floating window instead of pasting immediately.</p>
+<h2>Change your draft</h2>
+<ul>
+<li>Select text first to edit it. Hold Right Option again to revise by voice, or type.</li>
+<li>Try “Only change the last line” or protect a word with “Don’t change Friday”.</li>
+<li>Use the chevrons to continue from any draft.</li>
+</ul>
+<h2>Paste when you’re ready</h2>
+<ul>
+<li>Press Return to paste into the original field. Command Mode checks first and refuses to paste into recognised password boxes.</li>
+<li>If the destination changes, click where you want the text and choose Paste here.</li>
+</ul>
+<h2>Web searches and screen context</h2>
+<ul>
+<li>Ask for a museum’s address. Command Mode can find it and show the source below.</li>
+<li>Searches send only the terms in brackets. If you haven’t just said all the main words, choose “Look it up”.</li>
+<li>Web searches and Screen context are on by default. In apps listed under Set up › Command › Excluded apps, only selected text is read.</li>
+</ul>
+<h2>Memories and earlier sessions</h2>
+<ul>
+<li>Say “Always sign off with Thanks” or “Never use emojis”. Learning from repeated corrections is on by default.</li>
+<li>On the Memory page, review, edit or delete memories, or turn off “Learn from my changes”.</li>
+<li>Click the clock or press ⌘Y, then choose an earlier session. Deleting its History entry removes all its drafts.</li>
+</ul>
+<h2>Good to know</h2>
+<ul>
+<li>Web searches go online. By default, so do writing and learning requests. Writing can include text around the cursor and memories. After a paste, learning sends only changes you requested or typed.</li>
+<li>Choose a separate Command model in Settings › Models. Under Routing priority, Auto favours speed.</li>
+<li>“Always”, “never”, “remember” and “don’t change” work as instructions in English only.</li>
+<li>Memory and session files stay on this Mac and don’t sync. Sessions from before this update aren’t listed.</li>
+</ul>
+<h2>Other changes</h2>
+<ul>
+<li>Each release now updates the Homebrew package. WonderWhisper warns before quitting if it can’t confirm that public access through Tailscale Funnel has stopped.</li>
+</ul>]]></description>
+      <enclosure url="https://github.com/Smash-Dash/WonderWhisper-macOS/releases/download/2026-12-27.1/WonderWhisper-2026-12-27.1.dmg" sparkle:edSignature="lTv5oGZf5vr6CjnMlvuCGkkV3vHo8rGwFN3md4sG41wLpbDXleKW3K5jbH1CfBw3CSiawBrbC8ly9sRY88U+Cg==" length="14923483" type="application/octet-stream" />
+    </item>
+    <item>
       <title>2026-12-22.1</title>
       <pubDate>Tue, 22 Dec 2026 15:15:34 +0000</pubDate>
       <sparkle:version>2026122201</sparkle:version>
