@@ -40,6 +40,8 @@ struct CommandPanelRenderTests {
     let ticket = try need(writing.receiveTranscript(spoken, turn: 1))
     var failed = writing
     failed.writingFailed(ticket: ticket)
+    var busy = writing
+    busy.writingFailed(ticket: ticket, isBusy: true)
     writing.receivePartial(String(first.prefix(110)), ticket: ticket)
     var transcribing = CommandSession()
     transcribing.endRecording(turn: 1)
@@ -246,7 +248,8 @@ struct CommandPanelRenderTests {
       ("41-look-it-up", gap, ""),
       ("42-looking-up-second-draft", searchingSecond, ""),
       ("43-looking-up-another-on-screen", searchingElsewhere, ""),
-      ("44-filled-while-away", filledAway, "")
+      ("44-filled-while-away", filledAway, ""),
+      ("45-model-busy", busy, "")
     ]
   }
 
