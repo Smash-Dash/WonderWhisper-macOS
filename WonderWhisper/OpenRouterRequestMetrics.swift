@@ -137,6 +137,8 @@ struct OpenRouterRequestMetrics: Sendable, Equatable {
       ("firstDataMs", Self.ms(stream.firstData)),
       ("maxGapMs", Self.ms(stream.longestGap)),
       ("finishMs", Self.ms(stream.finish)),
+      ("ttftDelayMs", Self.ms(stream.firstTokenDelay)),
+      ("finishDelayMs", Self.ms(stream.finishDelay)),
       ("reasoningTokens", stream.reasoningTokens.map(String.init) ?? "-"),
       ("cachedTokens", stream.cachedTokens.map(String.init) ?? "-")
     ]
@@ -182,7 +184,7 @@ enum OpenRouterMetricsCollector {
         taskStatus: (task.response as? HTTPURLResponse)?.statusCode
       )
       guard let mark else { return log(timings) }
-      mark.whenRead { facts in
+      mark.whenRead(bodyEnd: metrics.transactionMetrics.last?.responseEndDate) { facts in
         var read = timings
         read.stream = facts
         log(read)
@@ -198,6 +200,10 @@ enum OpenRouterMetricsCollector {
   private final class GatewayRequest: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let report: Report
     init(report: Report) { self.report = report }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+      report.mark?.follow(task)
+    }
 
     func urlSession(
       _ session: URLSession, task: URLSessionTask,

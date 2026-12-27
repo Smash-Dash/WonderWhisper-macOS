@@ -81,7 +81,7 @@ struct OpenRouterRequestMetricsTests {
     #expect(metrics.connectionReused == false)
     #expect(metrics.logLine() == "[LLMNet] kind=chat route=openrouter status=200 proto=h2 "
       + "reused=0 transactions=1 dnsMs=12 tcpMs=30 tlsMs=45 requestMs=2 ttfbMs=380 ttftMs=- totalMs=640 hedge=- provider=- firstDataMs=- "
-      + "maxGapMs=- finishMs=- reasoningTokens=- cachedTokens=-")
+      + "maxGapMs=- finishMs=- ttftDelayMs=- finishDelayMs=- reasoningTokens=- cachedTokens=-")
   }
 
   @Test func reusedConnectionHasNoSetupPhases() {
@@ -95,7 +95,7 @@ struct OpenRouterRequestMetricsTests {
     #expect(metrics.dns == nil && metrics.tcp == nil && metrics.tls == nil)
     #expect(metrics.logLine() == "[LLMNet] kind=stream route=vercel status=200 proto=h2 "
       + "reused=1 transactions=1 dnsMs=- tcpMs=- tlsMs=- requestMs=2 ttfbMs=380 ttftMs=- totalMs=410 hedge=- provider=- firstDataMs=- "
-      + "maxGapMs=- finishMs=- reasoningTokens=- cachedTokens=-")
+      + "maxGapMs=- finishMs=- ttftDelayMs=- finishDelayMs=- reasoningTokens=- cachedTokens=-")
   }
 
   @Test func requestThatNeverConnectedStillReportsItsTotal() {
@@ -104,7 +104,7 @@ struct OpenRouterRequestMetricsTests {
     )
     #expect(metrics.logLine() == "[LLMNet] kind=chat route=custom status=- proto=- reused=- "
       + "transactions=0 dnsMs=- tcpMs=- tlsMs=- requestMs=- ttfbMs=- ttftMs=- totalMs=1500 hedge=- provider=- firstDataMs=- "
-      + "maxGapMs=- finishMs=- reasoningTokens=- cachedTokens=-")
+      + "maxGapMs=- finishMs=- ttftDelayMs=- finishDelayMs=- reasoningTokens=- cachedTokens=-")
   }
 
   /// The first response byte is HTTP time to first byte. The first generated token, which a
@@ -293,6 +293,31 @@ struct OpenRouterRequestMetricsTests {
     #expect(plain.facts == ChatStreamFacts())
   }
 
+  /// An answer that had arrived at 0.5 s and was read at 1.2 s was 0.7 s late because of us.
+  @Test func theMarkTellsOurOwnDelay() throws {
+    let now = Now()
+    let mark = ChatStreamMark(isHedge: false, clock: { now.value })
+    now.value = 100.4
+    mark.noteOpened()
+    mark.noteOpenedRead()
+    now.value = 100.5
+    mark.noteArrival(of: 40)
+    now.value = 101.2
+    mark.noteLine(endingAt: 39)
+    mark.noteFirstToken()
+    now.value = 101.3
+    mark.noteArrival(of: 80)
+    mark.noteLine(endingAt: 79)
+    mark.noteFinish()
+    mark.close()
+    let read = Read()
+    mark.whenRead { read.facts = $0 }
+    let facts = try #require(read.facts)
+    let delay = try #require(facts.firstTokenDelay)
+    #expect(abs(delay - 0.7) < 0.000_1)
+    #expect(facts.finishDelay == 0)
+  }
+
   private final class Now: @unchecked Sendable { var value: TimeInterval = 100 }
   private final class Read: @unchecked Sendable { var facts: ChatStreamFacts? }
 
@@ -324,6 +349,11 @@ struct OpenRouterRequestMetricsTests {
     #expect(finish >= 0.25 && finish < metrics.total)
     #expect(try #require(metrics.stream.firstData) <= finish)
     let line = metrics.logLine()
+    // The local server's bytes were seen arriving, before they were read.
+    let delay = try #require(metrics.stream.firstTokenDelay)
+    let firstToken = try #require(metrics.stream.firstToken)
+    #expect(delay >= 0 && delay <= firstToken)
+    #expect(metrics.stream.finishDelay != nil)
     #expect(line.contains(" hedge=0 provider=Together ") && line.hasSuffix(" reasoningTokens=7 cachedTokens=512"))
     Self.expectNoRequestDetails(in: line, port: UInt16(url.port ?? 0))
 

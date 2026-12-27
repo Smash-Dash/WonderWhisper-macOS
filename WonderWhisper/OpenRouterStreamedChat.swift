@@ -292,7 +292,9 @@ extension OpenRouterHTTPClient {
       // The body of an endpoint that ignored `stream` and answered in one piece.
       var plainBody = ""
       var isEventStream = false
-      for try await line in stream.bytes.lines {
+      let bytes = CountedBytes(stream.bytes)
+      for try await line in bytes.lines {
+        mark.noteLine(endingAt: bytes.count.bytes)
         guard OpenRouterStreamParser.isDataLine(line) else {
           if !isEventStream, plainBody.utf8.count < Self.plainAnswerByteLimit {
             plainBody += line + "\n"
@@ -346,8 +348,9 @@ extension OpenRouterHTTPClient {
 
 /// How long dictation cleanup waits for a first content token before it sends the second
 /// request to the same provider or wherever the routing leads: measured, per gateway host,
-/// model and provider route, from the last answers' own first-token times. A model that is normally slow is not hedged on every dictation, and a fast one is
-/// hedged as soon as it is clearly late. Kept in memory only.
+/// model and provider route, from the last answers' own first-token times. A model that is
+/// normally slow is not hedged on every dictation, and a fast one is hedged as soon as it is
+/// clearly late. Kept in memory only.
 enum ChatFirstTokenBudget {
   /// Used until `minimumSamples` answers have been timed.
   static let fallback: TimeInterval = 2.5

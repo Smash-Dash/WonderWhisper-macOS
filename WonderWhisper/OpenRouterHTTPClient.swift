@@ -478,6 +478,7 @@ struct OpenRouterHTTPClient {
             kind: .stream, url: url, local: false, sink: metricsSink, mark: mark
         )
         let (bytes, resp) = try await (customSession ?? Self.session).bytes(for: req, delegate: metrics)
+        mark.noteOpenedRead()
         if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             var data = Data()
             for try await byte in bytes {

@@ -97,7 +97,9 @@ URL, host, headers, key or any text. `ttftMs` is the first generated token of a 
 not streamed or produced no token. A streamed dictation cleanup also fills `provider` (the name
 OpenRouter gives, reduced to plain characters), `firstDataMs` (first stream event of any kind),
 `maxGapMs` (longest silence between events up to the end of the answer), `finishMs`
-(`finish_reason`), `reasoningTokens` and `cachedTokens`, and `hedge` (1 for the second request);
+(`finish_reason`), `ttftDelayMs` and `finishDelayMs` (how long the first text and the end had been
+on this Mac when our code read them, `StreamDelivery`: a high number is our own delay, one near 0
+means the wait was the service's), `reasoningTokens` and `cachedTokens`, and `hedge` (1 for the second request);
 they are `-` elsewhere. Its line is written once the reader has read the stream to its end, because
 the usage comes last. After each cleanup `[LLMHedge]` counts the cleanups, second requests and those
 that won since the app was opened (`CleanupHedgeCount`).

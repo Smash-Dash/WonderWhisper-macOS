@@ -13,6 +13,10 @@ struct ChatStreamFacts: Sendable, Equatable {
   var longestGap: TimeInterval?
   /// The end of the answer: its `finish_reason`, or `[DONE]` when only that said so.
   var finish: TimeInterval?
+  /// How long the first text, and the end of the answer, had been on this Mac when they were
+  /// read (`StreamDelivery`): our own delay, not the provider's.
+  var firstTokenDelay: TimeInterval?
+  var finishDelay: TimeInterval?
   /// The provider the gateway says answered, with anything but a plain name left out.
   var provider: String?
   var reasoningTokens: Int?
@@ -32,7 +36,11 @@ final class ChatStreamMark: @unchecked Sendable {
   private var facts = ChatStreamFacts()
   private var lastDataAt: TimeInterval?
   private var isOpen: Bool
-  private var waiting: (@Sendable (ChatStreamFacts) -> Void)?
+  private var waiting: (() -> Void)?
+  private var delivery = StreamDelivery()
+  private var firstTokenEnd: Int?
+  private var finishEnd: Int?
+  private var observations: [NSKeyValueObservation] = []
 
   /// `isHedge` is given for a cleanup only, whose reader closes the mark.
   init(isHedge: Bool? = nil, clock: @escaping @Sendable () -> TimeInterval = { DictationClock.now() }) {
@@ -44,7 +52,11 @@ final class ChatStreamMark: @unchecked Sendable {
 
   /// Notes the first content token. Later calls change nothing.
   func noteFirstToken() {
-    lock.withLock { if facts.firstToken == nil { facts.firstToken = clock() - startedAt } }
+    lock.withLock {
+      guard facts.firstToken == nil else { return }
+      facts.firstToken = clock() - startedAt
+      firstTokenEnd = delivery.reads.last?.bytes
+    }
   }
 
   /// Notes one stream event. Those after the end of the answer are not part of it.
@@ -59,7 +71,11 @@ final class ChatStreamMark: @unchecked Sendable {
   }
 
   func noteFinish() {
-    lock.withLock { if facts.finish == nil { facts.finish = clock() - startedAt } }
+    lock.withLock {
+      guard facts.finish == nil else { return }
+      facts.finish = clock() - startedAt
+      finishEnd = delivery.reads.last?.bytes
+    }
   }
 
   func note(_ details: OpenRouterStreamParser.Details) {
@@ -73,24 +89,77 @@ final class ChatStreamMark: @unchecked Sendable {
   /// The provider the gateway has named so far.
   var provider: String? { lock.withLock { facts.provider } }
 
+  // MARK: - Arrival
+
+  /// Follows what reaches `task`. URLSession reports it on threads of its own, so the times hold
+  /// while ours are busy. For a cleanup only.
+  func follow(_ task: URLSessionTask) {
+    guard lock.withLock({ facts.isHedge != nil }) else { return }
+    let seen = [
+      task.observe(\.response, options: [.new]) { [weak self] task, _ in
+        if task.response != nil { self?.noteOpened() }
+      },
+      task.observe(\.countOfBytesReceived, options: [.new]) { [weak self] task, _ in
+        self?.noteArrival(of: Int(task.countOfBytesReceived))
+      }
+    ]
+    lock.withLock { observations = seen }
+  }
+
+  func noteOpened() {
+    lock.withLock { if delivery.opened == nil { delivery.opened = clock() } }
+  }
+
+  func noteArrival(of bytes: Int) {
+    lock.withLock { delivery.arrivals.append(.init(bytes: bytes, at: clock())) }
+  }
+
+  /// The reader went on with the answer's head.
+  func noteOpenedRead() {
+    lock.withLock { delivery.openedRead = clock() }
+  }
+
+  /// The reader has a line that ended after `bytes` of the body.
+  func noteLine(endingAt bytes: Int) {
+    lock.withLock {
+      if facts.finish == nil { delivery.reads.append(.init(bytes: bytes, at: clock())) }
+    }
+  }
+
+  // MARK: - Reading the facts
+
   /// The reader has stopped: nothing more will be noted.
   func close() {
-    let ready = lock.withLock { () -> (() -> Void)? in
+    let (ready, ended) = lock.withLock { () -> ((() -> Void)?, [NSKeyValueObservation]) in
       isOpen = false
-      guard let waiting else { return nil }
-      self.waiting = nil
-      let facts = facts
-      return { waiting(facts) }
+      defer {
+        waiting = nil
+        observations = []
+      }
+      return (waiting, observations)
     }
+    // Outside the lock, which a report under way may be waiting for.
+    ended.forEach { $0.invalidate() }
     ready?()
   }
 
   /// Hands over the facts once nothing more will be noted: at once for a mark nobody closes.
-  func whenRead(_ handler: @escaping @Sendable (ChatStreamFacts) -> Void) {
-    let now = lock.withLock { () -> ChatStreamFacts? in
-      if isOpen { waiting = handler }
-      return isOpen ? nil : facts
+  /// `bodyEnd` is when the whole answer had arrived, by the request's metrics.
+  func whenRead(bodyEnd: Date? = nil, _ handler: @escaping @Sendable (ChatStreamFacts) -> Void) {
+    let end = bodyEnd.map { clock() + $0.timeIntervalSinceNow }
+    let isReady = lock.withLock { () -> Bool in
+      if isOpen { waiting = { [self] in handler(read(bodyEnd: end)) } }
+      return !isOpen
     }
-    if let now { handler(now) }
+    if isReady { handler(read(bodyEnd: end)) }
+  }
+
+  private func read(bodyEnd: TimeInterval?) -> ChatStreamFacts {
+    lock.withLock {
+      var facts = facts
+      facts.firstTokenDelay = firstTokenEnd.flatMap { delivery.wait(forLineEndingAt: $0) }
+      facts.finishDelay = finishEnd.flatMap { delivery.wait(forLineEndingAt: $0, bodyEnd: bodyEnd) }
+      return facts
+    }
   }
 }
