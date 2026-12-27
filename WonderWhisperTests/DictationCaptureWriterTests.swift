@@ -57,6 +57,21 @@ struct DictationCaptureWriterTests {
     #expect(file.length == writer.framesWritten)
   }
 
+  /// What a dictation is transcribed from while it runs is the file, sample for sample.
+  @Test func sampleSinkGetsExactlyTheSamplesInTheFile() throws {
+    for rate in [48_000.0, 44_100, 16_000] {
+      let url = DictationAudioFixtures.temporaryURL()
+      defer { try? FileManager.default.removeItem(at: url) }
+      let writer = try DictationCaptureWriter(fileURL: url, fileSettings: Self.wavSettings)
+      var heard: [Int16] = []
+      writer.sampleSink = { heard.append(contentsOf: $0) }
+      for buffer in Self.hardwareBuffers(seconds: 1.0, sampleRate: rate) { writer.append(buffer) }
+      #expect(writer.finish())
+      let written = try Self.readFile(url).int16Samples()
+      #expect(heard == written)
+    }
+  }
+
   @Test func streamingSinkGetsExactlyTheBytesWrittenToTheFile() throws {
     let url = DictationAudioFixtures.temporaryURL()
     defer { try? FileManager.default.removeItem(at: url) }
