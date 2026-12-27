@@ -14,11 +14,13 @@ struct DictationRoomLevel: Equatable, Sendable {
   /// How far below the voice a room is, in dB, and the loudest one there can be, in dBFS.
   static let belowVoice: Float = 20
   static let loudest: Float = -45
-  /// Frames this quiet, together or apart, that are the room showing through (60 ms). One or two
-  /// are a dropout.
+  /// Frames this quiet, together or apart, that prove a quieter room (60 ms).
   static let lowFrames = 3
   /// A room this many dB above those frames is not one: something quieter lies under it.
   static let agreement: Float = 6
+  /// How far above the floor the proven room can be, in dB: one louder frame in it lifts it no
+  /// further.
+  static let aboveFloor: Float = 1
 
   private(set) var frameCount = 0
   /// The quietest frames so far, up to `lowFrames`, the quietest first.
@@ -63,19 +65,25 @@ struct DictationRoomLevel: Equatable, Sendable {
     }
   }
 
-  /// The noise floor to tell speech from the room by. One or two frames far below everything
-  /// else are left out only once the recording shows its room beyond doubt; until then the
-  /// quietest frame of all is the floor, which can only keep a recording running for longer.
+  /// The noise floor to tell speech from the room by. One frame far below everything else is a
+  /// dropout and left out, but only once the recording shows its room beyond doubt; until then
+  /// the quietest frame of all is the floor, which can only keep a recording running for longer.
+  /// Two such frames can be all that shows the room between the words, and count.
   var floor: Float? {
     guard frameCount >= DictationReleaseTail.floorFrames else { return nil }
-    return isShown ? lowest.last : lowest.first
+    return isShown ? lowest[1] : lowest.first
   }
 
   /// The level of the room, if the recording proves it: 200 ms of it, far below the voice, and
   /// nothing quieter anywhere. Never the voice itself, so what is no louder than this holds none.
   var proven: Float? {
     guard isShown, let steady, agrees(with: steady) else { return nil }
-    return steady
+    return capped(steady)
+  }
+
+  /// `room`, or less when the floor is far enough below it.
+  func capped(_ room: Float) -> Float {
+    floor.map { min(room, $0 + Self.aboveFloor) } ?? room
   }
 
   /// Whether nothing heard so far is far below `room`.
@@ -84,7 +92,8 @@ struct DictationRoomLevel: Equatable, Sendable {
     return low >= room - Self.agreement
   }
 
-  private var isShown: Bool {
+  /// Whether 200 ms of room far below a voice were heard.
+  var isShown: Bool {
     guard let steady, let voice, lowest.count == Self.lowFrames else { return false }
     return steady <= Self.loudest && voice >= steady + Self.belowVoice
   }

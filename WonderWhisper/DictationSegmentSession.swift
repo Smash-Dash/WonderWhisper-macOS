@@ -40,7 +40,7 @@ final class DictationSegmentSession: @unchecked Sendable {
     case quiet(Snapshot)
     /// The recording does not show how quiet its room is, so quiet cannot be told from a soft word.
     case noRoom
-    /// No 60 ms of quiet soon enough for a decode to pay off.
+    /// No 60 ms of quiet, or not provably, soon enough for a decode to pay off.
     case sound
     /// The session was cancelled or cannot be used.
     case stopped
@@ -59,7 +59,7 @@ final class DictationSegmentSession: @unchecked Sendable {
   fileprivate struct Segment: Sendable {
     let samples: [Int16]
     let holdsSpeech: Bool
-    /// One frame or more is as loud as speech, if only a click.
+    /// One frame or more is not quiet: a click, or a word too soft to count as speech.
     let holdsSound: Bool
   }
 
@@ -116,6 +116,9 @@ final class DictationSegmentSession: @unchecked Sendable {
   private var firstSampleAt: TimeInterval?
   private var arrivedSeconds: TimeInterval = 0
   private var releasedAt: TimeInterval?
+  /// A buffer after the release did not say when it was captured, so nothing proves that the
+  /// quiet around it is one run.
+  private var isUntimedAfterRelease = false
   private var afterRelease: AfterRelease?
   private var snapshot: Snapshot?
   private var heardAfterSnapshot = false
@@ -153,6 +156,7 @@ final class DictationSegmentSession: @unchecked Sendable {
         arrivedSeconds += seconds
         receivedBuffer = true
       }
+      if capturedAt == nil, releasedAt != nil { isUntimedAfterRelease = true }
       guard receivedBuffer else { return false }
       guard let capturedAt, let expectedStart else {
         unprovenAt = openStart + open.count
@@ -250,6 +254,7 @@ final class DictationSegmentSession: @unchecked Sendable {
   /// Under the lock.
   private func decideRelease() -> Release? {
     guard failureReason == nil, !cancelled else { return .stopped }
+    guard !isUntimedAfterRelease else { return .sound }
     guard let afterRelease else { return nil }
     guard let room = afterRelease.room else { return .noRoom }
     let quiet = afterRelease.levels.map { Self.isQuiet($0, in: room) }
@@ -298,10 +303,12 @@ final class DictationSegmentSession: @unchecked Sendable {
       guard start >= 0, start <= open.count else { return .unproven }
       // Something much quieter came: what was taken for the room was not it.
       guard !heardAfterSnapshot, levels.room.agrees(with: snapshot.room) else { return .sound }
+      // The floor may have turned out lower since.
+      let room = levels.room.capped(snapshot.room)
       while start < open.count {
         let from = max(0, min(start, open.count - length))
         let level = Self.level(open[from..<min(open.count, from + length)])
-        guard Self.isQuiet(level, in: snapshot.room) else { return .sound }
+        guard Self.isQuiet(level, in: room) else { return .sound }
         start += length
       }
       return .quiet
@@ -369,11 +376,14 @@ final class DictationSegmentSession: @unchecked Sendable {
   }
 
   private func transcript(endingWith last: Segment, isSnapshot: Bool = false) async -> String? {
-    let decode = lock.withLock { () -> Task<Piece, Never> in
+    let queued = lock.withLock { () -> Task<Piece, Never>? in
+      // Out of date before it was asked for.
+      if isSnapshot, heardAfterSnapshot { return nil }
       let decode = enqueue(last, isCut: false)
       if isSnapshot { snapshotDecode = decode }
       return decode
     }
+    guard let decode = queued else { return nil }
     let ending = await withTaskCancellationHandler { await decode.value } onCancel: { decode.cancel() }
     let all = lock.withLock { () -> [Piece]? in
       guard failureReason == nil, !cancelled, !decode.isCancelled else { return nil }
@@ -434,7 +444,7 @@ final class DictationSegmentSession: @unchecked Sendable {
     Segment(
       samples: samples,
       holdsSpeech: DictationSegmenter.holdsSpeech(frames, classifier: classifier),
-      holdsSound: classifier.map { frames.contains(where: $0.isSpeech) } ?? true
+      holdsSound: classifier.map { !frames.allSatisfy($0.isQuiet) } ?? true
     )
   }
 

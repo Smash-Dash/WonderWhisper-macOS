@@ -218,6 +218,29 @@ struct DictationReleaseTailTests {
     #expect(finishTime(all) >= 0.6)
   }
 
+  /// One pair of low frames is all that shows the room under a steady fan. Left out as a
+  /// dropout, the fan would be the floor and the soft word at the end cut off.
+  @Test func aSinglePairOfLowFramesIsTheRoom() {
+    let all = frames(
+      repeated(-50, 10) + repeated(-20, 100) + repeated(-70, 2) + repeated(-43, 17) + repeated(-70, 40),
+      secondsBeforeRelease: 2.24
+    )
+    #expect(finishTime(all) >= 0.5)
+  }
+
+  /// It was quiet at the start and a fan has run for 35 s since: the fan is the room now, and
+  /// not speech that keeps the tail running.
+  @Test func aRoomThatGotLouderDoesNotKeepTheTailRunning() {
+    let ring = DictationReleaseTailFrames()
+    let talking = (0..<34).flatMap { _ in repeated(-20, 40) + repeated(-50, 10) }
+    let all = repeated(-70, 20) + talking + repeated(-20, 50) + repeated(-50, 9)
+    frames(all, secondsBeforeRelease: 35.4).forEach(ring.append)
+    let heard = ring.snapshotAndCount()
+    #expect(heard.room.floor == -70, "early work still goes by the whole recording")
+    let decision = Tail.decide(frames: heard.frames, room: heard.room, releasedAt: 0, now: 0.2)
+    #expect(decision == .finish)
+  }
+
   /// The pause was 40 s ago, longer than the levels are kept, and the user has not stopped since.
   @Test func theRoomIsRememberedForTheWholeRecording() {
     let ring = DictationReleaseTailFrames()

@@ -49,6 +49,14 @@ enum DictationReleaseTail {
       self.init(DictationRoomLevel(frames))
     }
 
+    /// For the length of the tail. `frames` are the last 30 s and `room` is the whole recording:
+    /// a room that they show on their own, with a voice, is the one the user is in now, however
+    /// quiet it was before. A voice without a break shows none, and then nothing is forgotten.
+    init?(recent frames: [Frame], room: DictationRoomLevel?) {
+      let recent = DictationRoomLevel(frames)
+      self.init(recent.isShown ? recent : room ?? recent)
+    }
+
     func isSpeech(_ frame: Frame) -> Bool {
       frame.levelDBFS.isFinite && frame.levelDBFS >= max(floorDBFS + 10, -66)
     }
@@ -81,7 +89,7 @@ enum DictationReleaseTail {
   private static func ending(
     frames: [Frame], room: DictationRoomLevel, releasedAt release: TimeInterval, now: TimeInterval
   ) -> Ending {
-    let classifier = Classifier(room)
+    let classifier = Classifier(recent: frames, room: room)
     let extended = classifier.map { stillTalking(frames, at: release + standardTail, classifier: $0) } ?? false
     let capped = elapsedNanoseconds(since: release, now: now) >= maximumTailNanoseconds
     return Ending(
@@ -110,7 +118,7 @@ enum DictationReleaseTail {
     let elapsed = elapsedNanoseconds(since: release, now: now)
     if elapsed >= maximumTailNanoseconds { return .finish }
     guard elapsed >= standardTailNanoseconds else { return .keepRecording }
-    guard let classifier = Classifier(room ?? DictationRoomLevel(frames)),
+    guard let classifier = Classifier(recent: frames, room: room),
           stillTalking(frames, at: release + standardTail, classifier: classifier) else { return .finish }
     let quietSince = release + standardTail - frameSeconds
     return endsInQuiet(frames, notBefore: quietSince, classifier: classifier) ? .finish : .keepRecording

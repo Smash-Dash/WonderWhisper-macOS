@@ -157,7 +157,8 @@ space and never merged. An engine error, a capped window, an empty segment that 
 gap in the audio, a microphone change or a sample count other than the file's sets `failure`, and
 the whole file is transcribed as before. A recording without a cut, an automatic or unknown
 language, Japanese and Chinese also take that path. A segment that was silent was not decoded, which
-is not the same as nothing said: if no segment has text the whole file decides (`notDecoded`).
+is not the same as nothing said: if no segment has text, or a frame of one that was not decoded
+is not quiet, the whole file decides (`notDecoded`).
 Command Mode, conversations and transcription-only recordings (Beeper) have no segment session at
 all; that is settled as the recording starts (`makeSegmentSession`). The engine runs one decode at a
 time, whoever asked (`SerialDecodeQueue`), and drops what a cancelled dictation still had queued.
@@ -165,7 +166,8 @@ time, whoever asked (`SerialDecodeQueue`), and drops what a cancelled dictation 
 At the stop (the release of a held key, or the second press of a toggle), `startReleaseOverlap`
 works beside the release tail (`DictationReleaseOverlap`): once 60 ms captured after the stop are
 quiet it decodes the open segment and sends the cleanup. Quiet that starts later than 60 ms after
-the stop starts nothing. Quiet here is 3 dB above a room the recording has proven (below), far
+the stop starts nothing, and so does a buffer without a capture time. Quiet here is 3 dB above a
+room the recording has proven, and never 4 dB above its noise floor (below), far
 stricter than the tail's own line; without that proof nothing is done early. The early
 text is used only when every sample after it is just as quiet and nothing is missing
 (`verdict(after:)`), and its decode is cancelled by the first sound; the early answer only when the text and settings of the request built
@@ -184,9 +186,10 @@ recording; a release during startup stops the session once recording; repeated s
 once. Recording continues 200 ms after release or a toggle stop (`releaseTail`); with device-bound
 capture the tail can only extend (`DictationReleaseTail`, 20 ms frame levels from the tap): up
 to 600 ms while the user is still talking, ending on 160 ms of contiguous quiet. The noise floor it
-is judged by (`DictationRoomLevel`, over the whole recording) is the third quietest frame, so one or
-two stray dips do not count, once 200 ms of room 20 dB below the voice were heard; until then it is
-the quietest frame, which can only keep the tail running. A recorder
+is judged by (`DictationRoomLevel`) is the second quietest frame, so one stray dip does not count,
+once 200 ms of room 20 dB below the voice were heard; until then it is the quietest frame, which
+can only keep the tail running. The tail takes it from the last 30 s if they show a room and a
+voice, else from the whole recording; early work always takes the whole recording. A recorder
 without frame levels, or a custom tail, waits a fixed tail (`waitForFixedTail`). Every wait uses
 `DictationReleaseTail.strictSleep` (zero tolerance) and checks the monotonic clock again on
 waking, so a tail is never shorter than asked for; it can still end late on a busy Mac. Escape or cancel during that tail stops at once and inserts nothing. In `finalizeTranscript`, after the recording is
@@ -833,8 +836,8 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
 - 2026-12-28 (#241) Dictation with Cohere Nano is transcribed while the user talks, cut at pauses,
   and the last part and the cleanup start during the release tail. They are used only when the
   finished recording and request prove them right; any doubt transcribes the whole file as before.
-  The release tail's noise floor leaves out one or two stray dips once the recording has shown its
-  room, so they no longer run the tail to its cap, and it is remembered for the whole recording. `[Timing]` gains `tailEnd`, `tailFloorDbfs`,
+  The release tail's noise floor leaves out one stray dip once the recording has shown its
+  room, so it no longer runs the tail to its cap, and it is remembered while the user never pauses. `[Timing]` gains `tailEnd`, `tailFloorDbfs`,
   `segments`, `segmentFallback` and the `overlap…` fields.
 - 2026-12-28 (#242) Dictation cleanup asks OpenRouter for the providers that were measured quickest
   for the model, reordered by how they answered lately on this Mac (`ProviderRanking`), and its

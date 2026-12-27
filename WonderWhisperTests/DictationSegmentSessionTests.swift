@@ -123,12 +123,23 @@ struct DictationSegmentSessionTests {
   @Test func roomNoiseAloneIsNotDecoded() async {
     let engine = Engine()
     let session = session(engine)
-    let quietRoom = Self.audio([(true, 9), (false, 0.8)]) + Self.audio([(false, 2)]).map { $0 * 0.5 }
+    let quietRoom = Self.audio([(true, 9), (false, 2.8)])
     feed(quietRoom, to: session)
     session.finish(fileSamples: quietRoom.count)
     #expect(await session.finalText() == "part 0")
     #expect(await engine.heard.count == 1)
     #expect(session.failure == nil)
+  }
+
+  /// The room gets 6 dB quieter in the middle of a piece: the louder half is not proven quiet, so
+  /// the whole file decides.
+  @Test func aRoomThatChangesInAPieceIsNotSkipped() async {
+    let session = session(Engine())
+    let audio = Self.audio([(true, 9), (false, 0.8)]) + Self.audio([(false, 2)]).map { $0 * 0.5 }
+    feed(audio, to: session)
+    session.finish(fileSamples: audio.count)
+    #expect(await session.finalText() == nil)
+    #expect(session.failure == .notDecoded)
   }
 
   // MARK: - Every doubt ends in the whole file
@@ -264,6 +275,20 @@ struct DictationSegmentSessionTests {
     #expect(session.failure == .notDecoded)
   }
 
+  /// A word near -52 dBFS after a cut: too soft for speech and for the gate over its own piece.
+  /// The text of the first piece must not hide that it was never decoded.
+  @Test func aSoftWordInALaterPieceIsNotSkipped() async {
+    let engine = Engine()
+    let recording = Recording(engine)
+    let audio = Self.square(3_277, 9) + Self.square(33, 0.5) + Self.square(82, 0.3) + Self.square(33, 0.2)
+    recording.tape.play(audio, buffer: 320)
+    #expect(recording.session.cutCount == 1)
+    recording.session.finish(fileSamples: audio.count)
+    #expect(await recording.session.finalText() == nil)
+    #expect(recording.session.failure == .notDecoded)
+    #expect(await engine.heard.count == 1)
+  }
+
   /// 2 s near -55 dBFS, then a much quieter room. Alone the start does not pass the silence gate;
   /// the finished recording does. An empty text for it would have pasted nothing.
   @Test func aStartTheGateWouldRejectIsStillDecoded() async {
@@ -338,6 +363,24 @@ struct DictationSegmentSessionTests {
       return
     }
     #expect(taken.end == spoken.count + 960)
+  }
+
+  /// 40 ms of quiet, a loud buffer that does not say when it was captured, and 20 ms of quiet
+  /// are not 60 ms of it. The samples still count for the transcript.
+  @Test func anUntimedBufferIsNotSkippedOver() async {
+    let recording = Recording(Engine())
+    let before = Self.square(33, 0.3) + Self.square(3_277, 2)
+    recording.tape.play(before, buffer: 320)
+    recording.session.keyReleased(at: recording.tape.time)
+    recording.tape.play(Self.square(33, 0.04), buffer: 320)
+    recording.tape.play(Self.square(3_277, 0.02), buffer: 320, isTimed: false)
+    recording.tape.play(Self.square(33, 0.1), buffer: 320)
+    guard case .sound = recording.session.releaseSoFar() else {
+      Issue.record("taken for one stretch of quiet")
+      return
+    }
+    recording.session.finish(fileSamples: before.count + 2_560)
+    #expect(await recording.session.finalText() == "part 0")
   }
 
   /// A decode that starts later could not end sooner than today's by enough to be worth it.
@@ -461,6 +504,38 @@ struct DictationSegmentSessionTests {
     #expect(later.session.verdict(after: taken) == .sound)
   }
 
+  /// One louder frame in the only 200 ms of room lifts it by 3 dB. An "s" 5 dB above the room is
+  /// still no part of it.
+  @Test func oneLouderFrameInTheRoomDoesNotHideASoftConsonant() async {
+    let recording = Recording(Engine())
+    let room = Self.square(104, 0.1) + Self.square(146, 0.02) + Self.square(104, 0.08)
+    recording.tape.play(room + Self.square(3_277, 2), buffer: 320)
+    recording.session.keyReleased(at: recording.tape.time)
+    recording.tape.play(Self.square(104, 0.06), buffer: 320)
+    guard case .quiet(let taken) = recording.session.releaseSoFar() else {
+      Issue.record("the room is quiet")
+      return
+    }
+    recording.tape.play(Self.square(184, 0.1) + Self.square(104, 0.04), buffer: 320)
+    #expect(recording.session.verdict(after: taken) == .sound)
+  }
+
+  /// Quiet by the floor known at the snapshot, and not by the lower one the end has shown.
+  @Test func theEndIsJudgedByTheLowestFloor() async {
+    let recording = Recording(Engine())
+    recording.tape.play(Self.square(104, 0.2) + Self.square(3_277, 2), buffer: 320)
+    recording.session.keyReleased(at: recording.tape.time)
+    recording.tape.play(Self.square(104, 0.06), buffer: 320)
+    guard case .quiet(let taken) = recording.session.releaseSoFar() else {
+      Issue.record("the room is quiet")
+      return
+    }
+    recording.tape.play(Self.square(140, 0.02), buffer: 320)
+    #expect(recording.session.verdict(after: taken) == .quiet)
+    recording.tape.play(Self.square(74, 0.04), buffer: 320)
+    #expect(recording.session.verdict(after: taken) == .sound)
+  }
+
   /// The room was taken for 14 dB louder than it turns out to be, so what was quiet may not be.
   @Test func aRoomThatTurnsOutQuieterProvesNothing() async throws {
     let recording = Recording(Engine())
@@ -517,6 +592,17 @@ struct DictationSegmentSessionTests {
     #expect(await early.value == nil)
     #expect(recording.session.failure == nil)
     #expect(await recording.session.finalText() == "part 1")
+  }
+
+  /// The sound came between taking the snapshot and asking for its text: nothing is decoded.
+  @Test func anEarlyDecodeThatIsOutOfDateIsNotAskedFor() async throws {
+    let engine = Engine()
+    let recording = Recording(engine)
+    let taken = try await recording.snapshot(after: Self.audio([(true, 2), (false, 0.3)]))
+    recording.tape.play(Self.audio([(true, 0.1)]))
+    #expect(await recording.session.text(upTo: taken) == nil)
+    #expect(!recording.session.isSnapshotQueued)
+    #expect(await engine.heard.isEmpty)
   }
 
   /// Still waiting behind a segment, the early decode is dropped and never runs.

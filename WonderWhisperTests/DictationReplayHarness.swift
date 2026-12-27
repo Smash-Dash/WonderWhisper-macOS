@@ -392,12 +392,16 @@ struct DictationReplayHarness {
 
     var time: TimeInterval { Self.start + Double(lock.withLock { played }) / 16_000 }
 
-    func play(_ samples: [Float]) {
+    /// `buffer`: samples in one buffer. `isTimed` false: the buffers do not say when they were
+    /// captured.
+    func play(_ samples: [Float], buffer length: Int = 341, isTimed: Bool = true) {
       let pcm = samples.map { Int16(max(-32_768, min(32_767, ($0 * 32_768).rounded()))) }
       pcm.withUnsafeBufferPointer { all in
-        for start in stride(from: 0, to: all.count, by: 341) {
-          let buffer = UnsafeBufferPointer(rebasing: all[start..<min(all.count, start + 341)])
-          segments?.bufferWillArrive(capturedAt: time, seconds: Double(buffer.count) / 16_000)
+        for start in stride(from: 0, to: all.count, by: length) {
+          let buffer = UnsafeBufferPointer(rebasing: all[start..<min(all.count, start + length)])
+          segments?.bufferWillArrive(
+            capturedAt: isTimed ? time : nil, seconds: Double(buffer.count) / 16_000
+          )
           segments?.append(buffer)
           lock.withLock { played += buffer.count }
         }
