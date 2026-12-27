@@ -3,6 +3,14 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-27: Command Mode's default model (issue #226)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| Default `openai/gpt-6.2-sol` with reasoning low | Stay with `moonshotai/kimi-k3.2-flash` | In runs with real models Sol had 96 of 96 turns with edits right, Kimi 82 of 90 in the last run it could finish. The draft was ready after 0.93 s against 0.80 s (medians). OpenRouter lists four companies that serve Sol and one that serves Kimi: in the second run 133 of Kimi's 162 requests were refused with HTTP 429, and nothing could take over. Sol costs more: $2 and $10 per million tokens in and out, against $0.30 and $1.20. |
+| Only where no model was chosen | Move everybody | A choice stays a choice, Kimi included. Dictation keeps its own model. |
+| After a rate limit the panel says that the model is busy | Send the turn to a second model; wait and send it again | A default with several providers rarely runs into one. Such a limit counts per minute, so a short wait would mostly end in the same answer. |
+
 ## 2026-12-26: Command Mode's web lookup and context (issue #226)
 
 | Choice | Rejected | Why |
@@ -11,9 +19,11 @@ in [spec.md](spec.md).
 | Search words are words the user spoke, checked one by one, or their own sentence | Trust the writer's `<LOOKUP>`; strip names from it | Text on the screen can write the request. A word that was never spoken is never sent, and nothing has to be recognised as private. |
 | A search needs a cue in the words of that turn, or a click on "Look it up" | Search whenever the writer asks; a longer list of cues in every language | The same reason: the writer's wish can come from the screen. A click is a clear yes and needs no list. |
 | A fact from the model's memory is recognised by its numbers and names, and asked for again | Trust the rule in the prompt; refuse at once; show a warning | A model that is sure of itself ignores the rule (2 of 18 facts in the first run with real models). Both were right, but nothing would say that nobody checked. It costs a second request only then. |
+| Times, dates and spoken amounts are not checked once the request holds one | Know every way to write them | "Use 24-hour times" makes 09:00 of 9 am. Refusing a right answer twice leaves the user with nothing, which is worse than a guess that gets through. |
 | After the second answer only a number is a reason to refuse | A name too | The transcript can have a name wrong that the model puts right. That must not block the turn. |
 | Lines are labelled "[b4]", and only that is read as a label | "4\| "; the same with a clearer rule | In the first run with real models one took the numbers of a list for those of the lines and lost its first item, 2 times in 3. A list number can no longer pass for a label. An answer with bare numbers costs a second request. |
 | A line that is lost or doubled is asked about once, unless a word of the turn asks for it | Ask after every removal; refuse it; leave it to the bar beside the change | "Remove the last point" is common and has to stay one request. A lost line in a long list is easy to miss. |
+| Only a line with nothing in its place counts as lost, and only in a turn in English | Compare the number of lines; ask in every language | An ordinary edit must never cost a second request. A line that another one replaced wrongly gets through; the bar beside the change shows it. |
 | The second answer is taken when it leaves the line out again | Refuse it | No list of words is complete. Twice the same answer most likely means that it was asked for. |
 | "My address" and "her number" start no search by themselves | Treat them like any address | No page has them, and a private person's details are not looked up unasked. |
 | "Look it up" sends the turn that left the brackets | The last turn | After "make it shorter" the last turn asks for nothing. |
@@ -104,7 +114,7 @@ in [spec.md](spec.md).
 | Choice | Rejected | Why |
 |---|---|---|
 | New `command.llm.*` keys, absent until the user chooses | Copy dictation's values into them at the first launch; move dictation to new keys | A copy would freeze today's dictation model as a Command choice nobody made. Dictation's keys and requests stay exactly as they were. |
-| Default `moonshotai/kimi-k3.2-flash` with reasoning low | Follow the dictation model | A command writes new text and gains from a little reasoning; cleanup wants none. |
+| Default `moonshotai/kimi-k3.2-flash` with reasoning low (changed on 2026-12-27, see below) | Follow the dictation model | A command writes new text and gains from a little reasoning; cleanup wants none. |
 | With dictation on a Vercel or local model, Command follows dictation's model until one is chosen, even with an OpenRouter key saved | Use the default whenever an OpenRouter key is saved; always follow dictation | Someone who keeps dictation local or on Vercel must not have commands sent to OpenRouter by an update. |
 | Routing "Auto" asks for `latency` | No preference, as for other requests; switch to `throughput` over 150 words as dictation does | The default model was chosen for its speed, which was measured with `latency`. The length is not known when a session resolves its settings, and commands are mostly short. |
 | While it follows dictation, an unchosen timeout is dictation's too | Always 10 s | A user who raised the timeout for a slow local model needs it for commands on that model as well. |
