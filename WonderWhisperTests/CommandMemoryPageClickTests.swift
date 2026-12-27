@@ -324,23 +324,18 @@ struct CommandMemoryPageClickTests {
 
   // MARK: - An edit that isn’t finished
 
-  enum Route: CaseIterable { case add, continueAdding, edit, use, show }
+  enum Route: CaseIterable { case add, continueAdding, edit, use }
 
   @Test(arguments: Route.allCases)
   func anUnfinishedEditStaysOpen(whenLeavingBy route: Route) async throws {
     let edited = Fixture.mailDates
-    let everywhere = Fixture.said("Write dates as 2026-12-14", .format, topic: "dates")
     let suspended = try Fixture.suspended()
     let lists = Fixture.said("Use numbered lists", .format, topic: "lists",
                              in: .app(Fixture.notes), days: 3)
-    try await withStage([edited, everywhere, suspended, lists]) { stage, model, _ in
+    try await withStage([edited, suspended, lists]) { stage, model, _ in
       if route == .continueAdding {
         try await stage.click(ID.add)
         try await stage.type("Use short words", into: ID.statement)
-      }
-      if route == .show {
-        try await stage.choose(Copy.useEverywhere, in: ID.row(.menu, edited.id))
-        await stage.until("refused") { model.notice?.action == .show(everywhere.id) }
       }
       try await stage.choose(Copy.edit, in: ID.row(.menu, edited.id))
       try await stage.type("Write 14 Dec", into: ID.editField)
@@ -350,7 +345,6 @@ struct CommandMemoryPageClickTests {
         case .add, .continueAdding: try await stage.click(ID.add)
         case .edit: try await stage.choose(Copy.edit, in: ID.row(.menu, lists.id))
         case .use: try await stage.click(ID.row(.use, suspended.id))
-        case .show: try await stage.click(ID.show)
         }
       }
       stage.window.makeFirstResponder(nil)
@@ -366,15 +360,44 @@ struct CommandMemoryPageClickTests {
       try await stage.click(ID.cancel)
       #expect(model.editor == nil && model.notice == nil && model.editedText.isEmpty)
       try await stage.choose(Copy.edit, in: ID.row(.menu, edited.id))
-      if route == .show { model.show(everywhere.id) } else { try await leave() }
+      try await leave()
       await stage.settle()
       switch route {
       case .add, .continueAdding: #expect(model.editor == .add && model.draft == draft)
       case .edit: #expect(model.editor == .edit(lists.id))
       case .use: #expect(model.editor == .use(suspended.id))
-      case .show: #expect(model.editor == nil && model.openRow == everywhere.id)
       }
       #expect(model.notice == nil)
+    }
+  }
+
+  @Test func showLeavesAnUnfinishedEditOpen() async throws {
+    let edited = try Fixture.suspended()
+    let inTheWay = Fixture.said("Use numbered lists", .format, topic: "lists",
+                                in: .app(Fixture.notes), days: 3)
+    try await withStage([edited, inTheWay]) { stage, model, _ in
+      try await stage.choose(Copy.edit, in: ID.row(.menu, edited.id))
+      try await stage.type("Use dashes for lists", into: ID.editField)
+      try await stage.click(ID.save)
+      await stage.until("refused") { model.notice?.action == .show(inTheWay.id) }
+      try await stage.click(ID.show)
+      await stage.settle()
+      #expect(model.openRow == inTheWay.id && model.notice == nil)
+      #expect(model.editor == .edit(edited.id) && model.editedText == "Use dashes for lists")
+      await stage.press(.delete)
+      #expect(model.confirmation == .delete(inTheWay), "the row that is shown has the keyboard")
+      try await stage.click(ConfirmationCard.confirmID)
+      await stage.until("deleted") { model.confirmation == nil }
+      #expect(model.editor == .edit(edited.id) && model.editedText == "Use dashes for lists")
+      try await stage.click(ID.save)
+      await stage.until("saved") { model.editor == nil }
+      let saved = try #require(model.record(edited.id))
+      #expect(saved.preference.statement == "Use dashes for lists" && saved.status == .active)
+
+      // An edit without a change still closes.
+      try await stage.choose(Copy.edit, in: ID.row(.menu, edited.id))
+      model.show(edited.id)
+      #expect(model.editor == nil && model.openRow == edited.id)
     }
   }
 

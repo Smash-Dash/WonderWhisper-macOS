@@ -279,6 +279,30 @@ struct CommandMemoryPageChangeTests {
     #expect(model.record(id)?.scope == .everywhere)
   }
 
+  @Test func typingOnWhileItReplacesEndsTheWarning() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let model = try await fixture.model([Fixture.mailDates])
+    let id = Fixture.mailDates.id
+    model.startEditing(id)
+    model.editedText = "Write 14 Dec"
+    let store = try #require(model.library.store)
+    _ = try await store.submit(
+      .edit(id, statement: "Write 14/12", scope: .app(Fixture.mail))
+    ).value
+    model.reconcile()
+    #expect(model.changedMeanwhile?.preference.statement == "Write 14/12")
+    fixture.gate.isClosed = true
+    let save = Task { await model.saveEdit() }
+    await until("it is being saved") { fixture.gate.holdsASave }
+    model.editedText = "Write 14 Dec 2026"
+    fixture.gate.isClosed = false
+    await save.value
+    #expect(model.record(id)?.preference.statement == "Write 14 Dec")
+    #expect(model.editor == .edit(id) && model.editedText == "Write 14 Dec 2026")
+    #expect(model.changedMeanwhile == nil, "that text is gone")
+  }
+
   @Test func aReplaceCardWithNothingLeftToReplaceSaysSo() async throws {
     let fixture = try Fixture()
     defer { fixture.remove() }

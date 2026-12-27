@@ -310,8 +310,9 @@ what is learnt, suspended and removed are in `datamodel.md`.
 - While the store cannot be used the page shows why and no memories, and keeps what was typed.
 - A memory that is being added is kept when something else is edited; Add then says "Continue
   Adding". It ends with Add, Cancel in its form or Delete Everything.
-- A changed text of an existing memory is never dropped for another editor or Show: its field gets
-  the keyboard, and the page says "Save or cancel your change first."
+- A changed text of an existing memory is never dropped for another editor: its field gets the
+  keyboard, and the page says "Save or cancel your change first." Show goes to the other memory and
+  leaves the edit open, so that what is in its way can be changed or deleted.
 - "Learn from my changes" is on until the user turns it off, on each Mac by itself. Off, nothing is
   sent after a paste and saved memories are still used. The page says what the request holds.
 - A file that cannot be read is never overwritten: a damaged one is set aside, a newer one is left

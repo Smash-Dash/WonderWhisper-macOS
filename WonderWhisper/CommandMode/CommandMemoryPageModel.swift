@@ -240,10 +240,16 @@ final class CommandMemoryPageModel {
     focus(row)
   }
 
-  /// Every way to another editor asks this first. An edit with changed text stays open and gets
-  /// the keyboard, because only saving or cancelling may end it. Any other editor closes.
+  /// Changed text that only saving or cancelling may end.
+  private var hasUnfinishedEdit: Bool {
+    guard case .edit = editor, let base = editBase else { return false }
+    return edited(base) != base.preference
+  }
+
+  /// Every way to another editor asks this first. An unfinished edit stays open and gets the
+  /// keyboard. Any other editor closes.
   private func leaveEditor() -> Bool {
-    if case .edit(let id) = editor, let base = editBase, edited(base) != base.preference {
+    if hasUnfinishedEdit, case .edit(let id) = editor {
       report(.init(text: CommandMemoryCopy.finishEdit, isProblem: true))
       focusRequest = FocusRequest(row: id, isCentred: true, isField: true)
       return false
@@ -289,12 +295,13 @@ final class CommandMemoryPageModel {
 
   func dismissNotice() { notice = nil }
 
+  /// An unfinished edit stays open: the memory shown can be what keeps it from being saved.
   func show(_ id: UUID) {
     guard record(id) != nil else { return report(.init(text: CommandMemoryCopy.missing)) }
-    guard leaveEditor() else { return }
+    if !hasUnfinishedEdit { clearEditor() }
     notice = nil
     openRow = id
-    focusRequest = FocusRequest(row: id, isCentred: true)
+    focusRequest = FocusRequest(row: id, isCentred: true, isField: editor == .edit(id))
   }
 
   private func rememberOrder() { rowOrder = groups.flatMap(\.records).map(\.id) }
@@ -396,7 +403,9 @@ final class CommandMemoryPageModel {
       guard await submit(change, done: CommandMemoryCopy.changed),
             editor == .edit(id) else { return }
       // Typed on while it was being saved: the field stays, over the text that is saved now.
-      if editedText == text { closeEditor() } else { editBase = self.record(id) }
+      if editedText == text { return closeEditor() }
+      editBase = self.record(id)
+      changedMeanwhile = nil
     }
   }
 
