@@ -126,6 +126,15 @@ struct ProviderRankingTests {
     #expect(Self.signals(report) == ["morph/fast": 2])
   }
 
+  /// The answer had arrived at 0.31 s; this Mac was busy and read it 0.7 s later.
+  @Test func ourOwnDelayDoesNotCountAgainstTheProvider() {
+    let report = ChatStreamReport(
+      firstToken: 1.01, finish: 1.02, waited: 1.02, firstTokenDelay: 0.7, finishDelay: 0.61,
+      provider: "Morph"
+    )
+    #expect(Self.signals(report) == ["morph/fast": 0.41])
+  }
+
   /// The first request had not answered when the second one did.
   @Test func aLostRaceCountsAgainstTheFirstProvider() {
     let won = ChatStreamReport(

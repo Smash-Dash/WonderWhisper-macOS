@@ -88,8 +88,11 @@ final class MeasuredCleanupProviders: @unchecked Sendable {
       answered = asked.first { isProvider($0, named: name) }
     }
     if let answered {
+      // What this Mac took to read an answer that was already here is not the provider's doing.
+      let first = max(0, firstToken - start - (report.firstTokenDelay ?? 0))
       signals.append(.init(
-        slug: answered, firstToken: firstToken - start, finish: finish - start,
+        slug: answered, firstToken: first,
+        finish: max(first, finish - start - (report.finishDelay ?? 0)),
         characters: characters, at: now
       ))
     }

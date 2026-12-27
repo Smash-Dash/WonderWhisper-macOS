@@ -13,6 +13,7 @@ struct OpenRouterRequestMetrics: Sendable, Equatable {
   /// The timestamps of one request/response exchange, as `URLSessionTaskTransactionMetrics`
   /// reports them. A reused connection has no lookup, connect or TLS dates.
   struct Transaction: Sendable, Equatable {
+    var fetchStart: Date?
     var domainLookupStart: Date?
     var domainLookupEnd: Date?
     var connectStart: Date?
@@ -35,6 +36,8 @@ struct OpenRouterRequestMetrics: Sendable, Equatable {
   var connectionReused: Bool?
   /// Exchanges the task made (more than one after a redirect).
   var transactions: Int
+  /// From starting the exchange to sending the request: waiting for a connection, or opening it.
+  var queued: TimeInterval?
   var dns: TimeInterval?
   /// TCP connect, up to the start of the TLS handshake when there is one.
   var tcp: TimeInterval?
@@ -66,6 +69,7 @@ struct OpenRouterRequestMetrics: Sendable, Equatable {
     status = transaction.status
     networkProtocol = transaction.networkProtocol
     connectionReused = transaction.reusedConnection
+    queued = Self.span(transaction.fetchStart, transaction.requestStart)
     dns = Self.span(transaction.domainLookupStart, transaction.domainLookupEnd)
     tcp = Self.span(
       transaction.connectStart, transaction.secureConnectionStart ?? transaction.connectEnd
@@ -86,6 +90,7 @@ struct OpenRouterRequestMetrics: Sendable, Equatable {
       route: route,
       transaction: last.map { exchange in
         Transaction(
+          fetchStart: exchange.fetchStartDate,
           domainLookupStart: exchange.domainLookupStartDate,
           domainLookupEnd: exchange.domainLookupEndDate,
           connectStart: exchange.connectStartDate,
@@ -125,6 +130,7 @@ struct OpenRouterRequestMetrics: Sendable, Equatable {
       ("proto", networkProtocol ?? "-"),
       ("reused", connectionReused.map { $0 ? "1" : "0" } ?? "-"),
       ("transactions", "\(transactions)"),
+      ("queuedMs", Self.ms(queued)),
       ("dnsMs", Self.ms(dns)),
       ("tcpMs", Self.ms(tcp)),
       ("tlsMs", Self.ms(tls)),

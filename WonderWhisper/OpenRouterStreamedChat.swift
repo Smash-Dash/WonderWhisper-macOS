@@ -28,6 +28,9 @@ struct ChatStreamReport: Sendable, Equatable {
   var finish: TimeInterval?
   /// First request sent to the end of the whole race, whichever way it went.
   var waited: TimeInterval?
+  /// How long the kept answer's first text and end had been here when they were read.
+  var firstTokenDelay: TimeInterval?
+  var finishDelay: TimeInterval?
   /// The provider the gateway named for the kept answer.
   var provider: String?
 
@@ -79,7 +82,7 @@ private enum ChatStreamEvent {
   /// The request's first content token.
   case token(request: Int, at: TimeInterval)
   /// The answer ended: `reason` is its `finish_reason`, nil when only `[DONE]` said so.
-  case finished(request: Int, text: String, reason: String?, provider: String?)
+  case finished(request: Int, text: String, reason: String?, facts: ChatStreamFacts)
   case failed(request: Int, error: Error)
   case hedgeDue
   case firstTokenDeadline
@@ -186,7 +189,7 @@ extension OpenRouterHTTPClient {
           }
         }
 
-      case .finished(let index, let text, let reason, let provider):
+      case .finished(let index, let text, let reason, let facts):
         guard kept == nil || kept == index else { continue }
         // A finish before any usable content must not beat an outstanding sibling.
         // A non-streaming endpoint can also finish without a token but supply a whole answer.
@@ -204,7 +207,9 @@ extension OpenRouterHTTPClient {
         } else {
           result = .success(text)
           report.finish = clock() - startedAt
-          report.provider = provider
+          report.provider = facts.provider
+          report.firstTokenDelay = facts.firstTokenDelay
+          report.finishDelay = facts.finishDelay
         }
         break loop
 
@@ -287,7 +292,7 @@ extension OpenRouterHTTPClient {
         mark.noteFinish()
         // Remembered only once the answer without the refused field has finished.
         if reason.map(OpenRouterStreamParser.isTruncation) != true { stream.remember() }
-        sink.yield(.finished(request: index, text: text, reason: reason, provider: mark.provider))
+        sink.yield(.finished(request: index, text: text, reason: reason, facts: mark.factsSoFar))
       }
       // The body of an endpoint that ignored `stream` and answered in one piece.
       var plainBody = ""

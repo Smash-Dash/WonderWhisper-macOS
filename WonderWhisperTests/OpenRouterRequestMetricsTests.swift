@@ -55,6 +55,7 @@ struct OpenRouterRequestMetricsTests {
   ) -> OpenRouterRequestMetrics.Transaction {
     func after(_ milliseconds: Double) -> Date { start.addingTimeInterval(milliseconds / 1_000) }
     return .init(
+      fetchStart: after(-1),
       domainLookupStart: reused ? nil : after(0),
       domainLookupEnd: reused ? nil : after(12),
       connectStart: reused ? nil : after(12),
@@ -80,7 +81,7 @@ struct OpenRouterRequestMetricsTests {
     )
     #expect(metrics.connectionReused == false)
     #expect(metrics.logLine() == "[LLMNet] kind=chat route=openrouter status=200 proto=h2 "
-      + "reused=0 transactions=1 dnsMs=12 tcpMs=30 tlsMs=45 requestMs=2 ttfbMs=380 ttftMs=- totalMs=640 hedge=- provider=- firstDataMs=- "
+      + "reused=0 transactions=1 queuedMs=89 dnsMs=12 tcpMs=30 tlsMs=45 requestMs=2 ttfbMs=380 ttftMs=- totalMs=640 hedge=- provider=- firstDataMs=- "
       + "maxGapMs=- finishMs=- ttftDelayMs=- finishDelayMs=- reasoningTokens=- cachedTokens=-")
   }
 
@@ -94,7 +95,7 @@ struct OpenRouterRequestMetricsTests {
     )
     #expect(metrics.dns == nil && metrics.tcp == nil && metrics.tls == nil)
     #expect(metrics.logLine() == "[LLMNet] kind=stream route=vercel status=200 proto=h2 "
-      + "reused=1 transactions=1 dnsMs=- tcpMs=- tlsMs=- requestMs=2 ttfbMs=380 ttftMs=- totalMs=410 hedge=- provider=- firstDataMs=- "
+      + "reused=1 transactions=1 queuedMs=89 dnsMs=- tcpMs=- tlsMs=- requestMs=2 ttfbMs=380 ttftMs=- totalMs=410 hedge=- provider=- firstDataMs=- "
       + "maxGapMs=- finishMs=- ttftDelayMs=- finishDelayMs=- reasoningTokens=- cachedTokens=-")
   }
 
@@ -103,7 +104,7 @@ struct OpenRouterRequestMetricsTests {
       kind: .chat, route: "custom", transaction: nil, transactions: 0, total: 1.5
     )
     #expect(metrics.logLine() == "[LLMNet] kind=chat route=custom status=- proto=- reused=- "
-      + "transactions=0 dnsMs=- tcpMs=- tlsMs=- requestMs=- ttfbMs=- ttftMs=- totalMs=1500 hedge=- provider=- firstDataMs=- "
+      + "transactions=0 queuedMs=- dnsMs=- tcpMs=- tlsMs=- requestMs=- ttfbMs=- ttftMs=- totalMs=1500 hedge=- provider=- firstDataMs=- "
       + "maxGapMs=- finishMs=- ttftDelayMs=- finishDelayMs=- reasoningTokens=- cachedTokens=-")
   }
 

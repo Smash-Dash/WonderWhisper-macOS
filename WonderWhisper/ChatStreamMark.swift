@@ -86,8 +86,8 @@ final class ChatStreamMark: @unchecked Sendable {
     }
   }
 
-  /// The provider the gateway has named so far.
-  var provider: String? { lock.withLock { facts.provider } }
+  /// What the reader has seen so far.
+  var factsSoFar: ChatStreamFacts { read(bodyEnd: nil) }
 
   // MARK: - Arrival
 

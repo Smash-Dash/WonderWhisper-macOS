@@ -89,7 +89,8 @@ interrupted writes its tail only while its own session is still the current one
 
 Each chat request (`OpenRouterHTTPClient.postChat` and `streamChat`) also logs one `[LLMNet]` line
 (`OpenRouterRequestMetrics`, from `URLSessionTaskMetrics` through a per-task delegate that only
-reads timings): `dnsMs`, `tcpMs`, `tlsMs`, `requestMs`, `ttfbMs` (HTTP time to first byte: request
+reads timings): `queuedMs` (start of the exchange to sending the request: waiting for a
+connection or opening it), `dnsMs`, `tcpMs`, `tlsMs`, `requestMs`, `ttfbMs` (HTTP time to first byte: request
 start to first response byte, which an error response has too), `totalMs`, `reused`, protocol,
 status and the gateway class (`openrouter`, `vercel`, `local`, `custom`). It never carries the
 URL, host, headers, key or any text. `ttftMs` is the first generated token of a streamed answer
