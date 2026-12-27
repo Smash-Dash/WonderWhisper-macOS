@@ -858,7 +858,7 @@ struct CommandModeControllerTests {
   /// rest is to stay.
   @Test func theLinesOfAnAnswerThatLostOneDoNotBindTheNext() async {
     let fixture = await Self.listed(
-      Self.edit(3, "2. Test the brakes"), Self.edit(4, "3. Test both brakes")
+      Self.edit(3, ""), Self.edit(4, "3. Test both brakes")
     )
     await fixture.say("only change the third step to test both brakes, leave the rest alone")
     await fixture.reach(.ready)
@@ -874,6 +874,47 @@ struct CommandModeControllerTests {
     await fixture.reach(.ready)
     #expect(fixture.world.requests.count == 3)
     #expect(fixture.controller.session?.draft?.contains("Charge") == false)
+  }
+
+  /// No request is left after a loss and a broken connection, so the same answer is taken.
+  @Test func tryAgainMayLeaveTheLineOut() async {
+    let fixture = await Self.listed(CommandLostLineTests.shifted)
+    fixture.world.failNextAnswer()
+    await fixture.say(CommandLostLineTests.asking)
+    await fixture.reach(.failed(.writing))
+    #expect(fixture.world.requests.count == 3)
+    fixture.world.answer(raw: CommandLostLineTests.shifted)
+    fixture.controller.retry()
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 4)
+    #expect(fixture.controller.session?.draft?.contains("Check the tyres") == true)
+  }
+
+  /// That is about lines only: a number from memory and a broken lock stay refused.
+  @Test func tryAgainTakesNoFactFromMemoryAndNoBrokenLock() async {
+    let guess = Self.edit(1, "Before you ride 330 metres:")
+    let fixture = await Self.listed(guess)
+    fixture.world.failNextAnswer()
+    await fixture.say("insert the address of the shed")
+    await fixture.reach(.failed(.writing))
+    fixture.world.answer(raw: guess)
+    fixture.controller.retry()
+    await fixture.wait("last request") { fixture.world.requests.count == 4 }
+    await fixture.reach(.failed(.writing))
+    #expect(fixture.controller.session?.draft == CommandLostLineTests.list)
+
+    let locked = await Self.locked()
+    locked.world.answer(raw: Self.edit(2, "We meet at 6."))
+    locked.world.failNextAnswer()
+    let count = locked.world.requests.count
+    await locked.say("make it six")
+    await locked.wait("both") { locked.world.requests.count == count + 2 }
+    await locked.reach(.failed(.lock(["before the film"])))
+    locked.world.answer(raw: Self.edit(2, "We meet at 6."))
+    locked.controller.retry()
+    await locked.wait("last request") { locked.world.requests.count == count + 3 }
+    await locked.reach(.failed(.lock(["before the film"])))
+    #expect(locked.controller.session?.draft == Self.mail)
   }
 
   @Test func removingALineStaysOneRequest() async {

@@ -36,7 +36,8 @@ struct CommandAnswerCheck: Sendable {
     try facts.check(answer)
   }
 
-  /// The second answer may leave out the line again: then the user most likely asked for it in
-  /// words nobody thought of. A fact from memory stays one.
+  /// For an answer that cannot be asked for again by itself, which is the second one and any after
+  /// "Try again". It may leave out the line: then the user most likely asked for it in words
+  /// nobody thought of. A fact from memory stays one.
   func checkSecond(_ answer: CommandAnswer) throws { try facts.check(answer, isSecond: true) }
 }

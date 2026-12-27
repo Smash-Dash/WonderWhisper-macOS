@@ -201,7 +201,7 @@ enum CommandAnswerParser {
 
   /// The answer without the thinking a reasoning model put in front of it. Nothing is left while
   /// that has not ended yet.
-  private static func withoutThinking(_ raw: String) -> String {
+  static func withoutThinking(_ raw: String) -> String {
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard text.range(of: "<think>", options: [.caseInsensitive, .anchored]) != nil else {
       return text

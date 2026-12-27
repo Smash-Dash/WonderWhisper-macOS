@@ -305,6 +305,9 @@ struct CommandSession: Equatable, Sendable {
     partialLine = nil
   }
 
+  /// Whether the turn still has its one automatic second request.
+  var canWriteAgain: Bool { !hasWrittenAgain }
+
   /// Whether the refused answer to `ticket` may be asked for once more without the user: once a
   /// turn, whatever the reason. Nothing of that answer stays on screen.
   mutating func writeAgain(ticket: CommandTicket) -> Bool {

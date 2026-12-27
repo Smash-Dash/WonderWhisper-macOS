@@ -247,7 +247,7 @@ struct CommandPanelRoot: View {
         CommandPanelView(
           content: CommandPanelContent(
             session: session, liveText: commandMode.liveText, shortcut: shortcut(),
-            offersLookup: commandMode.offersLookup
+            offersLookup: commandMode.offersLookup, canSearch: commandMode.canSearch
           ),
           icon: icon,
           appName: commandMode.target?.appName ?? "",

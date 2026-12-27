@@ -419,7 +419,11 @@ final class CommandModeController {
     let slips = session?.exchanges.last.map { CommandAnswerCheck($0, messages: messages) }
     do {
       let answer = try resolver.answer(in: first)
-      try slips?.check(answer)
+      if session?.canWriteAgain == true {
+        try slips?.check(answer)
+      } else {
+        try slips?.checkSecond(answer)
+      }
       return answer
     } catch where error is CommandAnswerResolver.Refusal || error is CommandAnswerSlip {
       let refusal = error as? CommandAnswerResolver.Refusal ?? .unusable
@@ -529,7 +533,7 @@ final class CommandModeController {
   var offersLookup: Bool { session?.gapToOffer != nil && canSearch }
 
   /// Whether lookups are on and the writer's gateway has a search.
-  private var canSearch: Bool {
+  var canSearch: Bool {
     services.preferences().looksUpFacts
       && CommandLookupClient.isAvailable(for: services.writerSettings())
   }
