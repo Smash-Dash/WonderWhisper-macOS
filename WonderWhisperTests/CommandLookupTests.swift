@@ -171,6 +171,20 @@ struct CommandGapTests {
     ) == nil)
   }
 
+  /// The first two are from a run with real models.
+  @Test(arguments: [
+    ("which is \(gap) tall.", "the Eiffel Tower is 330 metres (1,083 feet) tall",
+     "which is 330 metres (1,083 feet) tall."),
+    ("which is \(gap) tall tales", "330 metres tall", "which is 330 metres tall tales"),
+    ("We meet at \(gap).", "8 Grange Road.", "We meet at 8 Grange Road."),
+    ("The album is \(gap)", "This Is It", "The album is This Is It"),
+    ("tall \(gap)", "330 metres tall", "tall 330 metres tall"),
+    ("is\n\(gap)\ntall", "It is 330 metres tall", "is\nIt is 330 metres tall\ntall")
+  ])
+  func aFactDoesNotRepeatTheWordsAroundIt(draft: String, fact: String, filled: String) {
+    #expect(CommandGap.filling(Self.gap, with: fact, in: draft, keeping: []) == filled)
+  }
+
   @Test func onlyCompleteNewGapsCount() {
     #expect(CommandGap.all(in: "a [look up: x] b [look up: y") == ["[look up: x]"])
     #expect(CommandGap.new(in: "[look up: x] [look up: y]", since: "[look up: x]") == "[look up: y]")

@@ -104,6 +104,8 @@ struct CommandSession: Equatable, Sendable {
   private struct FilledFact: Equatable {
     let fact: CommandFact
     let version: Int
+    /// As it was put in. Drafts can differ in the words around the gap.
+    let wordings: Set<String>
   }
 
   private struct LetGo: Equatable {
@@ -572,7 +574,9 @@ struct CommandSession: Equatable, Sendable {
   /// The pages behind the looked-up facts that the draft on screen still has.
   var sources: [CommandSource] {
     guard let draft else { return [] }
-    let filled = facts.filter { isMade(cursor, from: $0.version) && draft.contains($0.fact.text) }
+    let filled = facts.filter {
+      isMade(cursor, from: $0.version) && $0.wordings.contains(where: draft.contains)
+    }
     return filled.flatMap(\.fact.sources).reduce(into: []) { all, one in
       if !all.contains(where: { $0.host == one.host }) { all.append(one) }
     }
@@ -623,12 +627,17 @@ struct CommandSession: Equatable, Sendable {
         return filled(versions[version].text, gap: gap.text, with: fact, in: version)
           .map { (version, $0) }
       }
+      let wordings = texts.map {
+        CommandGap.wording(of: fact.text, for: gap.text, in: versions[$0.version].text)
+      }
       for (version, text) in texts {
         versions[version].text = text
         versions[version].isFilled = true
       }
       ended.state = texts.isEmpty ? .notFound : .found(fact)
-      if !texts.isEmpty { facts.append(FilledFact(fact: fact, version: gap.version)) }
+      if !texts.isEmpty {
+        facts.append(FilledFact(fact: fact, version: gap.version, wordings: Set(wordings)))
+      }
     }
     lookup = ended
   }
