@@ -2068,7 +2068,8 @@ final class DictationViewModel {
         switch item {
         case .dictation: return .dictation
         case .command: return .command
-        case .vocabulary, .history, .dictations, .commands, .recovery, .comparison, .meetings:
+        case .vocabulary, .memory, .history, .dictations, .commands, .recovery, .comparison,
+             .meetings:
             return nil
         }
     }

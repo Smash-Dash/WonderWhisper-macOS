@@ -578,9 +578,9 @@ extension View {
       .regularMaterial,
       in: RoundedRectangle(cornerRadius: DesignTokens.Radius.panel, style: .continuous)
     )
-    .overlay {
-      RoundedRectangle(cornerRadius: DesignTokens.Radius.panel, style: .continuous)
-        .strokeBorder(DesignTokens.Palette.panelSeparator, lineWidth: 0.5)
-    }
+    .surfaceOutline(
+      RoundedRectangle(cornerRadius: DesignTokens.Radius.panel, style: .continuous),
+      DesignTokens.Palette.panelSeparator
+    )
   }
 }

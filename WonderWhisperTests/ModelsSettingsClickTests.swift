@@ -302,14 +302,11 @@ private final class Stage {
   /// Clicks the pop-up on the row marked `id` and hands `use` the menu it asks AppKit to show.
   private func openMenu<T>(_ id: String, _ use: @escaping (NSMenu) throws -> T) async throws -> T {
     let row = try anchorFrame(id)
-    var result: Result<T, Error>?
-    MenuCatcher.arm { menu in result = Result { try use(menu) } }
     // The pop-up ends at the row's trailing edge.
-    await click(CGPoint(x: row.maxX - 24, y: row.midY))
-    for _ in 0..<60 where result == nil { try await Task.sleep(nanoseconds: 50_000_000) }
-    MenuCatcher.disarm()
+    let point = CGPoint(x: row.maxX - 24, y: row.midY)
+    let result = try await MenuCatcher.menu(after: { await click(point) }, use)
     await settle()
-    return try #require(result, "A click on \(id) opened no menu").get()
+    return try #require(result, "A click on \(id) opened no menu")
   }
 
   /// The choices a pop-up offers, without section titles.
@@ -361,57 +358,6 @@ private final class Stage {
       NSApp.postEvent(up, atStart: false)
       SyntheticClickGate.send(down, to: window)
       await settle()
-    }
-  }
-}
-
-// MARK: - Menus
-
-/// Takes every menu this process asks AppKit to show and shows none of them. All of AppKit's
-/// "pop up" methods are replaced for the life of the test process, not only the one SwiftUI uses
-/// today, so neither a late menu nor another macOS version can put one on a display.
-@MainActor
-private enum MenuCatcher {
-  private static var handler: ((NSMenu) -> Void)?
-
-  /// The next menu goes to `handler`, at the point where AppKit would have tracked the mouse in it.
-  static func arm(_ handler: @escaping (NSMenu) -> Void) {
-    _ = installed
-    self.handler = handler
-  }
-
-  static func disarm() { handler = nil }
-
-  private static func caught(_ menu: NSMenu?) {
-    guard let menu, let handler else { return }
-    self.handler = nil
-    handler(menu)
-  }
-
-  private static let installed: Bool = {
-    for name in ["NSMenu", "NSCocoaMenuImpl", "NSContextMenuImpl"] {
-      guard let type: AnyClass = NSClassFromString(name) else { continue }
-      for target in [type, object_getClass(type)].compactMap({ $0 }) { replacePopUps(of: target) }
-    }
-    return true
-  }()
-
-  private static func replacePopUps(of type: AnyClass) {
-    var count: UInt32 = 0
-    guard let methods = class_copyMethodList(type, &count) else { return }
-    defer { free(methods) }
-    for index in 0..<Int(count) {
-      let selector = NSStringFromSelector(method_getName(methods[index]))
-      guard selector.contains(":"),
-            ["popUp", "_popUp", "presentPopup"].contains(where: selector.hasPrefix)
-      else { continue }
-      // The menu is the receiver, or the first argument; every one of these takes an object
-      // first among its non-floating-point arguments. 0 reads as "nothing chosen".
-      let show: @convention(block) (AnyObject, AnyObject?) -> Int = { receiver, argument in
-        MainActor.assumeIsolated { caught(receiver as? NSMenu ?? argument as? NSMenu) }
-        return 0
-      }
-      method_setImplementation(methods[index], imp_implementationWithBlock(show))
     }
   }
 }

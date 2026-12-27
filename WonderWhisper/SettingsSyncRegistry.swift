@@ -144,6 +144,7 @@ enum SettingsSyncRegistry {
     "simple.model.selected": "model selection stays on each Mac",
     "llm.model": "model selection stays on each Mac",
     CommandLLMPreferences.Key.model: "model selection stays on each Mac",
+    CommandMemoryLearning.defaultsKey: "memories and learning stay on each Mac",
     "simple.voice.engine": "model selection stays on each Mac (on-device models differ per Mac)",
     "transcription.model": "model selection stays on each Mac",
     "transcription.openrouter.model": "model selection stays on each Mac",
