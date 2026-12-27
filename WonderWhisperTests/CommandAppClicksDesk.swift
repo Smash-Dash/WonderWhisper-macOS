@@ -10,7 +10,7 @@ final class CommandAppClicksDesk {
   private(set) var now: TimeInterval = 0
   var isSecureInputOn = false
   var canClaimReturn = true
-  /// The app in front, and the one whose window is clicked, if the system tells.
+  /// The app in front, and the one whose window is clicked, if it is known.
   var front: pid_t? = 1
   var clicked: pid_t? = 1
   private var isButtonDown = false

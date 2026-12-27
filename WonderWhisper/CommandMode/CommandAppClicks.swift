@@ -13,7 +13,7 @@ import Carbon.HIToolbox
 @MainActor
 final class CommandAppClicks {
   enum Event: Equatable {
-    /// The left mouse button went down in another app: the one that owns the window, if known.
+    /// The left mouse button went down in a window of this app. Nil: it is not known which.
     case mouseDown(pid_t?)
     /// A key that moves or widens a selection.
     case selectingKey
@@ -45,8 +45,9 @@ final class CommandAppClicks {
   static let claimTime: TimeInterval = 30
   /// How often it is looked at whether the claim still holds: nobody tells of secure input.
   static let lookInterval: TimeInterval = 0.1
-  /// A click brings its app to the front a moment later, within this many looks.
-  static let looksUntilInFront = 5
+  /// A click brings its app to the front a moment later, within this many looks. Spotlight, the
+  /// menu bar and the like never come there: a paste would go to the app behind them.
+  static let looksUntilInFront = 10
 
   private let isButtonDown: () -> Bool
   /// On while a password is typed. The system then tells nobody of the keys.
@@ -70,10 +71,9 @@ final class CommandAppClicks {
   /// A Return that was taken from the app and is about to be acted on.
   private var cancelPress: (() -> Void)?
   private var expires: TimeInterval = 0
-  /// The app that Return is claimed in. Nil while it is not known.
+  /// The app that was clicked. Return only ever pastes while it is in front.
   private var app: pid_t?
   private var looksLeft = 0
-  private var hasComeToFront = false
 
   init(
     isButtonDown: @escaping () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 },
@@ -160,24 +160,17 @@ final class CommandAppClicks {
     guard onReturn != nil else { return }
     switch event {
     case .mouseDown(let owner):
-      guard !isSecureInputOn() else { return release() }
+      guard let owner, !isSecureInputOn() else { return release() }
       if releaseReturn == nil { releaseReturn = returnKey { [weak self] in self?.returnPressed() } }
       guard releaseReturn != nil else { return }
       expires = now() + Self.claimTime
       app = owner
       looksLeft = Self.looksUntilInFront
-      hasComeToFront = false
       look()
     case .selectingKey: if now() < expires { expires = now() + Self.claimTime }
     case .otherKey: giveBack()
     case .ownWindow: release()
-    case .otherApp(let front):
-      // The click itself brings one app to the front: its own, if that is known.
-      if app == nil, looksLeft > 0, !hasComeToFront {
-        hasComeToFront = true
-      } else if app == nil || front != app {
-        release()
-      }
+    case .otherApp(let front): if front != app { release() }
     }
   }
 
@@ -186,11 +179,7 @@ final class CommandAppClicks {
     cancelLook = timer(Self.lookInterval) { [weak self] in
       guard let self else { return }
       cancelLook = nil
-      if looksLeft > 0 {
-        looksLeft -= 1
-        // From now on it is the one that is there. A click on a palette brings none forward.
-        if looksLeft == 0 { app = front() }
-      }
+      looksLeft = max(looksLeft - 1, 0)
       if isClaimOver || (looksLeft == 0 && front() != app) { release() } else { look() }
     }
   }
@@ -200,7 +189,7 @@ final class CommandAppClicks {
   /// The system calls this while it handles the key, so the claim must not be given back in here.
   private func returnPressed() {
     guard releaseReturn != nil, cancelPress == nil else { return }
-    let isForPanel = !isClaimOver && (app == nil || front() == app)
+    let isForPanel = !isClaimOver && front() == app
     // In the middle of a drag nobody knows yet what will be selected.
     if isForPanel, isButtonDown() { return }
     cancelPress = timer(0) { [weak self] in
@@ -222,13 +211,16 @@ final class CommandAppClicks {
     observers.append((center, token))
   }
 
-  /// The app whose window was clicked. The system has written the window into the event.
-  private static func owner(of event: NSEvent) -> pid_t? {
-    let window = event.cgEvent?.getIntegerValueField(
+  /// The app whose window was clicked. The system writes the window into the event.
+  static func owner(of event: NSEvent) -> pid_t? {
+    var number = Int(event.cgEvent?.getIntegerValueField(
       .mouseEventWindowUnderMousePointerThatCanHandleThisEvent
-    )
-    guard let window, let number = CGWindowID(exactly: window), number > 0 else { return nil }
-    let found = CGWindowListCopyWindowInfo(.optionIncludingWindow, number) as? [[CFString: Any]]
+    ) ?? 0)
+    if number <= 0 {
+      number = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+    }
+    guard let window = CGWindowID(exactly: number), window > 0 else { return nil }
+    let found = CGWindowListCopyWindowInfo(.optionIncludingWindow, window) as? [[CFString: Any]]
     return found?.first?[kCGWindowOwnerPID] as? pid_t
   }
 

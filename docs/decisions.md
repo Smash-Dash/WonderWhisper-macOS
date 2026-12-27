@@ -11,6 +11,7 @@ in [spec.md](spec.md).
 | Only Return and Enter are claimed, as a system shortcut, from the click on | Let the app have them; an event tap | A Return after the click would put a new line into the app. A shortcut catches only the keys it names, a tap sees them all. |
 | The claim ends with the first sign that Return is meant for something else, and with secure input | Keep it until the paste | A Return in another app, a form or a dictation would paste the draft there. |
 | The claim also ends 30 seconds after the last click or selecting key, sleep included | No limit; listen for sleep, lock, Spaces and user switches | Not everything shows, and a list of notifications is never complete. A Return much later is hardly meant for the panel. |
+| Return pastes only while the app whose window was clicked is in front; if that app is not known, nothing is claimed | Take the app that is in front | After a click on Spotlight or a menu bar item, the draft would go to the app behind it. |
 | Esc and the ⌘ keys go to the app until the panel is clicked | Claim them too | They mean something in every app. |
 
 ## 2026-12-26: Command Mode's enforced edits and kept words (issue #225)

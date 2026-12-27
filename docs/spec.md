@@ -259,6 +259,8 @@ started, only when the user says so.
   other key means that the person works in the app, and gives Return back to it until the next
   click. So do a window of WonderWhisper that gets the keyboard, an ordinary dictation or Paste
   Last, another app or the lock screen in front, and an emptied draft.
+- Return pastes only into the app that was clicked. After a click on something that never comes to
+  the front (Spotlight, the menu bar, a notification, the Dock) it pastes nothing.
 - While a password is typed (secure input), Return is never claimed and nothing is pasted.
 - While the keyboard is in the panel and an input method is composing a word in the draft, Return
   finishes that word.

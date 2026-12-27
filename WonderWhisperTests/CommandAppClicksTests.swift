@@ -93,20 +93,20 @@ struct CommandAppClicksTests {
     #expect(!asleep.isReturnClaimed)
   }
 
-  /// The click itself brings its app to the front, soon or at once. Any other app there, or the
-  /// lock screen, is no answer.
+  /// The click brings its app to the front, unless it is there already. Any other app there, or
+  /// the lock screen, is no answer.
   @Test func anotherAppInFrontGivesReturnBack() {
-    // App 1 is in front. Without the owner of the window, the first to come is the clicked one.
-    for (clicked, isKnown) in [(1, true), (2, true), (2, false)] as [(pid_t, Bool)] {
+    for clicked in [1, 2] as [pid_t] {
       for time in [0.1, 20] {
         let desk = Self.desk()
-        desk.clicked = isKnown ? clicked : nil
+        desk.clicked = clicked
         desk.click()
+        desk.pass(0.5)
         if clicked != 1 { desk.comesToTheFront(clicked) }
         desk.pass(time)
         #expect(desk.isReturnClaimed)
         desk.comesToTheFront(3)
-        #expect(!desk.isReturnClaimed, "\(clicked), \(isKnown), \(time) s")
+        #expect(!desk.isReturnClaimed, "\(clicked), \(time) s")
       }
     }
     // Nobody tells of it: when Return is pressed, or a moment later.
@@ -118,17 +118,32 @@ struct CommandAppClicksTests {
       if isPressed { #expect(desk.pressReturn()) } else { desk.pass(0.1) }
       #expect(!desk.isReturnClaimed && desk.returns == 0)
     }
-    // The clicked app is not in front yet: the paste would go to the one before it.
-    let early = Self.desk()
-    early.clicked = 2
-    early.click()
-    #expect(early.pressReturn() && early.returns == 0)
-    // A palette never comes to the front.
-    let palette = Self.desk()
-    palette.clicked = 2
-    palette.click()
-    palette.pass(1)
-    #expect(palette.pressReturn() && palette.returns == 1)
+  }
+
+  /// Spotlight, a menu bar item or a notification: the paste would go to the app behind it.
+  @Test func returnNeverPastesIntoAnAppThatWasNotClicked() {
+    for time in [0.02, 0.6, 1.5, 20] {
+      let desk = Self.desk()
+      desk.clicked = 2
+      desk.click()
+      desk.pass(time)
+      desk.pressReturn()
+      #expect(!desk.isReturnClaimed && desk.returns == 0, "\(time) s")
+    }
+    // A click there also ends the claim from one in the app.
+    let desk = Self.desk()
+    desk.click()
+    desk.pass(2)
+    desk.clicked = 2
+    desk.click()
+    #expect(desk.pressReturn() && desk.returns == 0)
+    // Nobody knows what was clicked.
+    desk.clicked = 1
+    desk.click()
+    #expect(desk.isReturnClaimed)
+    desk.clicked = nil
+    desk.click()
+    #expect(!desk.isReturnClaimed)
   }
 
   /// The app never got that Return.
@@ -189,7 +204,7 @@ struct CommandAppClicksTests {
       end(desk)
       #expect(!desk.isReturnClaimed, "\(name)")
       desk.pass(10)
-      desk.clicks?.receive(.mouseDown(nil))
+      desk.clicks?.receive(.mouseDown(1))
       #expect(!desk.isReturnClaimed && desk.returns == 0, "\(name)")
     }
   }
