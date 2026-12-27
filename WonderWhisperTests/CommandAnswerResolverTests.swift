@@ -515,22 +515,15 @@ struct CommandAnswerResolverTests {
     #expect(answer.draft == "Hello all\nA colour\nis grey")
   }
 
-  @Test func lookupLeavesAVisibleGap() throws {
-    let gap = "[look up: opening hours]"
-    let alone = "<READING>instruction</READING><LOOKUP>opening hours</LOOKUP>"
-    #expect(try Self.resolver(base: "We meet there.\n").answer(in: alone).draft == "We meet there. \(gap)\n")
-    #expect(try Self.resolver(base: nil).answer(in: alone).draft == gap)
-    let scoped = "<SCOPE draft=\"4\">b2</SCOPE><LOOKUP>opening hours</LOOKUP>"
-    #expect(try Self.resolver().answer(in: scoped).draft
-      == Self.mail.replacingOccurrences(of: "good.", with: "good. \(gap)"))
-    let written = try Self.resolver().answer(
-      in: Self.edits("b2", "<EDIT block=\"b2\">Open \(gap).</EDIT>", "<LOOKUP>opening hours</LOOKUP>")
-    )
-    #expect(written.lookup == "opening hours")
-    #expect(written.draft.components(separatedBy: gap).count == 2)
-    // Numbers of another draft are no reason for an error nobody expects.
-    #expect(throws: Refusal.unusable) {
-      try Self.resolver().answer(in: scoped.replacingOccurrences(of: "4", with: "3"))
+  /// The gap is the request. A <LOOKUP> is no part of the form: it changes nothing.
+  @Test func anEchoedLookupIsDropped() throws {
+    let echo = "<LOOKUP>opening hours</LOOKUP>"
+    #expect(try Self.resolver(base: nil).answer(in: "<DRAFT>Hello.</DRAFT>\(echo)").draft == "Hello.")
+    #expect(try Self.resolver().answer(in: Self.edits("b2", "<EDIT block=\"b2\">X</EDIT>", echo))
+      == Self.resolver().answer(in: Self.edits("b2", "<EDIT block=\"b2\">X</EDIT>")))
+    for alone in ["<READING>instruction</READING>\(echo)", "<SCOPE draft=\"4\">b2</SCOPE>\(echo)"] {
+      #expect(throws: Refusal.unusable) { try Self.resolver().answer(in: alone) }
+      #expect(throws: Refusal.unusable) { try Self.resolver(base: nil).answer(in: alone) }
     }
   }
 

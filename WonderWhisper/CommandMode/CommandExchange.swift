@@ -33,8 +33,6 @@ struct CommandAnswer: Equatable, Sendable {
   var reading: CommandReading?
   /// The whole new draft, also when the answer only had edits.
   var draft: String
-  /// A public fact the model asked for instead of guessing. The draft has a visible gap there.
-  var lookup: String?
   var form = Form.whole
   /// Words this turn asked to keep, which are in the draft.
   var locks: [String] = []

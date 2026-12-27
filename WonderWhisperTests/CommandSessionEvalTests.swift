@@ -118,7 +118,6 @@ struct CommandSessionEvalTests {
       <DRAFT>
       Hi Tom, let's meet at seven tonight: [look up: address of Orchard Cineleisure Singapore].
       </DRAFT>
-      <LOOKUP>address of Orchard Cineleisure Singapore</LOOKUP>
       """))
     #expect(calls.next() == 1)
     #expect(turns.first?.failedChecks == [])

@@ -61,6 +61,8 @@ struct CommandPanelContent: Equatable {
     var action: CommandPanelAction?
     var cap: String
     var title: String
+    /// What else there is to know before it is used.
+    var help: String?
   }
 
   /// The controls that show another draft.
@@ -169,10 +171,16 @@ struct CommandPanelContent: Equatable {
         keys = [talkAgain, Key(action: .escape, cap: "Esc", title: CommandPanelCopy.stop)]
       } else if session.placeMismatch != nil, session.state == .ready {
         keys = [copy, close]
-      } else if session.canRetry || (session.canLookUpAgain && canSearch) {
+      } else if session.canRetry {
         keys = [Key(action: .retry, cap: "⌘R", title: CommandPanelCopy.tryAgain), close]
-      } else if offersLookup {
-        keys = [Key(action: .retry, cap: "⌘R", title: CommandPanelCopy.lookItUp), close]
+      } else if let search = Self.search(
+        for: session, offersLookup: offersLookup, canSearch: canSearch
+      ) {
+        keys = [
+          Key(action: .retry, cap: "⌘R", title: search.title,
+              help: CommandPanelCopy.lookupHelp(search.words)),
+          close
+        ]
       } else {
         keys = [talkAgain] + (draft?.isEmpty == false ? [copy] : []) + [close]
       }
@@ -253,9 +261,28 @@ struct CommandPanelContent: Equatable {
     }
     if notices.isEmpty,
        let notice = gapNotice(for: session, offersLookup: offersLookup, canSearch: canSearch) {
-      notices.append(Notice(title: notice, tone: .attention))
+      let search = search(for: session, offersLookup: offersLookup, canSearch: canSearch)
+      notices.append(Notice(
+        title: notice,
+        // With one gap it is plain which words are meant.
+        detail: session.writtenGaps.count < 2 ? nil : search.map {
+          CommandPanelCopy.lookupWords($0.words, control: $0.title)
+        },
+        tone: .attention
+      ))
     }
     return notices
+  }
+
+  /// The search the user can start now, by the title of its control, and all it would send.
+  private static func search(
+    for session: CommandSession, offersLookup: Bool, canSearch: Bool
+  ) -> (title: String, words: String)? {
+    if session.canLookUpAgain, canSearch, let lookup = session.lookup {
+      return (CommandPanelCopy.tryAgain, lookup.words)
+    }
+    guard offersLookup, let gap = session.gapToOffer else { return nil }
+    return (CommandPanelCopy.lookItUp, CommandLookupQuery.words(of: gap.text))
   }
 
   /// What to do about a detail that is missing, unless it is being looked up.

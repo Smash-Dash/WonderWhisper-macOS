@@ -7,7 +7,7 @@ import Testing
 struct CommandGuessedFactTests {
   private static func isGuessed(
     _ draft: String, asking: String, start: String? = nil, references: [CommandReference] = [],
-    lookup: String? = nil, readAs: CommandReading? = nil,
+    readAs: CommandReading? = nil,
     rules: String? = nil
   ) -> Bool {
     let exchange = CommandExchange(
@@ -19,7 +19,7 @@ struct CommandGuessedFactTests {
     )
     do {
       try CommandGuessedFact(exchange, messages: messages)
-        .check(CommandAnswer(draft: draft, lookup: lookup))
+        .check(CommandAnswer(draft: draft))
       return false
     } catch { return true }
   }
@@ -42,12 +42,11 @@ struct CommandGuessedFactTests {
     ))
   }
 
-  @Test func aGapOrALookupIsWhatWasAskedFor() {
+  @Test func aGapIsWhatWasAskedFor() {
     #expect(!Self.isGuessed(
       "The tower is smaller than the Eiffel Tower (300 m), which is [look up: how tall].",
       asking: Self.height
     ))
-    #expect(!Self.isGuessed("At 330 metres.", asking: Self.height, lookup: "how tall"))
   }
 
   @Test func whatTheRequestHoldsIsNoGuess() {

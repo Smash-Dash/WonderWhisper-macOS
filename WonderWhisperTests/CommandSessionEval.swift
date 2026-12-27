@@ -116,16 +116,21 @@ enum CommandSessionEval {
       context: context, customRules: nil, references: session.references,
       exchanges: session.exchanges
     )
-    let said = session.turns.map(\.transcript)
     let lookup = OSAllocatedUnfairLock<Lookup?>(initialState: nil)
-    /// Like the app: as soon as the answer says what is missing, and once.
-    @Sendable func lookUp(_ raw: String) {
-      guard let wanted = resolver.lookupRequest(in: raw), let words = CommandLookupQuery.words(
-        wanted: wanted, asking: exchange.spoken.map(\.transcript), said: said
-      ) else { return }
+    /// Like the app: as soon as the gap is there, and once.
+    @Sendable func lookUp(_ gap: String?) {
+      guard let gap else { return }
+      let words = CommandLookupQuery.words(of: gap)
       lookup.withLock { running in
-        guard running == nil else { return }
-        running = Lookup(words: words, task: Task {
+        if let search = running {
+          guard search.isCarriedOver else { return }
+          if CommandGap.isSame(search.words, as: words) {
+            running?.isCarriedOver = false
+            return
+          }
+          search.task.cancel()
+        }
+        running = Lookup(gap: gap, words: words, task: Task {
           let started = DictationClock.now()
           let outcome = (try? await search(words)) ?? .failed
           return (outcome, DictationClock.now() - started)
@@ -143,7 +148,7 @@ enum CommandSessionEval {
       result.tries += 1
       result.sent += messages.reduce(0) { $0 + $1.text.count }
       let raw = try await write(messages) { text in
-        lookUp(text)
+        lookUp(resolver.gapToSearch(in: text))
         guard firstText.withLock({ $0 == nil }), hasText(text, arm: arm, resolver: resolver) else {
           return
         }
@@ -152,7 +157,7 @@ enum CommandSessionEval {
       }
       result.written += raw.count
       result.raw.append(raw)
-      lookUp(raw)
+      lookUp(resolver.gapToSearch(in: raw))
       return raw
     }
     do {
@@ -175,6 +180,7 @@ enum CommandSessionEval {
             resolver.forSecondTry(afterSlipIn: raw, isScopeInDoubt: $0.isScopeInDoubt)
           } ?? resolver.forSecondTry(after: refusal, to: raw)
           guard let second = next, session.writeAgain(ticket: ticket) else { throw refusal }
+          lookup.withLock { $0?.isCarriedOver = true }
           answer = try second.answer(in: try await ask(
             slip?.correcting(raw, in: messages) ?? CommandPrompt.correcting(
               raw, refused: refusal, hasDraft: second.hasDraft, in: messages
@@ -183,11 +189,18 @@ enum CommandSessionEval {
         }
       }
       if case .edits = answer.form { result.form = "edits" } else { result.form = "whole" }
-      let running = lookup.withLock { $0 }
-      let begun = running == nil ? nil : session.beginLookup(for: ticket)
+      if let running = lookup.withLock({ $0 }) {
+        _ = session.beginLookup(for: ticket, gap: running.gap)
+      }
       session.receiveAnswer(answer, ticket: ticket)
       result.ready = DictationClock.now() - started
-      if let running, let begun {
+      if session.lookup == nil,
+         let gap = session.writtenGaps.first(where: { resolver.startsByItself($0.text) }) {
+        lookup.withLock { $0?.isCarriedOver = true }
+        lookUp(gap.text)
+        _ = session.beginLookup(for: gap)
+      }
+      if let begun = session.lookup, let running = lookup.withLock({ $0 }) {
         result.searched = running.words
         let (outcome, seconds) = await running.task.value
         session.finishLookup(outcome, id: begun.id)
@@ -215,8 +228,10 @@ enum CommandSessionEval {
   }
 
   private struct Lookup: Sendable {
+    let gap: String
     let words: String
     let task: Task<(CommandLookupOutcome, Double), Never>
+    var isCarriedOver = false
   }
 
   private static func hasText(
@@ -240,7 +255,7 @@ enum CommandSessionEval {
     return CommandAnswer(
       reading: parts.reading,
       draft: CommandDraftBlocks(exchange.start ?? "").withoutLabels(draft),
-      lookup: parts.lookup, locks: checked?.locks ?? [], releases: checked?.releases ?? []
+      locks: checked?.locks ?? [], releases: checked?.releases ?? []
     )
   }
 

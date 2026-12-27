@@ -513,7 +513,7 @@ struct CommandPanelClickTests {
         try await stage.click(.retry)
       }
       await stage.fixture.wait("fact") { stage.session?.draft == "We meet at 8 Grange Road." }
-      #expect(stage.fixture.world.searches == ["put it in there"])
+      #expect(stage.fixture.world.searches == ["the address"])
       #expect(stage.fixture.world.requests.count == 1)
     }
   }

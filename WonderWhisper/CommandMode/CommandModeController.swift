@@ -52,7 +52,6 @@ final class CommandModeController {
   /// A web lookup under way.
   fileprivate struct Search {
     let lookup: Int
-    let words: String
     var task: Task<Void, Never>?
     /// What it found while the draft it is for was still being written.
     var outcome: CommandLookupOutcome?
@@ -379,6 +378,7 @@ final class CommandModeController {
         guard run === self.run, session?.receiveAnswer(answer, ticket: ticket) == true else {
           return
         }
+        lookUpWritten(resolver: resolver)
         settleSearch()
         run.record.writerSeconds =
           (run.record.writerSeconds ?? 0) + DictationClock.now() - started
@@ -476,7 +476,7 @@ final class CommandModeController {
       guard latest.replace(with: text) else { return }
       Task { @MainActor [weak self] in
         guard let self, run === self.run, let text = latest.take() else { return }
-        self.lookUp(whatIsMissingIn: text, resolver: resolver, ticket: ticket)
+        self.lookUpArriving(text, resolver: resolver, ticket: ticket)
         switch resolver.preview(of: text) {
         case .nothingNew: break
         case .draft: self.session?.dropPartial(ticket: ticket)
@@ -485,7 +485,7 @@ final class CommandModeController {
       }
     }
     try Task.checkCancellation()
-    if run === self.run { lookUp(whatIsMissingIn: raw, resolver: resolver, ticket: ticket) }
+    if run === self.run { lookUpArriving(raw, resolver: resolver, ticket: ticket) }
     return raw
   }
 
@@ -498,28 +498,32 @@ final class CommandModeController {
 
   // MARK: - Looking up a fact
 
-  /// Starts the search an answer needs, as soon as it has said so. One per answer.
-  private func lookUp(
-    whatIsMissingIn raw: String, resolver: CommandAnswerResolver, ticket: CommandTicket
+  /// Starts the search an answer needs, as soon as its gap is there. One per answer: a second
+  /// answer goes on with that of the first only when it lacks the same thing.
+  private func lookUpArriving(
+    _ raw: String, resolver: CommandAnswerResolver, ticket: CommandTicket
   ) {
-    guard let open = session, open.lookup == nil, let exchange = open.exchanges.last,
-          let wanted = resolver.lookupRequest(in: raw), canSearch,
-          let words = CommandLookupQuery.words(
-            wanted: wanted, asking: exchange.spoken.map(\.transcript),
-            said: open.turns.map(\.transcript)
-          ), let lookup = session?.beginLookup(for: ticket) else { return }
-    search(for: words, lookup: lookup)
+    guard session?.lookup?.isCarriedOver != false, canSearch,
+          let gap = resolver.gapToSearch(in: raw),
+          let lookup = session?.beginLookup(for: ticket, gap: gap) else { return }
+    search(for: lookup)
   }
 
-  /// Starts the search for a gap that no cue asked for. Only a click or its key does this.
+  /// Starts it for the accepted answer, when what was searched for while it arrived is not in it,
+  /// or its gap could not be told before.
+  private func lookUpWritten(resolver: CommandAnswerResolver) {
+    guard session?.lookup == nil, canSearch,
+          let gap = session?.writtenGaps.first(where: { resolver.startsByItself($0.text) }),
+          let lookup = session?.beginLookup(for: gap) else { return }
+    search(for: lookup)
+  }
+
+  /// Starts the search for a gap that none started for by itself. Only a click or its key does
+  /// this.
   private func lookUpOfferedGap() -> Bool {
-    guard canSearch, let open = session, let gap = open.gapToOffer,
-          let words = CommandLookupQuery.confirmedWords(
-            wanted: CommandGap.request(of: gap.text),
-            asking: open.exchange(leaving: gap)?.spoken.map(\.transcript) ?? [],
-            said: open.turns.map(\.transcript)
-          ), let lookup = session?.beginOfferedLookup() else { return false }
-    search(for: words, lookup: lookup)
+    guard canSearch, let gap = session?.gapToOffer,
+          let lookup = session?.beginLookup(for: gap) else { return false }
+    search(for: lookup)
     return true
   }
 
@@ -532,16 +536,16 @@ final class CommandModeController {
       && CommandLookupClient.isAvailable(for: services.writerSettings())
   }
 
-  private func search(for words: String, lookup: CommandLookup) {
+  private func search(for lookup: CommandLookup) {
     let run = run
     let lookUp = services.lookUp
     let settings = services.writerSettings()
     let started = DictationClock.now()
-    run.search = Search(lookup: lookup.id, words: words)
+    run.search = Search(lookup: lookup.id)
     run.search?.task = Task {
       let outcome: CommandLookupOutcome
       do {
-        outcome = try await lookUp(words, settings)
+        outcome = try await lookUp(lookup.words, settings)
       } catch {
         guard !Task.isCancelled else { return }
         AppLog.dictation.error(
@@ -600,8 +604,8 @@ final class CommandModeController {
   func removeReference(_ kind: CommandReference.Kind) { session?.removeReference(kind) }
 
   func retry() {
-    if let words = run.search?.words, canSearch, let lookup = session?.retryLookup() {
-      search(for: words, lookup: lookup)
+    if canSearch, let lookup = session?.retryLookup() {
+      search(for: lookup)
       return
     }
     if lookUpOfferedGap() { return }

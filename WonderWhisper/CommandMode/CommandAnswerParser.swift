@@ -25,7 +25,6 @@ enum CommandAnswerParser {
     var hasUnreadableLock = false
     var locks: [Lock] = []
     var unlocks: [String] = []
-    var lookup: String?
     /// Text without any tag, from a model that left the form out.
     var plainText: String?
   }
@@ -142,9 +141,7 @@ enum CommandAnswerParser {
     case "UNLOCK":
       let words = cleaned(element.content)
       if !words.isEmpty { parts.unlocks.append(words) }
-    case "LOOKUP":
-      let lookup = pieces.isIn(element.content) ? "" : cleaned(element.content)
-      if parts.lookup == nil, !lookup.isEmpty { parts.lookup = lookup }
+    // A <LOOKUP> is no part of the form. A model that writes one took it from what it read.
     default: break
     }
   }

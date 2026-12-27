@@ -45,6 +45,12 @@ enum CommandPanelCopy {
   static let lookItUp = "Look it up"
   static let lookupOffered =
     "This detail is missing. Look it up or fill it in before you paste."
+  /// What a click on the control would search for.
+  static func lookupHelp(_ words: String) -> String { "Searches the web for “\(words)”" }
+  /// The same beside a notice, when the draft has more than one gap.
+  static func lookupWords(_ words: String, control: String) -> String {
+    "“\(control)” searches the web for “\(words)”."
+  }
   static let lookupNotFound =
     "Couldn’t find that information. Fill in the missing detail before you paste."
   static let lookupFailed =
@@ -75,8 +81,8 @@ enum CommandPanelCopy {
 
   // Settings
   static let lookupSetting = "Look up information on the web"
-  static let lookupSettingDetail = "Searches use only words you’ve spoken in this session. "
-    + "Your draft and screen text stay out of the search."
+  static let lookupSettingDetail = "Searches start by themselves only for words you’ve just "
+    + "spoken. For anything else, you choose “Look it up”, which sends the words in the brackets."
   static let lookupSettingInfo =
     "Searches go through OpenRouter and Exa. They may keep a record of your searches."
   static let screenContextDetail = "Text around the cursor and key terms from the active window."

@@ -229,17 +229,22 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   cancelled and at quit. A place is read only once earlier ends are through. New browsers go in `AppAccessibilitySwitch.browsers`. Never set
   `AXEnhancedUserInterface` anywhere else, and never turn it off when it was on before.
 - A web lookup (issue #226) is a second request, only for a turn whose own words ask for a fact.
-  `CommandLookupQuery` is the only source of its words and takes nothing but what the user said:
-  never pass it a draft, context or anything else. `CommandFact` is the only way of a result into a
+  The gap in the draft is the request: `CommandLookupQuery` takes its words from the brackets, and
+  is the only source of them. `startsByItself` decides whether that needs a click; give it nothing
+  but the gap and the turns being answered. There is no `<LOOKUP>` tag; an echoed one is dropped. `CommandFact` is the only way of a result into a
   draft, through `CommandGap.filling` and the block edits. `CommandSession` says which search is
   current; the controller cancels every other one. A search belongs to a version and its
   descendants (`line(of:)`), never to `cursor`: only `isSearching` is about the search itself, all
-  the panel asks is about the draft on screen. `CommandGuessedFact` asks once more for an answer
-  with a fact from memory in such a turn; it uses the turn's one second request and never refuses.
+  the panel asks is about the draft on screen. Its result goes only into the gap it was started
+  for; a search of a refused answer is `isCarriedOver` until the next answer turns out to lack the
+  same thing. `CommandSpokenCue.noLookup` and `noNotes` are the refusals ("don't look it up"); they
+  win over every cue. `CommandGuessedFact` asks once more for an answer with a fact from memory in such a turn; it uses the turn's one second request and never refuses.
 - Context besides the field is a `CommandReference`: `CommandSurroundings` reads it during the first
   turn (`CommandWindowTextReader`, or `CommandBeeperReader`) and is never waited for;
   `CommandNotesReader` runs when a turn asks for notes. New sources belong there: escaped, listed in
   the panel, removable, off for excluded apps, gated by `ContextPrivacyGate`, and not in History.
+  Never ask an element for its value or description before its role and subrole have passed the
+  gate: `ScriptedAXElement.wasRead` tells in tests.
 - Every recording has one owner: the History entry of a session with one turn, or nobody, and then
   `CommandModeController` deletes it.
 - `CommandPanelContent` decides what the panel shows, `CommandPanelCopy` holds every line of text,
@@ -699,8 +704,8 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
-- 2026-12-26 (#226) Command Mode looks up a public fact on the web when a turn asks for one, with the
-  user's spoken words only, and shows its source; it also knows the text around the field, the open
+- 2026-12-26 (#226) Command Mode looks up a public fact on the web when a turn asks for one, with only
+  the words in the draft's brackets, and shows its source; it also knows the text around the field, the open
   Beeper chat and, when asked, Obsidian notes. New settings: "Look up information on the web" and
   "Excluded apps".
 - 2026-12-26 (#225) Command Mode edits only the lines a request is about: the writer names them and

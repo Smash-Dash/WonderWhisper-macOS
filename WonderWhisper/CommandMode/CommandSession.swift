@@ -316,6 +316,7 @@ struct CommandSession: Equatable, Sendable {
   mutating func writeAgain(ticket: CommandTicket) -> Bool {
     guard isCurrent(ticket), !hasWrittenAgain else { return false }
     hasWrittenAgain = true
+    lookup?.isCarriedOver = true
     dropPartial(ticket: ticket)
     return true
   }
@@ -575,24 +576,26 @@ struct CommandSession: Equatable, Sendable {
     }
   }
 
-  /// A gap in the draft on screen that nothing was searched for, because the words of the turn did
-  /// not ask for it so that it could be told. The user can still say so with a click. One search
-  /// at a time: not while there is one for another draft.
-  var gapToOffer: CommandLookup.Gap? {
-    guard state == .ready, !isSearching, unfilledLookup == nil, let draft else { return nil }
+  /// The gaps the writer left that the draft on screen still has, whatever was searched for.
+  var writtenGaps: [CommandLookup.Gap] {
+    guard let draft else { return [] }
     let line = line(of: cursor)
-    return CommandGap.all(in: draft).lazy.compactMap { gap in
+    return CommandGap.all(in: draft).compactMap { gap in
       // The first that has it; one that came with the selection or was typed is not the writer's.
       line.last { $0.text.contains(gap) }.flatMap { version in
         version.turn.map { _ in CommandLookup.Gap(text: gap, version: version.id) }
       }
-    }.first
+    }
   }
 
-  /// The request whose answer left `gap`: its words are the ones that ask for the fact.
-  func exchange(leaving gap: CommandLookup.Gap) -> CommandExchange? {
-    guard let turn = versions[gap.version].turn else { return nil }
-    return exchanges.first { $0.answer != nil && $0.spoken.last?.id == turn }
+  /// The gap a click has searched for: the first, but not again one that nothing was found for.
+  /// One search at a time, also not while there is one for another draft.
+  var gapToOffer: CommandLookup.Gap? {
+    guard state == .ready, !isSearching, !canLookUpAgain else { return nil }
+    let given = unfilledLookup == nil ? nil : lookup?.gap
+    return writtenGaps.first {
+      $0.text != given?.text && !CommandLookupQuery.words(of: $0.text).isEmpty
+    }
   }
 
   /// Whether the writer left a gap that the draft on screen still has.
@@ -613,34 +616,45 @@ struct CommandSession: Equatable, Sendable {
     }
   }
 
-  /// A search starts for the answer to `ticket`, which may still be arriving. One per answer.
-  mutating func beginLookup(for ticket: CommandTicket) -> CommandLookup? {
-    guard ticket.attempt == attempt, state == .writing, lookup == nil else { return nil }
-    lookup = newLookup(for: ticket)
+  /// The search for `gap` starts for the answer to `ticket`, which is still arriving. One per
+  /// answer: a search that the refused answer started goes on if this one lacks the same thing,
+  /// and makes way if not.
+  mutating func beginLookup(for ticket: CommandTicket, gap: String) -> CommandLookup? {
+    guard ticket.attempt == attempt, state == .writing else { return nil }
+    if let running = lookup {
+      guard running.isCarriedOver else { return nil }
+      if CommandGap.isSame(running.words, as: CommandLookupQuery.words(of: gap)) {
+        lookup?.isCarriedOver = false
+        return nil
+      }
+    }
+    lookup = newLookup(for: ticket, gap: gap)
     return lookup
   }
 
   /// The same search again, after it failed or was stopped.
   mutating func retryLookup() -> CommandLookup? {
-    guard canLookUpAgain, let old = lookup else { return nil }
-    var new = newLookup(for: old.ticket)
-    new.gap = old.gap
-    lookup = new
+    guard canLookUpAgain, let gap = lookup?.gap else { return nil }
+    return search(for: gap)
+  }
+
+  /// The search for a gap of the draft on screen.
+  mutating func beginLookup(for gap: CommandLookup.Gap) -> CommandLookup? {
+    guard state == .ready, !isSearching, writtenGaps.contains(gap) else { return nil }
+    return search(for: gap)
+  }
+
+  private mutating func search(for gap: CommandLookup.Gap) -> CommandLookup? {
+    lookup = newLookup(for: CommandTicket(turn: turnID, attempt: attempt), gap: gap.text)
+    lookup?.gap = gap
     return lookup
   }
 
-  /// The search the user asked for with a click.
-  mutating func beginOfferedLookup() -> CommandLookup? {
-    guard let gap = gapToOffer else { return nil }
-    var new = newLookup(for: CommandTicket(turn: turnID, attempt: attempt))
-    new.gap = gap
-    lookup = new
-    return lookup
-  }
-
-  private mutating func newLookup(for ticket: CommandTicket) -> CommandLookup {
+  private mutating func newLookup(for ticket: CommandTicket, gap: String) -> CommandLookup {
     nextLookupID += 1
-    return CommandLookup(id: nextLookupID, ticket: ticket)
+    return CommandLookup(
+      id: nextLookupID, ticket: ticket, words: CommandLookupQuery.words(of: gap)
+    )
   }
 
   /// The search came to its end. What it found goes into the version with the gap and into those
@@ -679,12 +693,14 @@ struct CommandSession: Equatable, Sendable {
     lookup?.state = .stopped
   }
 
-  /// Ties the search to the gap the finished answer has; without one there is nothing to fill.
+  /// Ties the search to the gap it was started for. When the finished answer does not have that
+  /// one, the search ends: what it finds belongs nowhere else.
   private mutating func placeLookup(_ answer: CommandAnswer, ticket: CommandTicket) {
-    guard lookup?.ticket == ticket else { return }
-    let gap = CommandGap.new(in: answer.draft, since: writingBase.map { versions[$0].text })
-      ?? (answer.lookup == nil ? nil : CommandGap.all(in: answer.draft).first)
-    if let gap, let cursor {
+    guard let search = lookup, search.ticket == ticket else { return }
+    let gaps = CommandGap.allNew(in: answer.draft, since: writingBase.map { versions[$0].text })
+    if let cursor, let gap = gaps.first(where: {
+      CommandGap.isSame(search.words, as: CommandLookupQuery.words(of: $0))
+    }) {
       lookup?.gap = CommandLookup.Gap(text: gap, version: cursor)
     } else {
       lookup = nil
