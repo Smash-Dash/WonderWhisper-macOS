@@ -63,6 +63,11 @@ struct CommandSpokenCue: Sendable {
         return written[start].range.lowerBound..<written[start + count - 1].range.upperBound
       }
       let longest = runs.max { draft[$0].count < draft[$1].count }
+      if !isNegated, Self.verbsWithOtherUses.contains(said[index]), let longest {
+        // "Leave Friday out" and "keep Friday short" ask for a change.
+        let count = written.count { longest.contains($0.range.lowerBound) }
+        if let next = rest.dropFirst(count).first, !Self.afterWords.contains(next) { continue }
+      }
       if let longest, !phrases.contains(String(draft[longest])) {
         phrases.append(String(draft[longest]))
       }
@@ -85,8 +90,14 @@ struct CommandSpokenCue: Sendable {
   private static let keepingVerbs: Set<String> = [
     "keep", "keeping", "leave", "leaving", "preserve", "protect", "retain", "lock"
   ]
+  private static let verbsWithOtherUses: Set<String> = ["keep", "keeping", "leave", "leaving"]
   private static let beforeWords: Set<String> = [
     "the", "my", "word", "words", "phrase", "name", "line", "sentence", "with"
+  ]
+  /// What can follow words that stay.
+  private static let afterWords: Set<String> = [
+    "and", "but", "then", "as", "exactly", "the", "unchanged", "untouched", "alone", "please",
+    "change", "make", "fix", "rewrite", "shorten", "replace", "add", "remove"
   ]
   /// Words that say nothing alone.
   private static let little: Set<String> = [

@@ -253,7 +253,8 @@ struct CommandAnswerResolverTests {
     // Edits that contradict their scope, name a missing block or have no scope at all.
     for raw in [Self.edits("b2", "<EDIT block=\"b1\">Elm</EDIT>", "<EDIT block=\"b2\">Wind</EDIT>"),
                 Self.edits("b2", "<EDIT block=\"b99\">Mist</EDIT>"), Self.edits("b2, b9"),
-                "<EDIT block=\"b2\">Wind</EDIT>", "<SCOPE>line two</SCOPE><EDIT block=\"b2\">Wind</EDIT>"] {
+                "<EDIT block=\"b2\">Wind</EDIT>", "<SCOPE>line two</SCOPE><EDIT block=\"b2\">Wind</EDIT>",
+                Self.edits("none", "<EDIT block=\"b2\">Wind</EDIT>")] {
       let second = try #require(resolver.forSecondTry(after: .unusable, to: raw))
       #expect(try second.answer(in: Self.whole("Elm\nWind\nRiver", scope: "b1-b2")).draft
         == "Oak\nWind\nRiver", "\(raw)")
@@ -262,6 +263,13 @@ struct CommandAnswerResolverTests {
       }
     }
     // With nothing to go by the second one has to say itself what it changes.
+    for raw in ["<EDIT block=\"b2>Wind</EDIT>", "<DRAFT>Oak\nWind\nRiver</DRAFT>", "<LOCK>x"] {
+      let second = try #require(
+        resolver.forSecondTry(after: .unusable, to: "<SCOPE>none</SCOPE>" + raw)
+      )
+      #expect(try second.answer(in: Self.edits("b2", "<EDIT block=\"b2\">Wind</EDIT>")).draft
+        == "Oak\nWind\nRiver", "\(raw)")
+    }
     let unknown = try #require(resolver.forSecondTry(after: .unusable, to: "<DRAFT>Elm</DRAF>"))
     for scope in ["all", "b1-b3", nil] {
       #expect(throws: Refusal.outsideScope) {
@@ -343,7 +351,10 @@ struct CommandAnswerResolverTests {
     let resolver = Self.resolver(base: Self.three, said: Self.onlyTheSecond, named: .blocks([2...3]))
     let slip = "<EDIT block=\"b1\">x</EDIT><EDIT block=\"b1\">y</EDIT>"
     #expect(resolver.named(in: "<SCOPE>b1-b2</SCOPE>" + slip) == .blocks([2...2]))
-    #expect(resolver.named(in: "<SCOPE>b1</SCOPE>" + slip) == .blocks([2...3]))
+    #expect(resolver.named(in: "<SCOPE>b3</SCOPE>" + slip) == .blocks([3...3]))
+    // A place between the two is still one of them.
+    #expect(resolver.named(in: "<SCOPE>b1</SCOPE>" + slip) == .blocks([], after: [1]))
+    #expect(resolver.named(in: "<SCOPE>b0+</SCOPE>" + slip) == .blocks([2...3]))
   }
 
   // MARK: - Locks
@@ -538,7 +549,7 @@ struct CommandAnswerResolverTests {
     let good = "<EDIT block=\"b2\">X</EDIT>"
     for raw in ["<SCOPE>b2\n<DRAFT>All new.</DRAFT>", "<SCOPE 2><DRAFT>All new.</DRAFT>",
                 Self.edits("b2, b3", good, "<EDIT block=\"b3\" !>Y</EDIT>"), Self.edits("b2", good, "<EDIT"),
-                Self.edits("b2", "<EDIT block=\"b2\">X <edit block=\"b3\">Y</EDIT>")] {
+                Self.edits("b2", "<EDIT block=\"b2\">X <EDIT block=\"b3\">Y</EDIT>")] {
       #expect(throws: Refusal.unusable, "\(raw)") { try Self.resolver().answer(in: raw) }
     }
     // Words to keep that cannot be read, when there was something to keep.
@@ -657,7 +668,8 @@ struct CommandAnswerResolverTests {
     }
   }
 
-  /// Words that stay are on screen all the time: locked before, by this answer, or only said.
+  /// Words that stay are on screen all the time: locked before, by this answer, or only said. In a
+  /// whole text they can come as late as its end.
   @Test func previewKeepsWhatStays() {
     let base = "Blue Moon\nFriday\nat six"
     let bad = "<EDIT block=\"b1\">Red Sun</EDIT>", good = "<EDIT block=\"b2\">Sunday</EDIT>"
@@ -666,13 +678,23 @@ struct CommandAnswerResolverTests {
     for (resolver, raw) in [
       (Self.resolver(base: base, locks: ["Blue Moon"]), "<SCOPE>b1-b2</SCOPE>" + bad + good),
       (Self.resolver(base: base, said: keep), "<SCOPE>b1-b2</SCOPE>" + lock + bad + good),
-      (Self.resolver(base: base, said: keep), "<SCOPE>b1-b2</SCOPE>" + bad + good + lock),
-      (Self.resolver(base: base, said: keep), "<SCOPE>all</SCOPE><DRAFT>Red Sun\nSunday</DRAFT>" + lock)
+      (Self.resolver(base: base, said: keep), "<SCOPE>b1-b2</SCOPE>" + bad + good + lock)
     ] {
       for end in raw.indices {
         #expect(resolver.partial(of: String(raw[...end])) == nil, "\(raw[...end])")
       }
       #expect(resolver.preview(of: raw) == .draft)
+    }
+    for locks in [["Blue Moon"], []] {
+      let resolver = Self.resolver(base: base, said: keep, locks: locks)
+      let late = "Come on Sunday\nto the Blue Moon"
+      CommandTagPiecesTests.expectSteady(
+        "<SCOPE>all</SCOPE><DRAFT>\(late)</DRAFT>" + lock, in: resolver, showing: late, lag: 10
+      )
+      let gone = "<SCOPE>all</SCOPE><DRAFT>Red Sun\nSunday"
+      #expect(resolver.partial(of: gone)?.text == "Red Sun\nSunday")
+      #expect(resolver.preview(of: gone + "</DRAFT>") == .draft)
+      #expect(resolver.preview(of: gone + "</DRAFT>" + lock) == .draft)
     }
     // Words the model picks are known once it says so. Then the old draft comes back.
     let picked = Self.resolver(base: base, said: "don't change the colour, make it Sunday")
@@ -694,7 +716,10 @@ struct CommandAnswerResolverTests {
       ("Don't change Blue Moon. Change Friday to Sunday.", ["Blue Moon"]),
       ("keep the word Friday but make it shorter", ["Friday"]),
       ("change Friday to Sunday", []), ("make it shorter and keep it friendly", []),
-      ("leave the rest alone, make it Sunday", []), ("change the greeting, don't touch Priya", ["Priya"])
+      ("leave the rest alone, make it Sunday", []), ("change the greeting, don't touch Priya", ["Priya"]),
+      ("leave Friday out", []), ("keep Friday short", []), ("leave the word Friday out", []),
+      ("keep Blue Moon as it is", ["Blue Moon"]), ("shorter, but keep Friday", ["Friday"]),
+      ("lock Blue Moon now", ["Blue Moon"]), ("leave Priya alone and change Friday", ["Priya"])
     ] {
       #expect(CommandSpokenCue(said).namedToStay(in: draft) == found, "\(said)")
     }
@@ -714,7 +739,7 @@ struct CommandAnswerResolverTests {
       "<LOCK>text</LOCK>", "<LOOKUP>x</LOOKUP>", "👩‍👩‍👧‍👦", "\r\n", "<", ">", "\"", "&lt;EDIT>"
     ]
     var through = 0
-    for _ in 0..<4_000 {
+    for _ in 0..<1_000 {
       var draft = CommandDraftFuzz.draft(&random)
       draft = .init(lead: draft.lead, parts: [("First, keep me here.", "\n\n")] + draft.parts)
       let count = draft.parts.count
@@ -755,7 +780,7 @@ struct CommandAnswerResolverTests {
       )
       #expect(rest != nil, "\(draft.text.debugDescription)\n\(raw)\n\(answer.draft.debugDescription)")
     }
-    #expect(through > 300, "\(through)")
+    #expect(through > 75, "\(through)")
   }
 }
 

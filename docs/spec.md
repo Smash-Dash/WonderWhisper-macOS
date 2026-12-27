@@ -186,16 +186,19 @@ started, only when the user says so.
 - When the user says to leave the rest alone ("don't touch the rest", "only change …") an answer
   that still claims the whole text, in one word or line by line, is refused, whatever the model
   says. The second answer may change only lines the first one named, whether or not the first one
-  kept to them itself. An answer without such a list names the lines its edits are for; when there
-  are none either, the second has to name its lines, and never all of them. This holds for a turn that is answered together with later ones, after a
-  failure or an interruption, until one of those speaks of the whole text ("rewrite the whole
-  thing") or starts by taking it back ("never mind"). It is recognised in English; in other
-  languages the lines the model named still hold.
-- An answer with a tag that is broken, unclosed or inside the text is refused, so that no tag
-  becomes part of a draft, nor a cut or misspelt piece of one ("</DRAF>"). HTML, code and any
-  other "<" are text. So is a word that only resembles a tag when it was in the draft before or
-  was said. Labels the model copied along are removed only where they are the labels of those
-  lines; "[b3] " the user wrote stays.
+  kept to them itself. An answer without such a list, or with an empty one, names the lines its
+  edits are for; when there are none either, the second has to name its lines, and never all of
+  them. This holds for a turn that is answered together with later ones, after a failure or an
+  interruption, until one of those speaks of the whole text ("rewrite the whole thing") or starts
+  by taking it back ("never mind"). It is recognised in English; in other languages the lines the
+  model named still hold.
+- An answer with a tag that is broken, unclosed or inside the text is refused. In a text that is one
+  of the tags in capitals, whole or cut off where the text ends, and a cut or misspelt closing tag
+  where it ends ("Clean text</DRAF>"). Everything else is text, however much it looks like a tag:
+  "<PENDING>", "if (SCORE>10)", "<DRAF>" in the middle, HTML and code. So is a closing tag at the
+  end that was in the draft before or was said. A part of the answer only ends at a closing tag in
+  the same case as its opening one: "</draft>" in a "<DRAFT>" is text. Labels the model copied along
+  are removed only where they are the labels of those lines; "[b3] " the user wrote stays.
 - **Lines that go missing:** when edits leave nothing at all in place of a line, or add lines and
   repeat the one next to them, and no word of the turn asks for that, the answer is asked for once
   more. Words for removing, shortening, merging, moving, rewriting or repeating count as asking
@@ -208,7 +211,9 @@ started, only when the user says so.
 - A text that ends in the middle is refused too, also for a first draft: it is shown while it
   arrives, and asked for once more when it stops there. An answer that the provider reports as cut
   at its length limit is a failure at once, because a second one would end there too. A text is
-  not shown while nobody can tell which lines it may change.
+  not shown while nobody can tell which lines it may change. A whole new text is shown as it comes,
+  also while protected words are still missing in it. The old draft is back when it ends without
+  them.
 - **Kept words:** "Don't change …" and "Keep the word …" lock those exact words, or a whole line,
   for the rest of the session. They must be in the draft letter for letter; otherwise nothing is
   locked and nothing is shown. When the user does not say the words themselves ("don't change the

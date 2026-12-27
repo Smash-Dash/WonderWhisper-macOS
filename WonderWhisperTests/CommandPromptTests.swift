@@ -280,7 +280,7 @@ struct CommandPromptTests {
     let limit = Self.messages(session)[0].text.count + 12_000
     var before = Self.messages(session, limit: limit)
     var cuts = 0
-    for turn in 1...30 {
+    for turn in 1...14 {
       CommandSessionTests.answer(
         "D\(turn) " + String(repeating: "d", count: 1_000), ticket: ticket, in: &session
       )

@@ -26,10 +26,12 @@ struct SettingsSyncSimulationTests {
   static let droppableKey = "llm.openrouter.routing"
   static let valuePool: [SettingsSyncValue?] = [.string("a"), .string("b"), .string("c"), nil]
 
-  @Test func randomHistoriesConvergeOnTheNewestLoggedEdit() throws {
+  @Test func randomHistoriesConvergeOnTheNewestLoggedEdit() async throws {
     var failures = 0
     var coverage = Simulation.Coverage()
     for seed in 0..<Self.seedCount {
+      // Other tests wait for the clock meanwhile.
+      await Task.yield()
       var simulation = Simulation(seed: seed)
       if let failure = try simulation.run() {
         Issue.record("seed \(seed): \(failure)")
@@ -64,9 +66,10 @@ struct SettingsSyncSimulationTests {
 
   /// The oracle has teeth: a relay that re-labels received values as its own (the round-4
   /// finding-1 bug) must be detected.
-  @Test func oracleRejectsAFabricatingRelay() throws {
+  @Test func oracleRejectsAFabricatingRelay() async throws {
     var detected: UInt64?
     for seed in 0..<UInt64(500) {
+      await Task.yield()
       var simulation = Simulation(seed: seed)
       simulation.fabricateRelays = true
       if try simulation.run() != nil {
