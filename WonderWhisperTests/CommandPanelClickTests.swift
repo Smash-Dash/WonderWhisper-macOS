@@ -21,6 +21,7 @@ struct CommandPanelClickTests {
   @MainActor
   final class Announcements {
     var said: [String] = []
+    var keyboardTaken = 0
   }
 
   @MainActor
@@ -28,9 +29,11 @@ struct CommandPanelClickTests {
     let fixture: CommandModeFixture
     let panel: CommandPanelController
     var cancelled = 0
+    /// How often the panel asked for the keyboard.
+    var keyboardTaken: Int { announcements.keyboardTaken }
     private let announcements: Announcements
 
-    init(_ given: CommandModeFixture? = nil) {
+    init(_ given: CommandModeFixture? = nil, clicks: CommandAppClicks? = nil) {
       let fixture = given ?? CommandModeFixture()
       self.fixture = fixture
       let announcements = Announcements()
@@ -45,8 +48,9 @@ struct CommandPanelClickTests {
           (window as? CommandPanelWindow)?.takesKeyboard = false
           window.orderFrontRegardless()
         },
-        makeKey: { _ in },
-        announce: { message, _ in announcements.said.append(message) }
+        makeKey: { _ in announcements.keyboardTaken += 1 },
+        announce: { message, _ in announcements.said.append(message) },
+        clicks: clicks
       )
       fixture.controller.cancelRecording = { [weak self] in
         self?.cancelled += 1
@@ -203,6 +207,114 @@ struct CommandPanelClickTests {
     try await stage.click(.paste)
     await stage.fixture.reach(.pasted(confirmed: true))
     #expect(stage.fixture.world.inserted == ["One."])
+  }
+
+  /// A panel that asks for a place, because the first one has changed.
+  private func asking(_ desk: CommandAppClicksDesk, _ drafts: String...) async throws -> Stage {
+    let stage = Stage(clicks: desk.clicks)
+    for draft in drafts { await stage.ready(draft) }
+    desk.click()
+    #expect(!desk.isReturnClaimed, "No place is asked for")
+    stage.fixture.world.title = "random"
+    stage.press(kVK_Return)
+    await stage.fixture.wait("refusal") { stage.session?.placeMismatch == .otherTitle }
+    await stage.settle()
+    try #require(stage.session?.asksForPlace == true)
+    return stage
+  }
+
+  /// The panel never takes the keyboard because of a click elsewhere, not even to paste.
+  @Test func theKeyboardStaysWithTheClickedAppAndReturnPastesThere() async throws {
+    let desk = CommandAppClicksDesk()
+    let stage = try await asking(desk, "One.")
+    defer { stage.close() }
+    let taken = stage.keyboardTaken
+    desk.click(times: 3, every: 0.3)
+    desk.pass(20)
+    #expect(stage.keyboardTaken == taken)
+    #expect(desk.pressReturn())
+    await stage.fixture.reach(.pasted(confirmed: true))
+    #expect(stage.fixture.world.inserted == ["One."])
+    #expect(!desk.isReturnClaimed)
+    desk.click()
+    #expect(!desk.isReturnClaimed && stage.keyboardTaken == taken)
+  }
+
+  @Test func returnAfterAClickNeverPastesIntoAPasswordField() async throws {
+    let desk = CommandAppClicksDesk()
+    let stage = try await asking(desk, "One.")
+    defer { stage.close() }
+    let password = ScriptedAXElement(role: "AXTextField", subrole: "AXSecureTextField")
+    stage.fixture.world.app.focus = (.success, password)
+    desk.click()
+    #expect(desk.pressReturn())
+    await stage.fixture.wait("refusal") { stage.session?.placeMismatch == .secureField }
+    #expect(stage.fixture.world.inserted.isEmpty)
+  }
+
+  /// Without text there is nothing to paste, and no place is asked for.
+  @Test func anEmptiedDraftClaimsNothingAndARestoredOneDoes() async throws {
+    let desk = CommandAppClicksDesk()
+    let stage = try await asking(desk, "One.", "Two.")
+    defer { stage.close() }
+    let command = try #require(stage.fixture.controller)
+    desk.click()
+    #expect(desk.isReturnClaimed)
+    command.edit("")
+    await stage.settle()
+    #expect(!desk.isReturnClaimed)
+    desk.click()
+    #expect(!desk.isReturnClaimed)
+    // Typed anew.
+    command.edit("Three.")
+    await stage.settle()
+    desk.click()
+    #expect(desk.isReturnClaimed)
+    // Closed on an emptied draft, opened again, and back to one with text.
+    command.edit("")
+    command.close()
+    #expect(!desk.isReturnClaimed)
+    command.reopen()
+    await stage.settle()
+    desk.click()
+    #expect(!desk.isReturnClaimed)
+    command.undo()
+    await stage.settle()
+    try #require(stage.session?.asksForPlace == true)
+    desk.click()
+    #expect(desk.isReturnClaimed)
+  }
+
+  /// What `DictationViewModel` calls when a dictation or Paste Last begins.
+  @Test func returnIsGivenBackWhenADictationBegins() async throws {
+    let desk = CommandAppClicksDesk()
+    let stage = try await asking(desk, "One.")
+    defer { stage.close() }
+    let taken = stage.keyboardTaken
+    desk.click()
+    #expect(desk.isReturnClaimed)
+    stage.fixture.controller.yieldKeyboard()
+    #expect(!desk.isReturnClaimed)
+    desk.pass(10)
+    #expect(stage.keyboardTaken == taken && stage.fixture.world.inserted.isEmpty)
+  }
+
+  /// An input method has a word open in the draft, but the keyboard is in the other app.
+  @Test func aWordLeftOpenInTheDraftDoesNotStopThePaste() async throws {
+    let desk = CommandAppClicksDesk()
+    let stage = try await asking(desk, "One.")
+    defer { stage.close() }
+    let text = try #require(stage.textView)
+    stage.window.makeFirstResponder(text)
+    text.setMarkedText(
+      "に", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: NSNotFound, length: 0)
+    )
+    try #require(text.hasMarkedText())
+    desk.click()
+    #expect(desk.pressReturn())
+    await stage.fixture.reach(.pasted(confirmed: true))
+    #expect(stage.fixture.world.inserted.count == 1)
   }
 
   @Test func anotherDraftByClickAndByKey() async throws {

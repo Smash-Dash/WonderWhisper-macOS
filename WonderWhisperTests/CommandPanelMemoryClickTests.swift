@@ -12,9 +12,11 @@ struct CommandPanelMemoryClickTests {
   typealias Stage = CommandPanelClickTests.Stage
 
   /// Three earlier sessions, newest first "Three.", "Two.", "One.", and a draft on screen.
-  private static func withRecent() async throws -> (CommandUseFixture, Stage) {
+  private static func withRecent(
+    clicks: CommandAppClicks? = nil
+  ) async throws -> (CommandUseFixture, Stage) {
     let fixture = try await CommandUseFixture()
-    let stage = Stage(fixture.command)
+    let stage = Stage(fixture.command, clicks: clicks)
     for draft in ["One.", "Two.", "Three."] {
       await stage.ready(draft)
       fixture.controller.close()
@@ -102,6 +104,30 @@ struct CommandPanelMemoryClickTests {
     stage.press(kVK_Return)
     await stage.fixture.reach(.pasted(confirmed: true))
     #expect(stage.fixture.world.inserted == ["Two."])
+  }
+
+  /// The keyboard is in another app, and the draft is under the list.
+  @Test func returnAfterAClickElsewherePastesNoDraftThatIsUnderTheList() async throws {
+    let desk = CommandAppClicksDesk()
+    let (fixture, stage) = try await Self.withRecent(clicks: desk.clicks)
+    defer { stage.close(); fixture.remove() }
+    let recent = fixture.controller.recent
+    stage.press(kVK_ANSI_Y, "y", .command)
+    await Self.rows(stage)
+    stage.press(kVK_Return)
+    await stage.fixture.wait("the session") { stage.session?.draft == "Three." }
+    await stage.settle()
+    try #require(stage.session?.asksForPlace == true)
+    stage.press(kVK_ANSI_Y, "y", .command)
+    await Self.rows(stage)
+    desk.click()
+    #expect(desk.pressReturn())
+    await stage.settle()
+    #expect(!recent.isOpen && stage.fixture.world.inserted.isEmpty)
+    #expect(stage.session?.state == .ready)
+    #expect(desk.pressReturn())
+    await stage.fixture.reach(.pasted(confirmed: true))
+    #expect(stage.fixture.world.inserted == ["Three."])
   }
 
   @Test func escapeAndAClickBesideTheListCloseOnlyTheList() async throws {

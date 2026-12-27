@@ -769,6 +769,12 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   app they name), learns after a paste in fixed words and opens earlier sessions. Deleting a
   History entry says when a session goes with it. `eval-command-mode.sh --memory-only` tests it live.
   Quitting keeps the open session and waits for what is on its way to History.
+- 2026-12-27 (#236) While the Command panel asks for a place, a click in another app no longer
+  brings the keyboard back to the panel: it stays with that app, and only Return is claimed, to
+  paste there. The claim ends with typing, a password field, a dictation, another app in front, or
+  30 seconds after the last click.
+  New `CommandAppClicks` and `CommandReturnKey`. The panel's outline takes no clicks
+  (`surfaceOutline`): as a plain overlay it can take those for the buttons on macOS 26.
 - 2026-12-27 (#227) The Memory page under Set up shows what Command Mode remembers, by app, with
   the words each memory was learnt from. Memories can be added, edited, limited to an app, pinned,
   deleted and exported; "Learn from my changes" is stored for the learning step that follows

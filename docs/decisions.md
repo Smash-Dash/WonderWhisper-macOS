@@ -22,6 +22,17 @@ in [spec.md](spec.md).
 | An earlier session is only pasted with "Paste here" | Look for its old window | The old place can look the same and be another conversation. |
 | An earlier draft needs words such as "like the one I sent" | Any mention of a sent message | "Did you get the email I sent yesterday?" is text to write. |
 
+## 2026-12-27: The keyboard after a click in another app (Command Mode, issue #236)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| The panel never takes the keyboard back because of a click | 150 ms after each click; once the double-click time has passed | The first took it from whoever typed right after a click: of 6 letters 3 to 5 went into the draft. The second needs to see the keys, and while a password is typed the system shows them to nobody: the rest of the password would have gone into the draft. |
+| Only Return and Enter are claimed, as a system shortcut, from the click on | Let the app have them; an event tap | A Return after the click would put a new line into the app. A shortcut catches only the keys it names, a tap sees them all. |
+| The claim ends with the first sign that Return is meant for something else, and with secure input | Keep it until the paste | A Return in another app, a form or a dictation would paste the draft there. |
+| The claim also ends 30 seconds after the last click or selecting key, sleep included | No limit; listen for sleep, lock, Spaces and user switches | Not everything shows, and a list of notifications is never complete. A Return much later is hardly meant for the panel. |
+| Return pastes only while the app whose window was clicked is in front; if that app is not known, nothing is claimed | Take the app that is in front | After a click on Spotlight or a menu bar item, the draft would go to the app behind it. |
+| Esc and the ⌘ keys go to the app until the panel is clicked | Claim them too | They mean something in every app. |
+
 ## 2026-12-27: The Memory page (issue #227)
 
 | Choice | Rejected | Why |

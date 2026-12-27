@@ -20,7 +20,7 @@ final class CommandPanelController: CommandPanelPresenting {
   /// Has VoiceOver say something.
   private let announce: @MainActor (String, NSPanel) -> Void
   let window = CommandPanelWindow()
-  private var clickMonitor: Any?
+  private let clicks: CommandAppClicks
   private var announced: CommandSession.State?
   private var shownSession: Int?
   private var cancellables: Set<AnyCancellable> = []
@@ -32,7 +32,8 @@ final class CommandPanelController: CommandPanelPresenting {
     makeKey: @escaping (NSPanel) -> Void = { $0.makeKey() },
     announce: @escaping @MainActor (String, NSPanel) -> Void = {
       CommandPanelController.announce($0, in: $1)
-    }
+    },
+    clicks: CommandAppClicks? = nil
   ) {
     self.commandMode = commandMode
     self.shortcut = shortcut
@@ -40,6 +41,7 @@ final class CommandPanelController: CommandPanelPresenting {
     self.orderFront = orderFront
     self.makeKey = makeKey
     self.announce = announce
+    self.clicks = clicks ?? CommandAppClicks()
     window.onAction = { [weak self] in self?.perform($0) }
     window.onListKey = { [weak self] in self?.listKey($0) == true }
     commandMode.panel = self
@@ -85,6 +87,8 @@ final class CommandPanelController: CommandPanelPresenting {
   }
 
   func releaseKeyboard() {
+    // Return as well: what needs the keyboard, such as a dictation, goes to the app in front.
+    clicks.release()
     guard window.isKeyWindow else { return }
     // Only a window that leaves the screen gives the keyboard back to the app behind it.
     window.orderOut(nil)
@@ -92,7 +96,7 @@ final class CommandPanelController: CommandPanelPresenting {
   }
 
   func hide() {
-    stopWatchingClicks()
+    clicks.stop()
     window.orderOut(nil)
   }
 
@@ -167,7 +171,7 @@ final class CommandPanelController: CommandPanelPresenting {
     if window.isVisible, commandMode.session?.asksForPlace == true {
       watchClicks()
     } else {
-      stopWatchingClicks()
+      clicks.stop()
     }
     guard state != announced else { return }
     announced = state
@@ -215,22 +219,22 @@ final class CommandPanelController: CommandPanelPresenting {
     return nil
   }
 
-  /// While the panel asks for a place, a click into another app is the answer. The keyboard then
-  /// comes back here, so that Return pastes there.
+  /// While the panel asks for a place, a click into another app is the answer, and Return pastes
+  /// there. The keyboard stays with that app, before and after.
   private func watchClicks() {
-    guard clickMonitor == nil, !AppConfig.runsHeadless else { return }
-    clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
-      Task { @MainActor in
-        try? await Task.sleep(nanoseconds: 150_000_000)
-        guard let self, self.clickMonitor != nil else { return }
-        self.takeKeyboard()
+    clicks.start { [weak self] in
+      guard let self else { return }
+      // Return belongs to an input method while it is composing a word in the draft. One that was
+      // left there does not count.
+      if window.isKeyWindow, window.isComposing {
+        clicks.release()
+      } else if commandMode.recent.isOpen {
+        // The draft is under the list. The next Return pastes it, once it can be seen.
+        commandMode.recent.close()
+      } else {
+        perform(.paste)
       }
     }
-  }
-
-  private func stopWatchingClicks() {
-    if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
-    clickMonitor = nil
   }
 
   // MARK: - Place on screen
@@ -319,7 +323,7 @@ struct CommandPanelRoot: View {
         )
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
         .onChange(of: session.state, initial: true) { _, state in onState(state) }
-        .onChange(of: session.placeMismatch) { onState(session.state) }
+        .onChange(of: session.asksForPlace) { onState(session.state) }
         .onChange(of: session.lookup?.state) { _, lookup in onLookup(lookup) }
         .onChange(of: commandMode.memory?.notice) { _, notice in onMemory(notice) }
         .onChange(of: commandMode.recent.selection) { onSelection() }

@@ -396,7 +396,7 @@ struct CommandPanelView: View {
     }
     .padding(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
     .frame(height: Self.footerHeight)
-    .overlay(alignment: .top) { Colors.hairline.frame(height: 1) }
+    .overlay(alignment: .top) { Colors.hairline.frame(height: 1).allowsHitTesting(false) }
   }
 
   private func control(_ action: CommandPanelAction, key: CommandPanelContent.Key) -> some View {

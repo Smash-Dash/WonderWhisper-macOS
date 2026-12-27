@@ -264,6 +264,20 @@ started, only when the user says so.
   title does not count as a difference. A paste is sent once and never repeated. It counts as
   confirmed only when the text is seen in the field that was checked; in any other case, and in an
   app that does not show its fields, the panel says the paste could not be confirmed.
+- While the panel asks for a place, a click into another app is the answer. The keyboard stays with
+  that app: the panel never takes it back because of a click, however the place is selected and
+  whatever is typed. Only Return and Enter belong to the panel from the click on, so Return pastes
+  there, up to 30 seconds after the last click or selecting key (during a drag it does nothing). Esc and the ⌘ keys belong to the
+  app until the panel is clicked. ⌘A, the arrow keys, Home, End and the page keys still select. Any
+  other key means that the person works in the app, and gives Return back to it until the next
+  click. So do a window of WonderWhisper that gets the keyboard, an ordinary dictation or Paste
+  Last, another app or the lock screen in front, and an emptied draft.
+- Return pastes only into the app that was clicked. After a click on something that never comes to
+  the front (Spotlight, the menu bar, a notification, the Dock) it pastes nothing.
+- With the list of earlier sessions open over the draft, the first such Return only closes the list.
+- While a password is typed (secure input), Return is never claimed and nothing is pasted.
+- While the keyboard is in the panel and an input method is composing a word in the draft, Return
+  finishes that word.
 - Keys typed after Return belong after the text: they are held until it is in, for a fraction of a
   second and never longer than 1.5 seconds, and then go to the app in the order they were typed. A
   second Return straight after the first is dropped. Nothing is held at any other time. If the
