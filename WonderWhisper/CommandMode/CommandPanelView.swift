@@ -45,10 +45,10 @@ struct CommandPanelView: View {
     .fixedSize(horizontal: false, vertical: true)
     .background(Colors.surface)
     .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.panel, style: .continuous))
-    .overlay {
-      RoundedRectangle(cornerRadius: DesignTokens.Radius.panel, style: .continuous)
-        .strokeBorder(Colors.border, lineWidth: 1)
-    }
+    .surfaceOutline(
+      RoundedRectangle(cornerRadius: DesignTokens.Radius.panel, style: .continuous),
+      Colors.border, lineWidth: 1
+    )
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Command Mode")
   }
@@ -299,7 +299,7 @@ struct CommandPanelView: View {
     }
     .padding(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
     .frame(height: Self.footerHeight)
-    .overlay(alignment: .top) { Colors.hairline.frame(height: 1) }
+    .overlay(alignment: .top) { Colors.hairline.frame(height: 1).allowsHitTesting(false) }
   }
 
   private func control(_ action: CommandPanelAction, key: CommandPanelContent.Key) -> some View {

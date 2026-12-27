@@ -731,6 +731,12 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-27 (#236) While the Command panel asks for a place, a click in another app no longer
+  brings the keyboard back to the panel: it stays with that app, and only Return is claimed, to
+  paste there. The claim ends with typing, a password field, a dictation, another app in front, or
+  30 seconds after the last click.
+  New `CommandAppClicks` and `CommandReturnKey`. The panel's outline takes no clicks
+  (`surfaceOutline`): as a plain overlay it can take those for the buttons on macOS 26.
 - 2026-12-27 (#227) The Memory page under Set up shows what Command Mode remembers, by app, with
   the words each memory was learnt from. Memories can be added, edited, limited to an app, pinned,
   deleted and exported; "Learn from my changes" is stored for the learning step that follows
