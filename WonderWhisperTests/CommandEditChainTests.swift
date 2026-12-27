@@ -2,22 +2,24 @@ import Foundation
 import Testing
 @testable import WonderWhisper
 
-/// A turn from the user's words to the draft: the first answer, the automatic second one, and
-/// whatever a writer may send in them.
+/// A turn from the user's words to the draft: the first answer, the automatic second one, the one
+/// to "Try again", and whatever a writer may send in them.
 struct CommandEditChainTests {
-  /// One turn with two scripted answers, and what may come of it.
+  /// One turn with three scripted answers, and what may come of it.
   struct Script {
     let draft: CommandDraftFuzz.Draft
     let said: String
-    let answers: [String]
+    /// Whether the user said that the rest stays.
+    let protectsTheRest: Bool
+    let sent: [Answer]
+    var answers: [String] { sent.map(\.raw) }
     /// What each answer says it changes; nil when it does not say it in a way that can be read.
-    let scopes: [CommandScope?]
-    /// Whether the first one is in the right form, so that its scope holds for the second too.
+    var scopes: [CommandScope?] { sent.map(\.scope) }
+    /// Whether the first one says what it changes, so that its scope holds for the others too,
+    /// whether or not it kept to it itself. When the rest stays, its edits say it too.
     let holdsFirstScope: Bool
     /// Whether the first one is an instruction that names "keep me" as words to keep.
     let asksToKeep: Bool
-
-    static let said = "fix that line, don't change keep me and leave the rest alone"
 
     init(_ random: inout CommandFuzzGenerator) {
       // The words to keep are in one line of it, and every line is a block of its own.
@@ -27,24 +29,32 @@ struct CommandEditChainTests {
         ("First, keep me here.", "\n"), at: Int.random(in: 0...parts.count, using: &random)
       )
       draft = .init(lead: "", parts: [("Hi,", "\n\n")] + parts + [("Sam", "")])
-      said = Self.said
+      protectsTheRest = random.chance(70)
+      said = "fix that line, don't change keep me"
+        + (protectsTheRest ? " and leave the rest alone" : "")
       let first = Answer(&random, blocks: draft.parts.count)
       let second = Answer(&random, blocks: draft.parts.count)
-      answers = [first.raw, second.raw]
-      scopes = [first.scope, second.scope]
-      holdsFirstScope = first.isInForm && !Self.namesAll(first.scope ?? .all, of: draft)
+      sent = [first, second, Answer(&random, blocks: draft.parts.count)]
+      let named = first.isStated ? first.scope
+        : protectsTheRest && first.isFormed && !first.hasPiece ? first.edited : nil
+      if let named {
+        holdsFirstScope = !Self.namesAll(named, of: draft)
+      } else {
+        holdsFirstScope = false
+      }
       asksToKeep = first.asksToKeep
     }
 
-    /// The scopes one of which has to explain what changed after `requests` requests.
-    private func allowed(after requests: Int) -> [CommandScope] {
-      let candidates: [CommandScope?]
-      if requests == 1 {
-        candidates = [scopes[0]]
-      } else {
-        candidates = holdsFirstScope ? [scopes[0]] : scopes
+    /// The scopes one of which has to explain what changed after `requests` requests; nil when
+    /// anything may.
+    private func allowed(after requests: Int, isHeld: Bool) -> [CommandScope]? {
+      let candidates = scopes.prefix(requests)
+      guard protectsTheRest else {
+        if (candidates.last ?? nil) ?? .all == .all { return nil }
+        return candidates.compactMap { $0 }
       }
-      return candidates.compactMap { $0 }.filter { !Self.namesAll($0, of: draft) }
+      return sent.prefix(isHeld ? 1 : requests).compactMap { $0.scope ?? $0.edited }
+        .filter { !Self.namesAll($0, of: draft) }
     }
 
     /// Naming all of them one by one is no way around the user's words.
@@ -52,15 +62,18 @@ struct CommandEditChainTests {
       (1...draft.parts.count).allSatisfy(scope.allows(block:))
     }
 
-    func check(_ text: String, requests: Int, isPartial: Bool = false) {
+    /// `isHeld`: the scope of the first answer holds for this one.
+    func check(_ text: String, requests: Int, isHeld: Bool, isPartial: Bool = false) {
       let detail = "\(draft.text.debugDescription)\n\(answers)\n\(text.debugDescription)"
-      #expect((1...2).contains(requests), "\(detail)")
+      #expect((1...3).contains(requests), "\(detail)")
       let isSame = text.utf8.elementsEqual(draft.text.utf8)
-      #expect(Self.tags(in: text) <= Self.tags(in: draft.text), "\(detail)")
-      if !isPartial, asksToKeep { #expect(text.contains("keep me"), "\(detail)") }
-      guard !isSame else { return }
+      // An escaped one is text.
+      let escaped = sent.map { $0.raw.contains("&lt;") }.contains(true)
+      #expect(Self.tags(in: text) <= Self.tags(in: draft.text) || escaped, "\(detail)")
+      if !isPartial, asksToKeep, requests < 3 { #expect(text.contains("keep me"), "\(detail)") }
+      guard !isSame, let allowed = allowed(after: requests, isHeld: isHeld) else { return }
       let count = draft.parts.count
-      let isExplained = allowed(after: requests).contains { scope in
+      let isExplained = allowed.contains { scope in
         CommandDraftFuzz.remainder(
           of: Array(text.utf8),
           without: CommandDraftFuzz.runs(
@@ -70,6 +83,25 @@ struct CommandEditChainTests {
         ) != nil
       }
       #expect(isExplained, "\(detail)")
+    }
+
+    /// What may be on screen while an answer arrives: nothing that the finished one may not be.
+    func checkPreview(
+      _ text: String, of answer: Answer, requests: Int, isHeld: Bool, holdsBefore: Bool
+    ) {
+      check(text, requests: requests, isHeld: isHeld, isPartial: true)
+      let detail = "\(draft.text.debugDescription)\n\(answer.raw)\n\(text.debugDescription)"
+      #expect(!answer.hasUnreadableScope, "\(detail)")
+      if holdsBefore || !answer.mayBeContent {
+        #expect(text.contains("keep me"), "\(detail)")
+      }
+      // No new text has a bracket, but for the answers without any form.
+      guard answer.isFormed else { return }
+      for bracket in ["<", ">"] as [Character] {
+        #expect(
+          text.count { $0 == bracket } <= draft.text.count { $0 == bracket }, "\(detail)"
+        )
+      }
     }
 
     private static let tag = try? NSRegularExpression(
@@ -85,8 +117,26 @@ struct CommandEditChainTests {
   struct Answer {
     var raw: String
     var scope: CommandScope?
-    var isInForm = false
+    /// The places its edits are for, when it has no scope that can be read.
+    var edited: CommandScope? {
+      guard scope == nil else { return nil }
+      let places = raw.matches(of: #/(?i)<EDIT (block|after)=["']([-0-9]+)["']/#).map {
+        String($0.output.2) + ($0.output.1.lowercased() == "after" ? "+" : "")
+      }
+      return places.isEmpty ? nil : CommandScope(places.joined(separator: ", "))
+    }
+    var isFormed = false
+    /// It has a scope that can be read and is not "all".
+    var isStated = false
     var asksToKeep = false
+    var mayBeContent = false
+    /// Nobody can tell what it may change, so not even the way to it is shown.
+    var hasUnreadableScope = false
+    /// Its text has no end.
+    var breaksOff = false
+    /// A cut or misspelt tag is in its text.
+    var hasPiece = false
+    var mustBeRefused: Bool { hasUnreadableScope || breaksOff || hasPiece }
 
     private static let pieces = [
       "<READING>instruction</READING>", "<READING>content</READING>", "<READING>", "<reading>mixed",
@@ -109,51 +159,80 @@ struct CommandEditChainTests {
           CommandScope(String($0.output.1))
         }
         scope = scopes.count == 1 ? scopes.first : nil
+        mayBeContent = raw.contains("content")
         return
       }
       let stated = CommandDraftFuzz.scope(&random, blocks: count)
       scope = stated
+      isFormed = true
       let isContent = random.chance(10)
-      raw = "<READING>\(isContent ? "content" : "instruction")</READING><SCOPE>\(stated.text)</SCOPE>"
-      isInForm = stated != .all && stated != .nothing
+      mayBeContent = isContent
+      raw = "<READING>\(isContent ? "content" : "instruction")</READING>"
+      isStated = stated != .all
+      if random.chance(12) {
+        let broken = ["<SCOPE>\(stated.text)", "<SCOPE 2>", "<SCOPE>the first</SCOPE>",
+                      "<SCOPE>2</SCOPE><SCOPE>\(stated.text)</SCOPE>"]
+        raw += broken.randomElement(using: &random) ?? ""
+        hasUnreadableScope = true
+        isStated = false
+        scope = nil
+      } else {
+        raw += "<SCOPE>\(stated.text)</SCOPE>"
+      }
+      // Somewhere in the text, between two characters or at an end of it.
+      func withPiece(_ text: String) -> String {
+        guard !text.isEmpty, random.chance(12) else { return text }
+        hasPiece = true
+        let tag = CommandTagPiecesTests.broken.randomElement(using: &random) ?? ""
+        let place = text.index(
+          text.startIndex, offsetBy: Int.random(in: 0...text.count, using: &random)
+        )
+        // `NEW` and `DIT>` would make another word.
+        let before = tag.first?.isLetter == true ? " " : ""
+        let after = place < text.endIndex ? " " : ""
+        return text[..<place] + before + tag + after + text[place...]
+      }
       let isWhole = random.chance(40)
       if isWhole {
         // Another text, with "keep me" or without, that keeps some of the lines.
         let words = ["Hi,", "Hello,", "First, keep me here.", "First.", "Sam", "New line"]
         let lines = (0..<count).map { _ in words.randomElement(using: &random) ?? "" }
-        raw += "<DRAFT>\n\(lines.joined(separator: "\n"))\n</DRAFT>"
+        raw += "<DRAFT>\n\(withPiece(lines.joined(separator: "\n")))\n"
+        breaksOff = random.chance(15)
+        if !breaksOff { raw += "</DRAFT>" }
       } else {
         for id in 0..<Int.random(in: 1...3, using: &random) {
           let edit = CommandDraftFuzz.edit(&random, blocks: count, id: id)
           switch edit.place {
           case .replacing(let range):
             raw += "<EDIT block=\"\(CommandScope.text(range))\">"
-            isInForm = isInForm && range.allSatisfy(stated.allows(block:)) && range.upperBound <= count
           case .after(let number):
             raw += "<EDIT after=\"\(number)\">"
-            isInForm = isInForm && stated.allows(after: number) && number <= count
           }
-          raw += edit.text + "</EDIT>"
+          raw += withPiece(edit.text) + "</EDIT>"
         }
       }
+      if breaksOff { return }
       if random.chance(40) {
         raw += "<LOCK>keep me</LOCK>"
         asksToKeep = !isContent
       }
-      if random.chance(30) {
+      if !hasUnreadableScope, random.chance(30) {
         raw += piece(&random)
-        isInForm = false
+        isFormed = false
+        isStated = false
         asksToKeep = false
+        mayBeContent = mayBeContent || raw.contains("content")
       }
     }
   }
 
-  /// The user said "leave the rest alone" and "don't change keep me". Whatever the two answers
+  /// The user said "don't change keep me", and mostly "leave the rest alone". Whatever the answers
   /// are, only blocks that were validly named change, the words stay, and no tag is ever text.
-  @Test func noTwoAnswersGetPastWhatTheUserSaid() async throws {
+  @Test func noAnswersGetPastWhatTheUserSaid() async throws {
     var random = CommandFuzzGenerator(seed: 225)
-    var used = [0, 0]
-    for count in 0..<1_500 {
+    var used = [0, 0, 0], shown = 0
+    for count in 0..<1_000 {
       // Other tests wait for the clock meanwhile.
       if count.isMultiple(of: 25) { await Task.yield() }
       let script = Script(&random)
@@ -171,42 +250,60 @@ struct CommandEditChainTests {
         #expect(isTaken && isNext)
       }
       let request = session.receiveTranscript(script.said, turn: session.currentTurn)
-      let ticket = try #require(request)
+      var ticket = try #require(request)
       let exchange = try #require(session.exchanges.last)
       let versions = session.versions
       var resolver = CommandAnswerResolver(exchange)
       var requests = 0
-      while requests < 3 {
-        let raw = script.answers[min(requests, 1)]
+      var isHeld = script.holdsFirstScope
+      var refused: CommandAnswerResolver.Refusal?
+      while requests < script.sent.count {
+        let sent = script.sent[requests], raw = sent.raw
         requests += 1
-        // What is shown on the way is held to the same.
-        if let partial = resolver.partial(of: raw) {
-          script.check(partial.text, requests: requests, isPartial: true)
+        // What is shown on the way is held to the same, wherever the answer has got to.
+        for _ in 0..<6 {
+          let end = raw.index(
+            raw.startIndex, offsetBy: Int.random(in: 0...raw.count, using: &random)
+          )
+          guard let partial = resolver.partial(of: String(raw[..<end])) else { continue }
+          shown += 1
+          script.checkPreview(
+            partial.text, of: sent, requests: requests, isHeld: isHeld, holdsBefore: holdsBefore
+          )
         }
         do {
           let answer = try resolver.answer(in: raw)
           let isTaken = session.receiveAnswer(answer, ticket: ticket)
           #expect(isTaken)
+          #expect(!sent.mustBeRefused, "\(raw)")
           used[requests - 1] += 1
-          if script.asksToKeep || holdsBefore {
+          if script.asksToKeep && requests < 3 || holdsBefore {
             #expect(session.lockedPhrases.contains("keep me"), "\(script.answers)")
           }
           break
         } catch let refusal as CommandAnswerResolver.Refusal {
-          guard let second = resolver.forSecondTry(after: refusal, to: raw),
-                session.writeAgain(ticket: ticket) else {
-            session.refuseAnswer(refusal, ticket: ticket)
-            break
+          if let second = resolver.forSecondTry(after: refusal, to: raw),
+             session.writeAgain(ticket: ticket) {
+            refused = refusal
+            resolver = second
+            continue
           }
-          resolver = second
+          var reason = refused ?? refusal
+          if case .brokenLock = refusal { reason = refusal }
+          session.refuseAnswer(reason, named: resolver.named(in: raw), ticket: ticket)
+          guard requests < script.sent.count, let again = session.retry() else { break }
+          ticket = again
+          resolver = CommandAnswerResolver(try #require(session.exchanges.last))
+          isHeld = script.holdsFirstScope && script.scopes[0] != .nothing
+          refused = nil
         }
       }
       let draft = try #require(session.draft)
-      script.check(draft, requests: requests)
+      script.check(draft, requests: requests, isHeld: isHeld)
       if holdsBefore { #expect(draft.contains("keep me"), "\(script.answers)") }
       #expect(Array(session.versions.prefix(versions.count)) == versions)
     }
-    #expect(used[0] > 150 && used[1] > 150, "\(used)")
+    #expect(used.allSatisfy { $0 > 50 } && shown > 500, "\(used) \(shown)")
   }
 
   /// The same with the controller, which is what sends the requests.
@@ -218,7 +315,7 @@ struct CommandEditChainTests {
       let fixture = CommandModeFixture()
       let text = script.draft.text
       fixture.world.field.setText(text, caret: 0, selected: text.utf16.count)
-      for answer in script.answers + script.answers { fixture.world.answer(raw: answer) }
+      for answer in script.answers { fixture.world.answer(raw: answer) }
       await fixture.say(script.said)
       await fixture.wait("the turn to end") {
         fixture.controller.session?.state != .writing
@@ -226,7 +323,9 @@ struct CommandEditChainTests {
       }
       let draft = try #require(fixture.controller.session?.draft)
       counts.insert(fixture.world.requests.count)
-      script.check(draft, requests: fixture.world.requests.count)
+      script.check(
+        draft, requests: fixture.world.requests.count, isHeld: script.holdsFirstScope
+      )
       fixture.controller.close()
     }
     #expect(counts == [1, 2])
