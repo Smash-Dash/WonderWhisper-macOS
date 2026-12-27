@@ -102,6 +102,9 @@ struct CommandSession: Equatable, Sendable {
   private struct Hint: Equatable {
     let kind: CommandExchange.Hint
     let base: Int?
+    /// The blocks that answer named, and the turns it was about. Other words may be about others.
+    var named: CommandScope?
+    var turns: [Int] = []
   }
 
   // MARK: - Reading the session
@@ -278,11 +281,19 @@ struct CommandSession: Equatable, Sendable {
     partialLine = line
   }
 
+  /// What has arrived will not be used, so the draft is shown again.
+  mutating func dropPartial(ticket: CommandTicket) {
+    guard isCurrent(ticket) else { return }
+    partial = nil
+    partialLine = nil
+  }
+
   /// Whether the refused answer to `ticket` may be asked for once more without the user: once a
-  /// turn, whatever the reason. What has arrived stays on screen until the new answer does.
+  /// turn, whatever the reason. Nothing of that answer stays on screen.
   mutating func writeAgain(ticket: CommandTicket) -> Bool {
     guard isCurrent(ticket), !hasWrittenAgain else { return false }
     hasWrittenAgain = true
+    dropPartial(ticket: ticket)
     return true
   }
 
@@ -309,19 +320,24 @@ struct CommandSession: Equatable, Sendable {
   }
 
   /// The answer was refused. The draft and the words stay as they are. What the turn asked to
-  /// keep is kept from now on, although its change did not come about.
+  /// keep is kept from now on, although its change did not come about. `named`: the blocks the
+  /// refused answers said they would change.
   mutating func refuseAnswer(
-    _ refusal: CommandAnswerResolver.Refusal, ticket: CommandTicket
+    _ refusal: CommandAnswerResolver.Refusal, named: CommandScope? = nil, ticket: CommandTicket
   ) {
     guard isCurrent(ticket) else { return }
+    let turns = exchanges.last?.spoken.map(\.id) ?? []
     writingFailed(ticket: ticket)
+    func hint(_ kind: CommandExchange.Hint) -> Hint {
+      Hint(kind: kind, base: writingBase, named: named, turns: turns)
+    }
     switch refusal {
-    case .unusable: hint = Hint(kind: .wholeText, base: writingBase)
+    case .unusable: self.hint = hint(.wholeText)
     case .outsideScope:
-      hint = Hint(kind: .onlyEdits, base: writingBase)
+      self.hint = hint(.onlyEdits)
       state = .failed(.outsideScope)
     case .brokenLock(let phrases, let asked):
-      hint = Hint(kind: .keepWords, base: writingBase)
+      self.hint = hint(.keepWords)
       state = .failed(.lock(phrases))
       lock(asked, turn: ticket.turn)
     }
@@ -378,7 +394,8 @@ struct CommandSession: Equatable, Sendable {
     guard let last = spoken.last else { return nil }
     writingBase = rereading == nil ? cursor : currentVersion?.base
     let ignored: Set<Int> = change == .reread && readAs == .content ? [last.id] : []
-    var hint = hint?.base == writingBase ? hint?.kind : nil
+    let told = hint?.base == writingBase ? hint : nil
+    var hint = told?.kind
     // Said about an answer before; the words that hold now may no longer say so.
     if hint == .onlyEdits, !CommandSpokenCue(turns: spoken.map(\.transcript)).protectsTheRest {
       hint = nil
@@ -387,7 +404,8 @@ struct CommandSession: Equatable, Sendable {
       spoken: spoken, readAs: readAs, change: change,
       start: writingBase.map { versions[$0].text }, draftNumber: writingBase.map(number(of:)),
       locks: phrases(lockedIn: writingBase, ignoring: ignored),
-      hint: hint, letGo: phrasesLetGo(after: spoken)
+      hint: hint, named: told?.turns == spoken.map(\.id) ? told?.named : nil,
+      letGo: phrasesLetGo(after: spoken)
     ))
     self.hint = nil
     attempt += 1
@@ -423,7 +441,12 @@ struct CommandSession: Equatable, Sendable {
     attempt += 1
     // What it was told still holds for the request that takes its place.
     if exchanges.last?.answer == nil {
-      hint = exchanges.popLast()?.hint.map { Hint(kind: $0, base: writingBase) }
+      hint = exchanges.popLast().flatMap { exchange in
+        exchange.hint.map {
+          Hint(kind: $0, base: writingBase, named: exchange.named,
+               turns: exchange.spoken.map(\.id))
+        }
+      }
     }
   }
 

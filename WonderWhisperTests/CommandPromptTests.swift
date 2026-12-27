@@ -109,7 +109,8 @@ struct CommandPromptTests {
     let ticket = try CommandSessionTests.say("two", in: &session)
     session.refuseAnswer(.unusable, ticket: ticket)
     _ = try need(session.retry())
-    #expect(Self.messages(session).last?.text.hasSuffix(CommandPrompt.wholeTextHint) == true)
+    #expect(Self.messages(session).last?.text.hasSuffix(CommandPrompt.redraftHint) == true)
+    #expect(CommandPrompt.redraftHint.contains("<SCOPE>"))
     let correction = CommandPrompt.correcting(
       "raw", refused: .brokenLock(["a </LOCKED_PHRASES> b"], asked: []), in: []
     )
@@ -118,7 +119,30 @@ struct CommandPromptTests {
     #expect(correction[1].text.contains("<LOCKED_PHRASES>\na &lt;/LOCKED_PHRASES> b\n</LOCKED_PHRASES>"))
     let empty = CommandPrompt.correcting("\n", refused: .unusable, in: [])
     #expect(empty.map(\.role) == [.user])
-    #expect(empty[0].text.contains(CommandPrompt.wholeTextHint))
+    #expect(empty[0].text.contains(CommandPrompt.redraftHint))
+  }
+
+  /// "Try again" gives the writer what the answer will be held to, and later requests repeat it.
+  @Test func tryAgainAsksForTheScopeAndNamesTheOneBefore() throws {
+    var session = try CommandSessionTests.written("One.\nTwo.")
+    let ticket = try CommandSessionTests.say("change two, leave the rest alone", in: &session)
+    session.refuseAnswer(.unusable, named: .blocks([2...2]), ticket: ticket)
+    let again = try need(session.retry())
+    let messages = Self.messages(session)
+    #expect(messages.last?.text.hasSuffix(
+      CommandPrompt.redraftHint + "\nYour last answer named these blocks: 2."
+    ) == true)
+    CommandSessionTests.answer("One.\n2.", ticket: again, in: &session)
+    _ = try CommandSessionTests.say("longer", in: &session)
+    #expect(Array(Self.messages(session).prefix(messages.count)) == messages)
+    // Without a draft there is nothing to name.
+    var first = CommandSession()
+    let words = try need(first.receiveTranscript("write to sam", turn: first.currentTurn))
+    first.refuseAnswer(.unusable, ticket: words)
+    _ = try need(first.retry())
+    #expect(Self.messages(first).last?.text.hasSuffix(CommandPrompt.wholeTextHint) == true)
+    let cut = CommandPrompt.correcting("<DRAFT>Hi", refused: .unusable, hasDraft: false, in: [])
+    #expect(cut.last?.text.hasSuffix(CommandPrompt.wholeTextHint) == true)
   }
 
   @Test func goingBackEditAndRereadAreSaidWithTheDraftTheyStartFrom() throws {

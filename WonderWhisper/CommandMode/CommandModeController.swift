@@ -307,10 +307,10 @@ final class CommandModeController {
           (run.record.writerSeconds ?? 0) + DictationClock.now() - started
         if case .edits = answer.form { run.timings?.isEdit = true }
         logTimings("ready")
-      } catch let refusal as CommandAnswerResolver.Refusal {
+      } catch let refused as Refused {
         guard run === self.run, !Task.isCancelled else { return }
-        AppLog.dictation.error("Command answer refused: \(refusal.name, privacy: .public)")
-        session?.refuseAnswer(refusal, ticket: ticket)
+        AppLog.dictation.error("Command answer refused: \(refused.refusal.name, privacy: .public)")
+        session?.refuseAnswer(refused.refusal, named: refused.named, ticket: ticket)
         logTimings("refused")
       } catch {
         guard run === self.run, !Task.isCancelled else { return }
@@ -321,6 +321,12 @@ final class CommandModeController {
         logTimings("writerFailed")
       }
     }
+  }
+
+  /// Why there is no answer to a turn, and the blocks the answers to it named.
+  private struct Refused: Error {
+    let refusal: CommandAnswerResolver.Refusal
+    let named: CommandScope?
   }
 
   /// The writer's answer, once the resolver has let it through. One that is refused is asked for
@@ -336,29 +342,33 @@ final class CommandModeController {
       return try resolver.answer(in: first)
     } catch let refusal as CommandAnswerResolver.Refusal {
       guard run === self.run else { throw CancellationError() }
+      let refused = Refused(refusal: refusal, named: resolver.named(in: first))
       guard let resolver = resolver.forSecondTry(after: refusal, to: first),
-            session?.writeAgain(ticket: ticket) == true else { throw refusal }
+            session?.writeAgain(ticket: ticket) == true else { throw refused }
       AppLog.dictation.log("Command answer asked for again: \(refusal.name, privacy: .public)")
       run.timings?.isSecondTry = true
       let second: String
       do {
         second = try await stream(
-          CommandPrompt.correcting(first, refused: refusal, in: messages), settings: settings,
-          resolver: resolver, ticket: ticket, run: run
+          CommandPrompt.correcting(
+            first, refused: refusal, hasDraft: resolver.hasDraft, in: messages
+          ),
+          settings: settings, resolver: resolver, ticket: ticket, run: run
         )
       } catch where !(error is CancellationError || Task.isCancelled) {
         // Why the first answer was refused still holds, and so does what the turn asked to keep.
         AppLog.dictation.error(
           "Command writer failed: \(SpeechEngineLog.describe(error), privacy: .public)"
         )
-        throw refusal
+        throw refused
       }
       do {
         return try resolver.answer(in: second)
       } catch let last as CommandAnswerResolver.Refusal {
         // A broken lock is always worth naming. Otherwise the first reason is the one to tell.
-        if case .brokenLock = last { throw last }
-        throw refusal
+        let named = resolver.named(in: second)
+        if case .brokenLock = last { throw Refused(refusal: last, named: named) }
+        throw Refused(refusal: refusal, named: named)
       }
     }
   }
@@ -374,9 +384,12 @@ final class CommandModeController {
     let raw = try await services.write(messages, settings) { text in
       guard latest.replace(with: text) else { return }
       Task { @MainActor [weak self] in
-        guard let self, run === self.run, let text = latest.take(),
-              let partial = resolver.partial(of: text) else { return }
-        self.show(partial, ticket: ticket)
+        guard let self, run === self.run, let text = latest.take() else { return }
+        switch resolver.preview(of: text) {
+        case .nothingNew: break
+        case .draft: self.session?.dropPartial(ticket: ticket)
+        case .text(let partial): self.show(partial, ticket: ticket)
+        }
       }
     }
     try Task.checkCancellation()

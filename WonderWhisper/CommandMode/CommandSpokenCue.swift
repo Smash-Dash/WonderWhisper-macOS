@@ -44,6 +44,56 @@ struct CommandSpokenCue: Sendable {
     return phrase != " " && words.contains(phrase)
   }
 
+  /// The words of `draft` the user said right after "don't change", "keep" and the like. They will
+  /// most likely be locked, long before the answer says so.
+  func namedToStay(in draft: String) -> [String] {
+    guard mayAskToKeep else { return [] }
+    let said = words.split(separator: " ").map(String.init)
+    let written = Self.wordRanges(in: draft)
+    var phrases: [String] = []
+    for index in said.indices {
+      let isNegated = index > 0 && Self.negations.contains(said[index - 1])
+      guard (isNegated ? Self.changing : Self.keepingVerbs).contains(said[index]) else { continue }
+      let rest = said[(index + 1)...].drop { Self.beforeWords.contains($0) }
+      let runs = written.indices.compactMap { start -> Range<String.Index>? in
+        let count = zip(rest, written[start...]).prefix { $0 == $1.word }.count
+        guard count > 1 || count == 1 && !Self.little.contains(written[start].word) else {
+          return nil
+        }
+        return written[start].range.lowerBound..<written[start + count - 1].range.upperBound
+      }
+      let longest = runs.max { draft[$0].count < draft[$1].count }
+      if let longest, !phrases.contains(String(draft[longest])) {
+        phrases.append(String(draft[longest]))
+      }
+    }
+    return phrases
+  }
+
+  private static func wordRanges(in text: String) -> [(word: String, range: Range<String.Index>)] {
+    var words: [(String, Range<String.Index>)] = []
+    text.enumerateSubstrings(in: text.startIndex..., options: .byWords) { _, range, _, _ in
+      words.append((plain(String(text[range])).trimmingCharacters(in: .whitespaces), range))
+    }
+    return words
+  }
+
+  private static let negations: Set<String> = ["dont", "not", "never", "without"]
+  private static let changing: Set<String> = [
+    "change", "changing", "touch", "touching", "alter", "altering", "edit", "rewrite", "reword"
+  ]
+  private static let keepingVerbs: Set<String> = [
+    "keep", "keeping", "leave", "leaving", "preserve", "protect", "retain", "lock"
+  ]
+  private static let beforeWords: Set<String> = [
+    "the", "my", "word", "words", "phrase", "name", "line", "sentence", "with"
+  ]
+  /// Words that say nothing alone.
+  private static let little: Set<String> = [
+    "it", "that", "this", "them", "these", "those", "a", "an", "in", "on", "to", "and", "or", "of",
+    "all", "any", "is", "as", "so", "me", "you", "we", "i", "out", "up", "one", "rest"
+  ]
+
   /// Whether the turn says that locked words may change.
   var allowsChange: Bool { Self.releasing.contains(where: words.contains) }
 

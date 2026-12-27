@@ -127,7 +127,9 @@ enum CommandSessionEval {
           guard let second = resolver.forSecondTry(after: refusal, to: raw),
                 session.writeAgain(ticket: ticket) else { throw refusal }
           answer = try second.answer(
-            in: try await ask(CommandPrompt.correcting(raw, refused: refusal, in: messages))
+            in: try await ask(CommandPrompt.correcting(
+              raw, refused: refusal, hasDraft: second.hasDraft, in: messages
+            ))
           )
         }
       }
