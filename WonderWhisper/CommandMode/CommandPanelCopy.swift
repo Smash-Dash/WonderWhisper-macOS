@@ -94,7 +94,7 @@ enum CommandPanelCopy {
     case .undone: return "Removed from memory."
     case .cannotUndo: return CommandMemoryCopy.cannotUndo
     case .unclearApp:
-      return "Couldn’t tell which app you meant, so this wasn’t saved. Add it on the Memory page."
+      return "Couldn’t tell where to use this, so it wasn’t saved. Add it on the Memory page."
     case .notSaved: return "Couldn’t save that to memory. Try adding it on the Memory page."
     case .notUndone: return "Couldn’t undo that change. Check the Memory page."
     case .full: return CommandMemoryCopy.full
@@ -124,8 +124,9 @@ enum CommandPanelCopy {
 
   // Settings
   static let lookupSetting = "Look up information on the web"
-  static let lookupSettingDetail = "Searches start by themselves only for words you’ve just "
-    + "spoken. For anything else, you choose “Look it up”, which sends the words in the brackets."
+  static let lookupSettingDetail = "Searches start automatically only if you’ve just asked for "
+    + "a fact and said all the main words in the brackets. Otherwise, choose “Look it up” to send "
+    + "the search words shown in brackets."
   static let lookupSettingInfo =
     "Searches go through OpenRouter and Exa. They may keep a record of your searches."
   static let screenContextDetail = "Text around the cursor and key terms from the active window."
