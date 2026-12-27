@@ -158,6 +158,50 @@ struct DictationReleaseTailTests {
     }
   }
 
+  /// One frame far below the room (a dropout) must not turn the room's own noise into speech.
+  @Test func oneStrayQuietFrameDoesNotMakeRoomNoiseSpeech() throws {
+    let noise: Float = -60
+    let all = frames([-90] + repeated(noise, 20) + repeated(speech, 50) + repeated(noise, 60),
+                     secondsBeforeRelease: 1.6)
+    let classifier = try #require(Tail.Classifier(all))
+    #expect(abs(classifier.floorDBFS - noise) < 1.1)
+    let roomFrame = Tail.Frame(start: 0, levelDBFS: noise)
+    #expect(classifier.isQuiet(roomFrame) && !classifier.isSpeech(roomFrame))
+    #expect(abs(finishTime(all) - 0.2) < 0.011)
+  }
+
+  /// A soft trailing sound well above the room is never the floor, and never quiet.
+  @Test func aSoftEndingIsNotTheFloor() throws {
+    let soft: Float = -58
+    let all = frames(repeated(room, 6) + repeated(speech, 50) + repeated(soft, 40), secondsBeforeRelease: 1.4)
+    let classifier = try #require(Tail.Classifier(all))
+    #expect(abs(classifier.floorDBFS - room) < 0.01)
+    #expect(!classifier.isQuiet(Tail.Frame(start: 0, levelDBFS: soft)))
+  }
+
+  /// Frames with a gap after every one (32 ms buffers hold one 20 ms frame) have no 100 ms to
+  /// average: the quietest frame is the floor, as before.
+  @Test func withoutAdjoiningFramesTheQuietestFrameIsTheFloor() throws {
+    let spaced = [room, -30, -64, -20, -61, -25, -62, -28, -63, -29, -66].enumerated().map {
+      Tail.Frame(start: Double($0.offset) * 0.032, levelDBFS: $0.element)
+    }
+    #expect(try #require(Tail.Classifier(spaced)).floorDBFS == room)
+  }
+
+  @Test func theEndingSaysWhyTheTailEnded() async throws {
+    func ending(_ levels: [Float], at now: TimeInterval) async throws -> Tail.Ending {
+      let ring = DictationReleaseTailFrames()
+      frames(levels, secondsBeforeRelease: 1.4).forEach(ring.append)
+      return try await Tail.waitUntilFinished(frames: ring, releasedAt: 0, clock: { now })
+    }
+    let talking = repeated(room, 20) + repeated(speech, 62)
+    let quiet = try await ending(repeated(room, 100), at: 0.2)
+    #expect(quiet.reason == .standard && abs((quiet.floorDBFS ?? 0) - room) < 0.01)
+    #expect(try await ending(talking + repeated(room, 10), at: 0.45).reason == .quiet)
+    #expect(try await ending(talking + repeated(speech, 20), at: 0.6).reason == .cap)
+    #expect(try await ending([], at: 0.2) == Tail.Ending(reason: .standard))
+  }
+
   @Test func captureHostTimeSharesTheDictationClock() {
     // Frames are stamped with the tap's host time and compared with `DictationClock` uptime.
     let hostNow = AVAudioTime.seconds(forHostTime: mach_absolute_time())
