@@ -3,6 +3,25 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-28: Transcribing while recording, and working through the release tail (issue #241)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| Cut the recording into segments that never overlap, at pauses | Overlapping windows merged by their words | A merge can drop or repeat words. With nothing overlapping there is nothing to merge. |
+| A pause of 500 ms after 8 s, else the quietest 100 ms by 28 s | Shorter segments | Each cut takes context from the engine. 28 s stays inside its 35 s window with the release tail added. |
+| A pause counts only after something was clearly louder | The noise floor alone | When the user talks from the first sample the floor is the voice, and steady sound looked like a pause. |
+| Any doubt transcribes the whole file | Repairing the one segment | The whole file is the known result. It costs time, never words. |
+| No segments for an automatic or unknown language, Japanese or Chinese | Letting each segment detect its own | A short piece can be taken for another language than the whole. |
+| Work starts once 60 ms after the stop are quiet | Decoding at the stop itself | A word still being said makes that transcript wrong for certain, and one decode runs at a time. |
+| An early transcript counts only if every sample after it is below the quiet line | Below the speech line | A level in between can be the soft end of a word. |
+| An early answer counts only for a request with the same bytes | Comparing the transcripts | Screen terms, settings or the model can change during the tail as well. |
+| The early request waits for audio loud enough on its own for the silence gate | Running the gate on part of the recording | The gate can pass or reject soft speech only on the whole recording, and a rejected clip must never leave the Mac. |
+| `asrMs` and `llmMs` are what was waited for; early work has its own fields | The full duration of each | The stages must still add up to the total. |
+| Noise floor = the quietest average of 5 adjoining frames | The quietest single frame (2026-12-08) | One stray dip put the floor far below the room, and room noise then held the tail to its 600 ms cap. |
+
+This replaces "Speculative cleanup is measured, not run" (2026-12-10) for engines with segments.
+Streaming engines still only measure.
+
 ## 2026-12-27: Command Mode uses memory and earlier sessions (issue #227)
 
 | Choice | Rejected | Why |

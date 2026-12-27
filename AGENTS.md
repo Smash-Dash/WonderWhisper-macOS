@@ -41,6 +41,13 @@ stage on that path must be added to `DictationStageTimings.stopToPasteStages`.
 `onCaptureStoppedMs` (the caller's main-actor callback, from the capture stopping to its return)
 is logged too, but the callback runs alongside transcription, so it is not one of those stages.
 
+`tailEnd` (`standard`, `quiet`, `cap`, `fixed`) and `tailFloorDbfs` say why the release tail ended.
+Work that ran beside a stage has fields of its own and is in no total (`DictationOverlapTimings`,
+issue #241): `segments` (cuts made while recording), `segmentFallback`, `overlapText` and `overlapLlm`
+(`used` or `redone`), `overlapReason` (`noQuiet`, `sound`, `unproven`, `request`, `segments`),
+`overlapStartMs` (from the stop), `overlapAsrMs` and `overlapLlmMs`. With them, `asrMs` and `llmMs`
+are only what was still waited for.
+
 Four fields say what the microphone tap delivered (`DictationTapDiagnostics`, issue #202). They
 are not stages and change no total: `tapFrames` and `tapRatesHz` (frame length and sample rate of
 the first five accepted buffers, comma separated), `tapGenerationChanges` (taps replaced by a
@@ -117,13 +124,33 @@ release tail is still running, and at capture stop, and `[Timing]` ends with `sp
 byte after the same vocabulary corrections (`-` when not measured). It only reads and logs:
 no request is made from it and nothing it reads is inserted.
 
+An on-device file engine that conforms to `DictationSegmentTranscribing` (today only
+`cohere-nano-local`) is transcribed while the user talks (issue #241). `DictationCaptureWriter`
+hands every sample it writes to a `DictationSegmentSession`, which cuts at a pause of 500 ms once a
+segment is 8 s long, or at the quietest 100 ms by 28 s (`DictationSegmenter`), and decodes one
+segment at a time. Segments never overlap and leave nothing out, so their texts are joined with a
+space and never merged. An engine error, a capped window, an empty segment that was not silent, a
+gap in the audio, a microphone change or a sample count other than the file's sets `failure`, and
+the whole file is transcribed as before. A recording without a cut, an automatic or unknown
+language, Japanese and Chinese also take that path.
+
+At the stop, `startReleaseOverlap` works beside the release tail (`DictationReleaseOverlap`): once
+60 ms are quiet it decodes the open segment and sends the cleanup, never before the stop. The early
+text is used only when every sample after it is below the tail's quiet line and nothing is missing
+(`verdict(after:)`); the early answer only when the request built afterwards is the same byte for
+byte (`DictationCleanupCall.isIdentical`). Otherwise that part is done again. The early request
+needs audio the silence gate cannot reject, and Escape cancels it. A conversation prompt and
+transcription-only sessions do nothing early. Anything that changes the cleanup request belongs in
+`DictationCleanupCall`, or a wrong early answer could be used.
+
 A hotkey dictation is a `DictationSessionMachine` session (starting, recording, stopping): the
 hotkey's prompt and ASR/LLM settings are resolved synchronously into a `DictationConfiguration`
 and applied with the recorder start in one controller step; the selected-text check runs while
 recording; a release during startup stops the session once recording; repeated stops finalise
 once. Recording continues 200 ms after release or a toggle stop (`releaseTail`); with device-bound
 capture the tail can only extend (`DictationReleaseTail`, 20 ms frame levels from the tap): up
-to 600 ms while the user is still talking, ending on 160 ms of contiguous quiet. A recorder
+to 600 ms while the user is still talking, ending on 160 ms of contiguous quiet. The noise floor it
+is judged by is the quietest average of 5 adjoining frames. A recorder
 without frame levels, or a custom tail, waits a fixed tail (`waitForFixedTail`). Every wait uses
 `DictationReleaseTail.strictSleep` (zero tolerance) and checks the monotonic clock again on
 waking, so a tail is never shorter than asked for; it can still end late on a busy Mac. Escape or cancel during that tail stops at once and inserts nothing. In `finalizeTranscript`, after the recording is
@@ -767,6 +794,12 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-28 (#241) Dictation with Cohere Nano is transcribed while the user talks, cut at pauses,
+  and the last part and the cleanup start during the release tail. They are used only when the
+  finished recording and request prove them right; any doubt transcribes the whole file as before.
+  The release tail's noise floor is the quietest 100 ms instead of the quietest 20 ms frame, so one
+  stray dip no longer runs the tail to its cap. `[Timing]` gains `tailEnd`, `tailFloorDbfs`,
+  `segments`, `segmentFallback` and the `overlap…` fields.
 - 2026-12-27 (#227) Command Mode uses its memories, saves "always …" and "never …" at once (for the
   app they name), learns after a paste in fixed words and opens earlier sessions. Deleting a
   History entry says when a session goes with it. `eval-command-mode.sh --memory-only` tests it live.
