@@ -134,6 +134,7 @@ final class CommandPanelController: CommandPanelPresenting {
     case .ready where commandMode.session?.isLookingUp == true: message = CommandPanelCopy.lookingUp
     case .ready: message = "Draft ready"
     case .failed(.writing): message = CommandPanelCopy.writerFailed
+    case .failed(.busy): message = CommandPanelCopy.writerBusy
     case .failed(.lock(let phrases)): message = CommandPanelCopy.keptWordsWouldChange(phrases)
     case .failed(.outsideScope): message = CommandPanelCopy.restWouldChange
     case .failed(.noSpeech): message = CommandPanelCopy.noSpeech

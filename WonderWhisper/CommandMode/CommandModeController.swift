@@ -394,7 +394,9 @@ final class CommandModeController {
         AppLog.dictation.error(
           "Command writer failed: \(SpeechEngineLog.describe(error), privacy: .public)"
         )
-        session?.writingFailed(ticket: ticket)
+        var isBusy = false
+        if case ProviderError.http(status: 429, _) = error { isBusy = true }
+        session?.writingFailed(ticket: ticket, isBusy: isBusy)
         logTimings("writerFailed")
       }
     }

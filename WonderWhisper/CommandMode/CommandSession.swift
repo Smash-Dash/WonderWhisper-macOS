@@ -14,6 +14,8 @@ struct CommandSession: Equatable, Sendable {
     case noSpeech
     /// The writer failed. The words are kept.
     case writing
+    /// The writer's provider takes no more requests for the moment. The words are kept.
+    case busy
     /// The writer changed these locked words twice. The words and the draft are kept.
     case lock([String])
     /// The writer changed what the user said to leave alone. The words and the draft are kept.
@@ -172,7 +174,8 @@ struct CommandSession: Equatable, Sendable {
   var canFlipReading: Bool { state == .ready && currentReading != nil }
   var canRetry: Bool {
     switch state {
-    case .failed(.writing), .failed(.stopped), .failed(.lock), .failed(.outsideScope):
+    case .failed(.writing), .failed(.busy), .failed(.stopped), .failed(.lock),
+         .failed(.outsideScope):
       return unansweredText != nil || failedReread != nil
     default: return false
     }
@@ -364,14 +367,16 @@ struct CommandSession: Equatable, Sendable {
     }
   }
 
-  mutating func writingFailed(ticket: CommandTicket) {
+  /// `isBusy`: the provider refused the request because of a rate limit.
+  mutating func writingFailed(ticket: CommandTicket, isBusy: Bool = false) {
     guard isCurrent(ticket) else { return }
+    let failure = State.failed(isBusy ? .busy : .writing)
     if let failed = exchanges.last, failed.change == .reread, let reading = failed.readAs,
        let cursor {
-      failedReread = FailedReread(version: cursor, reading: reading, state: .failed(.writing))
+      failedReread = FailedReread(version: cursor, reading: reading, state: failure)
     }
     abandonExchange()
-    state = .failed(.writing)
+    state = failure
   }
 
   /// Stops the answer being written and keeps the words.

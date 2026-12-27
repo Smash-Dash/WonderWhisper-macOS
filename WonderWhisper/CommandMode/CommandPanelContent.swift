@@ -232,6 +232,7 @@ struct CommandPanelContent: Equatable {
         ))
       case .noSpeech: notices.append(Notice(title: CommandPanelCopy.noSpeech, tone: .attention))
       case .writing: notices.append(Notice(title: CommandPanelCopy.writerFailed, tone: .failure))
+      case .busy: notices.append(Notice(title: CommandPanelCopy.writerBusy, tone: .attention))
       case .lock(let phrases):
         notices.append(Notice(
           title: CommandPanelCopy.keptWordsWouldChange(phrases), tone: .attention
