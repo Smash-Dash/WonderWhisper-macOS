@@ -68,6 +68,9 @@ extension DictationViewModel {
     if !keys.isDisjoint(with: CommandLLMPreferences.Key.all) {
       update(\.commandLLMPreferences, CommandLLMPreferences(defaults: defaults))
     }
+    if !keys.isDisjoint(with: CommandContextPreferences.Key.all) {
+      update(\.commandContextPreferences, CommandContextPreferences(defaults: defaults))
+    }
     if has("llm.temperature") { update(\.llmTemperature, double("llm.temperature", 0.2)) }
 
     // Transcription

@@ -37,12 +37,20 @@ protocol ContextAXElement {
   func isSameElement(as other: any ContextAXElement) -> Bool
   /// The title of the app's focused window; only an application element has one.
   func focusedWindowTitle() -> String?
+  /// The element this one is in. Only the window text of Command Mode walks upwards.
+  func parent() -> (any ContextAXElement)?
+  func childCount() -> Int
+  /// The children at these places; fewer when there are not that many.
+  func children(in range: Range<Int>) -> [any ContextAXElement]
 }
 
 extension ContextAXElement {
   /// Not known to be the same is not the same.
   func isSameElement(as _: any ContextAXElement) -> Bool { false }
   func focusedWindowTitle() -> String? { nil }
+  func parent() -> (any ContextAXElement)? { nil }
+  func childCount() -> Int { 0 }
+  func children(in _: Range<Int>) -> [any ContextAXElement] { [] }
 }
 
 struct LiveContextAXElement: ContextAXElement {
@@ -131,10 +139,28 @@ struct LiveContextAXElement: ContextAXElement {
     return ContextAXAnswer(error: error, value: value)
   }
 
-  func children(limit: Int) -> [any ContextAXElement] {
+  func children(limit: Int) -> [any ContextAXElement] { children(in: 0..<limit) }
+
+  func parent() -> (any ContextAXElement)? {
+    guard let value = answer(for: kAXParentAttribute as String).value,
+          CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+    // CFGetTypeID check above ensures this is an AXUIElement
+    return LiveContextAXElement(value as! AXUIElement)
+  }
+
+  func childCount() -> Int {
+    var count: CFIndex = 0
+    let error = AXUIElementGetAttributeValueCount(
+      element, kAXChildrenAttribute as CFString, &count
+    )
+    return error == .success ? count : 0
+  }
+
+  func children(in range: Range<Int>) -> [any ContextAXElement] {
+    guard !range.isEmpty else { return [] }
     var copied: CFArray?
     let error = AXUIElementCopyAttributeValues(
-      element, kAXChildrenAttribute as CFString, 0, limit, &copied
+      element, kAXChildrenAttribute as CFString, range.lowerBound, range.count, &copied
     )
     guard error == .success, let children = copied as? [AXUIElement] else { return [] }
     return children.map { LiveContextAXElement($0) }

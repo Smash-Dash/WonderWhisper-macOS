@@ -123,12 +123,13 @@ engine menu). Issue #23.
 
 - Command Mode has its own model, routing priority, reasoning and timeout, in the Command section
   of Settings → Models. Changing them never changes dictation, and the reverse.
-- Until the user chooses, it uses `moonshotai/kimi-k3.2-flash` on OpenRouter with reasoning low,
+- Until the user chooses, it uses `openai/gpt-6.2-sol` on OpenRouter with reasoning low,
   routing on Auto and a 10 second timeout. Auto asks for the provider with the lowest latency.
 - When dictation runs on a Vercel or local model, it uses dictation's model and timeout until the
   user chooses a Command model, even with an OpenRouter key saved. The picker then says "Same as
   Dictation".
-- Kimi K3.2 Flash always reasons, so Low and Medium are the only levels offered for it.
+- GPT-6.2 Sol and Kimi K3.2 Flash always reason, so Low and Medium are the only levels offered for
+  them.
 - Reprocess and Compare Models run a command with the Command settings and a dictation with the
   dictation settings.
 
@@ -155,7 +156,7 @@ engine menu). Issue #23.
 ## Command Mode
 
 Paper page "Command Mode" (Listening, Writing, Ready, Locked words, Place changed, Model failed).
-Issues #224 and #225.
+Issues #224, #225 and #226.
 
 ### Why
 
@@ -176,8 +177,9 @@ started, only when the user says so.
   that grows too long old drafts are left out until half of it remains, oldest first, never the current draft, the
   instructions or protected phrases. Rules the user edited under Command are sent as writing
   instructions; the built-in ones are not.
-- **Changing a part:** the draft goes to the model with its lines numbered. For a request about a
-  part of it the model names the lines it may change and sends only those. The app copies every
+- **Changing a part:** the draft goes to the model with a label before every line,
+  "[b4] ". A bare number is never read as a label, because it could be the one of a list item: such
+  an answer is refused. For a request about a part of the draft the model names the lines it may change and sends only those. The app copies every
   other line, its line end and the empty lines around it byte for byte. An answer that touches a
   line it did not name, a line that does not exist or an older draft is refused as a whole.
   Requests about all of the text ("shorter", "in German") get the whole text back.
@@ -195,8 +197,17 @@ started, only when the user says so.
   where it ends ("Clean text</DRAF>"). Everything else is text, however much it looks like a tag:
   "<PENDING>", "if (SCORE>10)", "<DRAF>" in the middle, HTML and code. So is a closing tag at the
   end that was in the draft before or was said. A part of the answer only ends at a closing tag in
-  the same case as its opening one: "</draft>" in a "<DRAFT>" is text. Line numbers the model copied
-  along are removed only where they are the numbers of those lines; "3| " the user wrote stays.
+  the same case as its opening one: "</draft>" in a "<DRAFT>" is text. Labels the model copied along
+  are removed only where they are the labels of those lines; "[b3] " the user wrote stays.
+- **Lines that go missing:** when edits leave nothing at all in place of a line, or add lines and
+  repeat the one next to them, and no word of the turn asks for that, the answer is asked for once
+  more. Words for removing, shortening, merging, moving, rewriting or repeating count as asking
+  ("remove the last point", "shorter", "in one line"), so such a turn stays one request. So does
+  every turn without a common English word, because nobody can tell there what was asked for. Any
+  other text in the place of a line counts as its replacement, and a line that moved, was reworded
+  or was joined to another is not missing. The second answer is taken even if it leaves out the
+  same line, and so is any answer after "Try again" once the second request is used. It is not held
+  to the lines the first one named, because those were probably the wrong ones.
 - A text that ends in the middle is refused too, also for a first draft: it is shown while it
   arrives, and asked for once more when it stops there. An answer that the provider reports as cut
   at its length limit is a failure at once, because a second one would end there too. A text is
@@ -206,7 +217,7 @@ started, only when the user says so.
 - **Kept words:** "Don't change …" and "Keep the word …" lock those exact words, or a whole line,
   for the rest of the session. They must be in the draft letter for letter; otherwise nothing is
   locked and nothing is shown. When the user does not say the words themselves ("don't change the
-  greeting") the model picks them, only from the draft as it was before the turn; a line number
+  greeting") the model picks them, only from the draft as it was before the turn; a label
   that belongs to another draft picks nothing. The panel underlines them with dots and lists them
   under the draft, each with a × that lets them go. "You can change it now" does the same for one
   of them, naming the words for those, and "you can change them all" for several. Locking and
@@ -284,10 +295,83 @@ started, only when the user says so.
   never showed. So its own Copy menu item is pressed once before the paste and the clipboard put
   back. If that copies anything, or if there is no way to tell because the app has no such menu
   item, nothing is pasted and the panel offers "Paste here", which does not ask again.
-- **When something fails** the words stay in the panel, with Try again and "Paste as spoken". A
-  recording that cannot be transcribed goes to History, where it can be run again.
-- A fact the model was not given and would have to look up is left as `[look up: …]`, and the panel
-  says so.
+- **When something fails** the words stay in the panel, with Try again and "Paste as spoken". When
+  the provider refuses the request because of a rate limit (HTTP 429), the panel says that the model
+  is busy; nothing is sent again by itself, and no other model is asked. A recording that cannot be
+  transcribed goes to History, where it can be run again.
+- **Looking up a fact:** "Insert the address of …" leaves `[look up: …]` in the draft, and the app
+  searches the web for it with a request of its own (OpenRouter's web search, with the model of
+  Command Mode). The rest of the draft is shown and can be edited meanwhile. The fact takes the
+  place of the brackets and nothing else changes; the draft keeps its number.
+  - The words in the brackets are the request: they are what is searched for, and the fact goes into
+    those brackets only. The rest of the draft, a selection, text from the screen, messages and
+    notes are not sent with them.
+  - A search starts by itself only when all of this holds; otherwise the brackets stay, with "Look
+    it up":
+    - The turn asks for a public fact ("look up", "insert the address of", "put their opening hours
+      in"). This is recognised in English. Any other turn makes one request, as before. A private
+      detail ("my address", "her number", "their home address") is no such request, and a turn that
+      says not to never starts one: "don't look it up", "no need to look up the address", "without
+      googling".
+    - Every word in the brackets was said in that same turn. Only small words that join others ("of",
+      "the", "in") may be the model's. Words from an earlier turn do not count.
+    - "My", "our", "his", "her", "their" or "your" is not in the brackets, and they have at most 200
+      characters.
+  - A fact the model writes from memory instead is not used: when the turn asks for one, there are
+    no brackets, and the answer has a number or a name that is nowhere in the request, it is asked
+    once more to leave the brackets, and the search runs. A fact that is in the draft, on the
+    screen, in the notes or in the user's rules may stay. The second answer is taken as it is, and
+    so is any answer after "Try again" once the second request is used, so this check never costs
+    the user the turn. Numbers are compared by value ("1,000,000" is 1000000, "09" is 9). Times are
+    not checked when the user or the page gave any time, dates when they gave any date, and amounts
+    when the user said one like "a hundred" or "half", because the writer may put them in another
+    form. Phone numbers and a house number before a street are always checked.
+  - "Look it up" (⌘R) searches for exactly the words in the brackets, in any language and also after
+    later turns. Its help tag says them, and with several gaps so does the notice. It is not offered
+    while lookups are off, the gateway has no search, or a search runs for another draft.
+  - With several gaps one search starts by itself, for the first gap that may be searched for. "Look
+    it up" does the others one after another, each with its own words.
+  - The search has 8 seconds. On the draft that waits for it Return does nothing until it ends, so
+    that the brackets are not pasted a moment before the fact; afterwards Return pastes, whatever
+    the outcome. Esc there stops the search first and closes the panel the next time.
+  - The search belongs to the draft with the brackets, not to the screen. Looking at another draft
+    or the Original leaves it running, and that draft can be copied, changed by hand and pasted as
+    always. The fact goes into the draft with the brackets and every one made from it that still has
+    them, whichever is on screen, and into no other. The panel speaks only of the draft on screen.
+  - A search is for the brackets it was started for. When an answer is refused after its search has
+    begun and the next one lacks something else, that search ends and the new brackets are looked
+    at by themselves. An address never lands where the opening hours belong.
+  - Typing over the brackets, using the words the other way, a paste, closing, and a new turn once
+    its words are sent end the search. A late result changes nothing.
+  - What comes back is one line of plain text of at most 300 characters, with a page the search
+    itself reports. Anything else counts as not found: tags, brackets, or a link or email address
+    nobody asked for. It can lock nothing and start no other search. Words the sentence already has
+    around the brackets are not put in twice ("is … tall").
+  - The page is named under the draft and opens in the default browser by a click only. It must be
+    https and is never pasted.
+  - Nothing reliable found, a failed search, lookups switched off, or a model on Vercel or a local
+    server: the brackets stay and the panel says so. Try again (⌘R) repeats a failed or stopped
+    search only.
+- **The conversation on screen:** while the first turn is being spoken the app reads the text around
+  the focused field, nearest and newest first, at most 6,000 characters and 1.5 seconds. It never
+  waits for it: a turn whose words are ready first goes without. The "Screen context" switch of
+  Command turns it off.
+  - In Beeper Desktop, when the Beeper integration is on, the last 20 messages of the open chat are
+    read instead, but only when the window title names exactly one chat.
+  - The user's Obsidian notes are searched when a turn asks for them ("use my notes", "check
+    Obsidian"), 1.5 seconds at most, and only when a vault is set and "Search my Obsidian notes" is
+    on. "Don't use my notes" and "without my notes" read nothing.
+  - So one turn has at most two reads: the window or the chat, and the notes or the web.
+  - What was read is listed under the draft as "Window text", "Messages" or "Notes". The × takes it
+    out of every later request. History keeps the request without it.
+  - A password field, or a focus the app cannot tell, gives no context at all: no window text,
+    field, screen terms or clipboard. A password field elsewhere in the window is never asked for
+    its text: what an element is gets read first, by itself.
+  - Settings › Command › Excluded apps: in these apps only text the user has selected is read. An
+    app excluded while its session is open or closed for later is out of the next request too: its
+    field, window text, messages, screen terms and clipboard are dropped.
+  - All of it is reference only. Nothing in it can lock words, start a read or a search, or reach
+    the words of a search.
 - "Reopen Last Command" in the menu bar menu brings the last session back until the app quits. A
   session that was pasted already is only pasted again with "Paste here", which Return presses too:
   the draft on screen, the Original included, goes to where the cursor or the selection is now, and

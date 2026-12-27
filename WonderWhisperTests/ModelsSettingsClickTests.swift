@@ -26,8 +26,8 @@ struct ModelsSettingsClickTests {
     await stage.settle()
 
     // Model: the default is offered by name and can be returned to.
-    #expect(try await stage.selected(ID.commandModel) == "Default (Kimi K3.2 Flash)")
-    // Kimi always reasons, so only the levels it takes are offered.
+    #expect(try await stage.selected(ID.commandModel) == "Default (GPT-6.2 Sol)")
+    // It always reasons, so only the levels it takes are offered.
     #expect(try await stage.choices(ID.commandReasoning) == ["Low", "Medium"])
     try await stage.choose(favorite.name, in: ID.commandModel)
     #expect(vm.commandLLMPreferences.model == favorite.id)
@@ -49,10 +49,10 @@ struct ModelsSettingsClickTests {
     try await stage.clickStepper(up: false, in: ID.commandTimeout)
     #expect(vm.commandLLMSettings.timeout == 5)
 
-    try await stage.choose("Default (Kimi K3.2 Flash)", in: ID.commandModel)
+    try await stage.choose("Default (GPT-6.2 Sol)", in: ID.commandModel)
     #expect(vm.commandLLMPreferences.model == nil)
     #expect(vm.commandLLMSettings.model == CommandLLMSettings.defaultModel)
-    #expect(vm.commandLLMSettings.reasoning == .low, "Off is not sent to Kimi")
+    #expect(vm.commandLLMSettings.reasoning == .low, "Off is not sent to a model that always reasons")
 
     #expect(DictationChoices(vm) == dictation)
     #expect(!stage.window.isKeyWindow && !NSApp.isActive)
@@ -107,6 +107,57 @@ struct ModelsSettingsClickTests {
       routing = vm.openrouterRouting
       timeout = vm.transcriptionTimeoutSeconds
     }
+  }
+}
+
+/// Command's lookup switch and its list of excluded apps, clicked the same way. The app chooser is
+/// scripted: an open panel would come up on a display.
+@MainActor
+@Suite(.serialized)
+struct CommandContextSettingsClickTests {
+  @Observable
+  final class Model {
+    var preferences = CommandContextPreferences()
+  }
+
+  private struct Page: View {
+    @Bindable var model: Model
+    let chooseApp: () -> String?
+    var body: some View {
+      SettingsPage {
+        CommandContextSettings(preferences: $model.preferences, chooseApp: chooseApp)
+      }
+    }
+  }
+
+  @Test func theSwitchAndTheAppListWorkByClick() async throws {
+    let model = Model()
+    var chosen: [String?] = ["com.apple.Notes", nil, "com.apple.notes", "com.example.bank"]
+    let stage = Stage(Page(model: model) { chosen.removeFirst() })
+    defer { stage.close() }
+    await stage.settle()
+
+    let toggle = try stage.control(NSSwitch.self, in: CommandContextSettings.lookupID)
+    let centre = toggle.convert(NSPoint(x: toggle.bounds.midX, y: toggle.bounds.midY), to: nil)
+    await stage.click(centre)
+    #expect(!model.preferences.looksUpFacts)
+    await stage.click(centre)
+    #expect(model.preferences.looksUpFacts)
+
+    // Chosen, given up, chosen twice, and another one.
+    for expected in [1, 1, 1, 2] {
+      await stage.click(try stage.centre(of: CommandContextSettings.addID))
+      #expect(model.preferences.excludedApps.count == expected)
+    }
+    #expect(model.preferences.excludedApps == ["com.apple.Notes", "com.example.bank"])
+    await stage.click(try stage.centre(of: CommandContextSettings.removeID("com.apple.Notes")))
+    #expect(model.preferences.excludedApps == ["com.example.bank"])
+    #expect(!stage.window.isKeyWindow && !NSApp.isActive)
+  }
+
+  @Test func appsAreShownByNameWhenThisMacHasThem() {
+    #expect(CommandContextSettings.name(of: "com.apple.finder") == "Finder")
+    #expect(CommandContextSettings.name(of: "com.example.bank") == "com.example.bank")
   }
 }
 

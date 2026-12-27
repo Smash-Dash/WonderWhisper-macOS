@@ -371,10 +371,12 @@ erDiagram
 
 **CommandSession** (in memory only, `CommandMode/`): one Command Mode session. Never stored.
 - `turns`: `CommandTurn` (what was said and how it was read: content, instruction or mixed)
-- `versions` and the current one: `CommandVersion` (the text and where it came from). Version 0 is the selected text, when there was one. They are only ever added, each with the version it was made from (`base`); the current one is the one on screen. A hand edit is a version
+- `versions` and the current one: `CommandVersion` (the text and where it came from). Version 0 is the selected text, when there was one. They are only ever added, each with the version it was made from (`base`); the current one is the one on screen. A hand edit is a version. A looked-up fact changes the text in place (`isFilled`)
 - `exchanges`: what was asked and answered, sent back to the model as the session's memory
 - `locks`: `CommandLock` (the exact words, the turn that locked them, the turns that let them go). `lockedPhrases` are those in force that the current draft has. Those taken off by hand are remembered with the last turn there was, and `CommandExchange.letGo` carries them, so that answering old words again does not lock them
-- `CommandAnswer.form`: the whole text, or `CommandEdit`s with the `CommandScope` they were allowed. Edits name numbered lines of `CommandDraftBlocks`
+- `CommandAnswer.form`: the whole text, or `CommandEdit`s with the `CommandScope` they were allowed. Edits name lines of `CommandDraftBlocks` by their labels (`b4`)
+- `lookup`: `CommandLookup`, the web search of the newest answer: which gap of which version it is for, and whether it is searching, found, not found, failed or stopped. `CommandFact` holds the text and its `CommandSource` pages
+- `references`: `CommandReference` (window text, messages or notes read for the writer), at most one of each kind. Not saved in History
 - `state`: listening, transcribing, writing, ready, pasting, pasted, failed or closed
 - `CommandPlace`: the process, window, title, focused field and selection a draft may be pasted into
 
@@ -717,10 +719,12 @@ Qwen3-ASR 0.6B weights are not stored under Application Support. speech-swift ca
 | `llm.systemPrompt` | String | Last-selected system prompt text |
 | `llm.userMessage` | String | Last-selected user prompt text |
 | `llm.openrouter.routing` | String | OpenRouter routing priority (auto/latency/throughput). `auto` sorts by speed for dictation cleanup and sends no preference otherwise |
-| `command.llm.model` | String | Command Mode's model, `vercel:` or `local:` prefix included. Absent: `moonshotai/kimi-k3.2-flash`, or dictation's model when that is a Vercel or local model. Per Mac, not synced |
-| `command.llm.reasoning` | String | Command Mode's reasoning level (an `OpenRouterReasoningMode`; absent: `low`). Kimi K3.2 Flash takes `low` and `medium`; anything else is sent to it as `low` |
+| `command.llm.model` | String | Command Mode's model, `vercel:` or `local:` prefix included. Absent: `openai/gpt-6.2-sol`, or dictation's model when that is a Vercel or local model. Per Mac, not synced |
+| `command.llm.reasoning` | String | Command Mode's reasoning level (an `OpenRouterReasoningMode`; absent: `low`). GPT-6.2 Sol and Kimi K3.2 Flash take `low` and `medium`; anything else is sent to them as `low` |
 | `command.llm.routing` | String | Command Mode's OpenRouter routing priority (auto/latency/throughput; absent: `auto`, which sends `latency`) |
 | `command.llm.timeout` | Double | Command Mode's LLM timeout in seconds, 5 to 120. Absent: 10, or dictation's while Command follows dictation's model |
+| `command.lookup.enabled` | Bool | Command Mode may look up facts on the web (absent: on). Synced |
+| `command.context.excludedApps` | [String] | Bundle IDs of apps in which Command Mode reads selected text only (absent: none). Synced |
 | `command.memory.learning` | Bool | "Learn from my changes" on the Memory page (`CommandMemoryLearning`; absent: on). Off: no learning request is made after a Command Mode paste. Saved memories are still used. Per Mac, not synced |
 | `llm.reasoningOff.rejectedModels` | [String] | Per Mac, not synced. `host\|model` of up to 32 models that refused `reasoning.effort = "none"`; their requests leave the field out (`ChatReasoningSupport`) |
 | `screenContext.enabled` | Bool | Screen context capture enabled |
@@ -1022,9 +1026,11 @@ struct AppConfig {
 
 ### Changelog
 
-- **v1.40 (December 27, 2026)**: Added `command.memory.learning` (per Mac, not synced; absent: on)
+- **v1.41 (December 27, 2026)**: Added `command.memory.learning` (per Mac, not synced; absent: on)
   and the sidebar value `memory`. A dormant learnt memory is now removed 90 days after it was saved
   as dormant instead of 180 days after its last use. No schema change.
+- **v1.40 (December 26, 2026)**: Added `command.lookup.enabled` and `command.context.excludedApps`
+  (synced, absent until changed), and the in-memory `lookup` and `references` of a `CommandSession`.
 - **v1.39 (December 26, 2026)**: Added Command Mode's own LLM keys, `command.llm.model` (per Mac,
   not synced), `command.llm.reasoning`, `command.llm.routing` and `command.llm.timeout` (synced).
   All are absent until the user chooses; nothing is migrated and dictation's keys are unchanged.

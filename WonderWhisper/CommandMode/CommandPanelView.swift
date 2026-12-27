@@ -20,6 +20,8 @@ struct CommandPanelView: View {
   let onAction: (CommandPanelAction) -> Void
   let onEdit: (String) -> Void
   let onUnlock: (String) -> Void
+  var onRemoveReference: (CommandReference.Kind) -> Void = { _ in }
+  var onOpenSource: (CommandSource) -> Void = { _ in }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -28,7 +30,7 @@ struct CommandPanelView: View {
         if !content.hasNoText {
           CommandDraftEditor(text: content.text, maximumHeight: textHeight, onEdit: onEdit)
         }
-        if !content.locks.isEmpty { locks }
+        if content.hasPills { pillRow }
         if let quote = content.quote { row { quoteRow(quote) } }
         if content.hasNoText {
           notices
@@ -53,7 +55,7 @@ struct CommandPanelView: View {
 
   private var textHeight: CGFloat {
     // The rows below the text are about this tall each.
-    let rows = (content.locks.isEmpty ? 0 : 36) + (content.quote == nil ? 0 : 45)
+    let rows = (content.hasPills ? 36 : 0) + (content.quote == nil ? 0 : 45)
       + CGFloat(content.notices.count) * 50
     return max(69, maximumHeight - Self.headerHeight - Self.footerHeight - 22 - rows)
   }
@@ -145,7 +147,7 @@ struct CommandPanelView: View {
 
   /// One row of small pills, whatever their number: the ones that do not fit scroll into view,
   /// and the row fades out at its end to show that it goes on.
-  private var locks: some View {
+  private var pillRow: some View {
     ViewThatFits(in: .horizontal) {
       pills
       ScrollView(.horizontal) { pills.padding(.trailing, 32) }
@@ -165,27 +167,75 @@ struct CommandPanelView: View {
   private var pills: some View {
     HStack(spacing: 8) {
       ForEach(Array(content.locks.enumerated()), id: \.offset) { index, lock in
-        pill(lock, controlID: CommandPanelContent.Lock.controlID(index))
+        pill(
+          CommandPanelCopy.kept(lock.phrase), removes: CommandPanelCopy.unlock(lock.phrase),
+          isRemovable: lock.isRemovable, controlID: CommandPanelContent.Lock.controlID(index)
+        ) { onUnlock(lock.phrase) }
+      }
+      if !content.sources.isEmpty { sourcePill }
+      ForEach(content.references, id: \.kind) { reference in
+        pill(
+          CommandPanelCopy.reference(reference.kind),
+          removes: CommandPanelCopy.removeReference(reference.kind),
+          isRemovable: reference.isRemovable, controlID: reference.kind.controlID
+        ) { onRemoveReference(reference.kind) }
       }
     }
   }
 
-  private func pill(_ lock: CommandPanelContent.Lock, controlID: String) -> some View {
-    HStack(spacing: 0) {
-      Text(CommandPanelCopy.kept(lock.phrase))
+  private func pill(
+    _ text: String, removes: String, isRemovable: Bool, controlID: String,
+    onRemove: @escaping () -> Void
+  ) -> some View {
+    pill {
+      Text(text)
         .lineLimit(1)
         .padding(.leading, 10)
-      Button { onUnlock(lock.phrase) } label: {
+      Button(action: onRemove) {
         Text("×").frame(width: 24, height: 24).contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .focusable(false)
-      .disabled(!lock.isRemovable)
-      .help(CommandPanelCopy.unlock(lock.phrase))
-      .accessibilityLabel(CommandPanelCopy.unlock(lock.phrase))
+      .disabled(!isRemovable)
+      .help(removes)
+      .accessibilityLabel(removes)
       .accessibilityIdentifier(controlID)
       .hitTestAnchor(controlID)
     }
+  }
+
+  /// Where a looked-up fact is from. A click opens the page; nothing else does.
+  private var sourcePill: some View {
+    pill {
+      if content.sources.count == 1 {
+        source(0, title: CommandPanelCopy.source(content.sources[0])).padding(.horizontal, 10)
+      } else {
+        Text(CommandPanelCopy.sources).padding(.leading, 10)
+        ForEach(content.sources.indices, id: \.self) { index in
+          if index > 0 { Text("·").accessibilityHidden(true) }
+          source(index, title: content.sources[index].host).padding(.horizontal, 4)
+        }
+        Spacer().frame(width: 6)
+      }
+    }
+  }
+
+  private func source(_ index: Int, title: String) -> some View {
+    let source = content.sources[index]
+    return Button { onOpenSource(source) } label: {
+      Text(title).lineLimit(1).frame(height: 24).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .focusable(false)
+    .help(source.url.absoluteString)
+    .accessibilityLabel(title)
+    .accessibilityHint(CommandPanelCopy.openSource(source.host))
+    .accessibilityIdentifier(CommandPanelContent.sourceControlID(index))
+    .hitTestAnchor(CommandPanelContent.sourceControlID(index))
+  }
+
+  private func pill(@ViewBuilder _ content: () -> some View) -> some View {
+    HStack(spacing: 0, content: content)
     .font(DesignTokens.Typography.secondary)
     .foregroundStyle(Colors.spokenText)
     .frame(height: 24)
@@ -203,7 +253,7 @@ struct CommandPanelView: View {
         .accessibilityLabel("You said: \(quote.words)")
       Spacer(minLength: 0)
       if let title = quote.flipTitle {
-        control(.flipReading, cap: "⇥", title: title)
+        control(.flipReading, key: .init(action: .flipReading, cap: "⇥", title: title))
       }
     }
     .frame(minHeight: 20)
@@ -239,7 +289,7 @@ struct CommandPanelView: View {
       }
       ForEach(content.keys, id: \.cap) { key in
         if let action = key.action {
-          control(action, cap: key.cap, title: key.title)
+          control(action, key: key)
         } else {
           keyLabel(cap: key.cap, title: key.title).accessibilityElement(children: .combine)
         }
@@ -252,14 +302,15 @@ struct CommandPanelView: View {
     .overlay(alignment: .top) { Colors.hairline.frame(height: 1).allowsHitTesting(false) }
   }
 
-  private func control(_ action: CommandPanelAction, cap: String, title: String) -> some View {
+  private func control(_ action: CommandPanelAction, key: CommandPanelContent.Key) -> some View {
     Button { onAction(action) } label: {
-      keyLabel(cap: cap, title: title).contentShape(Rectangle())
+      keyLabel(cap: key.cap, title: key.title).contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .focusable(false)
-    .accessibilityLabel(title)
-    .accessibilityHint("Key: \(cap)")
+    .help(key.help ?? "")
+    .accessibilityLabel(key.title)
+    .accessibilityHint((key.help.map { "\($0). " } ?? "") + "Key: \(key.cap)")
     .accessibilityIdentifier(action.controlID)
     .hitTestAnchor(action.controlID)
   }

@@ -195,11 +195,119 @@ struct CommandPanelContentTests {
   @Test func gapIsSaidUntilItIsFilled() throws {
     var session = CommandSession()
     let ticket = try need(session.receiveTranscript("add it", turn: session.currentTurn))
-    let answer = CommandAnswer(reading: .content, draft: "At [look up: hours].", lookup: "hours")
+    let answer = CommandAnswer(reading: .content, draft: "At [look up: hours].")
     check(session.receiveAnswer(answer, ticket: ticket))
     #expect(Self.content(session).notices.map(\.title) == [CommandPanelCopy.lookup])
     session.edit("At 9.")
     #expect(Self.content(session).notices.isEmpty)
+  }
+
+  @Test func aMissingDetailCanBeLookedUpWhenThatIsOffered() throws {
+    let session = try CommandSessionTests.written(CommandLookupSessionTests.draft)
+    let offered = CommandPanelContent(
+      session: session, liveText: "", shortcut: "", offersLookup: true
+    )
+    #expect(offered.notices.map(\.title)
+      == ["This detail is missing. Look it up or fill it in before you paste."])
+    #expect(offered.keys.map(\.title) == ["Look it up", "Close"])
+    // What it sends is said by the control, and beside the notice once that is not plain.
+    #expect(offered.keys.first?.help == "Searches the web for “the address”")
+    #expect(offered.notices.first?.detail == nil)
+    let several = CommandPanelContent(
+      session: try CommandSessionTests.written("[look up: price] [look up: opening hours]"),
+      liveText: "", shortcut: "", offersLookup: true
+    )
+    #expect(several.notices.map(\.detail) == ["“Look it up” searches the web for “price”."])
+    #expect(offered.keys.first?.action == .retry && offered.keys.first?.cap == "⌘R")
+    #expect(offered.button?.isEnabled == true)
+    let content = Self.content(session)
+    #expect(content.notices.map(\.title) == [CommandPanelCopy.lookup])
+    #expect(content.keys.map(\.title) == ["Change", "Copy", "Close"])
+  }
+
+  @Test func aSearchIsSaidInOneLineUntilItEnds() throws {
+    var (session, lookup) = try CommandLookupSessionTests.searching()
+    let content = Self.content(session)
+    #expect(content.status == "Looking it up…")
+    #expect(content.notices.isEmpty)
+    #expect(content.keys.map(\.title) == ["Change", "Stop"])
+    #expect(content.button == .init(title: "Paste", isEnabled: false))
+    guard case .draft(_, _, _, let isEditable) = content.text else {
+      Issue.record("\(content.text)")
+      return
+    }
+    #expect(isEditable)
+
+    var failed = session
+    failed.finishLookup(.failed, id: lookup.id)
+    #expect(Self.content(failed).notices.map(\.title) == [CommandPanelCopy.lookupFailed])
+    #expect(Self.content(failed).keys.map(\.title) == ["Try again", "Close"])
+    #expect(Self.content(failed).keys.first?.help == "Searches the web for “the address”")
+    #expect(Self.content(failed).status == nil)
+    #expect(Self.content(failed).button?.isEnabled == true)
+    var none = session
+    none.finishLookup(.notFound, id: lookup.id)
+    #expect(Self.content(none).notices.map(\.title) == [CommandPanelCopy.lookupNotFound])
+    #expect(Self.content(none).keys.map(\.title) == ["Change", "Copy", "Close"])
+    none.edit(CommandLookupSessionTests.filled)
+    #expect(Self.content(none).notices.isEmpty)
+    var stopped = session
+    stopped.stopLookup()
+    #expect(Self.content(stopped).notices.map(\.title) == [CommandPanelCopy.lookup])
+    #expect(Self.content(stopped).keys.map(\.title) == ["Try again", "Close"])
+    // Nothing to try with once lookups are off or the model has no search.
+    for session in [failed, stopped] {
+      let off = CommandPanelContent(
+        session: session, liveText: "", shortcut: "Right ⌥", canSearch: false
+      )
+      #expect(off.notices.map(\.title) == [CommandPanelCopy.lookup])
+      #expect(off.keys.map(\.title) == ["Change", "Copy", "Close"])
+    }
+
+    session.finishLookup(.found(try CommandLookupSessionTests.fact()), id: lookup.id)
+    let filled = Self.content(session)
+    #expect(filled.sources.map(CommandPanelCopy.source) == ["Source: Cinema · example.com"])
+    #expect(filled.notices.isEmpty && filled.status == nil)
+  }
+
+  /// The panel speaks of the draft on screen only.
+  @Test func anotherDraftDuringASearchLooksAsItAlwaysDoes() throws {
+    var (session, lookup) = try CommandLookupSessionTests.searching(selection: "Hi Tom,")
+    session.undo()
+    let during = Self.content(session)
+    #expect(during.badge == "Original")
+    #expect(during.status == nil && during.notices.isEmpty)
+    #expect(during.keys.map(\.title) == ["Change", "Copy", "Close"])
+    #expect(during.button == .init(title: "Paste", isEnabled: true))
+    session.finishLookup(.notFound, id: lookup.id)
+    #expect(Self.content(session) == during)
+    session.redo()
+    #expect(Self.content(session).notices.map(\.title) == [CommandPanelCopy.lookupNotFound])
+  }
+
+  @Test func onlyWhatWasUsedIsShownAndCanBeTakenOut() throws {
+    var session = try CommandSessionTests.written("One.")
+    #expect(!Self.content(session).hasPills)
+    session.add(CommandReference(kind: .windowText, text: "a"))
+    session.add(CommandReference(kind: .notes, text: "", turn: 1))
+    #expect(Self.content(session).references == [.init(kind: .windowText, isRemovable: true)])
+    check(session.beginPaste() != nil)
+    #expect(Self.content(session).references == [.init(kind: .windowText, isRemovable: false)])
+  }
+
+  /// A fact fills its gap while the user types elsewhere: the cursor stays beside its words.
+  @Test func theCursorStaysWithItsWords() {
+    let old = CommandLookupSessionTests.draft
+    let new = CommandLookupSessionTests.filled
+    func caret(_ location: Int) -> Int {
+      CommandDraftEditor.caret(NSRange(location: location, length: 0), from: old, to: new).location
+    }
+    #expect(caret(3) == 3)
+    let sam = (old as NSString).range(of: "Sam").location
+    #expect(caret(sam) == (new as NSString).range(of: "Sam").location)
+    #expect(caret((old as NSString).length) == (new as NSString).length)
+    #expect(CommandDraftEditor.caret(NSRange(location: 1, length: 0), from: "One.", to: "Two!")
+      == NSRange(location: 4, length: 0))
   }
 
   @Test func changedLinesIgnoreEmptyOnesAndFirstDrafts() {
@@ -212,6 +320,9 @@ struct CommandPanelContentTests {
     let mismatches = CommandPlaceMismatch.allCases.map(CommandPanelCopy.mismatch)
     #expect(Set(mismatches).count == mismatches.count)
     #expect(mismatches.allSatisfy { !$0.contains("\u{2014}") && !$0.contains("\u{2013}") })
+    let kinds = CommandReference.Kind.allCases
+    #expect(Set(kinds.map(CommandPanelCopy.reference)).count == kinds.count)
+    #expect(Set(kinds.map(CommandPanelCopy.removeReference)).count == kinds.count)
   }
 
   @Test func keysMapToTheirActions() throws {

@@ -59,7 +59,7 @@ struct CommandWriterTests {
     let body = try #require(
       try JSONSerialization.jsonObject(with: server.requests[0].body) as? [String: Any]
     )
-    #expect(body["model"] as? String == "moonshotai/kimi-k3.2-flash")
+    #expect(body["model"] as? String == "openai/gpt-6.2-sol")
     #expect(body["stream"] as? Bool == true)
     #expect((body["provider"] as? [String: Any])?["sort"] as? String == "latency")
     #expect((body["reasoning"] as? [String: Any])?["effort"] as? String == "low")

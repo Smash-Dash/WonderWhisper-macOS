@@ -40,8 +40,63 @@ enum CommandPanelCopy {
   /// Read out for the control that lets kept words change again.
   static func unlock(_ words: String) -> String { "Stop keeping “\(short(words))”" }
 
+  // Looking up a fact
+  static let lookingUp = "Looking it up…"
+  static let lookItUp = "Look it up"
+  static let lookupOffered =
+    "This detail is missing. Look it up or fill it in before you paste."
+  /// What a click on the control would search for.
+  static func lookupHelp(_ words: String) -> String { "Searches the web for “\(words)”" }
+  /// The same beside a notice, when the draft has more than one gap.
+  static func lookupWords(_ words: String, control: String) -> String {
+    "“\(control)” searches the web for “\(words)”."
+  }
+  static let lookupNotFound =
+    "Couldn’t find that information. Fill in the missing detail before you paste."
+  static let lookupFailed =
+    "Couldn’t search the web. Try again or fill in the missing detail."
+  static func source(_ source: CommandSource) -> String {
+    "Source: " + (source.title.map { "\(short($0)) · " } ?? "") + source.host
+  }
+  static let sources = "Sources:"
+  /// Read out for a control that opens a page.
+  static func openSource(_ host: String) -> String { "Open \(host) in your browser" }
+
+  // What was read for the draft
+  static func reference(_ kind: CommandReference.Kind) -> String {
+    switch kind {
+    case .windowText: return "Window text"
+    case .messages: return "Messages"
+    case .notes: return "Notes"
+    }
+  }
+  /// Read out for the control that takes it out of the next request.
+  static func removeReference(_ kind: CommandReference.Kind) -> String {
+    switch kind {
+    case .windowText: return "Stop using the window text"
+    case .messages: return "Stop using the messages"
+    case .notes: return "Stop using your notes"
+    }
+  }
+
+  // Settings
+  static let lookupSetting = "Look up information on the web"
+  static let lookupSettingDetail = "Searches start by themselves only for words you’ve just "
+    + "spoken. For anything else, you choose “Look it up”, which sends the words in the brackets."
+  static let lookupSettingInfo =
+    "Searches go through OpenRouter and Exa. They may keep a record of your searches."
+  static let screenContextDetail = "Text around the cursor and key terms from the active window."
+  static let screenContextInfo = "Command Mode reads the active window on this Mac. It sends "
+    + "nearby text, such as the conversation you’re replying to, and key terms to the model."
+  static let excludedApps = "Excluded apps"
+  static let excludedAppsDetail = "In these apps, Command Mode reads only the text you select."
+  static let addApp = "Add App…"
+  static let excludeApp = "Exclude"
+  static func includeApp(_ name: String) -> String { "Remove \(name) from excluded apps" }
+
   // Notices
   static let writerFailed = "Couldn’t write a draft. Try again."
+  static let writerBusy = "The model is busy. Try again in a moment."
   static func keptWordsWouldChange(_ words: [String]) -> String {
     words.count == 1
       ? "Your draft hasn’t changed. That would have changed “\(short(words[0]))”."

@@ -44,6 +44,12 @@ struct CommandPanelContent: Equatable {
     static func controlID(_ index: Int) -> String { "command.panel.unlock.\(index)" }
   }
 
+  /// Something read for the draft, which the user can take out.
+  struct Reference: Equatable {
+    var kind: CommandReference.Kind
+    var isRemovable: Bool
+  }
+
   struct Quote: Equatable {
     var words: String
     /// The other way to read them; nil when they cannot be read again now.
@@ -55,6 +61,8 @@ struct CommandPanelContent: Equatable {
     var action: CommandPanelAction?
     var cap: String
     var title: String
+    /// What else there is to know before it is used.
+    var help: String?
   }
 
   /// The controls that show another draft.
@@ -76,6 +84,9 @@ struct CommandPanelContent: Equatable {
   var stepper: Stepper?
   var text: Text
   var locks: [Lock] = []
+  /// The pages behind looked-up facts in the draft.
+  var sources: [CommandSource] = []
+  var references: [Reference] = []
   var quote: Quote?
   var notices: [Notice] = []
   /// What is happening, when that is all the footer says.
@@ -84,10 +95,20 @@ struct CommandPanelContent: Equatable {
   var keys: [Key] = []
   var button: Button?
 
+  var hasPills: Bool { !(locks.isEmpty && sources.isEmpty && references.isEmpty) }
+
+  /// Identifies the control that opens a source, by its place in the row.
+  static func sourceControlID(_ index: Int) -> String { "command.panel.source.\(index)" }
+
   /// Whether a notice is all there is to show.
   var hasNoText: Bool { text == .spoken("") && !notices.isEmpty }
 
-  init(session: CommandSession, liveText: String, shortcut: String) {
+  /// `offersLookup`: whether a detail that is missing can be looked up with a click.
+  /// `canSearch`: whether a search that failed or was stopped can be made again.
+  init(
+    session: CommandSession, liveText: String, shortcut: String, offersLookup: Bool = false,
+    canSearch: Bool = true
+  ) {
     let draft = session.draft
     let talkAgain = Key(
       action: nil, cap: shortcut,
@@ -116,6 +137,11 @@ struct CommandPanelContent: Equatable {
       text = .spoken(session.unansweredText ?? liveText)
     }
 
+    sources = session.sources
+    // Notes that were looked through without a match were not used.
+    references = session.references.filter { !$0.text.isEmpty }
+      .map { Reference(kind: $0.kind, isRemovable: session.canRemoveReferences) }
+
     switch session.state {
     case .listening:
       if draft != nil, !liveText.isEmpty { quote = Quote(words: liveText) }
@@ -133,16 +159,28 @@ struct CommandPanelContent: Equatable {
       if let partial = session.partial { text = .arriving(partial, line: session.partialLine) }
       quote = draft == nil && session.partial == nil
         ? nil : session.exchanges.last?.spoken.last.map { Quote(words: $0.transcript) }
+      if session.isLookingUp { status = CommandPanelCopy.lookingUp }
       keys = [Key(action: .escape, cap: "Esc", title: CommandPanelCopy.stop)]
       button = Button(title: CommandPanelCopy.paste, isEnabled: false)
 
     case .ready, .failed, .pasting:
       quote = Self.quote(for: session)
-      notices = Self.notices(for: session)
-      if session.placeMismatch != nil, session.state == .ready {
+      notices = Self.notices(for: session, offersLookup: offersLookup, canSearch: canSearch)
+      if session.state == .ready, session.isLookingUp {
+        status = CommandPanelCopy.lookingUp
+        keys = [talkAgain, Key(action: .escape, cap: "Esc", title: CommandPanelCopy.stop)]
+      } else if session.placeMismatch != nil, session.state == .ready {
         keys = [copy, close]
       } else if session.canRetry {
         keys = [Key(action: .retry, cap: "⌘R", title: CommandPanelCopy.tryAgain), close]
+      } else if let search = Self.search(
+        for: session, offersLookup: offersLookup, canSearch: canSearch
+      ) {
+        keys = [
+          Key(action: .retry, cap: "⌘R", title: search.title,
+              help: CommandPanelCopy.lookupHelp(search.words)),
+          close
+        ]
       } else {
         keys = [talkAgain] + (draft?.isEmpty == false ? [copy] : []) + [close]
       }
@@ -190,7 +228,9 @@ struct CommandPanelContent: Equatable {
     )
   }
 
-  private static func notices(for session: CommandSession) -> [Notice] {
+  private static func notices(
+    for session: CommandSession, offersLookup: Bool, canSearch: Bool
+  ) -> [Notice] {
     var notices: [Notice] = []
     if case .failed(let failure) = session.state {
       switch failure {
@@ -200,6 +240,7 @@ struct CommandPanelContent: Equatable {
         ))
       case .noSpeech: notices.append(Notice(title: CommandPanelCopy.noSpeech, tone: .attention))
       case .writing: notices.append(Notice(title: CommandPanelCopy.writerFailed, tone: .failure))
+      case .busy: notices.append(Notice(title: CommandPanelCopy.writerBusy, tone: .attention))
       case .lock(let phrases):
         notices.append(Notice(
           title: CommandPanelCopy.keptWordsWouldChange(phrases), tone: .attention
@@ -218,11 +259,44 @@ struct CommandPanelContent: Equatable {
         tone: .attention
       ))
     }
-    if notices.isEmpty, session.draft?.contains(CommandAnswerParser.gapStart) == true,
-       session.exchanges.contains(where: { $0.answer?.lookup != nil }) {
-      notices.append(Notice(title: CommandPanelCopy.lookup, tone: .attention))
+    if notices.isEmpty,
+       let notice = gapNotice(for: session, offersLookup: offersLookup, canSearch: canSearch) {
+      let search = search(for: session, offersLookup: offersLookup, canSearch: canSearch)
+      notices.append(Notice(
+        title: notice,
+        // With one gap it is plain which words are meant.
+        detail: session.writtenGaps.count < 2 ? nil : search.map {
+          CommandPanelCopy.lookupWords($0.words, control: $0.title)
+        },
+        tone: .attention
+      ))
     }
     return notices
+  }
+
+  /// The search the user can start now, by the title of its control, and all it would send.
+  private static func search(
+    for session: CommandSession, offersLookup: Bool, canSearch: Bool
+  ) -> (title: String, words: String)? {
+    if session.canLookUpAgain, canSearch, let lookup = session.lookup {
+      return (CommandPanelCopy.tryAgain, lookup.words)
+    }
+    guard offersLookup, let gap = session.gapToOffer else { return nil }
+    return (CommandPanelCopy.lookItUp, CommandLookupQuery.words(of: gap.text))
+  }
+
+  /// What to do about a detail that is missing, unless it is being looked up.
+  private static func gapNotice(
+    for session: CommandSession, offersLookup: Bool, canSearch: Bool
+  ) -> String? {
+    guard !session.isLookingUp else { return nil }
+    switch session.unfilledLookup {
+    case .notFound: return CommandPanelCopy.lookupNotFound
+    case .failed where canSearch: return CommandPanelCopy.lookupFailed
+    default: break
+    }
+    if offersLookup { return CommandPanelCopy.lookupOffered }
+    return session.hasWrittenGap ? CommandPanelCopy.lookup : nil
   }
 }
 

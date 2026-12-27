@@ -25,7 +25,6 @@ enum CommandAnswerParser {
     var hasUnreadableLock = false
     var locks: [Lock] = []
     var unlocks: [String] = []
-    var lookup: String?
     /// Text without any tag, from a model that left the form out.
     var plainText: String?
   }
@@ -142,9 +141,7 @@ enum CommandAnswerParser {
     case "UNLOCK":
       let words = cleaned(element.content)
       if !words.isEmpty { parts.unlocks.append(words) }
-    case "LOOKUP":
-      let lookup = pieces.isIn(element.content) ? "" : cleaned(element.content)
-      if parts.lookup == nil, !lookup.isEmpty { parts.lookup = lookup }
+    // A <LOOKUP> is no part of the form. A model that writes one took it from what it read.
     default: break
     }
   }
@@ -152,7 +149,7 @@ enum CommandAnswerParser {
   private static func place(of element: Element) -> CommandEdit.Place? {
     switch (element.attributes["block"], element.attributes["after"]) {
     case (let block?, nil): return CommandScope.range(block).map(CommandEdit.Place.replacing)
-    case (nil, let after?): return CommandScope.number(after).map(CommandEdit.Place.after)
+    case (nil, let after?): return CommandScope.block(after).map(CommandEdit.Place.after)
     default: return nil
     }
   }
@@ -209,7 +206,7 @@ enum CommandAnswerParser {
 
   /// The answer without the thinking a reasoning model put in front of it. Nothing is left while
   /// that has not ended yet.
-  private static func withoutThinking(_ raw: String) -> String {
+  static func withoutThinking(_ raw: String) -> String {
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard text.range(of: "<think>", options: [.caseInsensitive, .anchored]) != nil else {
       return text

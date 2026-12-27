@@ -21,6 +21,18 @@ struct CommandModeServices {
     -> ActiveTextFieldContext?
   /// Keeps typed keys from every app until they are handed over. Ends by itself soon after.
   var holdKeys: () -> CommandKeysHeld
+  /// The text around the field, within the limits of `CommandWindowTextReader`.
+  var windowText: @Sendable (ContextTarget) -> CommandWindowTextReader.Report
+  /// Reads the open chat of a messaging app the user has connected; nil for every other app.
+  var messages: (ContextTarget) -> CommandBeeperReader?
+  /// Searches the user's notes; nil when there are none or the user turned that off.
+  var notes: () -> CommandNotesReader?
+  /// Searches the web for these words. They are all that leaves the Mac for it.
+  var lookUp: @Sendable (
+    _ words: String, _ settings: CommandLLMSettings
+  ) async throws -> CommandLookupOutcome
+  /// Opens a page in the default browser.
+  var openPage: (URL) -> Void
   var write: @Sendable (
     _ messages: [CommandPrompt.Message], _ settings: CommandLLMSettings,
     _ onText: @escaping @Sendable (String) -> Void
@@ -46,8 +58,18 @@ struct CommandPreferences: Equatable {
   var vocabulary = ""
   var spellingRules = ""
   var readsFieldText = true
+  /// Whether what is on the screen may be read at all.
+  var readsScreen = true
+  var looksUpFacts = true
+  /// Bundle IDs of apps that nothing but the selection is read from.
+  var excludedApps: [String] = []
   /// For English text: American on a Mac set to the United States, British on any other.
   var usesAmericanSpelling = false
+
+  func excludes(_ bundleID: String?) -> Bool {
+    guard let bundleID else { return false }
+    return excludedApps.contains { $0.caseInsensitiveCompare(bundleID) == .orderedSame }
+  }
 }
 
 /// What History keeps of a session.

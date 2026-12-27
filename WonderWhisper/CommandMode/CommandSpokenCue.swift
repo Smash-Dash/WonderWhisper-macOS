@@ -119,6 +119,144 @@ struct CommandSpokenCue: Sendable {
     words.range(of: pattern, options: .regularExpression) != nil
   }
 
+  /// Whether the turn asks for a public fact to be found: "look up", or "insert the address of".
+  /// Asking for the user's own notes is not that, and neither is a detail of the user or of some
+  /// person, such as "my address": that is on no page, and no search starts for it by itself.
+  /// "Don't look it up" rules it out for all that was said with it.
+  var asksForLookup: Bool {
+    guard !asksForNotes, !Self.matches(words, Self.noLookup) else { return false }
+    let asked = [Self.notInserting, Self.privateFact].reduce(words) {
+      $0.replacingOccurrences(
+        of: $1, with: "\(Self.privateMark) ", options: .regularExpression
+      )
+    }
+    return Self.matches(asked, Self.lookingUp)
+  }
+
+  /// Whether the turn asks for something that can take lines out, join them, move them or repeat
+  /// one: removing, shortening, merging, rewriting, another order or another tone.
+  var asksForOtherLines: Bool {
+    words.range(of: Self.otherLines, options: .regularExpression) != nil
+  }
+
+  /// Whether the turn has a common word of English that other languages do not write the same way.
+  /// Without one, nobody can tell here what was asked for.
+  var isEnglish: Bool { Self.english.contains(where: words.contains) }
+
+  /// Whether the turn asks to use the user's notes, and nowhere says not to.
+  var asksForNotes: Bool {
+    Self.matches(words, Self.notes) && !Self.matches(words, Self.noNotes)
+  }
+
+  /// Whether a link is what was asked for. Without it a fact that holds one is not used.
+  var asksForLink: Bool { words.range(of: Self.link, options: .regularExpression) != nil }
+
+  var asksForEmailAddress: Bool {
+    words.range(of: #" (?:e ?mail|mail address) "#, options: .regularExpression) != nil
+  }
+
+  private static let english = [
+    " the ", " this ", " that ", " it ", " and ", " with ", " add ", " make ", " change ",
+    " please ", " insert ", " put ", " say ", " write "
+  ]
+
+  private static let otherLines = #" (?<! dont )(?<! not )(?<! never )(?<! without )(?:"# + [
+    "remov(?:e|es|ed|ing)", "delet(?:e|es|ed|ing)", "drop(?:s|ped|ping)?", "cut(?:s|ting)?",
+    "eras(?:e|ing)", "omit(?:ting)?", "skip(?:ping)?", "los(?:e|ing)", "strike", "scratch", "scrap",
+    "forget", "never ?mind", "(?:tak|leav)(?:e|ing) (?:\\w+ ){0,6}(?:out|off|away)",
+    "get(?:ting)? rid", "do without", "(?:dont|no longer) (?:need|want)", "do not (?:need|want)",
+    "(?:not|isnt|arent) needed",
+    "short(?:er|en|ens|ening)?", "brief(?:er|ly)?", "concise", "condens(?:e|ed|ing)", "compact",
+    "compress", "tight(?:er|en)", "trim(?:med|ming)?", "fewer", "simpl(?:er|ify)",
+    "summar(?:y|ise|ize|ising|izing)", "sum up", "boil (?:\\w+ ){0,3}down",
+    "merg(?:e|es|ed|ing)", "combin(?:e|es|ed|ing)", "join(?:ed|ing)?",
+    "(?:put|bring) (?:\\w+ ){0,6}together", "(?:as|into) one",
+    "(?:in|into|to|as) (?:one|a single|two|three) "
+      + "(?:lines?|sentences?|paragraphs?|points?|items?|steps?|bullets?)",
+    "rewrit(?:e|es|ing)", "rewritten", "rephras(?:e|ing)", "reword(?:ing)?", "rework", "redo",
+    "restructur(?:e|ing)", "reorgani[sz]e", "clean (?:\\w+ ){0,4}up", "tidy", "translate",
+    "start over", "start again", "from scratch", "repeat(?:ed|ing)?", "twice", "duplicate",
+    "mov(?:e|es|ed|ing)", "swap(?:s|ped|ping)?", "switch(?:ed|ing)?", "reorder(?:ed|ing)?",
+    "rearrang(?:e|ed|ing)", "sort(?:ed|ing)?", "order(?:ed|ing)?", "reverse", "shift(?:ed|ing)?",
+    "(?:put|bring|place) (?!(?:an?|one|another|in) )(?:\\w+ ){1,6}"
+      + "(?:first|last|before|after|above|below|top|bottom|start|end)",
+    "(?:comes?|goes|go) (?:first|last|before|after|above|below|(?:at|to) the)",
+    "avoid(?:ing)?", "(?:dont|do not) (?:start|begin|end|open|include|mention|say|use|write)",
+    "undo", "revert", "go back", "keep only", "only keep", "just (?:keep )?the", "no",
+    "(?:not|without) (?:the|an?|any)",
+    "(?:more|less) (?!(?:steps?|points?|lines?|items?|things?|sentences?|paragraphs?|about) )\\w+",
+    "tone", "friendl(?:y|ier)", "casual(?:ly)?", "formal(?:ly)?", "polite(?:r|ly)?", "warmer",
+    "softer", "nicer", "better", "clearer", "improve", "polish",
+    "(?:turn|convert|change|make) (?:\\w+ ){1,4}into"
+  ].joined(separator: "|") + ") "
+
+  private static let lookingUp = [
+    " (?:look(?:ing)? (?:\\w+ ){0,3}up|search (?:for|the web|the internet|online)|google|find out) "
+      + "(?!\(privateMark))",
+    #" (?:check|find) (?:\w+ ){0,6}(?:online|on the web) "#,
+    " (?:insert|add|include|put|fill in|find|give|get|use|tell) (?:[\\w\(privateMark)]+ ){0,8}?"
+      + publicFact,
+    #" insert (?:\w+ ){0,8}?(?:when|who|how (?:many|much|old|tall|high|far|long|big)) "#
+  ].joined(separator: "|")
+
+  private static let publicFact = "(?:" + [
+    "address(?:es)?", "locations?", "post ?codes?", "postal codes?", "zip codes?", "hours",
+    "(?:opening|closing) times?", "numbers?", "websites?", "links?", "url", "prices?", "costs?",
+    "rates?", "dates?", "names? of", "population", "capital", "distance"
+  ].joined(separator: "|") + ") "
+
+  /// Stands for a private detail while a turn is looked through. No spoken word contains it.
+  private static let privateMark = "§"
+
+  /// "My address", "her new phone number", "their home address", but not "tell her the address".
+  private static let privateFact = #"(?<= )(?:(?:my|our|his|her|your) "#
+    + #"(?:(?!(?:the|a|an|of|for) )\w+ ){0,2}|(?:\w+ )?(?:home|private|personal) (?:\w+ )?)"#
+    + publicFact
+
+  private static let notes = #" (?:check|search|use|using|from|consult|find|pull|read|per|"#
+    + #"look (?:in|at|up|through)|according to|based on) (?:\w+ ){0,4}?"# + theNotes
+
+  private static let theNotes = #"(?:my (?:\w+ ){0,2}?notes?|my vault|obsidian) "#
+
+  /// The words in front of a cue that turn it round: "don't", "you do not need to", "without".
+  /// Only small words may be between them: "don't forget to look it up", "why don't you look it
+  /// up" and "no, look it up" ask for it.
+  private static let not = #"(?<! why) (?:dont|not|never|without|wont|neednt|shouldnt|mustnt|"#
+    + #"doesnt|avoid|no need)(?: (?:"# + [
+      "to", "for", "you", "me", "us", "we", "need", "needs", "want", "have", "please", "ever",
+      "even", "think", "should", "necessary", "bother", "go", "try", "be", "do", "doing", "run",
+      "and", "or", "any", "an?", "the", "on", "in", "into", "at", "from", "of", "with", "use", "using", "rely",
+      "open", "read", "check", "search", "look"
+    ].joined(separator: "|") + ")(?= )){0,6}"
+
+  private static let noLookup = [
+    not + #" (?:look(?:ing)? (?:(?!look )\w+ ){0,3}up|lookups?|search(?:es|ing)?|googl(?:e|ing)|"#
+      + #"find(?:ing)? out|web|internet|go(?:ing)? online|"#
+      + #"(?:check|find)(?:ing)? (?:\w+ ){0,6}(?:online|on the web)) "#,
+    #" no (?:lookups?|searches|searching|googling|looking (?:\w+ ){0,3}up|"#
+      + #"(?:web|internet|online|google) (?:search(?:es)?|lookups?)) "#
+  ].joined(separator: "|")
+
+  /// "Don't add the address": what is not wanted in the text is not wanted from the web either.
+  /// "Don't use slang, add the address" is about something else.
+  private static let notInserting = not
+    + #" (?:insert(?:ing)?|add(?:ing)?|includ(?:e|ing)|put(?:ting)?|fill(?:ing)? in|find(?:ing)?|"#
+    + #"giv(?:e|ing)|get(?:ting)?|us(?:e|ing)|tell(?:ing)?) (?:(?!(?:insert|add|include|put|fill|"#
+    + #"find|give|get|use|tell|look|search|google|but|then|just) )\w+ ){0,8}?(?:"#
+    + publicFact + #"|(?:when|who|how) )"#
+
+  private static let noNotes = [
+    // "Don't use slang and check my notes" is about something else.
+    not + #" (?:us(?:e|ing)|(?:check|search|consult|find|pull|read|look)(?:ing)?) "#
+      + #"(?:(?!(?:use|check|search|consult|find|pull|read|look|but|then|just) )\w+ ){0,4}"#
+      + theNotes,
+    not + " " + theNotes,
+    " (?:none of|nothing (?:from|in)|ignor(?:e|ing)|except(?: for)?|but|apart from|other than|"
+      + "instead of|rather than|leave out|leaving out) " + theNotes
+  ].joined(separator: "|")
+
+  private static let link = #" (?:links?|url|websites?|web ?site|web ?page|web address) "#
+
   private static let keeping = [
     " dont change ", " not change ", " never change ", " without changing ", " dont touch ",
     " not touch ", " without touching ", " dont alter ", " not alter ", " dont edit ", " not edit ",
@@ -177,7 +315,7 @@ struct CommandSpokenCue: Sendable {
     + #"grammar|punctuation|wording|words|format|formatting|layout|length|order|tense|typos) )"#
 
   /// Lower case, without apostrophes and punctuation, with a space around every word.
-  private static func plain(_ text: String) -> String {
+  static func plain(_ text: String) -> String {
     let letters = text.lowercased().filter { !"'’‘`".contains($0) }
       .map { $0.isLetter || $0.isNumber ? $0 : " " }
     return " " + String(letters).split(separator: " ").map { $0 + " " }.joined()
