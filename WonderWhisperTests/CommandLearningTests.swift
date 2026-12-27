@@ -145,6 +145,71 @@ struct CommandLearningTests {
       == ["Removed a word"])
   }
 
+  /// The writer writes "four two seven nine" as "4279", and an address as an address.
+  @Test func wordsTheWriterGaveAnotherFormAreLeftOut() throws {
+    var session = try CommandSessionTests.written(
+      "Hi Bob, my code is 4279 and I am at alice@bank.com. Kind regards, Alice Smith-Jones",
+      said: "tell bob my code is four two seven nine and I am at alice at bank dot com "
+        + "from alice smith jones"
+    )
+    session.edit("Hi Bob, my code is and I am at Kind regards, Alice")
+    #expect(CommandLearning.changes(in: .init(session: session)).map(\.words)
+      == ["Removed a number", "Removed a word", "Removed a word"])
+  }
+
+  @Test(arguments: [
+    ("Call 0612345678 now", "Call now", "Removed a number"),
+    ("Pay $185k now", "Pay now", "Removed a word"),
+    ("Mail bob@example.com now", "Mail now", "Removed a word"),
+    ("See https://example.com/crimson now", "See now", "Removed a word"),
+    ("It is crimson-red now", "It is now", "Removed a word"),
+    ("It is Canary’s now", "It is now", "Removed a word"),
+    // Another number is not another form of the same one.
+    ("The code is 4279 now", "The code is 4280 now", "Changed a number to “4280”"),
+    ("Pay 540 euros", "Pay 450 euros", "Changed a number to “450”"),
+    ("We meet at 14:30 today", "We meet at 15:30 today", "Changed a number to “15:30”"),
+    ("It is 3.50 today", "It is 15.50 today", "Changed a number to “15.50”"),
+    ("Take B4279 now", "Take 4279 now", "Changed a word to “4279”"),
+    ("Mail a1@example.com now", "Mail 1 now", "Changed a word to “1”"),
+    ("At room 4279 at 3 pm", "At 15:00", "Changed “room … at … pm” to “15:00”")
+  ])
+  func numbersAndAddressesAreNotTold(_ old: String, _ new: String, _ told: String) {
+    #expect(Self.edits(old, new, withheld: ["Crimson canary"]) == [told])
+  }
+
+  @Test(arguments: [
+    ("We meet at 14:30 today", "We meet at 2:30 pm today", "Changed “14:30” to “2:30 pm”"),
+    ("We meet at 2:30 pm today", "We meet at 14:30 today", "Changed “2:30 pm” to “14:30”"),
+    ("We meet at 9am today", "We meet at 09:00 today", "Changed “9am” to “09:00”"),
+    ("Due 14/12/2026 at last", "Due 2026-12-14 at last", "Changed “14/12/2026” to “2026-12-14”"),
+    ("Due 14/12/26 at last", "Due 12/14/2026 at last", "Changed “14/12/26” to “12/14/2026”"),
+    ("We have 1 000 chairs", "We have 1,000 chairs", "Changed “1 000” to “1,000”")
+  ])
+  func anotherFormOfTheSameNumberIsTold(_ old: String, _ new: String, _ told: String) {
+    #expect(Self.edits(old, new) == [told])
+  }
+
+  /// The typed changes from which the live check learnt a preference reach the model unchanged.
+  @Test @MainActor func whatTeachesAPreferenceIsStillTold() throws {
+    var told: [String: [String]] = [:]
+    for script in CommandLearningEval.cases where script.wanted != nil {
+      for case .typed(let old, let new) in script.sessions {
+        var session = try CommandSessionTests.written(old)
+        session.edit(new)
+        told[script.name] = CommandLearning.changes(in: .init(session: session)).map(\.words)
+      }
+    }
+    #expect(told == [
+      "British spelling": ["Changed “color” to “colour”", "Changed “center.” to “centre.”"],
+      "no emojis": ["Removed “🎉”"],
+      "24-hour times": ["Changed “3 pm.” to “15:00.”"],
+      "numbers as figures": ["Changed “twelve” to “12”"],
+      "no exclamation marks": ["Changed “word!” to “word.”"],
+      "no contractions": ["Changed “don't” to “do not”", "Changed “can't” to “cannot”"],
+      "sign-off": ["Changed “Best regards” to “Many thanks”"]
+    ])
+  }
+
   @Test func passagesAreOnlyCounted() {
     let long = (1...41).map { "w\($0)" }.joined(separator: " ")
     #expect(Self.edits("Hi all", "Hi \(long) all") == ["Added 41 words"])

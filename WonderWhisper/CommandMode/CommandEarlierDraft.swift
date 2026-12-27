@@ -30,7 +30,7 @@ enum CommandEarlierDraft {
   /// "Don't write it the way I did yesterday" asks for none.
   private static let refused = " (?<! why )(?:dont|do not|never|not) "
     + "(?:(?:write|do|word|phrase|make|put|say|format) (?:it|this|that) )?"
-    + "(?:(?:the )?(?:same )?way|like|similar to|(?:the )?same|based on|reuse|copy|match) "
+    + "(?:in )?(?:(?:the )?(?:same )?way|like|similar to|(?:the )?same|based on|reuse|copy|match) "
 
   /// `words` as `CommandSpokenCue.plain` gives them.
   static func isAsked(for words: String) -> Bool {

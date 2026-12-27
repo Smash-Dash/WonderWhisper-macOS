@@ -459,6 +459,8 @@ what is learnt, suspended and removed are in `datamodel.md`.
 - **Learning:** after a paste one request, apart from the session, looks for lasting preferences in
   the changes. It holds only what the user asked for and what they typed. A word they removed is
   left out when it was dictated, selected or read on the screen; so is a passage put in from there.
+  So is every number and address they removed, because the writer may have given dictated words that
+  form; only the same date, time or number in another form is told ("14:30" to "2:30 pm").
   Once something was pasted or dropped into the draft, nothing typed from there on is told, only
   what the user asks for.
   Nothing is sent when nothing was changed, from an excluded app, or a second time for the same

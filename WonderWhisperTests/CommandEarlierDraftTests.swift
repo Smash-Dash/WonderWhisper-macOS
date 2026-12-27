@@ -13,7 +13,8 @@ struct CommandEarlierDraftTests {
     "like the one I sent yesterday", "Write it like the email I sent Anna on Monday",
     "make it similar to the message I wrote last week", "same as my last reply",
     "Based on my last update to the team", "word it the way I did yesterday",
-    "not like my last email, like the one I sent on Monday", "why not copy my last email"
+    "not like my last email, like the one I sent on Monday", "why not copy my last email",
+    "do it in the same way as my last email"
   ])
   func aTurnThatAsksForOne(_ words: String) {
     #expect(CommandSpokenCue(words).asksForEarlierDraft)
@@ -24,7 +25,8 @@ struct CommandEarlierDraftTests {
     "thanks for the message you sent", "I sent it yesterday", "make it shorter",
     "I would like the report", "like I said yesterday, we are closed",
     "Don’t write it the way I did yesterday", "do not copy the one I sent yesterday",
-    "never make it like my last email", "not like the one I sent yesterday"
+    "never make it like my last email", "not like the one I sent yesterday",
+    "don’t do it in the same way as my last email"
   ])
   func aTurnThatOnlySpeaksOfOne(_ words: String) {
     #expect(!CommandSpokenCue(words).asksForEarlierDraft)

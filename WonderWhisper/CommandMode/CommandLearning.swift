@@ -66,7 +66,7 @@ enum CommandLearning {
   /// What no change may tell: the words the user dictated, selected or had on the screen, and what
   /// a search found.
   struct Withheld {
-    /// Each is left out when a change took it away.
+    /// Each is left out when a change took it away, and so is a word made of one of them.
     var words: Set<String> = []
     /// So many of them in a row were put in with a paste and not typed.
     var runs: Set<[String]> = []
@@ -79,8 +79,14 @@ enum CommandLearning {
       for text in texts {
         let keys = CommandLearning.words(text).map(CommandLearning.key)
         words.formUnion(keys)
+        words.formUnion(CommandLearning.parts(of: text))
         runs.formUnion(Self.runs(of: keys))
       }
+    }
+
+    func holds(_ word: String) -> Bool {
+      words.contains(CommandLearning.key(word))
+        || !words.isDisjoint(with: CommandLearning.parts(of: word))
     }
 
     func has(_ added: [String]) -> Bool {
@@ -128,17 +134,26 @@ enum CommandLearning {
     let isTyped = added.count <= addedLimit && !withheld.has(added)
     let addedText = isTyped ? quoted(added) : "\(added.count) words"
     guard !removed.isEmpty else { return "Added \(addedText)" }
-    let told = removed.count > removedLimit ? nil : told(of: removed, withholding: withheld)
-    let removedText = told.map(quoted) ?? (removed.count == 1 ? "a word" : "\(removed.count) words")
+    let told = removed.count > removedLimit
+      ? nil : told(of: removed, replacedBy: added, withholding: withheld)
+    let one = removed.allSatisfy(isFigure) ? "a number" : "a word"
+    let removedText = told.map(quoted) ?? (removed.count == 1 ? one : "\(removed.count) words")
     return added.isEmpty ? "Removed \(removedText)" : "Changed \(removedText) to \(addedText)"
   }
 
-  /// Nil when nothing of it may be told.
+  /// Nil when nothing of it may be told. A number or an address may be what the user dictated, in
+  /// the writer's form: "4279" for "four two seven nine". So neither is told, unless the same
+  /// number came back in another form, which is what teaches how to write it.
   private static func told(
-    of removed: [String], withholding withheld: Withheld
+    of removed: [String], replacedBy added: [String], withholding withheld: Withheld
   ) -> [String]? {
     guard withheld.isComplete else { return nil }
-    let told = removed.map { withheld.words.contains(key($0)) ? "…" : $0 }
+    let isOnlyRewritten = CommandLearningFigure.isSame(removed, added)
+    let told = removed.map { word in
+      let isPrivate = word.contains("@") || word.contains("://")
+        || word.contains(where: \.isNumber) && !(isOnlyRewritten && isFigure(word))
+      return isPrivate || withheld.holds(word) ? "…" : word
+    }
     guard told.contains(where: { $0 != "…" }) else { return nil }
     return told.reduce(into: []) { if !($1 == "…" && $0.last == "…") { $0.append($1) } }
   }
@@ -191,6 +206,20 @@ enum CommandLearning {
   private static func key(_ word: String) -> String {
     let letters = letters(word).lowercased()
     return letters.isEmpty ? word : letters
+  }
+
+  /// The words inside a text or a word: "smith" and "jones" for "Smith-Jones". The end of "can't"
+  /// is no word.
+  private static func parts(of text: String) -> [String] {
+    text.lowercased().replacing(#/['’](?:t|s|d|m|re|ve|ll)\b/#, with: " ")
+      .split { !$0.isLetter && !$0.isNumber }.map(String.init)
+  }
+
+  /// A number, a date or a time: no letters but those that belong to one.
+  private static func isFigure(_ word: String) -> Bool {
+    word.contains(where: \.isNumber)
+      && ["", "am", "pm", "h", "st", "nd", "rd", "th"]
+        .contains(word.lowercased().filter(\.isLetter))
   }
 
   /// "word." for "message.": what changed, without the word it changed on.
