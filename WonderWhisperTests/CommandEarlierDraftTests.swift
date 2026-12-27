@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import WonderWhisper
 
@@ -11,7 +12,8 @@ struct CommandEarlierDraftTests {
   @Test(arguments: [
     "like the one I sent yesterday", "Write it like the email I sent Anna on Monday",
     "make it similar to the message I wrote last week", "same as my last reply",
-    "Based on my last update to the team", "word it the way I did yesterday"
+    "Based on my last update to the team", "word it the way I did yesterday",
+    "not like my last email, like the one I sent on Monday", "why not copy my last email"
   ])
   func aTurnThatAsksForOne(_ words: String) {
     #expect(CommandSpokenCue(words).asksForEarlierDraft)
@@ -20,7 +22,9 @@ struct CommandEarlierDraftTests {
   @Test(arguments: [
     "did you get the email I sent yesterday", "I hope you like the one I sent",
     "thanks for the message you sent", "I sent it yesterday", "make it shorter",
-    "I would like the report", "like I said yesterday, we are closed"
+    "I would like the report", "like I said yesterday, we are closed",
+    "Don’t write it the way I did yesterday", "do not copy the one I sent yesterday",
+    "never make it like my last email", "not like the one I sent yesterday"
   ])
   func aTurnThatOnlySpeaksOfOne(_ words: String) {
     #expect(!CommandSpokenCue(words).asksForEarlierDraft)
@@ -103,18 +107,51 @@ struct CommandEarlierDraftTests {
     #expect(!text.contains("CANARY") && text.contains("could not be found"))
   }
 
-  /// Something long is ahead of it on History's queue.
-  @Test func lookingForItEndsByItself() async throws {
+  /// Through the app: a session started in an excluded app whose text went into another with
+  /// "Paste here".
+  @Test func aDraftStartedInAnExcludedAppStaysThere() async throws {
+    let fixture = try await CommandUseFixture()
+    defer { fixture.remove() }
+    let world = fixture.world
+    fixture.command.preferences.excludedApps = ["test.bank"]
+    world.bundleID = "test.bank"
+    await fixture.turn("the balance", "CANARY balance.", reading: "content")
+    world.bundleID = CommandUseFixture.app
+    world.title = "elsewhere"
+    fixture.controller.paste()
+    await fixture.command.wait("refusal") { fixture.controller.session?.placeMismatch != nil }
+    await fixture.paste()
+    #expect(world.inserted == ["CANARY balance."])
+    await fixture.wait("the file") {
+      let id = await fixture.archive.list().first?.id
+      guard let id, let stored = await fixture.archive.session(id) else { return false }
+      return stored.bundleID == "test.bank" && stored.pasted?.bundleID == CommandUseFixture.app
+    }
+    // History says where the text is.
+    #expect(fixture.command.saved.last?.target?.bundleID == CommandUseFixture.app)
+    fixture.controller.close()
+    // It is not in the field any more either.
+    world.field.setText("", caret: 0)
+    await fixture.turn("write it like the one I sent today", "Update.", reading: "content")
+    let text = world.requests.last?.last?.text ?? ""
+    #expect(!text.contains("CANARY") && text.contains("could not be found"))
+  }
+
+  /// Something long is ahead of it on History's queue. That it comes back at all while the queue
+  /// is still blocked is what counts, however long a busy Mac takes for it.
+  @Test(.timeLimit(.minutes(1))) func lookingForItEndsByItself() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let queue = DispatchQueue(label: "busy")
     let archive = CommandSessionArchive(historyDirectory: root, queue: queue)
     let busy = DispatchSemaphore(value: 0)
-    queue.async { busy.wait() }
-    let start = DictationClock.now()
-    // Without a limit of its own it would never come back. The bound leaves room for a Mac that is
-    // busy with other tests.
+    defer { busy.signal() }
+    let isFree = OSAllocatedUnfairLock(initialState: false)
+    queue.async {
+      // Lets go by itself only after the time limit, so that a failure does not hang the run.
+      _ = busy.wait(timeout: .now() + 90)
+      isFree.withLock { $0 = true }
+    }
     let text = await archive.earlierDraft(for: "like my last one", preferences: .init())
-    #expect(text.isEmpty && DictationClock.now() - start < 15)
-    busy.signal()
+    #expect(text.isEmpty && !isFree.withLock { $0 })
   }
 }

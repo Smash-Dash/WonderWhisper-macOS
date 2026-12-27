@@ -63,6 +63,8 @@ struct CommandVersion: Codable, Equatable, Sendable, Identifiable {
   let origin: Origin
   /// Whether a looked-up fact has taken the place of a gap in it.
   var isFilled = false
+  /// Whether something was pasted or dropped into it, and not only typed. Nil means no.
+  var hasPastedText: Bool?
 
   /// The version it was made from; nil when there was none.
   var base: Int? {

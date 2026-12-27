@@ -52,6 +52,7 @@ final class CommandModeFixture {
     private var _duringInsertion: (@Sendable () -> Void)?
     private var _copies = 0
     private var _appName = "Slack"
+    private var _bundleID = "test.slack"
     private var _takingBack: TimeInterval = 0
     /// Nil while keys go straight to the app.
     private var _heldKeys: [@Sendable () -> Void]?
@@ -69,6 +70,10 @@ final class CommandModeFixture {
     var appName: String {
       get { lock.withLock { _appName } }
       set { lock.withLock { _appName = newValue } }
+    }
+    var bundleID: String {
+      get { lock.withLock { _bundleID } }
+      set { lock.withLock { _bundleID = newValue } }
     }
     var title: String {
       get { lock.withLock { _title } }
@@ -335,7 +340,7 @@ final class CommandModeFixture {
     let world = world
     let target = {
       ContextTarget(
-        processIdentifier: 501, appName: world.appName, bundleID: "test.slack",
+        processIdentifier: 501, appName: world.appName, bundleID: world.bundleID,
         window: ScreenContextWindowKey(
           processIdentifier: 501, windowNumber: ScriptedAXElement.ordinaryWindow, title: nil,
           bounds: .zero

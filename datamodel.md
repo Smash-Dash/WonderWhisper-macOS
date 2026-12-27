@@ -371,7 +371,7 @@ erDiagram
 
 **CommandSession** (`CommandMode/`): one Command Mode session. It works in memory; `CommandSession.Kept` (turns, versions, answered exchanges, locks and facts) is what is stored of it, see "Command Mode sessions" under Storage.
 - `turns`: `CommandTurn` (what was said and how it was read: content, instruction or mixed)
-- `versions` and the current one: `CommandVersion` (the text and where it came from). Version 0 is the selected text, when there was one. They are only ever added, each with the version it was made from (`base`); the current one is the one on screen. A hand edit is a version. A looked-up fact changes the text in place (`isFilled`)
+- `versions` and the current one: `CommandVersion` (the text and where it came from). Version 0 is the selected text, when there was one. They are only ever added, each with the version it was made from (`base`); the current one is the one on screen. A hand edit is a version. A looked-up fact changes the text in place (`isFilled`). `hasPastedText` marks a hand edit that was pasted or dropped in, for learning
 - `exchanges`: what was asked and answered, sent back to the model as the session's memory
 - `locks`: `CommandLock` (the exact words, the turn that locked them, the turns that let them go). `lockedPhrases` are those in force that the current draft has. Those taken off by hand are remembered with the last turn there was, and `CommandExchange.letGo` carries them, so that answering old words again does not lock them
 - `CommandAnswer.form`: the whole text, or `CommandEdit`s with the `CommandScope` they were allowed. Edits name lines of `CommandDraftBlocks` by their labels (`b4`)

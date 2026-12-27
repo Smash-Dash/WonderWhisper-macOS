@@ -367,8 +367,10 @@ started, only when the user says so.
     on. "Don't use my notes" and "without my notes" read nothing.
   - "Like the one I sent yesterday" uses a draft the user pasted before: from the day the turn names,
     with the most of its words, the newest of those. It is found on this Mac in half a second at
-    most, cut to 4,000 characters, and sent only with a turn that asks for one, in English. Drafts
-    that went into an excluded app are not used. When none fits the model is told so.
+    most, cut to 4,000 characters, and sent only when a turn asks for one, in English. It then stays
+    with that turn in the session's later requests until the × takes it out. Drafts of a session
+    started in an excluded app, or that went into one, are not used. When none fits the model is
+    told so.
   - So one turn has at most two reads: the window or the chat, and the notes, an earlier draft or
     the web.
   - What was read is listed under the draft as "Window text", "Messages", "Notes" or "Earlier draft". The × takes it
@@ -457,6 +459,8 @@ what is learnt, suspended and removed are in `datamodel.md`.
 - **Learning:** after a paste one request, apart from the session, looks for lasting preferences in
   the changes. It holds only what the user asked for and what they typed. A word they removed is
   left out when it was dictated, selected or read on the screen; so is a passage put in from there.
+  Once something was pasted or dropped into the draft, nothing typed from there on is told, only
+  what the user asks for.
   Nothing is sent when nothing was changed, from an excluded app, or a second time for the same
   change. A result that arrives after the switch was turned off or something was deleted is dropped.
   The same correction is learnt in the same words each time, whatever words were used for it.

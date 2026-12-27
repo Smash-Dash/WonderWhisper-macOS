@@ -315,7 +315,7 @@ struct CommandPanelRoot: View {
           maximumHeight: maximumHeight,
           level: level,
           onAction: onAction,
-          onEdit: { commandMode.edit($0) },
+          onEdit: { commandMode.edit($0, pasting: $1) },
           onUnlock: onUnlock,
           onRemoveReference: onRemoveReference,
           onOpenSource: onOpenSource,

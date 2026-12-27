@@ -152,7 +152,7 @@ struct CommandPanelMemoryRenderTests {
         let host = NSHostingView(rootView: CommandPanelView(
           content: picture.content, recent: picture.recent, icon: icon, appName: "Mail",
           windowTitle: picture.title, maximumHeight: picture.maximumHeight,
-          onAction: { _ in }, onEdit: { _ in }, onUnlock: { _ in }
+          onAction: { _ in }, onEdit: { _, _ in }, onUnlock: { _ in }
         )
         .padding(40)
         .background(Color(nsColor: .windowBackgroundColor))

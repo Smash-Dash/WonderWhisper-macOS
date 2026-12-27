@@ -17,6 +17,7 @@ struct CommandStoredSession: Codable, Equatable, Sendable {
   let id: UUID
   /// When it was last pasted or closed.
   let date: Date
+  /// The app it was started in, also when its text went into another.
   let appName: String?
   let bundleID: String?
   let session: CommandSession.Kept

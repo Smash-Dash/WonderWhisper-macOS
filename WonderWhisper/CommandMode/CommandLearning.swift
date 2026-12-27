@@ -31,19 +31,22 @@ enum CommandLearning {
   private static let removedLimit = 12
   private static let addedLimit = 40
 
-  /// The changes behind the pasted draft, in order. Drafts it was not made from do not count.
+  /// The changes behind the pasted draft, in order. Drafts it was not made from do not count. Once
+  /// something was pasted or dropped into it nobody can tell what is typed and what is not, also
+  /// when it is typed into: from there on only requests are told.
   static func changes(in source: Source) -> [Change] {
     let session = source.session
     let withheld = Withheld(
       texts: withheldTexts(in: source), isComplete: source.knowsWhatWasRead
     )
-    let changes = session.line(of: session.currentVersion?.id).reversed()
-      .filter { $0.id >= source.learntVersions }
+    let line = session.line(of: session.currentVersion?.id).reversed()
+    let pasted = line.first { $0.hasPastedText == true }?.id
+    let changes = line.filter { $0.id >= source.learntVersions }
       .flatMap { version -> [Change] in
         if let words = asked(in: version, of: session) {
           return [Change(kind: .asked, words: String(words.prefix(askedLimit)))]
         }
-        guard case .hand(let base) = version.origin else { return [] }
+        guard case .hand(let base) = version.origin, version.id < pasted ?? .max else { return [] }
         return edits(from: session.versions[base].text, to: version.text, withholding: withheld)
           .map { Change(kind: .typed, words: $0) }
       }

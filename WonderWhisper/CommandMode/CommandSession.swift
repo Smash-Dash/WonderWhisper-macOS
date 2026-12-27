@@ -769,8 +769,9 @@ struct CommandSession: Equatable, Sendable {
     move(to: cursor + 1)
   }
 
-  /// The user's own typing. One stretch of typing is one version.
-  mutating func edit(_ text: String) {
+  /// The user's own typing. One stretch of typing is one version. `pasting` when the change was
+  /// pasted or dropped in.
+  mutating func edit(_ text: String, pasting: Bool = false) {
     // Typed into a text that had not shown the fact yet.
     let text = refilled(text)
     guard canEdit, let cursor, versions[cursor].text != text else { return }
@@ -781,6 +782,7 @@ struct CommandSession: Equatable, Sendable {
       append(text, origin: .hand(base: cursor))
       canExtendHandEdit = true
     }
+    if pasting, let shown = self.cursor { versions[shown].hasPastedText = true }
     // The user typed over the gap: the fact is not wanted any more.
     if wasLookingUp, !isLookingUp { lookup = nil }
   }

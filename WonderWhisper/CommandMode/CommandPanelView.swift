@@ -20,7 +20,8 @@ struct CommandPanelView: View {
   var maximumHeight: CGFloat = 600
   var level: AnyPublisher<Float, Never> = Empty().eraseToAnyPublisher()
   let onAction: (CommandPanelAction) -> Void
-  let onEdit: (String) -> Void
+  /// The new text, and whether the change was pasted or dropped in.
+  let onEdit: (String, Bool) -> Void
   let onUnlock: (String) -> Void
   var onRemoveReference: (CommandReference.Kind) -> Void = { _ in }
   var onOpenSource: (CommandSource) -> Void = { _ in }

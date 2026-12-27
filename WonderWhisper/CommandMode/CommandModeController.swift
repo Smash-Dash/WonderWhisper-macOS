@@ -647,7 +647,7 @@ final class CommandModeController {
 
   func undo() { session?.undo() }
   func redo() { session?.redo() }
-  func edit(_ text: String) { session?.edit(text) }
+  func edit(_ text: String, pasting: Bool = false) { session?.edit(text, pasting: pasting) }
   func unlock(_ phrase: String) { session?.unlock(phrase) }
   func removeReference(_ kind: CommandReference.Kind) { session?.removeReference(kind) }
 
@@ -1025,8 +1025,9 @@ final class CommandModeController {
   private var storedSession: CommandStoredSession? {
     guard services.sessions != nil, let kept = session?.kept else { return nil }
     return CommandStoredSession(
-      id: run.sessionID, date: Date(), appName: run.record.target?.appName,
-      bundleID: run.record.target?.bundleID, session: kept, pasted: run.pasted,
+      // Where it was started; `pasted` says where its text went.
+      id: run.sessionID, date: Date(), appName: run.target?.appName,
+      bundleID: run.target?.bundleID, session: kept, pasted: run.pasted,
       learntVersions: run.learntVersions
     )
   }

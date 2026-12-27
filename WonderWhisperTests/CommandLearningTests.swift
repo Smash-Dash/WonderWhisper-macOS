@@ -80,6 +80,48 @@ struct CommandLearningTests {
     }
   }
 
+  /// Nobody read it for the session, so only the draft itself knows that it was not typed.
+  @Test func nothingTypedIsToldOnceSomethingWasPastedIn() throws {
+    var session = try CommandSessionTests.written("Dear Sam, see you.", said: "tell sam see you")
+    session.edit("Hi Sam, see you.")
+    session.undo()
+    session.redo()
+    session.edit("Hi Sam, CANARY crimson see you.", pasting: true)
+    // In the same stretch, and into the pasted word.
+    session.edit("Hi Sam, CANARYs crimson see you soon.")
+    func told(_ session: CommandSession) -> [String] {
+      CommandLearning.changes(in: .init(session: session)).map(\.words)
+    }
+    #expect(session.versions.count == 3)
+    #expect(told(session) == ["Changed “Dear” to “Hi”"])
+    // Gone back to before it and on again, it is still a paste. Typed into then, it is a new draft.
+    session.undo()
+    #expect(told(session) == ["Changed “Dear” to “Hi”"])
+    session.redo()
+    session.edit("Hi Sam, CANARY-two crimson see you soon.")
+    #expect(session.versions.count == 4 && told(session) == ["Changed “Dear” to “Hi”"])
+    // Also on another day, and when it is taken out again.
+    let kept = try JSONDecoder().decode(
+      CommandSession.Kept.self, from: JSONEncoder().encode(session.kept)
+    )
+    var later = try #require(CommandSession(kept: kept))
+    later.edit("Hi Sam, see you soon.")
+    #expect(told(later) == ["Changed “Dear” to “Hi”"])
+    // Another draft from before it has nothing of it.
+    for _ in 0..<3 { later.undo() }
+    #expect(later.draft == "Hi Sam, see you.")
+    later.edit("Hi Sam, see you there.")
+    #expect(told(later).count > 1 && !told(later).contains { $0.contains("CANARY") })
+  }
+
+  @Test func aRequestAfterAPasteIsStillTold() throws {
+    var session = try CommandSessionTests.written(
+      "Shorter.", said: "make it shorter", selection: "Dear Sam, see you.", reading: .instruction
+    )
+    session.edit("CANARY crimson", pasting: true)
+    #expect(CommandLearning.changes(in: .init(session: session)).map(\.words) == ["make it shorter"])
+  }
+
   @Test func eachEditIsToldWithoutTheTextAroundIt() {
     #expect(Self.edits("Dear Sam, the CANARY is late. Regards", "Hi Sam, the CANARY is late. Thanks")
       == ["Changed “Dear” to “Hi”", "Changed “Regards” to “Thanks”"])
