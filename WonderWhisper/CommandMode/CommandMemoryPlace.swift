@@ -100,12 +100,12 @@ enum CommandMemoryPlace: Equatable, Sendable {
           ?? (apps.allSatisfy { $0.bundleID == first.bundleID } ? first : nil)
         let isCalledApp = plain.dropFirst(length).first == "app"
         let name = plain.prefix(length).joined(separator: " ")
-        if isFollowedByAnother(rest.dropFirst(isCalledApp ? length + 1 : length), known: known) {
-          return .unclear
-        }
         let isName = isCalledApp || rest.first?.isCapital == true
         // "In notes" and "for numbers" can be about any note and any number.
         if !isName, ordinaryWords.contains(name) { continue }
+        if isFollowedByAnother(rest.dropFirst(isCalledApp ? length + 1 : length), known: known) {
+          return .unclear
+        }
         guard let app, isName || app.bundleID == front?.bundleID || !doubtfulWords.contains(name)
         else { return .unclear }
         found.append(app)
@@ -128,8 +128,9 @@ enum CommandMemoryPlace: Equatable, Sendable {
     return isName(first)
   }
 
-  /// Whether a second name comes next: "in Slack and Mail", "in Slack, Mail". One preposition
-  /// stands for both, and the memory would hold in the first only.
+  /// Whether a second app of this Mac comes next: "in Slack and Mail", "in Slack, Mail". One
+  /// preposition stands for both, and the memory would hold in the first only. Any other word can
+  /// be anything: "in Slack, I'm casual", "with Hi in Slack, or Hey".
   private static func isFollowedByAnother(
     _ words: ArraySlice<Word>, known: [(words: [String], app: CommandInstalledApp)]
   ) -> Bool {
@@ -137,10 +138,11 @@ enum CommandMemoryPlace: Equatable, Sendable {
       return false
     }
     let rest = words.drop { ["and", "or", "the", "my", "our"].contains($0.plain) }
-    guard let first = rest.first else { return false }
     let plain = rest.map(\.plain)
-    return isName(first) || known.contains {
-      plain.starts(with: $0.words) && !ordinaryWords.contains($0.words.joined(separator: " "))
+    return known.contains {
+      plain.starts(with: $0.words)
+        && (rest.first?.isCapital == true
+          || !ordinaryWords.contains($0.words.joined(separator: " ")))
     }
   }
 

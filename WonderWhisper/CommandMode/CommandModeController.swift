@@ -945,9 +945,12 @@ final class CommandModeController {
   }
 
   /// Keeps the open session and waits until everything on its way into History is on disk. Ends
-  /// by itself, because nothing may stop the app from quitting.
+  /// by itself, because nothing may stop the app from quitting. Without a session and anything it
+  /// stored there is nothing to wait for: the disk can be busy with other parts of the app.
   func flushForQuit(limit: Duration = .seconds(2)) async {
     saveForQuit()
+    let isOpen = session.map { $0.state != .closed } ?? false
+    guard isOpen || storing != nil else { return }
     let (ends, end) = AsyncStream<Void>.makeStream()
     Task {
       await storing?.value

@@ -9,7 +9,9 @@ struct CommandMemoryPlaceTests {
     ("Notes", "com.apple.Notes"), ("Numbers", "com.apple.Numbers"), ("Google Chrome", "test.chrome"),
     ("Microsoft Word", "test.word"), ("Visual Studio Code", "test.code"), ("Bear", "test.bear"),
     ("Slack Notes", "test.slacknotes"), ("\u{200E}WhatsApp", "test.whatsapp"),
-    ("Adobe Photoshop 2026", "test.photoshop"), ("Twice", "test.one"), ("Twice", "test.two")
+    ("Adobe Photoshop 2026", "test.photoshop"), ("Twice", "test.one"), ("Twice", "test.two"),
+    ("Pages", "com.apple.Pages"), ("Reminders", "com.apple.reminders"),
+    ("Calendar", "com.apple.iCal")
   ].map { CommandInstalledApp(name: $0.0, bundleID: $0.1) }
 
   private static func place(_ said: String, front: String? = "com.apple.mail") -> String? {
@@ -43,7 +45,12 @@ struct CommandMemoryPlaceTests {
     // What follows is no second app.
     ("In Slack, always use figures for numbers and dates", "test.slack"),
     ("Never use emojis in Slack and always sign off with Sam", "test.slack"),
-    ("Always use emojis in Slack, please", "test.slack")
+    ("Always use emojis in Slack, please", "test.slack"),
+    ("Always keep it short in Slack, I'm casual", "test.slack"),
+    ("Always start with Hi in Slack, or Hey", "test.slack"),
+    // Discord is not on this Mac, and could be any word.
+    ("Never use emojis in Slack or Discord", "test.slack"),
+    ("In Slack, Discord, never use emojis", "test.slack")
   ])
   func aNamedAppOfThisMacIsFound(_ said: String, _ app: String) { #expect(Self.place(said) == app) }
 
@@ -56,10 +63,10 @@ struct CommandMemoryPlaceTests {
     // A capital letter somewhere in the name.
     "In iMessage, never use full stops", "Never use emojis in iTerm",
     "In 1Password, never use emojis",
-    // A second name, known or not.
+    // A second app of this Mac.
     "In Slack and Mail, never use emojis", "Never use emojis in Slack and Mail",
-    "Never use emojis in Slack or Discord", "In Slack, Mail and Notes, never use emojis",
-    "In Slack, Discord, never use emojis", "Never use emojis in the Slack app and the Mail app",
+    "In Slack, Mail and Notes, never use emojis", "In Slack and Numbers, never use emojis",
+    "Never use emojis in the Slack app and the Mail app",
     "Always use emojis in this app and Slack", "In emails and Slack, never use emojis",
     "In slack and mail, never use emojis"
   ])
@@ -72,7 +79,13 @@ struct CommandMemoryPlaceTests {
     "Always write in British English", "In emails, never use emojis", "Never write on Sundays",
     "Always use figures for numbers", "Always write dates in ISO format",
     "Always say hello in Swiss German", "Never use emojis in any app",
-    "Always use short words for customers", "Always write names in full in December"
+    "Always use short words for customers", "Always write names in full in December",
+    // Ordinary words in small letters, whatever follows them.
+    "Always use figures for numbers and reminders",
+    "Always use digits for numbers and calendar events",
+    "Always use bullet points for pages and notes", "Always use figures for numbers, Sam",
+    "Never use emojis in emails, I'd rather keep them plain",
+    "Always sign off with Thanks in emails, or Cheers"
   ])
   func otherWordsNameNoApp(_ said: String) { #expect(Self.place(said) == "everywhere") }
 

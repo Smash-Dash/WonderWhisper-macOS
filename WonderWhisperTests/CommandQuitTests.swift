@@ -108,6 +108,17 @@ struct CommandQuitTests {
     #expect(Self.onDisk(fixture).map(\.draft) == ["Hi Ann."])
   }
 
+  /// The disk is busy with something else, and Command Mode has nothing on its way there.
+  @Test func withoutASessionNothingIsWaitedFor() async throws {
+    let fixture = try await CommandUseFixture()
+    defer { fixture.remove() }
+    fixture.queue.suspend()
+    defer { fixture.queue.resume() }
+    let start = ContinuousClock.now
+    await fixture.controller.flushForQuit(limit: .seconds(20))
+    #expect(ContinuousClock.now - start < .seconds(10))
+  }
+
   @Test func aDiskThatDoesNotAnswerDoesNotStopTheQuit() async throws {
     let fixture = try await CommandUseFixture()
     defer { fixture.remove() }

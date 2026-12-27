@@ -45,6 +45,42 @@ struct TimelineEntryDeletionTests {
     #expect(!(await question.isStillTrue(in: history, recordsSyncEnabled: false)))
   }
 
+  /// The first entry's sessions are still being looked through when Delete is clicked on another.
+  @Test func aLaterClickOnDeleteWins() async throws {
+    let fixture = try CommandSessionArchiveTests.Fixture()
+    defer { fixture.remove() }
+    let history = fixture.history
+    let command = try await fixture.keep("One.", id: UUID())
+    await fixture.wait("the entry") { !history.entries.isEmpty }
+    let earlier = try #require(history.entries.first { $0.id == command })
+    var later = earlier
+    later.promptID = nil
+    later.output = "Later"
+
+    let question = TimelineDeletionQuestion()
+    func ask(_ entry: HistoryEntry) -> Task<Void, Never> {
+      question.ask {
+        await TimelineEntryDeletion(
+          of: entry, in: history, recordsSyncEnabled: false, sessions: fixture.archive
+        )
+      }
+    }
+    fixture.queue.suspend()
+    let first = ask(earlier)
+    // Under way, and waiting for the disk.
+    try await Task.sleep(for: .milliseconds(150))
+    #expect(question.pending == nil)
+    await ask(later).value
+    #expect(question.pending?.item == later)
+    fixture.queue.resume()
+    await first.value
+    #expect(question.pending?.item == later)
+    // Clicked again after the answer: asked as usual.
+    question.pending = nil
+    await ask(earlier).value
+    #expect(question.pending?.item == earlier)
+  }
+
   @Test func aDictationTakesNoSessionAlong() async throws {
     let fixture = try CommandSessionArchiveTests.Fixture()
     defer { fixture.remove() }
