@@ -36,6 +36,9 @@ struct DictationCleanupDefaultsTests {
     )
   }
 
+  /// These tests count requests: a busy Mac must not add the second one that starts after 2.5 s.
+  private static let patient = ChatStreamDeadlines(firstToken: 60, idle: 60)
+
   private static func settings(
     _ url: URL, model: String, reasoning: OpenRouterReasoningMode = .off
   ) -> LLMSettings {
@@ -116,7 +119,7 @@ struct DictationCleanupDefaultsTests {
 
     let first = await Self.provider(defaults: scratch.defaults).processStreamed(
       text: "tidy this up", userPrompt: "", settings: Self.settings(url, model: model),
-      dictation: dictation
+      dictation: dictation, deadlines: Self.patient
     )
 
     #expect(try first.result.get() == "Clean text.")
@@ -133,7 +136,7 @@ struct DictationCleanupDefaultsTests {
     #expect(scratch.defaults.stringArray(forKey: ChatReasoningSupport.defaultsKey)?.count == 1)
     let later = await Self.provider(defaults: scratch.defaults).processStreamed(
       text: "tidy this too", userPrompt: "", settings: Self.settings(url, model: model),
-      dictation: dictation
+      dictation: dictation, deadlines: Self.patient
     )
     #expect(try later.result.get() == "Clean text.")
     #expect(server.requests.count == 3)
@@ -142,11 +145,13 @@ struct DictationCleanupDefaultsTests {
     // Only reasoning off is dropped, and only for that model.
     _ = await Self.provider(defaults: scratch.defaults).processStreamed(
       text: "think a little", userPrompt: "",
-      settings: Self.settings(url, model: model, reasoning: .low), dictation: dictation
+      settings: Self.settings(url, model: model, reasoning: .low),
+      dictation: dictation, deadlines: Self.patient
     )
     _ = await Self.provider(defaults: scratch.defaults).processStreamed(
       text: "another model", userPrompt: "",
-      settings: Self.settings(url, model: model + "-other"), dictation: dictation
+      settings: Self.settings(url, model: model + "-other"),
+      dictation: dictation, deadlines: Self.patient
     )
     #expect(server.requests.suffix(2).map(Self.effort) == ["low", "none"])
   }
@@ -185,7 +190,7 @@ struct DictationCleanupDefaultsTests {
     let unlucky = "vendor/unlucky-\(UUID().uuidString)"
     let failed = await Self.provider(defaults: scratch.defaults).processStreamed(
       text: "tidy", userPrompt: "", settings: Self.settings(failingURL, model: unlucky),
-      dictation: dictation
+      dictation: dictation, deadlines: Self.patient
     )
     #expect(throws: ProviderError.self) { try failed.result.get() }
     #expect(failing.requests.count == 2)
@@ -199,7 +204,7 @@ struct DictationCleanupDefaultsTests {
     let plain = "vendor/plain-\(UUID().uuidString)"
     let refused = await Self.provider(defaults: scratch.defaults).processStreamed(
       text: "tidy", userPrompt: "", settings: Self.settings(unrelatedURL, model: plain),
-      dictation: dictation
+      dictation: dictation, deadlines: Self.patient
     )
     #expect(throws: ProviderError.self) { try refused.result.get() }
     #expect(unrelated.requests.count == 1)
