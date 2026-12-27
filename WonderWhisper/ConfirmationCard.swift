@@ -10,8 +10,12 @@ struct ConfirmationCard: View {
   let title: String
   let message: String
   let confirmTitle: String
+  /// Confirmed and not finished: the question stays, and neither button does anything.
+  var isWorking = false
   let onCancel: () -> Void
   let onConfirm: () -> Void
+
+  @FocusState private var isFocused: Bool
 
   var body: some View {
     VStack(alignment: .leading, spacing: DesignTokens.Spacing.xSmall) {
@@ -36,6 +40,7 @@ struct ConfirmationCard: View {
           .help("\(confirmTitle) (⌘⌫)")
           .hitTestAnchor(Self.confirmID)
       }
+      .disabled(isWorking)
       .padding(.top, DesignTokens.Spacing.xSmall)
     }
     .fixedSize(horizontal: false, vertical: true)
@@ -46,10 +51,22 @@ struct ConfirmationCard: View {
         .fill(DesignTokens.Palette.raisedFill)
         .shadow(color: .black.opacity(0.25), radius: 24, y: 8)
     }
-    .overlay(
-      RoundedRectangle(cornerRadius: 12, style: .continuous)
-        .strokeBorder(DesignTokens.Palette.outline, lineWidth: 0.5)
+    .surfaceOutline(
+      RoundedRectangle(cornerRadius: 12, style: .continuous), DesignTokens.Palette.outline
     )
+    // The question has the keyboard, so that no key reaches the page or the sidebar behind it.
+    // Escape, Command-Delete, Tab and Space go on to its buttons.
+    .focusable()
+    .focused($isFocused)
+    .focusEffectDisabled()
+    .onKeyPress(phases: .all) { key in
+      key.modifiers.isDisjoint(with: [.command, .control, .option])
+        && ![.escape, .tab, .space].contains(key.key) ? .handled : .ignored
+    }
+    .task {
+      await Task.yield()
+      isFocused = true
+    }
     .accessibilityElement(children: .contain)
     .accessibilityAddTraits(.isModal)
   }

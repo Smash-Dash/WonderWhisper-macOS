@@ -73,10 +73,10 @@ struct CommandPanelView: View {
       }
     }
     .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.panel, style: .continuous))
-    .overlay {
-      RoundedRectangle(cornerRadius: DesignTokens.Radius.panel, style: .continuous)
-        .strokeBorder(Colors.border, lineWidth: 1)
-    }
+    .surfaceOutline(
+      RoundedRectangle(cornerRadius: DesignTokens.Radius.panel, style: .continuous),
+      Colors.border, lineWidth: 1
+    )
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Command Mode")
   }
@@ -292,7 +292,10 @@ struct CommandPanelView: View {
         .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
       if notice.canUndo {
-        control(.undoMemory, cap: "⌘U", title: CommandPanelCopy.undoMemory)
+        control(
+          .undoMemory,
+          key: .init(action: .undoMemory, cap: "⌘U", title: CommandPanelCopy.undoMemory)
+        )
       }
     }
     .frame(minHeight: 20)

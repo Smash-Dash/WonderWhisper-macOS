@@ -100,9 +100,9 @@ struct CommandRecentList: View {
         .fill(Colors.listSurface)
         .shadow(color: .black.opacity(scheme == .dark ? 0.6 : 0.16), radius: 20, y: 16)
     }
-    .overlay {
-      RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Colors.listBorder)
-    }
+    .surfaceOutline(
+      RoundedRectangle(cornerRadius: 12, style: .continuous), Colors.listBorder, lineWidth: 1
+    )
     .accessibilityElement(children: .contain)
     .accessibilityLabel(CommandPanelCopy.recent)
   }

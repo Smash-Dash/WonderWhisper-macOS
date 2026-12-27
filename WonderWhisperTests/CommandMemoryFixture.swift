@@ -22,9 +22,14 @@ final class CommandMemoryFixture {
   var file: URL { directory.appendingPathComponent("memory.json") }
 
   private(set) var exports: [String] = []
-  private(set) var reveals = 0
+  /// What Finder was last asked to show.
+  private(set) var revealed: [URL] = []
   /// What the save panel answers: true for saved, false for Cancel, nil for a failed write.
   var exportAnswer: Bool? = true
+  /// Holds the saves of this page's store, or makes them fail.
+  let gate = SaveGate()
+  /// Moves the page's clock. The store checks its file against the real one when it opens.
+  var daysAhead = 0
 
   init() throws {
     defaults = UserDefaults(suiteName: suite) ?? AppConfig.defaults
@@ -40,6 +45,7 @@ final class CommandMemoryFixture {
 
   var services: CommandMemoryPageServices {
     CommandMemoryPageServices(
+      now: { [weak self] in Self.day(-(self?.daysAhead ?? 0)).addingTimeInterval(60) },
       appName: { Self.names[$0] ?? $0 },
       openApps: { [Self.safari, Self.mail] },
       export: { [weak self] text in
@@ -47,14 +53,17 @@ final class CommandMemoryFixture {
         if answer { self?.exports.append(text) }
         return answer
       },
-      showSetAside: { [weak self] in self?.reveals += 1 }
+      showSetAside: { [weak self] in self?.revealed = $0 }
     )
   }
 
   func library() -> CommandMemoryLibrary {
-    let root = root
+    let (root, gate) = (root, gate)
     return CommandMemoryLibrary(
-      makeStore: { await CommandMemoryStore(supportRoot: root) }, pause: {}
+      makeStore: {
+        await CommandMemoryStore(supportRoot: root, beforeReplace: { try await gate.pass() })
+      },
+      pause: {}
     )
   }
 
@@ -80,8 +89,12 @@ final class CommandMemoryFixture {
 
   // MARK: - Records
 
+  /// Stands still in a test that compares days. Otherwise the clock runs.
+  @TaskLocal static var clock: Date?
+
   static func day(_ days: Int, hour: Int = 0) -> Date {
-    let day = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
+    let now = clock ?? Date()
+    let day = Calendar.current.date(byAdding: .day, value: -days, to: now) ?? now
     return day.addingTimeInterval(Double(-60 - hour * 3_600))
   }
 

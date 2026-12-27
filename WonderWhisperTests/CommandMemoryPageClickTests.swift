@@ -6,7 +6,7 @@ import Testing
 /// Every control of the Memory page, used off screen by mouse (see `CommandMemoryStage`).
 /// Memories are made up and live in a scratch folder.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .usesTextFields)
 struct CommandMemoryPageClickTests {
   typealias ID = CommandMemoryPage.ControlID
   typealias Copy = CommandMemoryCopy
@@ -133,12 +133,13 @@ struct CommandMemoryPageClickTests {
     }
   }
 
-  @Test func deleteAsksFirstAndSaysItWillNotBeLearntAgain() async throws {
+  @Test func deleteAsksFirstAndSaysWhatWillNotBeLearntAgain() async throws {
     let record = try Fixture.greeting()
     try await withStage([record, Fixture.signOff]) { stage, model, _ in
       try await stage.choose(Copy.deleteMenu, in: ID.row(.menu, record.id))
       #expect(model.confirmation == .delete(record))
-      #expect(Copy.deleteMessage("x").contains("won’t learn it again"))
+      #expect(Copy.deleteMessage("x", keepsDamagedFile: false)
+        .contains("won’t learn the same wording again"))
 
       // Nothing under the question takes a click while it is there.
       let row = try stage.frame(ID.row(.open, Fixture.signOff.id))
@@ -161,7 +162,7 @@ struct CommandMemoryPageClickTests {
         == [Copy.useNow, "-", Copy.deleteMenu])
       try await stage.click(ID.row(.use, first.id))
       await stage.until("in use") { model.record(first.id)?.status == .active }
-      #expect(model.notice?.text == Copy.inUse)
+      #expect(model.notice?.text == Copy.usedAsIs(hadExamples: true))
       try await stage.click(ID.undo)
       await stage.until("learning again") { model.record(first.id) == first }
 
@@ -177,7 +178,7 @@ struct CommandMemoryPageClickTests {
     try await withStage([record]) { stage, model, _ in
       try await stage.click(ID.row(.use, record.id))
       await stage.until("in use") { model.record(record.id)?.status == .active }
-      #expect(model.notice?.text == Copy.inUse)
+      #expect(model.notice?.text == Copy.usedAsIs(hadExamples: true))
     }
   }
 
@@ -242,11 +243,59 @@ struct CommandMemoryPageClickTests {
     try await withStage([Fixture.signOff]) { stage, model, _ in
       try await stage.click(ID.add)
       try await stage.type("Always sign off with “Best”", into: ID.statement)
-      #expect(model.draft.replaced(in: model.memory).isEmpty)
+      #expect(model.draftEffects.isEmpty)
       try await stage.choose("sign-off", in: ID.knownTopics)
-      #expect(model.draft.replaced(in: model.memory).map(\.id) == [Fixture.signOff.id])
+      #expect(model.draftEffects.map(\.id) == [Fixture.signOff.id])
       try await stage.click(ID.cancel)
       #expect(model.editor == nil && model.memory.records.map(\.id) == [Fixture.signOff.id])
+    }
+  }
+
+  /// With every place taken, the card grows by the memory that goes, before anything is saved.
+  @Test(arguments: [false, true])
+  func addShowsTheMemoryThatGoesWhenAllAreTaken(isFull: Bool) async throws {
+    let rows = (0..<(isFull ? 255 : 3)).map {
+      Fixture.said("Sample preference \($0)", topic: "sample \($0)")
+    }
+    try await withStage(rows + [Fixture.candidate()]) { stage, model, _ in
+      try await stage.click(ID.add)
+      let before = try stage.frame(ID.save)
+      try await stage.type("One more", into: ID.statement)
+      #expect(model.draftEffects.map(\.kind) == (isFull ? [.makesRoom] : []))
+      let moved = abs(try stage.frame(ID.save).midY - before.midY)
+      #expect(isFull ? moved > 30 : moved < 1, "moved by \(moved)")
+    }
+  }
+
+  @Test func aLongTopicKeepsTheKeyboard() async throws {
+    try await withStage([Fixture.signOff]) { stage, model, _ in
+      try await stage.click(ID.add)
+      let short = try stage.frame(ID.topic)
+      try await stage.type(String(repeating: "a", count: 97), into: ID.topic)
+      #expect(model.draftProblem == nil || model.draftProblem == .topicTooLong)
+      #expect(try stage.frame(ID.topic).minX == short.minX, "typing moves nothing")
+      let editor = try #require(stage.window.firstResponder as? NSTextView)
+      editor.selectAll(nil)
+      editor.insertText("custom", replacementRange: editor.selectedRange())
+      await stage.settle()
+      #expect(model.draft.topic == "custom")
+    }
+  }
+
+  @Test func anUnfinishedMemoryWaitsWhileAnotherIsEdited() async throws {
+    let record = Fixture.mailDates
+    try await withStage([record]) { stage, model, _ in
+      try await stage.click(ID.add)
+      try await stage.type("Use short words", into: ID.statement)
+      try await stage.choose(Copy.edit, in: ID.row(.menu, record.id))
+      #expect(model.editor == .edit(record.id) && !stage.has(ID.statement))
+      try await stage.click(ID.cancel)
+      #expect(model.keepsDraft)
+      try await stage.click(ID.add)
+      #expect(model.editor == .add && model.draft.statement == "Use short words")
+      try await stage.click(ID.save)
+      await stage.until("added") { model.memory.records.count == 2 }
+      #expect(!model.keepsDraft && model.draft == CommandMemoryDraft())
     }
   }
 
@@ -270,6 +319,85 @@ struct CommandMemoryPageClickTests {
         model.record(record.id)?.preference.statement == "Write dates as 14 Dec"
       }
       #expect(model.editor == nil && model.notice?.text == Copy.changed)
+    }
+  }
+
+  // MARK: - An edit that isn’t finished
+
+  enum Route: CaseIterable { case add, continueAdding, edit, use }
+
+  @Test(arguments: Route.allCases)
+  func anUnfinishedEditStaysOpen(whenLeavingBy route: Route) async throws {
+    let edited = Fixture.mailDates
+    let suspended = try Fixture.suspended()
+    let lists = Fixture.said("Use numbered lists", .format, topic: "lists",
+                             in: .app(Fixture.notes), days: 3)
+    try await withStage([edited, suspended, lists]) { stage, model, _ in
+      if route == .continueAdding {
+        try await stage.click(ID.add)
+        try await stage.type("Use short words", into: ID.statement)
+      }
+      try await stage.choose(Copy.edit, in: ID.row(.menu, edited.id))
+      try await stage.type("Write 14 Dec", into: ID.editField)
+      let draft = model.draft
+      @MainActor func leave() async throws {
+        switch route {
+        case .add, .continueAdding: try await stage.click(ID.add)
+        case .edit: try await stage.choose(Copy.edit, in: ID.row(.menu, lists.id))
+        case .use: try await stage.click(ID.row(.use, suspended.id))
+        }
+      }
+      stage.window.makeFirstResponder(nil)
+      await stage.settle()
+      try await leave()
+      await stage.settle()
+      #expect(model.editor == .edit(edited.id) && model.editedText == "Write 14 Dec")
+      #expect(model.notice == .init(text: Copy.finishEdit, isProblem: true))
+      #expect(model.draft == draft && model.openRow == nil)
+      #expect(stage.window.firstResponder is NSTextView, "the field has the keyboard")
+
+      // Cancel ends the notice with the edit. An edit without a change stops nobody.
+      try await stage.click(ID.cancel)
+      #expect(model.editor == nil && model.notice == nil && model.editedText.isEmpty)
+      try await stage.choose(Copy.edit, in: ID.row(.menu, edited.id))
+      try await leave()
+      await stage.settle()
+      switch route {
+      case .add, .continueAdding: #expect(model.editor == .add && model.draft == draft)
+      case .edit: #expect(model.editor == .edit(lists.id))
+      case .use: #expect(model.editor == .use(suspended.id))
+      }
+      #expect(model.notice == nil)
+    }
+  }
+
+  @Test func showLeavesAnUnfinishedEditOpen() async throws {
+    let edited = try Fixture.suspended()
+    let inTheWay = Fixture.said("Use numbered lists", .format, topic: "lists",
+                                in: .app(Fixture.notes), days: 3)
+    try await withStage([edited, inTheWay]) { stage, model, _ in
+      try await stage.choose(Copy.edit, in: ID.row(.menu, edited.id))
+      try await stage.type("Use dashes for lists", into: ID.editField)
+      try await stage.click(ID.save)
+      await stage.until("refused") { model.notice?.action == .show(inTheWay.id) }
+      try await stage.click(ID.show)
+      await stage.settle()
+      #expect(model.openRow == inTheWay.id && model.notice == nil)
+      #expect(model.editor == .edit(edited.id) && model.editedText == "Use dashes for lists")
+      await stage.press(.delete)
+      #expect(model.confirmation == .delete(inTheWay), "the row that is shown has the keyboard")
+      try await stage.click(ConfirmationCard.confirmID)
+      await stage.until("deleted") { model.confirmation == nil }
+      #expect(model.editor == .edit(edited.id) && model.editedText == "Use dashes for lists")
+      try await stage.click(ID.save)
+      await stage.until("saved") { model.editor == nil }
+      let saved = try #require(model.record(edited.id))
+      #expect(saved.preference.statement == "Use dashes for lists" && saved.status == .active)
+
+      // An edit without a change still closes.
+      try await stage.choose(Copy.edit, in: ID.row(.menu, edited.id))
+      model.show(edited.id)
+      #expect(model.editor == nil && model.openRow == edited.id)
     }
   }
 
@@ -297,7 +425,12 @@ struct CommandMemoryPageClickTests {
     await stage.settle()
     #expect(model.status == .setAside)
     try await stage.click(ID.showInFinder)
-    #expect(fixture.reveals == 1)
+    let kept = try #require(model.library.store?.setAsideFiles.first)
+    #expect(fixture.revealed.map(\.lastPathComponent) == [kept.lastPathComponent])
+    // Somebody has moved it since: the folder is shown.
+    try FileManager.default.removeItem(at: kept)
+    try await stage.click(ID.showInFinder)
+    #expect(fixture.revealed.map(\.lastPathComponent) == ["CommandMemory"])
     try await stage.click(ID.statusOK)
     #expect(!stage.has(ID.statusOK) && !model.showsSetAside && model.isUsable)
   }

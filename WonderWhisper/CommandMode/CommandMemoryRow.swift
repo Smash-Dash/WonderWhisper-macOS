@@ -49,7 +49,8 @@ struct CommandMemoryRow: View {
 
   /// Keys for the row that has the focus. Modified keys stay with the app's shortcuts.
   private func press(_ key: KeyPress) -> KeyPress.Result {
-    guard key.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+    guard model.confirmation == nil,
+          key.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
     let isCandidate = status == .candidate
     switch key.key {
     case .upArrow: onMove(-1)
@@ -162,11 +163,12 @@ struct CommandMemoryRow: View {
   }
 
   private func useButton(_ title: String) -> some View {
-    Button(title) { Task { await model.useAsIs(record.id) } }
+    let hint = Copy.useHint(hasExamples: !record.evidence.isEmpty)
+    return Button(title) { Task { await model.useAsIs(record.id) } }
       .buttonStyle(.outline)
-      .disabled(model.isWorking)
-      .help("\(title) (U)")
+      .help("\(hint) (U)")
       .accessibilityLabel("\(title): \(Copy.short(record.preference.statement))")
+      .accessibilityHint(hint)
       .hitTestAnchor(ControlID.row(.use, record.id))
       .padding(.trailing, DesignTokens.Spacing.xxSmall)
   }
@@ -177,7 +179,6 @@ struct CommandMemoryRow: View {
       CommandMemoryIcon(record.pinned ? "pin.fill" : "pin", isStrong: record.pinned)
     }
     .buttonStyle(.plain)
-    .disabled(model.isWorking)
     .help("\(title) (P)")
     .accessibilityLabel("\(title) \(Copy.short(record.preference.statement))")
     .hitTestAnchor(ControlID.row(.pin, record.id))
@@ -231,9 +232,7 @@ private struct RowSurface: ViewModifier {
       .padding(isOpen ? CommandMemoryPage.Layout.cardPadding : 0)
       .padding(.vertical, isOpen ? 0 : DesignTokens.Spacing.small)
       .background(isOpen ? DesignTokens.Palette.cardFill : .clear, in: shape)
-      .overlay {
-        if isOpen { shape.strokeBorder(DesignTokens.Palette.separator, lineWidth: 0.5) }
-      }
+      .surfaceOutline(shape, isOpen ? DesignTokens.Palette.separator : .clear)
       .overlay(alignment: .top) {
         if !isOpen { Rectangle().fill(DesignTokens.Palette.separator).frame(height: 0.5) }
       }
@@ -242,6 +241,7 @@ private struct RowSurface: ViewModifier {
           shape.strokeBorder(DesignTokens.Palette.sidebarSymbol, lineWidth: 1.5)
             .padding(.horizontal, isOpen ? 0 : -DesignTokens.Spacing.xSmall)
             .padding(.vertical, isOpen ? 0 : 2)
+            .allowsHitTesting(false)
         }
       }
       .padding(.vertical, isOpen ? 6 : 0)

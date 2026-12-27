@@ -8,8 +8,7 @@ struct CommandMemoryPage: View {
 
   @State private var model: CommandMemoryPageModel
   @FocusState private var focusedRow: UUID?
-  /// The row the keyboard was on, to go back to when an editor or a question closes.
-  @State private var lastFocusedRow: UUID?
+  @State private var focusing: Task<Void, Never>?
 
   init(model: CommandMemoryPageModel? = nil) {
     _model = State(initialValue: model ?? CommandMemoryPageModel())
@@ -22,8 +21,12 @@ struct CommandMemoryPage: View {
           header
           if model.status != nil {
             banner
-            if model.editor == .add { CommandMemoryAddForm(model: model) }
-            content
+            // While the store can't be used its banner says so, and nothing under it could be
+            // saved. What was typed comes back with the memories.
+            if model.isUsable {
+              if model.editor == .add { CommandMemoryAddForm(model: model) }
+              content(proxy)
+            }
           } else {
             ProgressView()
               .controlSize(.small)
@@ -36,11 +39,15 @@ struct CommandMemoryPage: View {
         .padding(.bottom, model.notice == nil ? DesignTokens.Spacing.xLarge : Layout.noticeRoom)
         .frame(maxWidth: .infinity)
       }
-      .onChange(of: model.scrollTarget) { _, target in
-        guard let target else { return }
-        proxy.scrollTo(target, anchor: .center)
-        focusedRow = target
-        model.didScroll()
+      .onChange(of: model.focusRequest) { _, request in
+        guard let request else { return }
+        if request.isField {
+          // The field takes the keyboard itself.
+          focusing?.cancel()
+        } else {
+          focus(request.row, proxy)
+        }
+        if request.isCentred { centre(request.row, proxy) }
       }
     }
     .disabled(model.confirmation != nil)
@@ -50,14 +57,23 @@ struct CommandMemoryPage: View {
     .background(DesignTokens.Palette.windowBackground)
     .task { await model.open() }
     .onChange(of: focusedRow) { _, row in
-      if let row { lastFocusedRow = row }
-    }
-    .onChange(of: model.editor) { _, editor in
-      if editor == nil { focusedRow = lastFocusedRow }
+      if let row { model.lastFocusedRow = row }
     }
     .onChange(of: model.confirmation) { _, confirmation in
-      if confirmation == nil { focusedRow = lastFocusedRow }
+      // The keys belong to the question, not to the row behind it.
+      if confirmation != nil {
+        focusing?.cancel()
+        focusedRow = nil
+      }
     }
+    .onChange(of: model.editor) { _, editor in
+      // The keyboard belongs to its text field now.
+      if editor != nil { focusing?.cancel() }
+    }
+    .onDisappear { focusing?.cancel() }
+    .onChange(of: model.memory) { model.reconcile() }
+    // An outdated store is empty. If the file it reads again is empty too, only this changes.
+    .onChange(of: model.status) { model.reconcile() }
     .onChange(of: model.notice) { _, notice in
       if let notice { AccessibilityNotification.Announcement(notice.text).post() }
     }
@@ -73,18 +89,19 @@ struct CommandMemoryPage: View {
           .tracking(-0.56)
           .accessibilityAddTraits(.isHeader)
         Spacer(minLength: DesignTokens.Spacing.small)
-        Button(Copy.add) { model.startAdding() }
+        Button(model.keepsDraft ? Copy.continueAdding : Copy.add) { model.startAdding() }
           .buttonStyle(.outline)
           .disabled(!model.isUsable || model.editor == .add)
-          .help(Copy.addHelp)
-          .accessibilityLabel(Copy.addHelp)
+          .help(model.keepsDraft ? Copy.continueHelp : Copy.addHelp)
+          .accessibilityLabel(model.keepsDraft ? Copy.continueAdding : Copy.addHelp)
           .hitTestAnchor(ControlID.add)
         pageMenu
       }
       explanation(Copy.subtitle)
       ViewThatFits(in: .horizontal) {
         HStack(spacing: 0) {
-          learning.frame(width: 420, alignment: .leading)
+          // Even lines beside the switch.
+          learning.frame(width: 330, alignment: .leading)
           Spacer(minLength: DesignTokens.Spacing.large)
           learnSwitch
         }
@@ -145,7 +162,7 @@ struct CommandMemoryPage: View {
     switch model.status {
     case .setAside where model.showsSetAside:
       statusCard(Copy.setAside) {
-        Button(Copy.showInFinder) { model.services.showSetAside() }
+        Button(Copy.showInFinder) { model.showSetAside() }
           .hitTestAnchor(ControlID.showInFinder)
         Button(Copy.ok) { model.dismissSetAside() }
           .hitTestAnchor(ControlID.statusOK)
@@ -187,10 +204,10 @@ struct CommandMemoryPage: View {
 
   // MARK: - Memories
 
-  @ViewBuilder private var content: some View {
+  @ViewBuilder private func content(_ proxy: ScrollViewProxy) -> some View {
     let groups = model.groups
     if groups.isEmpty {
-      if model.isUsable && model.editor != .add { emptyState }
+      if model.editor != .add { emptyState }
     } else {
       ForEach(groups) { group in
         VStack(alignment: .leading, spacing: 0) {
@@ -199,7 +216,7 @@ struct CommandMemoryPage: View {
             ForEach(group.records) { record in
               CommandMemoryRow(
                 model: model, record: record, focusedRow: $focusedRow,
-                onMove: { move(from: record.id, by: $0, in: groups) }
+                onMove: { move(from: record.id, by: $0, in: groups, proxy) }
               )
               .id(record.id)
             }
@@ -242,10 +259,46 @@ struct CommandMemoryPage: View {
   }
 
   /// The arrow keys go through all rows, over the headings.
-  private func move(from id: UUID, by step: Int, in groups: [CommandMemoryGroup]) {
+  private func move(
+    from id: UUID, by step: Int, in groups: [CommandMemoryGroup], _ proxy: ScrollViewProxy
+  ) {
     let rows = groups.flatMap(\.records).map(\.id)
     guard let index = rows.firstIndex(of: id), rows.indices.contains(index + step) else { return }
-    focusedRow = rows[index + step]
+    focus(rows[index + step], proxy)
+  }
+
+  /// In a long list a row far away can't be found until its group is loaded, so the page goes to
+  /// the group first.
+  private func centre(_ row: UUID, _ proxy: ScrollViewProxy) {
+    if let group = model.groups.first(where: { $0.records.contains { $0.id == row } }) {
+      proxy.scrollTo(group.id)
+    }
+    Task {
+      try? await Task.sleep(for: .milliseconds(20))
+      proxy.scrollTo(row, anchor: .center)
+    }
+  }
+
+  /// A row that was an editor a moment ago, is under a question or is out of sight can't take the
+  /// focus yet, and until SwiftUI notices the request reads as granted. So this asks again until
+  /// the focus has held for a few turns.
+  private func focus(_ row: UUID, _ proxy: ScrollViewProxy) {
+    proxy.scrollTo(row)
+    focusedRow = row
+    focusing?.cancel()
+    focusing = Task {
+      var turnsHeld = 0
+      for _ in 0..<15 where turnsHeld < 3 {
+        try? await Task.sleep(for: .milliseconds(20))
+        guard !Task.isCancelled else { return }
+        if focusedRow == row {
+          turnsHeld += 1
+        } else {
+          turnsHeld = 0
+          focusedRow = row
+        }
+      }
+    }
   }
 
   // MARK: - Notice
@@ -265,7 +318,6 @@ struct CommandMemoryPage: View {
         case .undo:
           Button(Copy.undo) { Task { await model.undo() } }
             .buttonStyle(.outline)
-            .disabled(model.isWorking)
             // While text is being edited, ⌘Z belongs to that text.
             .keyboardShortcut(model.editor == nil ? .init("z", modifiers: .command) : nil)
             .help("\(Copy.undo) (⌘Z)")
@@ -291,9 +343,9 @@ struct CommandMemoryPage: View {
           .fill(DesignTokens.Palette.raisedFill)
           .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
       }
-      .overlay(
-        RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
-          .strokeBorder(DesignTokens.Palette.outline, lineWidth: 0.5)
+      .surfaceOutline(
+        RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous),
+        DesignTokens.Palette.outline
       )
       .frame(maxWidth: 560)
       .padding(DesignTokens.Spacing.medium)
@@ -311,9 +363,19 @@ struct CommandMemoryPage: View {
           .accessibilityHidden(true)
         switch confirmation {
         case .delete(let record):
-          card(Copy.deleteTitle, Copy.deleteMessage(record.preference.statement), Copy.delete)
+          card(
+            Copy.deleteTitle,
+            Copy.deleteMessage(
+              record.preference.statement, keepsDamagedFile: model.keepsDamagedFile
+            ),
+            Copy.delete
+          )
         case .everything:
-          card(Copy.deleteEverythingTitle, Copy.deleteEverythingMessage, Copy.deleteEverything)
+          card(
+            Copy.deleteEverythingTitle,
+            Copy.deleteEverythingMessage(keepsDamagedFile: model.keepsDamagedFile),
+            Copy.deleteEverything
+          )
         }
       }
     }
@@ -321,7 +383,7 @@ struct CommandMemoryPage: View {
 
   private func card(_ title: String, _ message: String, _ action: String) -> some View {
     ConfirmationCard(
-      title: title, message: message, confirmTitle: action,
+      title: title, message: message, confirmTitle: action, isWorking: model.isConfirming,
       onCancel: { model.cancelConfirmation() },
       onConfirm: { Task { await model.confirm() } }
     )

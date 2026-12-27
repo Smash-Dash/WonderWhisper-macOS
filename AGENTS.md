@@ -306,12 +306,23 @@ What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.
   never the rest of the draft, the first dictation or the screen. Change the text and the request
   together, with a canary in `CommandMemoryUseTests`. The promotion rules stay in `CommandMemory`.
 - `CommandMemoryPageModel` turns every `ChangeResult` and load status into a notice or banner with
-  a way on. All wording is in `CommandMemoryCopy`.
+  a way on. All wording is in `CommandMemoryCopy`. Actions go through `inOrder`: each waits for the
+  one before it and looks again at what is there, so none is dropped while another is being saved.
+  `reconcile()` handles a memory that changed or went while an editor or a question is about it;
+  what the user typed is never lost to it and never overwrites it unseen. Whatever opens another
+  editor asks `leaveEditor()` first, which keeps an edit with changed text open.
+- `CommandMemory.sideEffects` applies a change to a copy to show what it does to other memories.
+- Draw the line around anything with controls in it with `surfaceOutline`. A `strokeBorder` overlay
+  takes the clicks at some heights on macOS 26 only, so tests on macOS 27 don't notice.
+- A set-aside file (`setAsideFiles`) holds memories that are not in the store. Only Delete
+  Everything may remove it.
 - Tests: `CommandUseFixture` runs sessions with a real store and real session files in a scratch
   folder. `CommandMemorySpeedTests` writes what it all costs to `TEST_RUNNER_WW_MEASURE=/path`.
   `CommandMemoryFixture` writes made-up memories to a scratch folder, `CommandMemoryStage`
-  drives the page off screen; `MenuCatcher` and `PopoverCatcher` keep menus and popovers from
-  opening. `CommandMemoryPageRenderTests` draws every state with `TEST_RUNNER_WW_RENDER_DIR`.
+  drives the page off screen, `SaveGate` holds a save or makes it fail; `MenuCatcher` and
+  `PopoverCatcher` keep menus and popovers from opening. Suites that focus a SwiftUI text field
+  carry `.usesTextFields`, which gives them one turn at a time: windows share one field editor.
+  `CommandMemoryPageRenderTests` draws every state with `TEST_RUNNER_WW_RENDER_DIR`.
 
 ### MCP Server
 A read-only MCP server for meetings (`MCP*.swift`, guide in `docs/mcp.md`), off by default,

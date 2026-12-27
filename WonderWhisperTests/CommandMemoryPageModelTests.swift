@@ -27,17 +27,25 @@ struct CommandMemoryPageModelTests {
     let fixture = try Fixture()
     defer { fixture.remove() }
     let model = try await fixture.model()
+    let day = DateComponents(year: 2026, month: 12, day: 14, hour: 12)
+    let noon = try #require(Calendar.current.date(from: day))
+    try Fixture.$clock.withValue(noon) { try expectTheLines(of: model) }
+  }
+
+  private func expectTheLines(of model: CommandMemoryPageModel) throws {
     func line(_ record: CommandMemory.Record) -> String { model.subtitle(of: record) }
-    #expect(line(Fixture.signOff).hasPrefix("You asked for this on "))
-    #expect(line(Fixture.signOff).hasSuffix(" · used today"))
+    // Not the shared `signOff`, which counts from when the tests began.
+    let signOff = Fixture.said("Always sign off with “Thanks”", topic: "sign-off", used: 0)
+    #expect(line(signOff).hasPrefix("You asked for this on "))
+    #expect(line(signOff).hasSuffix(" · used today"))
     #expect(line(try Fixture.spelling()) == "Learnt in Mail and Notes · used yesterday")
     #expect(line(try Fixture.greeting()).hasPrefix("Learnt from 3 drafts in Mail · used on "))
     #expect(line(try Fixture.excepted()) == "Everywhere except Slack · learnt in Mail and Notes")
     #expect(line(try Fixture.candidate()) == "Seen in 2 pasted drafts in Notes")
     #expect(line(try Fixture.fullStops()) == "Seen in 1 pasted draft in Slack")
     #expect(line(try Fixture.suspended())
-      == "Not in use: you later asked for something else in Notes")
-    #expect(line(try Fixture.dormant()) == "Not in use: unused for 90 days")
+      == "Not in use. You asked for something different in Notes.")
+    #expect(line(try Fixture.dormant()) == "Not used for at least 90 days")
     #expect(model.removal(of: try Fixture.dormant())?.contains("unless you use or pin it") == true)
     #expect(model.removal(of: try Fixture.greeting()) == nil)
     #expect(Copy.quoted("Use “Hi”") == "“Use ‘Hi’”")
@@ -49,7 +57,7 @@ struct CommandMemoryPageModelTests {
     let model = try await fixture.model([Fixture.signOff])
     model.startAdding()
     model.draft.statement = "  Use short words \n"
-    #expect(model.canAdd && model.draft.replaced(in: model.memory).isEmpty)
+    #expect(model.canAdd && model.draftEffects.isEmpty)
     await model.add()
     let added = try #require(model.memory.records.last)
     #expect(added.preference.statement == "Use short words")
@@ -59,12 +67,12 @@ struct CommandMemoryPageModelTests {
 
     model.startAdding()
     model.draft.statement = "Use short words"
-    #expect(model.draft.problem(in: model.memory) == .alreadyHere && !model.canAdd)
+    #expect(model.draftProblem == .alreadyHere && !model.canAdd)
     model.draft.statement = String(repeating: "é", count: 257)
-    #expect(model.draft.problem(in: model.memory) == .tooLong && !model.canAdd)
+    #expect(model.draftProblem == .tooLong && !model.canAdd)
     model.draft.statement = "Use long words"
     model.draft.topic = String(repeating: "a", count: 97)
-    #expect(model.draft.problem(in: model.memory) == .topicTooLong && !model.canAdd)
+    #expect(model.draftProblem == .topicTooLong && !model.canAdd)
   }
 
   @Test func addingOverAMemoryReplacesItAndUndoBringsItBack() async throws {
@@ -74,7 +82,7 @@ struct CommandMemoryPageModelTests {
     model.startAdding()
     model.draft.statement = "Always sign off with “Best”"
     model.draft.topic = "Sign-off"
-    #expect(model.draft.replaced(in: model.memory).map(\.id) == [Fixture.signOff.id])
+    #expect(model.draftEffects.map(\.id) == [Fixture.signOff.id])
     await model.add()
     #expect(model.memory.records.map(\.preference.statement) == ["Always sign off with “Best”"])
     await model.undo()
@@ -155,9 +163,11 @@ struct CommandMemoryPageModelTests {
   @Test func wordingHasNoEmDashes() {
     let texts = [
       Copy.subtitle, Copy.learningOn, Copy.learningOff, Copy.learningInfo, Copy.setAside,
-      Copy.unavailable, Copy.stale, Copy.eraseFailed, Copy.deleteEverythingMessage,
-      Copy.deleteMessage("x"), Copy.emptyMessage(learns: true), Copy.emptyMessage(learns: false),
-      Copy.changedElsewhere, Copy.saveFailed, Copy.full, Copy.occupied(by: nil, in: nil)
+      Copy.unavailable, Copy.stale, Copy.eraseFailed, Copy.makesRoom,
+      Copy.deleteEverythingMessage(keepsDamagedFile: true),
+      Copy.deleteMessage("x", keepsDamagedFile: true), Copy.emptyMessage(learns: true), Copy.emptyMessage(learns: false),
+      Copy.changedElsewhere, Copy.saveFailed, Copy.full, Copy.occupied(by: nil, in: nil),
+      Copy.changedMeanwhile, Copy.finishEdit, Copy.topicInfo, Copy.useHint(hasExamples: true)
     ]
     #expect(texts.allSatisfy { !$0.contains("—") && !$0.contains("Forget") })
   }

@@ -490,9 +490,9 @@ struct TimelineEntryRow: View {
       RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
         .fill(DesignTokens.Palette.cardFill)
     )
-    .overlay(
-      RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
-        .strokeBorder(DesignTokens.Palette.separator, lineWidth: 0.5)
+    .surfaceOutline(
+      RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous),
+      DesignTokens.Palette.separator
     )
   }
 
