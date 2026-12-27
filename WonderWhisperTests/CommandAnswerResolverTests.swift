@@ -10,12 +10,13 @@ struct CommandAnswerResolverTests {
   /// The resolver for `said` about `base`, whose block numbers belong to draft 4.
   static func resolver(
     base: String? = mail, said: String = "change it", locks: [String] = [],
-    readAs: CommandReading? = nil, hint: CommandExchange.Hint? = nil, spelling: String = ""
+    readAs: CommandReading? = nil, hint: CommandExchange.Hint? = nil,
+    named: CommandScope? = nil, spelling: String = ""
   ) -> CommandAnswerResolver {
     CommandAnswerResolver(
       CommandExchange(
         spoken: [CommandTurn(id: 1, transcript: said)], readAs: readAs, change: .none, start: base,
-        draftNumber: base == nil ? nil : 4, locks: locks, hint: hint
+        draftNumber: base == nil ? nil : 4, locks: locks, hint: hint, named: named
       ),
       spellingRules: spelling
     )
@@ -218,10 +219,13 @@ struct CommandAnswerResolverTests {
     #expect(try second(after: broken).answer(in: redraft).draft == kept)
     #expect(try second(after: broken, said: "fix 2, leave the rest alone")
       .answer(in: redraft).draft == kept)
-    // What the new answer names itself counts, and blocks that never fitted do not.
+    // Also when its edits did not keep to them. What the new answer names itself counts, and
+    // blocks that never fitted do not.
+    let outside = Self.edits("2", "<EDIT block=\"3\">x</EDIT>")
+    #expect(try second(after: outside).answer(in: redraft).draft == kept)
     let own = redraft.replacingOccurrences(of: "all", with: "2-3")
     #expect(try second(after: broken).answer(in: own).draft.contains("It is short."))
-    for raw in [Self.edits("9", "<EDIT block=\"9\">x</EDIT>"), Self.edits("2", "<EDIT block=\"3\">x</EDIT>"),
+    for raw in [Self.edits("9", "<EDIT block=\"9\">x</EDIT>"),
                 "<SCOPE draft=\"1\">2</SCOPE><EDIT block=\"2\">x</EDIT>"] {
       #expect(try second(after: raw).answer(in: redraft).draft.hasPrefix("Dear Priya,"), "\(raw)")
     }
@@ -245,6 +249,24 @@ struct CommandAnswerResolverTests {
     }
     #expect(throws: Refusal.outsideScope) {
       try second.answer(in: Self.edits("1-2", "<EDIT block=\"1\">Elm</EDIT>"))
+    }
+    // Edits that contradict their scope, name a missing block or have no scope at all.
+    for raw in [Self.edits("2", "<EDIT block=\"1\">Elm</EDIT>", "<EDIT block=\"2\">Wind</EDIT>"),
+                Self.edits("2", "<EDIT block=\"99\">Mist</EDIT>"), Self.edits("2, 9"),
+                "<EDIT block=\"2\">Wind</EDIT>", "<SCOPE>line two</SCOPE><EDIT block=\"2\">Wind</EDIT>"] {
+      let second = try #require(resolver.forSecondTry(after: .unusable, to: raw))
+      #expect(try second.answer(in: Self.whole("Elm\nWind\nRiver", scope: "1-2")).draft
+        == "Oak\nWind\nRiver", "\(raw)")
+      #expect(throws: Refusal.outsideScope, "\(raw)") {
+        try second.answer(in: Self.edits("1-2", "<EDIT block=\"1\">Elm</EDIT>", "<EDIT block=\"2\">Wind</EDIT>"))
+      }
+    }
+    // With nothing to go by the second one has to say itself what it changes.
+    let unknown = try #require(resolver.forSecondTry(after: .unusable, to: "<DRAFT>Elm</DRAF>"))
+    for scope in ["all", "1-3", nil] {
+      #expect(throws: Refusal.outsideScope) {
+        try unknown.answer(in: Self.whole("Elm\nWind\nSea", scope: scope))
+      }
     }
     // The same when the first answer only broke a rule about the rest or about a lock.
     for reason in [Refusal.outsideScope, .brokenLock(["Rain"], asked: [])] {
@@ -298,6 +320,30 @@ struct CommandAnswerResolverTests {
 
   @Test func nothingIsAskedAgainWithoutADraft() {
     #expect(Self.resolver(base: nil).forSecondTry(after: .unusable, to: "") == nil)
+  }
+
+  /// "Try again" is a request of its own. What the refused answers before it named still holds.
+  @Test func answerToTryAgainIsHeldToTheBlocksNamedBefore() throws {
+    let two = Self.edits("2", "<EDIT block=\"2\">bad</EDIT>", "<EDIT block=\"2\">again</EDIT>")
+    let all = Self.whole("Elm\nWind\nSea")
+    for said in [Self.onlyTheSecond, "change it"] {
+      let first = Self.resolver(base: Self.three, said: said)
+      let second = try #require(first.forSecondTry(after: .unusable, to: two))
+      // The second one names none, or one that no block has.
+      for raw in [two, "", "<SCOPE>9</SCOPE><EDIT block=\"9\">x</EDIT>"] {
+        #expect(throws: Refusal.self) { try second.answer(in: raw) }
+        let named = second.named(in: raw)
+        #expect(named == .blocks([2...2]), "\(raw)")
+        let third = Self.resolver(base: Self.three, said: said, hint: .wholeText, named: named)
+        #expect(try third.answer(in: all).draft == "Oak\nWind\nRiver")
+      }
+      #expect(first.named(in: "") == nil)
+    }
+    // With the rest protected a later answer can only name fewer blocks.
+    let resolver = Self.resolver(base: Self.three, said: Self.onlyTheSecond, named: .blocks([2...3]))
+    let slip = "<EDIT block=\"1\">x</EDIT><EDIT block=\"1\">y</EDIT>"
+    #expect(resolver.named(in: "<SCOPE>1-2</SCOPE>" + slip) == .blocks([2...2]))
+    #expect(resolver.named(in: "<SCOPE>1</SCOPE>" + slip) == .blocks([2...3]))
   }
 
   // MARK: - Locks
@@ -504,6 +550,58 @@ struct CommandAnswerResolverTests {
     #expect(text.draft == "Use <LOCK>x</LOCK>")
   }
 
+  /// An answer that ends in the middle of its text is no draft, however whole it looks.
+  @Test func textThatBreaksOffIsRefused() throws {
+    let cut = ["<DRAFT>All new.", "<SCOPE>all</SCOPE><DRAFT>\nAll new.\n</DRA", "<DRAFT>",
+               "<SCOPE>all</SCOPE><EDIT block=\"2\">X</EDIT><DRAFT>All"]
+    for raw in cut {
+      for base in [Self.mail, nil] {
+        let resolver = Self.resolver(base: base)
+        #expect(throws: Refusal.unusable, "\(raw)") { try resolver.answer(in: raw) }
+        // It is worth asking once more, also for a first draft.
+        let second = try #require(resolver.forSecondTry(after: .unusable, to: raw))
+        #expect(try second.answer(in: "<DRAFT>All new.</DRAFT>").draft == "All new.")
+      }
+    }
+    // While it arrives that is how every text looks.
+    #expect(Self.resolver().partial(of: cut[0])?.text == "All new.")
+    #expect(Self.resolver(base: nil).partial(of: cut[1])?.text == "All new.")
+    #expect(throws: Refusal.unusable) {
+      try Self.resolver(base: nil).answer(in: "<SCOPE>0+</SCOPE><EDIT after=\"0\">All new")
+    }
+  }
+
+  /// The numbers in an answer about another draft stand for other words in this one.
+  @Test func blockOfAnotherDraftIsNotLocked() throws {
+    let resolver = Self.resolver(said: "fix the second line, don't change the third line")
+    let lock = "<LOCK block=\"3\"></LOCK>"
+    let stale = "<SCOPE draft=\"3\">2</SCOPE><EDIT block=\"2\">X</EDIT>" + lock
+    #expect(throws: Refusal.unusable) { try resolver.answer(in: stale) }
+    var second = try #require(resolver.forSecondTry(after: .unusable, to: stale))
+    let redraft = Self.whole("Hi Priya,\n\nX\nIt is short.\n\nBest,\nSam")
+    let answer = try second.answer(in: redraft)
+    #expect(answer.locks.isEmpty && answer.draft.contains("It is short."))
+    let staleText = "<SCOPE draft=\"3\">all</SCOPE><DRAFT>\(Self.mail)</DRAFT>"
+    #expect(try resolver.answer(in: staleText + lock).locks.isEmpty)
+    #expect(try resolver.answer(in: staleText + "<LOCK>It is long.</LOCK>").locks == ["It is long."])
+    // Of the draft at hand it counts.
+    let own = stale.replacingOccurrences(of: "draft=\"3\"", with: "draft=\"4\"")
+    #expect(try resolver.answer(in: own).locks == ["It is long."])
+    second = try #require(resolver.forSecondTry(after: .outsideScope, to: own))
+    let held = try second.answer(in: redraft)
+    #expect(held.locks == ["It is long."] && held.draft.contains("It is long."))
+  }
+
+  /// Nor do its numbers say what may change here.
+  @Test func scopeOfAnotherDraftIsRefused() {
+    let raw = "<SCOPE draft=\"3\">2</SCOPE><DRAFT>Elm\nWind\nSea</DRAFT>"
+    for said in ["change it", Self.onlyTheSecond] {
+      let resolver = Self.resolver(base: Self.three, said: said)
+      #expect(throws: Refusal.unusable) { try resolver.answer(in: raw) }
+      #expect(resolver.named(in: raw) == nil && resolver.partial(of: raw) == nil)
+    }
+  }
+
   /// Without a text and without a scope, only something that holds makes an answer.
   @Test func answerWithoutATextHasToSettleALock() throws {
     let resolver = Self.resolver(said: "don't change the budget", locks: ["It is long."])
@@ -550,6 +648,56 @@ struct CommandAnswerResolverTests {
     })
     // An edit that will be refused never shows.
     #expect(resolver.partial(of: Self.edits("2", "<EDIT block=\"4\">Bye")) == nil)
+    // Nor does a text of which nobody knows what it may change.
+    for scope in ["<SCOPE>the second</SCOPE>", "<SCOPE 2>", "<SCOPE>2", "<SCOPE>2</SCOPE><SCOPE>all</SCOPE>",
+                  "<SCOPE draft=\"x\">all</SCOPE>"] {
+      let raw = scope + "<DRAFT>All new"
+      #expect(resolver.partial(of: raw) == nil, "\(raw)")
+      #expect(throws: Refusal.unusable, "\(raw)") { try resolver.answer(in: raw + "</DRAFT>") }
+    }
+  }
+
+  /// Words that stay are on screen all the time: locked before, by this answer, or only said.
+  @Test func previewKeepsWhatStays() {
+    let base = "Blue Moon\nFriday\nat six"
+    let bad = "<EDIT block=\"1\">Red Sun</EDIT>", good = "<EDIT block=\"2\">Sunday</EDIT>"
+    let keep = "Don't change Blue Moon. Change Friday to Sunday."
+    let lock = "<LOCK>Blue Moon</LOCK>"
+    for (resolver, raw) in [
+      (Self.resolver(base: base, locks: ["Blue Moon"]), "<SCOPE>1-2</SCOPE>" + bad + good),
+      (Self.resolver(base: base, said: keep), "<SCOPE>1-2</SCOPE>" + lock + bad + good),
+      (Self.resolver(base: base, said: keep), "<SCOPE>1-2</SCOPE>" + bad + good + lock),
+      (Self.resolver(base: base, said: keep), "<SCOPE>all</SCOPE><DRAFT>Red Sun\nSunday</DRAFT>" + lock)
+    ] {
+      for end in raw.indices {
+        #expect(resolver.partial(of: String(raw[...end])) == nil, "\(raw[...end])")
+      }
+      #expect(resolver.preview(of: raw) == .draft)
+    }
+    // Words the model picks are known once it says so. Then the old draft comes back.
+    let picked = Self.resolver(base: base, said: "don't change the colour, make it Sunday")
+    let raw = "<SCOPE>1-2</SCOPE>" + good + bad
+    #expect(picked.partial(of: raw)?.text == "Red Sun\nSunday\nat six")
+    #expect(picked.preview(of: raw + lock) == .draft)
+    // What may change is shown at once, also while a line with such words is being written.
+    let resolver = Self.resolver(base: base, said: keep)
+    #expect(resolver.partial(of: "<SCOPE>1-2</SCOPE>" + good)?.text == "Blue Moon\nSunday\nat six")
+    #expect(resolver.partial(of: "<SCOPE>2</SCOPE><EDIT block=\"2\">Su")?.text == "Blue Moon\nSu\nat six")
+    let growing = "<SCOPE>1-2</SCOPE>" + good + "<EDIT block=\"1\">A Blue Moon"
+    #expect(resolver.partial(of: String(growing.dropLast()))?.text == "Blue Moon\nSunday\nat six")
+    #expect(resolver.partial(of: growing)?.text == "A Blue Moon\nSunday\nat six")
+  }
+
+  @Test func wordsSaidToStayAreFoundInTheDraft() {
+    let draft = "Hi Priya,\nBlue Moon opens on Friday.\nKeep it short."
+    for (said, found) in [
+      ("Don't change Blue Moon. Change Friday to Sunday.", ["Blue Moon"]),
+      ("keep the word Friday but make it shorter", ["Friday"]),
+      ("change Friday to Sunday", []), ("make it shorter and keep it friendly", []),
+      ("leave the rest alone, make it Sunday", []), ("change the greeting, don't touch Priya", ["Priya"])
+    ] {
+      #expect(CommandSpokenCue(said).namedToStay(in: draft) == found, "\(said)")
+    }
   }
 
   // MARK: - Hostile answers
@@ -608,5 +756,12 @@ struct CommandAnswerResolverTests {
       #expect(rest != nil, "\(draft.text.debugDescription)\n\(raw)\n\(answer.draft.debugDescription)")
     }
     #expect(through > 300, "\(through)")
+  }
+}
+
+extension CommandAnswerResolver {
+  func partial(of raw: String) -> Partial? {
+    guard case .text(let partial) = preview(of: raw) else { return nil }
+    return partial
   }
 }

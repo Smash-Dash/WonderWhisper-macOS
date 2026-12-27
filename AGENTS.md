@@ -194,6 +194,9 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   `CommandAnswerResolver` checks it against the draft the request was made from and gives back the
   next draft or refuses all of it. `CommandDraftBlocks` numbers the lines and applies edits: it
   copies every block no edit names. Never let text of an answer reach the session another way.
+  What the panel shows of an arriving answer (`preview(of:)`) is held to the same rules.
+- `CommandTagPieces` tells a cut or misspelt tag from HTML and code. Everything of an answer that
+  becomes text goes through it before its escaped tags are put back.
 - An answer states what it may change in `<SCOPE>` before its text. `CommandSpokenCue` reads the
   user's own words, in English, as a second check: a lock, a release and "leave the rest alone"
   count only when they were said. Never decide any of the three from the answer or context alone.

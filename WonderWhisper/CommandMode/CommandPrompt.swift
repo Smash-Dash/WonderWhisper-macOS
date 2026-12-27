@@ -19,12 +19,13 @@ enum CommandPrompt {
   /// left: that changes the start of the request, so it must not happen with every turn.
   static let characterLimit = 48_000
 
-  static let tags = PromptTagEscaper(tags: [
+  static let tagNames = [
     "CONTEXT", "ACTIVE_APPLICATION", "ACTIVE_TEXT_FIELD", "CURSOR", "SCREEN_CONTEXT_TERMS",
     "CLIPBOARD", "VOCABULARY", "USER_RULES", "CURRENT_DRAFT", "LOCKED_PHRASES", "TURN", "READ_AS",
     "READING", "DRAFT", "LOOKUP", "SCOPE", "EDIT", "LOCK", "UNLOCK", "WINDOW_TEXT", "MESSAGES",
     "NOTES"
-  ])
+  ]
+  static let tags = PromptTagEscaper(tags: tagNames)
 
   private static func rules(americanSpelling: Bool) -> String {
     let spelling = americanSpelling ? "American" : "British"
@@ -129,7 +130,8 @@ enum CommandPrompt {
 
   /// `messages` once more, with the refused answer and what was wrong with it after them.
   static func correcting(
-    _ answer: String, refused refusal: CommandAnswerResolver.Refusal, in messages: [Message]
+    _ answer: String, refused refusal: CommandAnswerResolver.Refusal, hasDraft: Bool = true,
+    in messages: [Message]
   ) -> [Message] {
     let correction: String
     switch refusal {
@@ -141,8 +143,7 @@ enum CommandPrompt {
         """
     case .outsideScope: correction = "That answer changed too much. " + onlyEditsHint
     case .unusable:
-      correction = "That answer could not be used. " + wholeTextHint
-        + " Say in <SCOPE> which blocks the turn is about, and keep all others exactly."
+      correction = "That answer could not be used. " + (hasDraft ? redraftHint : wholeTextHint)
     }
     guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       // Some gateways refuse an empty message.
@@ -174,7 +175,11 @@ enum CommandPrompt {
   }
 
   /// Asks for the whole text where edits would do.
-  static let wholeTextHint = "Answer with the whole text in <DRAFT> this time, without <EDIT>."
+  static let wholeTextHint =
+    "Answer with the whole text in <DRAFT>...</DRAFT> this time, without <EDIT>."
+  /// The same when there is a draft, of which most may have to stay.
+  static let redraftHint = wholeTextHint
+    + " Say in <SCOPE> which blocks the turn is about, and keep all others exactly."
   private static let onlyEditsHint =
     "The user wants the rest left alone. List only the blocks this is about in <SCOPE> and "
       + "answer with <EDIT>."
@@ -307,10 +312,13 @@ enum CommandPrompt {
     }
     if let readAs = exchange.readAs { parts.append("<READ_AS>\(readAs.rawValue)</READ_AS>") }
     switch exchange.hint {
-    case .wholeText: parts.append(wholeTextHint)
+    case .wholeText: parts.append(exchange.start == nil ? wholeTextHint : redraftHint)
     case .onlyEdits: parts.append(onlyEditsHint)
     case .keepWords: if !exchange.locks.isEmpty { parts.append(keepWordsHint) }
     case nil: break
+    }
+    if let named = exchange.named {
+      parts.append("Your last answer named these blocks: \(named.text).")
     }
     return parts
   }

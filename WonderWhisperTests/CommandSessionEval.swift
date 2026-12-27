@@ -170,7 +170,7 @@ enum CommandSessionEval {
           guard let second = resolver.forSecondTry(after: refusal ?? .outsideScope, to: raw),
                 session.writeAgain(ticket: ticket) else { throw refusal ?? .unusable }
           let correction = refusal.map {
-            CommandPrompt.correcting(raw, refused: $0, in: messages)
+            CommandPrompt.correcting(raw, refused: $0, hasDraft: second.hasDraft, in: messages)
           } ?? CommandGuessedFact.correcting(raw, in: messages)
           answer = try second.answer(in: try await ask(correction))
           try facts.check(answer, isSecond: true)

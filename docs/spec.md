@@ -183,33 +183,47 @@ started, only when the user says so.
   Requests about all of the text ("shorter", "in German") get the whole text back.
 - When the user says to leave the rest alone ("don't touch the rest", "only change …") an answer
   that still claims the whole text, in one word or line by line, is refused, whatever the model
-  says. The second answer may change only lines the first one named. This holds for a turn that is
-  answered together with later ones, after a failure or an interruption, until one of those speaks
-  of the whole text ("rewrite the whole thing") or starts by taking it back ("never mind"). It is
-  recognised in English; in other languages the lines the model named still hold.
+  says. The second answer may change only lines the first one named, whether or not the first one
+  kept to them itself. An answer without such a list names the lines its edits are for; when there
+  are none either, the second has to name its lines, and never all of them. This holds for a turn that is answered together with later ones, after a
+  failure or an interruption, until one of those speaks of the whole text ("rewrite the whole
+  thing") or starts by taking it back ("never mind"). It is recognised in English; in other
+  languages the lines the model named still hold.
 - An answer with a tag that is broken, unclosed or inside the text is refused, so that no tag
-  becomes part of a draft. Line numbers the model copied along are removed only where they are the
-  numbers of those lines; "3| " the user wrote stays.
+  becomes part of a draft, nor a cut or misspelt piece of one ("</DRAF>"). HTML, code and any
+  other "<" are text. So is a word that only resembles a tag when it was in the draft before or
+  was said. Line numbers the model copied along are removed only where they are the numbers of
+  those lines; "3| " the user wrote stays.
+- A text that ends in the middle is refused too, also for a first draft: it is shown while it
+  arrives, and asked for once more when it stops there. An answer that the provider reports as cut
+  at its length limit is a failure at once, because a second one would end there too. A text is
+  not shown while nobody can tell which lines it may change.
 - **Kept words:** "Don't change …" and "Keep the word …" lock those exact words, or a whole line,
   for the rest of the session. They must be in the draft letter for letter; otherwise nothing is
   locked and nothing is shown. When the user does not say the words themselves ("don't change the
-  greeting") the model picks them, only from the draft as it was before the turn. The panel
-  underlines them with dots and lists them under the draft, each with a × that lets them go. "You
-  can change it now" does the same for one of them, naming the words for those, and "you can
-  change them all" for several. Locking and letting go by voice are recognised in English only.
+  greeting") the model picks them, only from the draft as it was before the turn; a line number
+  that belongs to another draft picks nothing. The panel underlines them with dots and lists them
+  under the draft, each with a × that lets them go. "You can change it now" does the same for one
+  of them, naming the words for those, and "you can change them all" for several. Locking and
+  letting go by voice are recognised in English only.
 - Only what the user says can lock or let go of words, never the screen, the clipboard, the field,
   a selection or the draft, and never words that are used as text.
 - Every finished answer is checked. One that is refused, because it alters kept words, changes
-  more than the user allowed or cannot be used, is asked for once more by itself; the panel just
-  keeps writing. After edits that cannot be used that is a full redraft, with kept words put back
-  and only the lines the first answer named changed. Words the first answer was asked to keep are
-  kept and locked, whether the second one names them or not. If the second answer is refused too the draft
-  and the words stay, the panel says why, and Try again sends one more request.
+  more than the user allowed or cannot be used, is asked for once more by itself; the panel goes
+  back to the draft and keeps writing. After edits that cannot be used that is a full redraft,
+  with kept words put back and only the lines the first answer named changed, unless the second
+  names its lines itself. Words the first answer was asked to keep are kept and locked, whether
+  the second one names them or not. If the second answer is refused too the draft and the words
+  stay, the panel says why, and Try again sends one more request. It is held to the lines the
+  refused answers named, as long as nothing more is said.
 - The user may change kept words by hand. A lock holds in every draft that has the words, and
   Reopen keeps it, with two exceptions: a turn that only locked words, or only let them go, holds
   from its own draft on, and words that are used as text lock nothing. × lets go in all
   drafts, and Try again does not lock the words again; only saying it anew does.
-- While edits arrive the panel shows the whole draft and follows the line being written.
+- While edits arrive the panel shows the whole draft and follows the line being written. It shows
+  only what the finished answer could still be used for: words that stay are there all the time, a
+  line with such words waits until they are written, and the start of a tag waits until it is
+  known what it is. When it turns out that the answer cannot be used, the draft is back at once.
 - Changed paragraphs have a bar beside them, compared with the draft they were made from.
 - **Drafts:** every change and every stretch of typing is a draft of its own with a fixed number.
   From the second on the header shows "‹ Draft 2 of 3 ›"; the chevrons, ⌘[ and ⌘], and ⌘Z and ⇧⌘Z

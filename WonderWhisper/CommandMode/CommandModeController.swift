@@ -384,10 +384,10 @@ final class CommandModeController {
           (run.record.writerSeconds ?? 0) + DictationClock.now() - started
         if case .edits = answer.form { run.timings?.isEdit = true }
         logTimings("ready")
-      } catch let refusal as CommandAnswerResolver.Refusal {
+      } catch let refused as Refused {
         guard run === self.run, !Task.isCancelled else { return }
-        AppLog.dictation.error("Command answer refused: \(refusal.name, privacy: .public)")
-        session?.refuseAnswer(refusal, ticket: ticket)
+        AppLog.dictation.error("Command answer refused: \(refused.refusal.name, privacy: .public)")
+        session?.refuseAnswer(refused.refusal, named: refused.named, ticket: ticket)
         logTimings("refused")
       } catch {
         guard run === self.run, !Task.isCancelled else { return }
@@ -398,6 +398,12 @@ final class CommandModeController {
         logTimings("writerFailed")
       }
     }
+  }
+
+  /// Why there is no answer to a turn, and the blocks the answers to it named.
+  private struct Refused: Error {
+    let refusal: CommandAnswerResolver.Refusal
+    let named: CommandScope?
   }
 
   /// The writer's answer, once the resolver has let it through and it holds no fact from memory
@@ -419,9 +425,10 @@ final class CommandModeController {
       let refusal = error as? CommandAnswerResolver.Refusal ?? .unusable
       let isGuess = error is CommandGuessedFact.Guess
       guard run === self.run else { throw CancellationError() }
+      let refused = Refused(refusal: refusal, named: resolver.named(in: first))
       // After a guess the form was right, and so the next answer may have the same one.
       guard let resolver = resolver.forSecondTry(after: isGuess ? .outsideScope : refusal, to: first),
-            session?.writeAgain(ticket: ticket) == true else { throw refusal }
+            session?.writeAgain(ticket: ticket) == true else { throw refused }
       let name = isGuess ? "guessedFact" : refusal.name
       AppLog.dictation.log("Command answer asked for again: \(name, privacy: .public)")
       run.timings?.isSecondTry = true
@@ -429,7 +436,9 @@ final class CommandModeController {
       do {
         second = try await stream(
           isGuess ? CommandGuessedFact.correcting(first, in: messages)
-            : CommandPrompt.correcting(first, refused: refusal, in: messages),
+            : CommandPrompt.correcting(
+              first, refused: refusal, hasDraft: resolver.hasDraft, in: messages
+            ),
           settings: settings, resolver: resolver, ticket: ticket, run: run
         )
       } catch where !(error is CancellationError || Task.isCancelled) {
@@ -437,18 +446,19 @@ final class CommandModeController {
         AppLog.dictation.error(
           "Command writer failed: \(SpeechEngineLog.describe(error), privacy: .public)"
         )
-        throw refusal
+        throw refused
       }
       do {
         let answer = try resolver.answer(in: second)
         try facts?.check(answer, isSecond: true)
         return answer
       } catch is CommandGuessedFact.Guess {
-        throw refusal
+        throw refused
       } catch let last as CommandAnswerResolver.Refusal {
         // A broken lock is always worth naming. Otherwise the first reason is the one to tell.
-        if case .brokenLock = last { throw last }
-        throw refusal
+        let named = resolver.named(in: second)
+        if case .brokenLock = last { throw Refused(refusal: last, named: named) }
+        throw Refused(refusal: refusal, named: named)
       }
     }
   }
@@ -466,8 +476,11 @@ final class CommandModeController {
       Task { @MainActor [weak self] in
         guard let self, run === self.run, let text = latest.take() else { return }
         self.lookUp(whatIsMissingIn: text, resolver: resolver, ticket: ticket)
-        guard let partial = resolver.partial(of: text) else { return }
-        self.show(partial, ticket: ticket)
+        switch resolver.preview(of: text) {
+        case .nothingNew: break
+        case .draft: self.session?.dropPartial(ticket: ticket)
+        case .text(let partial): self.show(partial, ticket: ticket)
+        }
       }
     }
     try Task.checkCancellation()
