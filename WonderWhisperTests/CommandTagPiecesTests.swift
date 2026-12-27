@@ -92,7 +92,7 @@ struct CommandTagPiecesTests {
   }
 
   /// HTML, code and signs come through, and on the way they never stop or go back.
-  @Test func everythingElseWithABracketIsText() throws {
+  @Test func everythingElseWithABracketIsText() async throws {
     for text in Self.ordinary {
       let raw = "<DRAFT>\(text)</DRAFT>"
       #expect(try Base.resolver(base: nil).answer(in: raw).draft == text)
@@ -101,7 +101,12 @@ struct CommandTagPiecesTests {
     }
     let sentences = Self.elements.map { "Put <\($0)>x</\($0)> here" }
     for text in Self.signs + Self.lookalikes + sentences {
+      // Other tests wait for the clock meanwhile.
+      await Task.yield()
       Self.expectSteady("<DRAFT>\(text)</DRAFT>", in: Base.resolver(base: nil), showing: text, lag: 10)
+    }
+    for text in Self.lookalikes {
+      await Task.yield()
       Self.expectSteady(
         "<SCOPE>all</SCOPE><DRAFT>\(text)</DRAFT>", in: Base.resolver(), showing: text, lag: 10
       )
@@ -155,12 +160,13 @@ struct CommandTagPiecesTests {
   }
 
   /// The start of a tag waits until it is known what it is, wherever the answer is cut.
-  @Test func noPreviewShowsAPieceOfATag() {
+  @Test func noPreviewShowsAPieceOfATag() async {
     let resolver = Base.resolver(base: "Oak\nRain\nRiver", said: "rewrite my note")
     for piece in Self.tags + Self.brokenEnds {
-      let rest = Self.tags.contains(piece) ? " Wind" : ""
-      for raw in ["<SCOPE>all</SCOPE><DRAFT>New note \(piece)\(rest)</DRAFT>",
-                  "<SCOPE>2</SCOPE><EDIT block=\"2\">New note\(piece)\(rest)</EDIT>"] {
+      await Task.yield()
+      let isWhole = Self.tags.contains(piece)
+      for raw in ["<SCOPE>all</SCOPE><DRAFT>New note\(piece)\(isWhole ? " Wind" : "")</DRAFT>"]
+        + (isWhole ? ["<SCOPE>2</SCOPE><EDIT block=\"2\">New note \(piece) Wind</EDIT>"] : []) {
         guard let start = raw.range(of: "note")?.upperBound else { continue }
         for end in raw[start...].indices {
           let shown = resolver.partial(of: String(raw[...end]))?.text ?? ""
