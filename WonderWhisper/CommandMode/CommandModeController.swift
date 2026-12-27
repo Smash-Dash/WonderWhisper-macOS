@@ -400,8 +400,9 @@ final class CommandModeController {
     }
   }
 
-  /// The writer's answer, once the resolver has let it through. One that is refused is asked for
-  /// once more, and only once a turn: every other turn is a single request.
+  /// The writer's answer, once the resolver has let it through and it holds no fact from memory
+  /// that was to be looked up. One that is refused is asked for once more, and only once a turn:
+  /// every other turn is a single request.
   private func answer(
     to messages: [CommandPrompt.Message], settings: CommandLLMSettings,
     resolver: CommandAnswerResolver, ticket: CommandTicket, run: Run
@@ -409,19 +410,27 @@ final class CommandModeController {
     let first = try await stream(
       messages, settings: settings, resolver: resolver, ticket: ticket, run: run
     )
+    let facts = session?.exchanges.last.map { CommandGuessedFact($0, messages: messages) }
     do {
-      return try resolver.answer(in: first)
-    } catch let refusal as CommandAnswerResolver.Refusal {
+      let answer = try resolver.answer(in: first)
+      try facts?.check(answer)
+      return answer
+    } catch where error is CommandAnswerResolver.Refusal || error is CommandGuessedFact.Guess {
+      let refusal = error as? CommandAnswerResolver.Refusal ?? .unusable
+      let isGuess = error is CommandGuessedFact.Guess
       guard run === self.run else { throw CancellationError() }
-      guard let resolver = resolver.forSecondTry(after: refusal, to: first),
+      // After a guess the form was right, and so the next answer may have the same one.
+      guard let resolver = resolver.forSecondTry(after: isGuess ? .outsideScope : refusal, to: first),
             session?.writeAgain(ticket: ticket) == true else { throw refusal }
-      AppLog.dictation.log("Command answer asked for again: \(refusal.name, privacy: .public)")
+      let name = isGuess ? "guessedFact" : refusal.name
+      AppLog.dictation.log("Command answer asked for again: \(name, privacy: .public)")
       run.timings?.isSecondTry = true
       let second: String
       do {
         second = try await stream(
-          CommandPrompt.correcting(first, refused: refusal, in: messages), settings: settings,
-          resolver: resolver, ticket: ticket, run: run
+          isGuess ? CommandGuessedFact.correcting(first, in: messages)
+            : CommandPrompt.correcting(first, refused: refusal, in: messages),
+          settings: settings, resolver: resolver, ticket: ticket, run: run
         )
       } catch where !(error is CancellationError || Task.isCancelled) {
         // Why the first answer was refused still holds, and so does what the turn asked to keep.
@@ -431,7 +440,11 @@ final class CommandModeController {
         throw refusal
       }
       do {
-        return try resolver.answer(in: second)
+        let answer = try resolver.answer(in: second)
+        try facts?.check(answer, isSecond: true)
+        return answer
+      } catch is CommandGuessedFact.Guess {
+        throw refusal
       } catch let last as CommandAnswerResolver.Refusal {
         // A broken lock is always worth naming. Otherwise the first reason is the one to tell.
         if case .brokenLock = last { throw last }

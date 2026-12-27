@@ -88,6 +88,34 @@ struct CommandLookupControllerTests {
     #expect(fixture.controller.session?.lookup == nil)
   }
 
+  /// The writer is sure of an address and writes it down. It is asked again, and the search runs.
+  @Test func aFactFromMemoryIsLookedUpInstead() async throws {
+    let fixture = CommandModeFixture()
+    fixture.world.find(.found(try CommandLookupSessionTests.fact()))
+    fixture.world.answer("We meet at 77 Memory Lane.")
+    fixture.world.answer(raw: Self.answer())
+    await fixture.say(Self.request)
+    await fixture.wait("fact") { fixture.controller.session?.draft == "We meet at 8 Grange Road." }
+    #expect(fixture.world.requests.count == 2)
+    #expect(fixture.world.searches == ["address of Orchard Cineleisure"])
+    #expect(fixture.world.requests.last?.suffix(2).map(\.role) == [.assistant, .user])
+    #expect(fixture.controller.session?.sources.isEmpty == false)
+  }
+
+  @Test func aFactFromMemoryIsNotTakenWhenTheWriterInsists() async {
+    let fixture = CommandModeFixture()
+    fixture.world.answer("We meet at 77 Memory Lane.")
+    fixture.world.answer("We meet at 77 Memory Lane.")
+    await fixture.say(Self.request)
+    await fixture.wait("two requests") { fixture.world.requests.count == 2 }
+    await fixture.wait("the refusal") {
+      if case .failed = fixture.controller.session?.state { return true }
+      return false
+    }
+    #expect(fixture.controller.session?.draft == nil)
+    #expect(fixture.world.requests.count == 2)
+  }
+
   @Test func noSearchWhenItIsOffOrTheGatewayHasNone() async {
     let off = CommandModeFixture()
     off.preferences.looksUpFacts = false
