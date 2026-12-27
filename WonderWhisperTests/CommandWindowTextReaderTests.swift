@@ -134,6 +134,19 @@ struct CommandWindowTextReaderTests {
     unknown.holding(Self.text("CANARY5"))
     let (app, _) = Self.chat([secret, hidden, button, search, unknown, Self.text("Hello")])
     #expect(Self.reader().read(app, in: Element.ordinaryWindow).text == "Hello")
+    // Not only dropped: they were never asked for more than what they are.
+    #expect(!secret.wasRead && !hidden.wasRead && !unknown.wasRead)
+    #expect(!button.wasRead && !search.wasRead)
+  }
+
+  /// What an element is takes one request and its text another.
+  @Test func noTextIsAskedForOnceTheTimeIsUp() {
+    let message = Self.text("CANARY")
+    let (app, _) = Self.chat([message])
+    var reader = Self.reader()
+    reader.now = { message.askedAttributes.isEmpty ? 0 : 10 }
+    #expect(reader.read(app, in: Element.ordinaryWindow).text == nil)
+    #expect(!message.askedAttributes.isEmpty && !message.wasRead)
   }
 
   @Test func protectedOrUnknownFocusReadsNothing() {
