@@ -34,7 +34,8 @@ struct CleanupProviderRouteTests {
 
   /// Each provider gets lists of its own, so no test learns from another.
   private static func provider(
-    preference: String = "auto", choice: String? = nil, list: [String] = list
+    preference: String = "auto", choice: String? = nil, list: [String] = list,
+    hedgeCount: CleanupHedgeCount = CleanupHedgeCount()
   ) -> OpenRouterLLMProvider {
     OpenRouterLLMProvider(
       client: OpenRouterHTTPClient(
@@ -43,7 +44,7 @@ struct CleanupProviderRouteTests {
       ),
       routingPrefProvider: { preference },
       providerChoice: { _ in choice },
-      measuredProviders: MeasuredCleanupProviders(lists: lists(list))
+      measuredProviders: MeasuredCleanupProviders(lists: lists(list)), hedgeCount: hedgeCount
     )
   }
 
@@ -243,6 +244,69 @@ struct CleanupProviderRouteTests {
       == "[LLMHedge] cleanups=2 hedges=1 won=0")
     #expect(count.note(ChatStreamReport(hedgeStartedAfter: 0.55, hedgeWon: true))
       == "[LLMHedge] cleanups=3 hedges=2 won=1")
+  }
+
+  // MARK: - A request that is thrown away
+
+  /// A cancelled cleanup is not a slow one, also when the second request had begun to answer:
+  /// the order, the first-token budget and the count stay as they were, and both requests end.
+  @Test(arguments: [false, true])
+  func aCancelledCleanupTeachesNothingAndLeavesNothingRunning(secondAnswers: Bool) async throws {
+    let started: [Server.Step] = secondAnswers
+      ? [.send(Server.delta("Clean")), .stall] : [.send(Server.comment), .stall]
+    let server = try Server { _, request in
+      Self.isFirst(request) ? .stream([.send(Server.comment), .stall]) : .stream(started)
+    }
+    let url = try await server.start()
+    defer { server.stop() }
+    let count = CleanupHedgeCount()
+    let provider = Self.provider(hedgeCount: count)
+    let model = Self.model()
+    let settings = LLMSettings(endpoint: url, model: model)
+    // Twice: two real stalls would put another provider first.
+    for round in 1...2 {
+      let cleanup = Task { await Self.clean(provider, url: url, model: model, hedgeAfter: 0.3) }
+      #expect(await server.wait { $0.requests.count == round * 2 })
+      // Time for the second one's first words to be read.
+      try await Task.sleep(nanoseconds: 200_000_000)
+      cleanup.cancel()
+      let cleaned = await cleanup.value
+      #expect(throws: CancellationError.self) { try cleaned.result.get() }
+      #expect(await server.wait { $0.abandonedRequests.count == round * 2 }, "both have ended")
+    }
+    let next = provider.prepare(
+      text: "text", userPrompt: "", settings: settings, imageAttachment: nil,
+      stripsThinkBlocks: true, dictation: DictationCleanupRequest(transcriptWords: 12)
+    )
+    #expect(next.body.provider?.order == Self.list)
+    #expect(ChatFirstTokenBudget.hedgeDelay(url: url, model: model, route: "measured")
+      == ChatFirstTokenBudget.fallback)
+    #expect(count.note(ChatStreamReport()) == "[LLMHedge] cleanups=1 hedges=0 won=0")
+    #expect(server.requests.count == 4, "nothing was sent after a cancellation")
+  }
+
+  @Test func aCleanupCancelledBeforeItStartsSendsNothing() async throws {
+    let (server, url) = try await Self.server(.stream(Self.answer))
+    defer { server.stop() }
+    let provider = Self.provider()
+    let model = Self.model()
+    let cleanup = Task {
+      while !Task.isCancelled { await Task.yield() }
+      return await Self.clean(provider, url: url, model: model)
+    }
+    cleanup.cancel()
+    let cleaned = await cleanup.value
+    #expect(throws: CancellationError.self) { try cleaned.result.get() }
+    #expect(server.requests.isEmpty)
+  }
+
+  /// The user's routing and own provider decide where a request goes; the measured order is
+  /// this Mac's own and changes with every answer.
+  @Test func theDestinationIsTheUsersSettingsAndNotTheOrder() {
+    let automatic = Self.provider().destination(for: "a/b")
+    #expect(automatic == Self.provider(list: Self.list.reversed()).destination(for: "a/b"))
+    #expect(automatic != Self.provider(preference: "throughput").destination(for: "a/b"))
+    #expect(automatic != Self.provider(choice: "chosen").destination(for: "a/b"))
   }
 
   // MARK: - A list that is turned down

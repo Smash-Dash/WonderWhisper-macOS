@@ -25,6 +25,7 @@ final class OpenRouterLLMProvider {
     private let routingPrefProvider: () -> String // returns "latency" or "throughput"
     private let providerChoice: (String) -> String?
     private let measuredProviders: MeasuredCleanupProviders
+    private let hedgeCount: CleanupHedgeCount
     private static let log = OSLog(subsystem: AppConfig.bundleIdentifier, category: "OpenRouterLLM")
 
     /// `providerChoice`: the one provider the user chose for a model, if any; every request this
@@ -34,12 +35,25 @@ final class OpenRouterLLMProvider {
         client: OpenRouterHTTPClient,
         routingPrefProvider: @escaping () -> String = { AppConfig.defaults.string(forKey: "llm.openrouter.routing") ?? "latency" },
         providerChoice: @escaping (String) -> String? = { _ in nil },
-        measuredProviders: MeasuredCleanupProviders = .shared
+        measuredProviders: MeasuredCleanupProviders = .shared,
+        hedgeCount: CleanupHedgeCount = .shared
     ) {
         self.client = client
         self.routingPrefProvider = routingPrefProvider
         self.providerChoice = providerChoice
         self.measuredProviders = measuredProviders
+        self.hedgeCount = hedgeCount
+    }
+
+    /// What the user's settings say about where a request with a model goes. The measured order
+    /// of providers is not part of it: that follows recent answers and can change at any moment.
+    struct Destination: Equatable {
+        let routing: String
+        let provider: String?
+    }
+
+    func destination(for model: String) -> Destination {
+        Destination(routing: routingPrefProvider(), provider: providerChoice(model))
     }
 
     struct ChatResponse: Decodable {
@@ -255,6 +269,10 @@ final class OpenRouterLLMProvider {
             }
         }
 
+        // Thrown away before it was sent: nothing leaves the Mac.
+        guard !Task.isCancelled else {
+            return StreamedCleanup(result: .failure(CancellationError()), report: nil)
+        }
         let model = request.body.model
         func stream(_ route: CleanupProviderRoute, body: OpenRouterHTTPClient.ChatRequest) async -> StreamedChat {
             await client.completeStreamedChat(
@@ -266,6 +284,11 @@ final class OpenRouterLLMProvider {
         }
         var route = request.route
         var streamed = await stream(route, body: request.body)
+        // A cancelled request says nothing about a provider's speed: it is in no ranking, no
+        // first-token budget and no hedge count, and nothing is sent after it.
+        guard !Task.isCancelled else {
+            return StreamedCleanup(result: .failure(CancellationError()), report: streamed.report)
+        }
         if case .measured(let asked) = route {
             var characters = 0
             var failure: Error?
@@ -286,11 +309,14 @@ final class OpenRouterLLMProvider {
             // alone until the app is opened again.
             route = .routing
             streamed = await stream(route, body: plain)
+            guard !Task.isCancelled else {
+                return StreamedCleanup(result: .failure(CancellationError()), report: streamed.report)
+            }
             if case .success = streamed.result {
                 measuredProviders.markRefused(model: model)
             }
         }
-        if dictation != nil { CleanupHedgeCount.shared.note(streamed.report) }
+        if dictation != nil { hedgeCount.note(streamed.report) }
         switch streamed.result {
         case .success(let content):
             if let firstToken = streamed.report.requestFirstToken {

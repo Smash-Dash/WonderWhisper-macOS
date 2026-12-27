@@ -2037,7 +2037,7 @@ extension DictationController {
             llm: llm, text: userMessage, userPrompt: userPrompt, settings: llmSettings,
             dictation: Self.isDictationCleanup(currentPrompt)
                 ? DictationCleanupRequest(transcript: transcript) : nil,
-            routing: AppConfig.defaults.string(forKey: "llm.openrouter.routing"),
+            destination: llm.destination(for: llmSettings.model),
             sessionEpoch: sessionEpoch
         )
     }

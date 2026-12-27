@@ -7,8 +7,10 @@ struct DictationCleanupCall {
   let userPrompt: String
   let settings: LLMSettings
   let dictation: DictationCleanupRequest?
-  /// Read by the provider when it builds the request.
-  let routing: String?
+  /// The user's routing setting and own provider, which the provider reads when it builds the
+  /// request. The measured order of providers is left out: it can change between two moments
+  /// without the user's text or settings having changed.
+  let destination: OpenRouterLLMProvider.Destination
   let sessionEpoch: Int
 
   func send() async -> StreamedCleanup {
@@ -17,8 +19,8 @@ struct DictationCleanupCall {
     )
   }
 
-  /// Whether `other` would send the same bytes to the same place for the same dictation. Text
-  /// is compared byte for byte: Swift's `==` takes two spellings of one character as equal.
+  /// Whether the user's text and settings make `other` the same request for the same dictation.
+  /// Text is compared byte for byte: Swift's `==` takes two spellings of one character as equal.
   func isIdentical(to other: DictationCleanupCall) -> Bool {
     func same(_ one: String?, _ two: String?) -> Bool {
       one.map { Array($0.utf8) } == two.map { Array($0.utf8) }
@@ -30,14 +32,14 @@ struct DictationCleanupCall {
       && settings.timeout == other.settings.timeout
       && settings.temperature == other.settings.temperature
       && settings.openRouterReasoning == other.settings.openRouterReasoning
-      && dictation == other.dictation && routing == other.routing
+      && dictation == other.dictation && destination == other.destination
   }
 }
 
 /// Work done while the release tail is still recording: the transcript up to a moment of quiet
 /// after the key was released, and the cleanup of it. It is a guess that the tail holds nothing
 /// more, so it is used only once the finished recording proves that, and only for a request
-/// that comes out byte for byte the same.
+/// whose text and settings come out the same.
 struct DictationReleaseOverlap {
   struct Cleanup {
     let call: DictationCleanupCall

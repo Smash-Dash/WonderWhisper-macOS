@@ -280,7 +280,7 @@ struct DictationReleaseOverlapTests {
     let llm = OpenRouterLLMProvider(client: OpenRouterHTTPClient(apiKeyProvider: { nil }))
     func call(
       _ text: String = "caf\u{E9}", system: String? = "Clean.", model: String = "a/b",
-      routing: String? = "auto", session: Int = 1, dictated: String? = nil,
+      routing: String = "auto", only: String? = nil, session: Int = 1, dictated: String? = nil,
       by provider: OpenRouterLLMProvider? = nil
     ) -> DictationCleanupCall {
       DictationCleanupCall(
@@ -288,8 +288,8 @@ struct DictationReleaseOverlapTests {
         settings: LLMSettings(
           endpoint: AppConfig.openrouterChatCompletions, model: model, systemPrompt: system
         ),
-        dictation: dictated.map { DictationCleanupRequest(transcript: $0) }, routing: routing,
-        sessionEpoch: session
+        dictation: dictated.map { DictationCleanupRequest(transcript: $0) },
+        destination: .init(routing: routing, provider: only), sessionEpoch: session
       )
     }
     #expect(call().isIdentical(to: call()))
@@ -298,7 +298,8 @@ struct DictationReleaseOverlapTests {
     #expect(!call().isIdentical(to: call("cafe\u{301}")))
     #expect(!call().isIdentical(to: call(system: nil)))
     #expect(!call().isIdentical(to: call(model: "a/c")))
-    #expect(!call().isIdentical(to: call(routing: "groq")))
+    #expect(!call().isIdentical(to: call(routing: "throughput")))
+    #expect(!call().isIdentical(to: call(only: "chosen")))
     #expect(!call().isIdentical(to: call(session: 2)))
     #expect(!call().isIdentical(to: call(dictated: "x")))
     let other = OpenRouterLLMProvider(client: OpenRouterHTTPClient(apiKeyProvider: { nil }))
