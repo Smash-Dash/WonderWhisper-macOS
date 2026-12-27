@@ -15,10 +15,12 @@ enum CommandAnswerParser {
     var edits: [CommandEdit] = []
     /// Whether the last of `edits` is still being written.
     var isLastEditOpen = false
-    /// Whether an edit could not be read. Nothing of `edits` may be used then.
+    /// Whether a text or an edit could not be read. Nothing of `edits` may be used then.
     var isMalformed = false
     /// Whether the scope could not be read, so that nobody knows what may change.
     var hasUnreadableScope = false
+    /// Whether words to keep were named in a way that cannot be read.
+    var hasUnreadableLock = false
     var locks: [Lock] = []
     var unlocks: [String] = []
     /// The words of the turn that ask to be remembered.
@@ -43,7 +45,9 @@ enum CommandAnswerParser {
     let isClosed: Bool
   }
 
-  private static let names = ["READING", "SCOPE", "DRAFT", "EDIT", "LOCK", "UNLOCK", "LOOKUP", "REMEMBER"]
+  private static let names = [
+    "READING", "SCOPE", "DRAFT", "EDIT", "LOCK", "UNLOCK", "LOOKUP", "REMEMBER"
+  ]
   private static let opening = try? NSRegularExpression(
     pattern: "<(" + names.joined(separator: "|") + ")"
       + #"((?:\s+[a-z]+\s*=\s*(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>/]+))*)\s*(/?)>"#,
@@ -55,17 +59,30 @@ enum CommandAnswerParser {
 
   static func parts(of raw: String) -> Parts {
     let text = withoutThinking(raw)
-    let elements = elements(in: text)
+    let (elements, outside) = elements(in: text)
     var parts = Parts()
-    if elements.isEmpty {
+    if elements.isEmpty, !containsTag(text) {
       let plain = cleaned(text)
       parts.plainText = plain.isEmpty ? nil : plain
     }
     for element in elements { read(element, into: &parts) }
+    // A tag that is there and could not be read as one is a rule nobody knows.
+    if containsTag(outside, among: ["SCOPE"], opening: true) { parts.hasUnreadableScope = true }
+    if containsTag(outside, among: ["EDIT"], opening: true) { parts.isMalformed = true }
+    if containsTag(outside, among: ["LOCK"], opening: true) { parts.hasUnreadableLock = true }
     return parts
   }
 
   private static func read(_ element: Element, into parts: inout Parts) {
+    guard element.isClosed || element.name == "DRAFT" || element.name == "EDIT" else {
+      // Nobody knows where it was to end.
+      switch element.name {
+      case "SCOPE": parts.hasUnreadableScope = true
+      case "LOCK": parts.hasUnreadableLock = true
+      default: break
+      }
+      return
+    }
     switch element.name {
     case "READING":
       parts.reading = parts.reading ?? CommandReading(rawValue: cleaned(element.content).lowercased())
@@ -79,6 +96,11 @@ enum CommandAnswerParser {
         if parts.draftNumber == nil { parts.hasUnreadableScope = true }
       }
     case "DRAFT":
+      // Tags belong next to the text. In it they are escaped, or a mistake in the form.
+      guard !containsTag(element.content) else {
+        parts.isMalformed = true
+        return
+      }
       let draft = cleaned(element.content)
       if parts.draft == nil, !draft.isEmpty { parts.draft = draft }
     case "EDIT":
@@ -102,7 +124,7 @@ enum CommandAnswerParser {
       let words = cleaned(element.content)
       if !words.isEmpty { parts.remembers.append(words) }
     case "LOOKUP":
-      let lookup = cleaned(element.content)
+      let lookup = containsTag(element.content) ? "" : cleaned(element.content)
       if parts.lookup == nil, !lookup.isEmpty { parts.lookup = lookup }
     default: break
     }
@@ -118,13 +140,16 @@ enum CommandAnswerParser {
 
   // MARK: - Tags
 
-  private static func elements(in text: String) -> [Element] {
-    guard let opening else { return [] }
+  /// The tags of the answer, and all the text that is in none of them.
+  private static func elements(in text: String) -> (elements: [Element], outside: String) {
+    guard let opening else { return ([], text) }
     var elements: [Element] = []
+    var outside = ""
     var start = text.startIndex
     while let match = opening.firstMatch(in: text, range: NSRange(start..., in: text)),
           let whole = Range(match.range, in: text), let name = Range(match.range(at: 1), in: text) {
       let tag = text[name].uppercased()
+      outside += text[start..<whole.lowerBound] + "\n"
       let attributes = Range(match.range(at: 2), in: text).map { attributes(in: text[$0]) } ?? [:]
       if match.range(at: 3).length > 0 {
         elements.append(Element(name: tag, attributes: attributes, content: "", isClosed: true))
@@ -143,12 +168,13 @@ enum CommandAnswerParser {
         elements.append(
           Element(name: tag, attributes: attributes, content: String(rest), isClosed: false)
         )
-        break
+        return (elements, outside)
       } else {
+        elements.append(Element(name: tag, attributes: attributes, content: "", isClosed: false))
         start = whole.upperBound
       }
     }
-    return elements
+    return (elements, outside + text[start...])
   }
 
   private static func attributes(in text: Substring) -> [String: String] {
@@ -162,11 +188,14 @@ enum CommandAnswerParser {
     return values
   }
 
-  /// Whether an edit holds one of the answer's own tags, which it can only by a mistake in the
-  /// form: in text they are escaped.
-  private static func containsTag(_ content: String) -> Bool {
-    content.range(
-      of: "</?(?:" + names.joined(separator: "|") + #")(?:\s[^<>]*)?>"#, options: .regularExpression
+  /// Whether `text` holds one of the answer's own tags, whole or broken off, which it can only by
+  /// a mistake in the form: in text they are escaped.
+  private static func containsTag(
+    _ text: String, among names: [String] = names, opening: Bool = false
+  ) -> Bool {
+    text.range(
+      of: (opening ? "<" : "</?") + "(?:" + names.joined(separator: "|") + #")(?=[\s/>]|$)"#,
+      options: [.regularExpression, .caseInsensitive]
     ) != nil
   }
 

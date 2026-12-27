@@ -58,6 +58,7 @@ in [spec.md](spec.md).
 |---|---|---|
 | The model states the lines a request covers, before its text, and the app holds it to them | A classifier or a first request; rules in the app that guess the lines | One streamed request per turn. Which paragraph is "the one about parking" only a model can tell, but once named the limit is the app's. |
 | The user's own words ("leave the rest alone") refuse an answer that claims the whole text | Trust the stated lines alone | The model could otherwise lift the limit by stating "all". The words are matched in the app, at no cost. |
+| That holds until a later turn speaks of the whole text or starts by taking it back | Let it end with its turn; let the model's reading as "text to write" end it | A turn that failed is answered together with the next one, so the user still expects it. What the user said is undone only by what the user says. |
 | A block is one line | Paragraphs and list items by Markdown rules | A line has one meaning in every text and rejoins exactly. A list item is one line; a paragraph with hard breaks is several, which a range covers. |
 | Line ends and empty lines are the app's, never the model's | Send them along | Models normalise them, and CRLF would be lost. |
 | One bad edit refuses the whole answer | Use the good ones | Half a change can say something the user never asked for. |
@@ -65,6 +66,8 @@ in [spec.md](spec.md).
 | Compare kept words byte for byte, and count them | Ignore case or accents | "Exactly as they are" is what the user asked for. Two occurrences stay two. |
 | One automatic second request a turn, for any refused answer | One for each reason; leave every refusal to Try again | Most refusals are a slip in the form that a second answer puts right. More than one would keep the user waiting for a model that does not get it. |
 | A redraft after unusable edits is held to the lines the first answer named | Let it change everything | The request was about those lines, whatever form the answer takes. |
+| An answer with a broken tag, or a tag inside its text, is refused | Use what can be read | An unclosed scope would read as "all", and a tag would end up in the user's text. Text that is about these very tags must arrive escaped. |
+| Return on a session that was pasted already is "Paste here" | Paste again only where it started | The user has seen the first paste and opened it again to use it somewhere, the Original too. The panel says that it goes to the cursor. |
 | Words the user did not say themselves are locked only from the draft they were looking at | Also from the new draft | The model could take text from the screen into the draft and lock it there. |
 | A lock holds in every draft; one from a turn that did nothing else holds from that turn's draft on | Tie every lock to its draft | "Don't change that" is a rule for the session, as the user expects after going back one draft. Going back before a turn that only locked words is the way to be without it. |
 | What holds in a draft is worked out from the drafts it was made from | Switch locks on and off while the user moves | Looking at an older draft and coming back must change nothing. |

@@ -33,6 +33,11 @@ struct CommandAnswerResolver: Sendable {
   private let blocks: CommandDraftBlocks
   private let draftNumber: Int?
   private let locks: [String]
+  /// Words whose lock the user took off by hand after asking for it.
+  private let letGo: [String]
+  /// Words that the refused answer before this one was asked to keep. The next one is held to
+  /// them, whether it names them or not.
+  private var askedBefore: [String] = []
   private let cue: CommandSpokenCue
   private let spoken: [String]
   private let appName: String?
@@ -42,7 +47,7 @@ struct CommandAnswerResolver: Sendable {
   /// The request asked for the whole text because edits had failed: locked blocks are put back.
   private var restoresLocked: Bool
   /// The blocks the refused answer before this one named. A whole text that names none itself is
-  /// held to them.
+  /// held to them, and when the rest is to be left alone, every answer is.
   private var statedBefore: CommandScope?
   private let spellingRules: String
 
@@ -53,7 +58,8 @@ struct CommandAnswerResolver: Sendable {
     blocks = CommandDraftBlocks(exchange.start ?? "")
     draftNumber = exchange.draftNumber
     locks = exchange.locks
-    cue = CommandSpokenCue(spoken.joined(separator: "\n"))
+    letGo = exchange.letGo
+    cue = CommandSpokenCue(turns: spoken)
     readAs = exchange.readAs
     mayLookUp = exchange.readAs != .content && cue.asksForLookup
     restoresLocked = exchange.hint == .wholeText
@@ -63,12 +69,16 @@ struct CommandAnswerResolver: Sendable {
   /// What judges the answer to the one automatic second request after `refusal`; nil when asking
   /// again would not help.
   func forSecondTry(after refusal: Refusal, to raw: String) -> CommandAnswerResolver? {
-    guard refusal == .unusable else { return self }
+    let parts = CommandAnswerParser.parts(of: raw)
+    var second = self
+    second.askedBefore = rules(for: parts).asked.filter {
+      CommandLockedPhrase.contains($0, in: base ?? "")
+    }
+    if refusal == .unusable || protectsTheRest { second.statedBefore = usableScope(of: parts) }
+    guard refusal == .unusable else { return second }
     // Without a draft there were no edits to go wrong.
     guard !blocks.blocks.isEmpty else { return nil }
-    var second = self
     second.restoresLocked = true
-    second.statedBefore = usableScope(of: CommandAnswerParser.parts(of: raw))
     return second
   }
 
@@ -77,7 +87,8 @@ struct CommandAnswerResolver: Sendable {
     guard case .blocks(let ranges, let after)? = parts.scope, !parts.hasUnreadableScope,
           !(ranges.isEmpty && after.isEmpty), parts.draftNumber.map({ $0 == draftNumber }) != false,
           ranges.allSatisfy({ $0.upperBound <= blocks.blocks.count }),
-          after.allSatisfy({ $0 <= blocks.blocks.count }), let scope = parts.scope else { return nil }
+          after.allSatisfy({ $0 <= blocks.blocks.count }), let scope = parts.scope,
+          !(protectsTheRest && scope.coversAll(of: blocks.blocks.count)) else { return nil }
     let staysInside = parts.edits.allSatisfy { edit in
       switch edit.place {
       case .replacing(let range): return range.allSatisfy(scope.allows(block:))
@@ -87,14 +98,35 @@ struct CommandAnswerResolver: Sendable {
     return staysInside ? scope : nil
   }
 
+  /// The answer with its scope cut to what the one before it named; nil when nothing is left of it.
+  private func bounded(_ parts: CommandAnswerParser.Parts) -> CommandAnswerParser.Parts? {
+    guard let statedBefore, !parts.hasUnreadableScope else { return parts }
+    var parts = parts
+    if protectsTheRest {
+      let own = parts.scope ?? .all
+      parts.scope = own.narrowed(to: statedBefore, blocks: blocks.blocks.count)
+      return parts.scope == .nothing && own != .nothing ? nil : parts
+    }
+    if parts.edits.isEmpty, (parts.scope ?? .all) == .all { parts.scope = statedBefore }
+    return parts
+  }
+
+  /// Whether the user said that everything else stays. Only their own choice to use the words as
+  /// text is stronger, never the writer's reading of them.
+  private var protectsTheRest: Bool {
+    blocks.blocks.count > 1 && readAs != .content && cue.protectsTheRest
+  }
+
   // MARK: - While it arrives
 
   func partial(of raw: String) -> Partial? {
-    let parts = CommandAnswerParser.parts(of: raw)
+    guard let parts = bounded(CommandAnswerParser.parts(of: raw)), !claimsTooMuch(parts) else {
+      return nil
+    }
     if case .blocks = parts.scope { return editing(parts) }
     if !parts.edits.isEmpty { return editing(parts) }
-    guard let draft = parts.draft, !claimsTooMuch(parts) else { return nil }
-    return Partial(text: blocks.withoutNumbers(draft))
+    guard let draft = parts.draft else { return nil }
+    return Partial(text: withoutNumbers(draft))
   }
 
   private func editing(_ parts: CommandAnswerParser.Parts) -> Partial? {
@@ -119,21 +151,20 @@ struct CommandAnswerResolver: Sendable {
   // MARK: - The finished answer
 
   func answer(in raw: String) throws -> CommandAnswer {
-    var parts = CommandAnswerParser.parts(of: raw)
-    if let statedBefore, parts.edits.isEmpty, !parts.hasUnreadableScope,
-       (parts.scope ?? .all) == .all {
-      parts.scope = statedBefore
+    guard let parts = bounded(CommandAnswerParser.parts(of: raw)) else {
+      throw Refusal.outsideScope
     }
-    let reading = readAs ?? parts.reading
-    // Words to write up are not orders, whatever they say.
-    let isOrder = reading != .content
-    let claimed = locks.filter { lock in parts.unlocks.contains { Self.isSame($0, lock) } }
-    let released = isOrder ? cue.releases(claimed, of: locks) : []
-    let held = locks.filter { !released.contains($0) }
-    let asked = isOrder ? phrasesToLock(in: parts, besides: held) : []
+    guard !parts.hasUnreadableLock || blocks.blocks.isEmpty || !cue.mayAskToKeep else {
+      throw Refusal.unusable
+    }
+    let (released, held, asked) = rules(for: parts)
     let kept = held + asked
+    let isAskedOfDraft = asked.contains { CommandLockedPhrase.contains($0, in: base ?? "") }
+    let settlesLocks = !released.isEmpty || isAskedOfDraft || parts.locks.contains { lock in
+      phrase(of: lock).map { phrase in held.contains { Self.isSame($0, phrase) } } == true
+    }
 
-    var answer = try written(parts, isOrder: isOrder, keeping: kept)
+    var answer = try written(parts, keeping: kept, settlesLocks: settlesLocks)
     let broken = kept.filter {
       !CommandLockedPhrase.isKept($0, from: base ?? "", to: answer.draft)
     }
@@ -142,13 +173,39 @@ struct CommandAnswerResolver: Sendable {
         broken, asked: asked.filter { CommandLockedPhrase.contains($0, in: base ?? "") }
       )
     }
-    answer.reading = reading
+    answer.reading = reading(of: parts)
     answer.locks = asked.filter { CommandLockedPhrase.contains($0, in: answer.draft) }
     answer.releases = released
     answer.remembers = CommandMemoryRequest(
-      turns: spoken, reading: reading, marked: parts.remembers, appName: appName
+      turns: spoken, reading: answer.reading, marked: parts.remembers, appName: appName
     )
     return answer
+  }
+
+  /// What the turn and this answer to it say about locks.
+  private func rules(
+    for parts: CommandAnswerParser.Parts
+  ) -> (released: [String], held: [String], asked: [String]) {
+    // Words to write up are not orders, whatever they say.
+    let isOrder = reading(of: parts) != .content
+    let claimed = locks.filter { lock in parts.unlocks.contains { Self.isSame($0, lock) } }
+    let released = isOrder ? cue.releases(claimed, of: locks) : []
+    let held = locks.filter { !released.contains($0) }
+    let before = askedBefore.filter { phrase in !held.contains { Self.isSame($0, phrase) } }
+    let asked = before + (isOrder ? phrasesToLock(in: parts, besides: held + before) : [])
+    return (released, held, asked)
+  }
+
+  private func reading(of parts: CommandAnswerParser.Parts) -> CommandReading? {
+    // A turn that asked to keep words was no text only, whatever the second answer says.
+    readAs ?? (parts.reading == .content && !askedBefore.isEmpty ? .mixed : parts.reading)
+  }
+
+  private func phrase(of lock: CommandAnswerParser.Lock) -> String? {
+    switch lock {
+    case .words(let words): return words
+    case .blocks(let range): return blocks.text(of: range)
+    }
   }
 
   private func phrasesToLock(
@@ -156,15 +213,11 @@ struct CommandAnswerResolver: Sendable {
   ) -> [String] {
     var phrases: [String] = []
     for lock in parts.locks {
-      let phrase: String?
-      switch lock {
-      case .words(let words): phrase = words
-      case .blocks(let range): phrase = blocks.text(of: range)
-      }
       // Words the user did not say themselves have to be in the draft they were looking at. The
       // writer could otherwise take some from the screen into the new draft and lock them there.
-      guard let phrase, cue.asksToKeep(phrase),
+      guard let phrase = phrase(of: lock), cue.asksToKeep(phrase),
             cue.names(phrase) || CommandLockedPhrase.contains(phrase, in: base ?? ""),
+            !letGo.contains(where: { phrase.contains($0) || $0.contains(phrase) }),
             !(held + phrases).contains(where: { Self.isSame($0, phrase) }) else { continue }
       phrases.append(phrase)
     }
@@ -173,7 +226,7 @@ struct CommandAnswerResolver: Sendable {
 
   /// The new draft, with everything but the locks checked.
   private func written(
-    _ parts: CommandAnswerParser.Parts, isOrder: Bool, keeping kept: [String]
+    _ parts: CommandAnswerParser.Parts, keeping kept: [String], settlesLocks: Bool
   ) throws -> CommandAnswer {
     guard !blocks.blocks.isEmpty else {
       let text = parts.draft ?? parts.plainText ?? (try? apply(parts.edits, of: parts).text)
@@ -183,7 +236,7 @@ struct CommandAnswerResolver: Sendable {
       return CommandAnswer(draft: draft, lookup: parts.lookup)
     }
     guard !parts.hasUnreadableScope else { throw Refusal.unusable }
-    if isOrder, claimsTooMuch(parts) { throw Refusal.outsideScope }
+    if claimsTooMuch(parts) { throw Refusal.outsideScope }
 
     if !parts.edits.isEmpty || (parts.isMalformed && parts.draft == nil) {
       do {
@@ -192,7 +245,7 @@ struct CommandAnswerResolver: Sendable {
       } catch let error as CommandEditError {
         // The same answer may still hold the whole text.
         guard let draft = parts.draft else {
-          throw error == .outsideScope && cue.protectsTheRest ? Refusal.outsideScope : .unusable
+          throw error == .outsideScope && protectsTheRest ? Refusal.outsideScope : .unusable
         }
         return try whole(draft, of: parts, keeping: kept, restoring: true)
       }
@@ -202,7 +255,7 @@ struct CommandAnswerResolver: Sendable {
     }
     if let lookup = parts.lookup { return try lookupAlone(lookup, of: parts) }
     // Nothing about the text was asked, or only that some of it stays.
-    if parts.scope == .nothing || !parts.locks.isEmpty || !parts.unlocks.isEmpty {
+    if parts.scope == .nothing || settlesLocks, !isStale(parts) {
       return try edited([], of: parts, keeping: kept)
     }
     throw Refusal.unusable
@@ -211,11 +264,9 @@ struct CommandAnswerResolver: Sendable {
   private func edited(
     _ edits: [CommandEdit], of parts: CommandAnswerParser.Parts, keeping kept: [String]
   ) throws -> CommandAnswer {
-    var edits = edits.map { edit in
-      CommandEdit(
-        place: edit.place, text: spelled(blocks.withoutNumbers(edit.text), keeping: kept)
-      )
-    }
+    var edits = try spelled(edits.map { edit in
+      CommandEdit(place: edit.place, text: withoutNumbers(edit.text, at: edit.place))
+    }, of: parts, keeping: kept)
     if let last = edits.lastIndex(where: { !$0.text.isEmpty }),
        let gap = gap(for: parts, in: edits.map(\.text).joined(separator: "\n")) {
       edits[last].text += " " + gap
@@ -229,7 +280,7 @@ struct CommandAnswerResolver: Sendable {
   private func whole(
     _ draft: String, of parts: CommandAnswerParser.Parts, keeping kept: [String], restoring: Bool
   ) throws -> CommandAnswer {
-    let rewritten = CommandDraftBlocks(blocks.withoutNumbers(draft))
+    let rewritten = CommandDraftBlocks(withoutNumbers(draft))
     let locked = !restoring ? [] : kept.filter {
       !CommandLockedPhrase.isKept($0, from: blocks.text, to: rewritten.text)
     }
@@ -249,6 +300,8 @@ struct CommandAnswerResolver: Sendable {
       }
       var parts = parts
       parts.scope = scope
+      // These edits come from the text. What was wrong with the answer's own does not matter.
+      parts.isMalformed = false
       return try edited(edits, of: parts, keeping: kept)
     } catch is CommandEditError {
       // With everything allowed only the locks are in the way, and those are checked next.
@@ -268,13 +321,11 @@ struct CommandAnswerResolver: Sendable {
     var parts = parts
     parts.scope = scope
     let separator = text.last?.isWhitespace == true ? "" : " "
-    return CommandAnswer(
-      draft: try apply(
-        [CommandEdit(place: .replacing(number...number), text: text + separator + gap(lookup))],
-        of: parts
-      ).text,
-      lookup: lookup
+    let edit = CommandEdit(
+      place: .replacing(number...number), text: text + separator + gap(lookup)
     )
+    guard let applied = try? apply([edit], of: parts) else { throw Refusal.unusable }
+    return CommandAnswer(draft: applied.text, lookup: lookup)
   }
 
   private func apply(
@@ -282,19 +333,32 @@ struct CommandAnswerResolver: Sendable {
   ) throws -> CommandDraftBlocks.Applied {
     guard !parts.isMalformed, !parts.hasUnreadableScope else { throw CommandEditError.malformed }
     guard let scope = parts.scope else { throw CommandEditError.noScope }
-    if let number = parts.draftNumber, let draftNumber, number != draftNumber {
-      throw CommandEditError.staleDraft
-    }
+    guard !isStale(parts) else { throw CommandEditError.staleDraft }
     return try blocks.applying(edits, within: scope)
   }
 
-  /// Whether the user said that the rest stays, and the answer still claims all of it.
+  /// Whether the numbers belong to another draft.
+  private func isStale(_ parts: CommandAnswerParser.Parts) -> Bool {
+    guard let number = parts.draftNumber, let draftNumber else { return false }
+    return number != draftNumber
+  }
+
+  /// Whether the user said that the rest stays, and the answer still claims all of it, in one
+  /// word or block by block.
   private func claimsTooMuch(_ parts: CommandAnswerParser.Parts) -> Bool {
-    guard blocks.blocks.count > 1, (readAs ?? parts.reading) != .content else { return false }
-    return (parts.scope ?? .all) == .all && cue.protectsTheRest
+    protectsTheRest && (parts.scope ?? .all).coversAll(of: blocks.blocks.count)
   }
 
   // MARK: - Text
+
+  /// `text` without the block numbers the writer copied along, going by where it belongs.
+  private func withoutNumbers(_ text: String, at place: CommandEdit.Place? = nil) -> String {
+    switch place {
+    case .replacing(let range): return blocks.withoutNumbers(text, startingIn: range)
+    case .after(let block): return blocks.withoutNumbers(text, startingIn: block...(block + 1))
+    case nil: return blocks.withoutNumbers(text)
+    }
+  }
 
   /// The gap for a fact that has to be looked up, when the text has none.
   private func gap(for parts: CommandAnswerParser.Parts, in text: String) -> String? {
@@ -317,6 +381,26 @@ struct CommandAnswerResolver: Sendable {
       return keepsAll(new, of: line) ? new : line
     }
     return keepsAll(lines, of: text) ? lines : text
+  }
+
+  /// The same for edits. Words that stay can go over the end of a block, so the whole draft is
+  /// looked at: an edit whose new spelling would break them there keeps the writer's.
+  private func spelled(
+    _ edits: [CommandEdit], of parts: CommandAnswerParser.Parts, keeping kept: [String]
+  ) throws -> [CommandEdit] {
+    guard !edits.isEmpty else { return edits }
+    let plain = try apply(edits, of: parts).text
+    var edits = edits
+    for index in edits.indices {
+      var changed = edits
+      changed[index].text = spelled(edits[index].text, keeping: kept)
+      guard changed != edits else { continue }
+      let draft = try apply(changed, of: parts).text
+      if kept.allSatisfy({ CommandLockedPhrase.isKept($0, from: plain, to: draft) }) {
+        edits = changed
+      }
+    }
+    return edits
   }
 
   private static func isSame(_ one: String, _ other: String) -> Bool {

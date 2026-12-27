@@ -42,8 +42,9 @@ final class CommandModeController {
     var hasContext = false
     var writing: Task<Void, Never>?
     var record = CommandHistoryRecord(transcript: "", output: "")
-    /// What its entries in History hold.
-    var saved: [(transcript: String, output: String)] = []
+    /// What its entries in History were made from. The same draft can go to different places with
+    /// and without the spaces that were around the selection.
+    var saved: [(transcript: String, draft: String)] = []
     var timings: CommandTurnTimings?
     var pastedNotice: Task<Void, Never>?
     /// Names the session on disk and in what is learnt from it, also on another day.
@@ -464,10 +465,19 @@ final class CommandModeController {
             session?.writeAgain(ticket: ticket) == true else { throw refusal }
       AppLog.dictation.log("Command answer asked for again: \(refusal.name, privacy: .public)")
       run.timings?.isSecondTry = true
-      let second = try await stream(
-        CommandPrompt.correcting(first, refused: refusal, in: messages), settings: settings,
-        resolver: resolver, ticket: ticket, run: run
-      )
+      let second: String
+      do {
+        second = try await stream(
+          CommandPrompt.correcting(first, refused: refusal, in: messages), settings: settings,
+          resolver: resolver, ticket: ticket, run: run
+        )
+      } catch where !(error is CancellationError || Task.isCancelled) {
+        // Why the first answer was refused still holds, and so does what the turn asked to keep.
+        AppLog.dictation.error(
+          "Command writer failed: \(SpeechEngineLog.describe(error), privacy: .public)"
+        )
+        throw refusal
+      }
       do {
         return try resolver.answer(in: second)
       } catch let last as CommandAnswerResolver.Refusal {
@@ -655,7 +665,8 @@ final class CommandModeController {
     run.pastedNotice?.cancel()
     // The session can be opened again, but not once the app has quit.
     if !open.isPasted {
-      save(open.writtenDraft.map { Self.text($0, replacing: run.selection) } ?? "")
+      let draft = open.writtenDraft ?? ""
+      save(draft, as: draft.isEmpty ? "" : Self.text(draft, replacing: run.selection))
     }
     keepSession()
     session?.close()
@@ -848,9 +859,9 @@ final class CommandModeController {
     }
     run.record.target = target
     run.pasted = CommandStoredSession.Pasted(
-      text: text, date: Date(), appName: target.appName, bundleID: target.bundleID
+      text: paste.text, date: Date(), appName: target.appName, bundleID: target.bundleID
     )
-    save(text)
+    save(paste.text, as: text)
     guard let field = now.place.element else {
       try? await Task.sleep(nanoseconds: UInt64(Self.blindKeyWait * 1_000_000_000))
       return .unconfirmed
@@ -923,11 +934,11 @@ final class CommandModeController {
     }
   }
 
-  /// Keeps the session in History, as `output` left it: pasted, or closed without a paste. A
-  /// session is one entry; only a later change of its words or its text makes another.
-  private func save(_ output: String) {
+  /// Keeps the session in History with `draft`, as `output` left it: pasted, or closed without a
+  /// paste. A session is one entry; only a later change of its words or its text makes another.
+  private func save(_ draft: String, as output: String) {
     var record = run.record
-    let values = savedValues(output)
+    let values = savedValues(draft)
     record.transcript = values.transcript
     record.output = output
     record.session = storedSession
@@ -940,8 +951,8 @@ final class CommandModeController {
     run.record.recording = nil
   }
 
-  private func savedValues(_ output: String) -> (transcript: String, output: String) {
-    (session?.turns.map(\.transcript).joined(separator: "\n") ?? "", output)
+  private func savedValues(_ draft: String) -> (transcript: String, draft: String) {
+    (session?.turns.map(\.transcript).joined(separator: "\n") ?? "", draft)
   }
 
   /// The session with all its drafts, as it is kept beside its entry in History.

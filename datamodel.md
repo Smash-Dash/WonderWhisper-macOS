@@ -373,7 +373,7 @@ erDiagram
 - `turns`: `CommandTurn` (what was said and how it was read: content, instruction or mixed)
 - `versions` and the current one: `CommandVersion` (the text and where it came from). Version 0 is the selected text, when there was one. They are only ever added, each with the version it was made from (`base`); the current one is the one on screen. A hand edit is a version. A looked-up fact changes the text in place (`isFilled`)
 - `exchanges`: what was asked and answered, sent back to the model as the session's memory
-- `locks`: `CommandLock` (the exact words, the turn that locked them, the turns that let them go). `lockedPhrases` are those in force that the current draft has
+- `locks`: `CommandLock` (the exact words, the turn that locked them, the turns that let them go). `lockedPhrases` are those in force that the current draft has. Those taken off by hand are remembered with the last turn there was, and `CommandExchange.letGo` carries them, so that answering old words again does not lock them
 - `CommandAnswer.form`: the whole text, or `CommandEdit`s with the `CommandScope` they were allowed. Edits name numbered lines of `CommandDraftBlocks`
 - `lookup`: `CommandLookup`, the web search of the newest answer: which gap of which version it is for, and whether it is searching, found, not found, failed or stopped. `CommandFact` holds the text and its `CommandSource` pages
 - `references`: `CommandReference` (window text, messages, notes or an earlier draft for the writer), at most one of each kind. Not saved in History or with the session
