@@ -181,6 +181,11 @@ struct DictationStageTimings: Sendable, Equatable {
   var modelWarmAtASR: Bool?
   /// What the microphone tap delivered. Not a stage: nothing here is added to the totals.
   var tap: DictationTapDiagnostics?
+  /// Why the release tail ended and the noise floor it was judged by.
+  var tailEnding: DictationReleaseTail.Ending?
+  /// Work that ran beside another stage. Not a stage: `asr` and `llm` are what was still waited
+  /// for, so the stages keep adding up.
+  var overlap = DictationOverlapTimings()
   var screenContextState: DictationScreenContextState?
   /// The method that produced the screen terms (`ScreenContextPreprocessingMethod`).
   var screenContextTier: String?
@@ -251,9 +256,23 @@ struct DictationStageTimings: Sendable, Equatable {
       ("llmOutcome", llmOutcome?.rawValue ?? "-"),
       ("pasteMs", Self.ms(paste)),
       ("pasteMethod", pasteMethod?.rawValue ?? "-"),
-      ("keyUpToPasteIssuedMs", Self.ms(Self.span(keyUp, pasteIssued))),
-      ("unaccountedMs", Self.ms(unaccounted))
+      ("keyUpToPasteIssuedMs", Self.ms(Self.span(keyUp, pasteIssued)))
     ]
+    fields += [
+      ("tailEnd", tailEnding?.reason.rawValue ?? "-"),
+      ("tailFloorDbfs", tailEnding?.floorDBFS.map { "\(Int($0.rounded()))" } ?? "-")
+    ]
+    fields += [
+      ("segments", overlap.segments.map(String.init) ?? "-"),
+      ("segmentFallback", overlap.segmentFallback?.rawValue ?? "-"),
+      ("overlapText", overlap.text?.rawValue ?? "-"),
+      ("overlapLlm", overlap.llm?.rawValue ?? "-"),
+      ("overlapReason", overlap.reason?.rawValue ?? "-"),
+      ("overlapStartMs", Self.ms(overlap.start)),
+      ("overlapAsrMs", Self.ms(overlap.asr)),
+      ("overlapLlmMs", Self.ms(overlap.llmRequest))
+    ]
+    fields.append(("unaccountedMs", Self.ms(unaccounted)))
     let buffers = tap?.firstBuffers ?? []
     fields += [
       ("tapFrames", Self.list(buffers.map(\.frames))),

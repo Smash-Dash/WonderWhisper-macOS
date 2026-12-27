@@ -189,6 +189,22 @@ struct DictationStageTimingsTests {
       + " specHitKeyUp=- specHit150ms=- specHitCaptureStop=-"))
   }
 
+  @Test func overlapFieldsChangeNoTotal() {
+    let plain = completeTimeline()
+    var timings = plain
+    timings.tailEnding = .init(reason: .cap, floorDBFS: -58.4)
+    timings.overlap = DictationOverlapTimings(
+      segments: 3, segmentFallback: .capped, text: .redone, llm: .redone, reason: .sound,
+      start: 0.0604, asr: 0.31, llmRequest: 0.4
+    )
+    #expect(timings.stopToPasteStages == plain.stopToPasteStages)
+    #expect(timings.unaccounted == plain.unaccounted)
+    #expect(timings.logLine().contains(
+      " tailEnd=cap tailFloorDbfs=-58 segments=3 segmentFallback=capped overlapText=redone"
+        + " overlapLlm=redone overlapReason=sound overlapStartMs=60 overlapAsrMs=310 overlapLlmMs=400 "
+    ))
+  }
+
   @Test func timingLineHasOneValuePerFieldAndNoFreeText() {
     let line = completeTimeline().logLine()
     let fields = line.dropFirst("[Timing] ".count).split(separator: " ")
