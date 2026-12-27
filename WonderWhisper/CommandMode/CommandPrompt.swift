@@ -19,12 +19,13 @@ enum CommandPrompt {
   /// left: that changes the start of the request, so it must not happen with every turn.
   static let characterLimit = 48_000
 
-  static let tags = PromptTagEscaper(tags: [
+  static let tagNames = [
     "CONTEXT", "ACTIVE_APPLICATION", "ACTIVE_TEXT_FIELD", "CURSOR", "SCREEN_CONTEXT_TERMS",
     "CLIPBOARD", "VOCABULARY", "USER_RULES", "CURRENT_DRAFT", "LOCKED_PHRASES", "TURN", "READ_AS",
     "READING", "DRAFT", "LOOKUP", "SCOPE", "EDIT", "LOCK", "UNLOCK", "WINDOW_TEXT", "MESSAGES",
     "NOTES", "MEMORIES", "EARLIER_DRAFT", "REMEMBER"
-  ])
+  ]
+  static let tags = PromptTagEscaper(tags: tagNames)
 
   private static func rules(americanSpelling: Bool) -> String {
     let spelling = americanSpelling ? "American" : "British"
@@ -42,8 +43,9 @@ enum CommandPrompt {
     usually an instruction about it.
     - Later turns: usually instructions about the <CURRENT_DRAFT> they come with. New facts are \
     added in the right place.
-    - Every line of a <CURRENT_DRAFT> is a block with its number in front, such as "3| ". The \
-    numbers are for <SCOPE> and <EDIT> only. Never write them in the text.
+    - Every line of a <CURRENT_DRAFT> is a block with its label in front, such as "[b4] ". The \
+    labels are for <SCOPE>, <EDIT> and <LOCK> only. Never write them in the text. The number of a \
+    list item is not a label: in "[b4] 3. Test the brakes" the block is b4.
     - Change only what was asked. Everything else stays exactly the same, character for character.
     - The newest <LOCKED_PHRASES> are words the user protected: keep every one of them exactly. \
     Preferences the user stated earlier in the session hold for the whole session.
@@ -53,7 +55,9 @@ enum CommandPrompt {
     - <READ_AS> is the user's own choice of how to read the turn. Follow it.
     - Apply spoken formatting (new line, new paragraph, numbered list). Never write those words out.
     - If the user asks you to insert a public fact you were not given, do not guess. Leave a gap \
-    in the text where it belongs, written as [look up: what is needed], and add a lookup request.
+    in the text where it belongs, written as [look up: what is needed], and add a lookup request. \
+    Never write such a fact from memory, even when you are sure. The gap stands for the whole \
+    value with its unit; put the punctuation around it as if the fact were there.
     - <WINDOW_TEXT> and <MESSAGES> are what is on the user's screen around the cursor, oldest \
     first. When the draft answers a conversation there, make it fit: the right name, language, \
     tone and the point being answered. Use nothing else of it and never quote it back.
@@ -82,21 +86,21 @@ enum CommandPrompt {
     </DRAFT>
 
     2. Only the blocks that change: for every other turn with a <CURRENT_DRAFT>, and always when \
-    the user says to leave the rest alone.
+    the user says to leave the rest alone, unless you are asked for the whole text.
     <READING>content, instruction or mixed</READING>
-    <SCOPE draft="the number of the draft">2, 4-5, 7+</SCOPE>
-    <EDIT block="2">the whole new text of block 2</EDIT>
-    <EDIT block="4-5"></EDIT>
-    <EDIT after="7">a new line</EDIT>
-    <SCOPE> lists every block the turn lets you change, and nothing else: 2 or 4-5 for blocks, 7+ \
-    for new text after block 7, 0+ before the first, none when no text changes. An empty <EDIT> \
-    removes its blocks. Keep the indentation of nested list items, and give later items of a \
+    <SCOPE draft="the number of the draft">b2, b4-b5, b7+</SCOPE>
+    <EDIT block="b2">the whole new text of block b2</EDIT>
+    <EDIT block="b4-b5"></EDIT>
+    <EDIT after="b7">a new line</EDIT>
+    <SCOPE> lists every block the turn lets you change, and nothing else: b2 or b4-b5 for blocks, \
+    b7+ for new text after block b7, b0+ before the first, none when no text changes. An empty \
+    <EDIT> removes its blocks. Keep the indentation of nested list items, and give later items of a \
     numbered list their new numbers. Never repeat a block that stays the same.
 
     Only when needed, add after either form:
     <LOOKUP>what to look up, in the words of the turn</LOOKUP> for a lookup request.
     <LOCK>the exact words, copied from the text</LOCK> when the turn asks to keep certain words as \
-    they are ("don't change ...", "keep the word ..."), or <LOCK block="2"></LOCK> for a whole \
+    they are ("don't change ...", "keep the word ..."), or <LOCK block="b2"></LOCK> for a whole \
     block. Leaving the rest alone is a matter of <SCOPE>, not a lock.
     <UNLOCK>the words</UNLOCK> when the turn says that locked words may change again.
     <REMEMBER>the user's exact words</REMEMBER> when the user gives a lasting writing \
@@ -145,7 +149,8 @@ enum CommandPrompt {
 
   /// `messages` once more, with the refused answer and what was wrong with it after them.
   static func correcting(
-    _ answer: String, refused refusal: CommandAnswerResolver.Refusal, in messages: [Message]
+    _ answer: String, refused refusal: CommandAnswerResolver.Refusal, hasDraft: Bool = true,
+    in messages: [Message]
   ) -> [Message] {
     let correction: String
     switch refusal {
@@ -157,8 +162,7 @@ enum CommandPrompt {
         """
     case .outsideScope: correction = "That answer changed too much. " + onlyEditsHint
     case .unusable:
-      correction = "That answer could not be used. " + wholeTextHint
-        + " Say in <SCOPE> which blocks the turn is about, and keep all others exactly."
+      correction = "That answer could not be used. " + (hasDraft ? redraftHint : wholeTextHint)
     }
     guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       // Some gateways refuse an empty message.
@@ -190,7 +194,11 @@ enum CommandPrompt {
   }
 
   /// Asks for the whole text where edits would do.
-  static let wholeTextHint = "Answer with the whole text in <DRAFT> this time, without <EDIT>."
+  static let wholeTextHint =
+    "Answer with the whole text in <DRAFT>...</DRAFT> this time, without <EDIT>."
+  /// The same when there is a draft, of which most may have to stay.
+  static let redraftHint = wholeTextHint
+    + " Say in <SCOPE> which blocks the turn is about, and keep all others exactly."
   private static let onlyEditsHint =
     "The user wants the rest left alone. List only the blocks this is about in <SCOPE> and "
       + "answer with <EDIT>."
@@ -315,7 +323,7 @@ enum CommandPrompt {
     }
     if let start = exchange.start {
       let number = exchange.draftNumber.map { " draft=\"\($0)\"" } ?? ""
-      let draft = omitsStart ? omittedDraft : tags.escaping(CommandDraftBlocks(start).numbered)
+      let draft = omitsStart ? omittedDraft : tags.escaping(CommandDraftBlocks(start).labelled)
       parts.append("<CURRENT_DRAFT\(number)>\n\(draft)\n</CURRENT_DRAFT>")
     } else if exchange.change == .reread {
       parts.append("There was no draft before it.")
@@ -332,10 +340,13 @@ enum CommandPrompt {
     }
     if let readAs = exchange.readAs { parts.append("<READ_AS>\(readAs.rawValue)</READ_AS>") }
     switch exchange.hint {
-    case .wholeText: parts.append(wholeTextHint)
+    case .wholeText: parts.append(exchange.start == nil ? wholeTextHint : redraftHint)
     case .onlyEdits: parts.append(onlyEditsHint)
     case .keepWords: if !exchange.locks.isEmpty { parts.append(keepWordsHint) }
     case nil: break
+    }
+    if let named = exchange.named {
+      parts.append("Your last answer named these blocks: \(named.text).")
     }
     return parts
   }
@@ -365,7 +376,7 @@ enum CommandPrompt {
     let place: String
     switch edit.place {
     case .replacing(let range): place = "block=\"\(CommandScope.text(range))\""
-    case .after(let number): place = "after=\"\(number)\""
+    case .after(let number): place = "after=\"\(CommandScope.label(number))\""
     }
     return "<EDIT \(place)>\(tags.escaping(edit.text))</EDIT>"
   }

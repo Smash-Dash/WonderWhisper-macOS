@@ -432,10 +432,10 @@ final class CommandModeController {
           (run.record.writerSeconds ?? 0) + DictationClock.now() - started
         if case .edits = answer.form { run.timings?.isEdit = true }
         logTimings("ready")
-      } catch let refusal as CommandAnswerResolver.Refusal {
+      } catch let refused as Refused {
         guard run === self.run, !Task.isCancelled else { return }
-        AppLog.dictation.error("Command answer refused: \(refusal.name, privacy: .public)")
-        session?.refuseAnswer(refusal, ticket: ticket)
+        AppLog.dictation.error("Command answer refused: \(refused.refusal.name, privacy: .public)")
+        session?.refuseAnswer(refused.refusal, named: refused.named, ticket: ticket)
         logTimings("refused")
       } catch {
         guard run === self.run, !Task.isCancelled else { return }
@@ -448,8 +448,15 @@ final class CommandModeController {
     }
   }
 
-  /// The writer's answer, once the resolver has let it through. One that is refused is asked for
-  /// once more, and only once a turn: every other turn is a single request.
+  /// Why there is no answer to a turn, and the blocks the answers to it named.
+  private struct Refused: Error {
+    let refusal: CommandAnswerResolver.Refusal
+    let named: CommandScope?
+  }
+
+  /// The writer's answer, once the resolver has let it through and it has no slip, such as a line
+  /// that went missing. Otherwise it is asked for once more, and only once a turn: every other
+  /// turn is a single request.
   private func answer(
     to messages: [CommandPrompt.Message], settings: CommandLLMSettings,
     resolver: CommandAnswerResolver, ticket: CommandTicket, run: Run
@@ -457,33 +464,52 @@ final class CommandModeController {
     let first = try await stream(
       messages, settings: settings, resolver: resolver, ticket: ticket, run: run
     )
+    let slips = session?.exchanges.last.map { CommandAnswerCheck($0, messages: messages) }
     do {
-      return try resolver.answer(in: first)
-    } catch let refusal as CommandAnswerResolver.Refusal {
+      let answer = try resolver.answer(in: first)
+      try slips?.check(answer)
+      return answer
+    } catch where error is CommandAnswerResolver.Refusal || error is CommandAnswerSlip {
+      let refusal = error as? CommandAnswerResolver.Refusal ?? .unusable
+      let slip = error as? CommandAnswerSlip
+      let isScopeInDoubt = slip?.isScopeInDoubt == true
       guard run === self.run else { throw CancellationError() }
-      guard let resolver = resolver.forSecondTry(after: refusal, to: first),
-            session?.writeAgain(ticket: ticket) == true else { throw refusal }
-      AppLog.dictation.log("Command answer asked for again: \(refusal.name, privacy: .public)")
+      let refused = Refused(
+        refusal: refusal, named: isScopeInDoubt ? nil : resolver.named(in: first)
+      )
+      let next = slip == nil ? resolver.forSecondTry(after: refusal, to: first)
+        : resolver.forSecondTry(afterSlipIn: first, isScopeInDoubt: isScopeInDoubt)
+      guard let resolver = next,
+            session?.writeAgain(ticket: ticket) == true else { throw refused }
+      let name = slip?.name ?? refusal.name
+      AppLog.dictation.log("Command answer asked for again: \(name, privacy: .public)")
       run.timings?.isSecondTry = true
       let second: String
       do {
         second = try await stream(
-          CommandPrompt.correcting(first, refused: refusal, in: messages), settings: settings,
-          resolver: resolver, ticket: ticket, run: run
+          slip?.correcting(first, in: messages) ?? CommandPrompt.correcting(
+            first, refused: refusal, hasDraft: resolver.hasDraft, in: messages
+          ),
+          settings: settings, resolver: resolver, ticket: ticket, run: run
         )
       } catch where !(error is CancellationError || Task.isCancelled) {
         // Why the first answer was refused still holds, and so does what the turn asked to keep.
         AppLog.dictation.error(
           "Command writer failed: \(SpeechEngineLog.describe(error), privacy: .public)"
         )
-        throw refusal
+        throw refused
       }
       do {
-        return try resolver.answer(in: second)
+        let answer = try resolver.answer(in: second)
+        try slips?.checkSecond(answer)
+        return answer
+      } catch is CommandAnswerSlip {
+        throw refused
       } catch let last as CommandAnswerResolver.Refusal {
         // A broken lock is always worth naming. Otherwise the first reason is the one to tell.
-        if case .brokenLock = last { throw last }
-        throw refusal
+        let named = resolver.named(in: second)
+        if case .brokenLock = last { throw Refused(refusal: last, named: named) }
+        throw Refused(refusal: refusal, named: named)
       }
     }
   }
@@ -501,8 +527,11 @@ final class CommandModeController {
       Task { @MainActor [weak self] in
         guard let self, run === self.run, let text = latest.take() else { return }
         self.lookUp(whatIsMissingIn: text, resolver: resolver, ticket: ticket)
-        guard let partial = resolver.partial(of: text) else { return }
-        self.show(partial, ticket: ticket)
+        switch resolver.preview(of: text) {
+        case .nothingNew: break
+        case .draft: self.session?.dropPartial(ticket: ticket)
+        case .text(let partial): self.show(partial, ticket: ticket)
+        }
       }
     }
     try Task.checkCancellation()

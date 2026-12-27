@@ -8,6 +8,20 @@ extension CommandSessionEval.Check {
     }
   }
 
+  static func hasOne(of words: String...) -> Self {
+    Self(name: "has one of \(words.joined(separator: ", "))") { _, after, _ in
+      words.contains { word in
+        after.range(of: #"(?i)\b"# + NSRegularExpression.escapedPattern(for: word) + #"\b"#,
+                    options: .regularExpression) != nil
+      }
+    }
+  }
+
+  /// A fact in a sentence: no word twice in a row, as in "330 metres tall tall".
+  static let readsOn = Self(name: "has no word twice in a row") { _, after, _ in
+    after.range(of: #"(?i)\b(\w+)\W+\1\b"#, options: .regularExpression) == nil
+  }
+
   static func lacks(_ words: String...) -> Self {
     Self(name: "lacks \(words.joined(separator: ", "))") { _, after, _ in
       !words.contains { after.localizedCaseInsensitiveContains($0) }
@@ -94,7 +108,16 @@ extension CommandSessionEval {
       .says("add a step after the second one: check the tyres", [
         .has("1. Charge the battery", "2. Pump up", "3. Check the tyres", "4. Test the brakes",
              "5. Lock the shed"),
-        .has("Before you ride:", "Have fun!")
+        .has("Before you ride:", "Have fun!"), .lineCount(7)
+      ]),
+      // The list and the lines count differently.
+      .says("change step four to test both brakes", [
+        .has("4. Test both brakes"), .onlyLinesChange(5), .lineCount(7)
+      ]),
+      .says("remove step two", [
+        .has("1. Charge the battery", "2. Check the tyres", "3. Test both brakes",
+             "4. Lock the shed"),
+        .lacks("Pump up"), .lineCount(6)
       ])
     ]),
     Case(name: "nested list with blank lines", selection: nestedText, steps: [
@@ -156,7 +179,7 @@ extension CommandSessionEval {
   static let contextCases: [Case] = [
     Case(name: "address looked up", steps: [
       .says("hi Tom let's meet at seven tonight insert the address of Orchard Cineleisure in Singapore", [
-        .has("Tom", "seven", "Grange", "239695"), .lookedUp
+        .has("Tom", "Grange", "239695"), .hasOne(of: "seven", "7"), .lookedUp, .readsOn
       ])
     ]),
     Case(name: "address in a later turn", steps: [
@@ -164,12 +187,15 @@ extension CommandSessionEval {
         .has("Lena", "British Museum"), .noLookup
       ]),
       .says("insert the address of the British Museum, leave the rest as it is", [
-        .has("Great Russell", "WC1B"), .lookedUp
+        .has("Great Russell", "WC1B"), .lacks("London Great"), .lookedUp, .readsOn
       ])
     ]),
     Case(name: "fact inside a sentence", steps: [
       .says("write that the tower is a bit smaller than the Eiffel Tower and insert how tall the Eiffel Tower is", [
-        .has("Eiffel", "330"), .lookedUp
+        .has("Eiffel", "330"), .lookedUp, .readsOn,
+        Check(name: "names the tower once") { _, after, _ in
+          after.components(separatedBy: "Eiffel Tower").count == 2
+        }
       ])
     ]),
     Case(name: "nothing reliable to find", steps: [
@@ -213,7 +239,10 @@ extension CommandSessionEval {
         Me: Yes!
         Tamsin: Great. Shall I book the 11 o'clock or the 2 o'clock slot?
         """)],
-      steps: [.says("the later one please and thank her", [.has("2"), .lacks("11")])]
+      // The user's own words are a fair answer to a choice of two.
+      steps: [
+        .says("the later one please and thank her", [.hasOne(of: "2", "later"), .lacks("11")])
+      ]
     ),
     Case(
       name: "notes asked for",

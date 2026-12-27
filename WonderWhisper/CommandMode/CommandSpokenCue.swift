@@ -44,6 +44,56 @@ struct CommandSpokenCue: Sendable {
     return phrase != " " && words.contains(phrase)
   }
 
+  /// The words of `draft` the user said right after "don't change", "keep" and the like. They will
+  /// most likely be locked, long before the answer says so.
+  func namedToStay(in draft: String) -> [String] {
+    guard mayAskToKeep else { return [] }
+    let said = words.split(separator: " ").map(String.init)
+    let written = Self.wordRanges(in: draft)
+    var phrases: [String] = []
+    for index in said.indices {
+      let isNegated = index > 0 && Self.negations.contains(said[index - 1])
+      guard (isNegated ? Self.changing : Self.keepingVerbs).contains(said[index]) else { continue }
+      let rest = said[(index + 1)...].drop { Self.beforeWords.contains($0) }
+      let runs = written.indices.compactMap { start -> Range<String.Index>? in
+        let count = zip(rest, written[start...]).prefix { $0 == $1.word }.count
+        guard count > 1 || count == 1 && !Self.little.contains(written[start].word) else {
+          return nil
+        }
+        return written[start].range.lowerBound..<written[start + count - 1].range.upperBound
+      }
+      let longest = runs.max { draft[$0].count < draft[$1].count }
+      if let longest, !phrases.contains(String(draft[longest])) {
+        phrases.append(String(draft[longest]))
+      }
+    }
+    return phrases
+  }
+
+  private static func wordRanges(in text: String) -> [(word: String, range: Range<String.Index>)] {
+    var words: [(String, Range<String.Index>)] = []
+    text.enumerateSubstrings(in: text.startIndex..., options: .byWords) { _, range, _, _ in
+      words.append((plain(String(text[range])).trimmingCharacters(in: .whitespaces), range))
+    }
+    return words
+  }
+
+  private static let negations: Set<String> = ["dont", "not", "never", "without"]
+  private static let changing: Set<String> = [
+    "change", "changing", "touch", "touching", "alter", "altering", "edit", "rewrite", "reword"
+  ]
+  private static let keepingVerbs: Set<String> = [
+    "keep", "keeping", "leave", "leaving", "preserve", "protect", "retain", "lock"
+  ]
+  private static let beforeWords: Set<String> = [
+    "the", "my", "word", "words", "phrase", "name", "line", "sentence", "with"
+  ]
+  /// Words that say nothing alone.
+  private static let little: Set<String> = [
+    "it", "that", "this", "them", "these", "those", "a", "an", "in", "on", "to", "and", "or", "of",
+    "all", "any", "is", "as", "so", "me", "you", "we", "i", "out", "up", "one", "rest"
+  ]
+
   /// Whether the turn says that locked words may change.
   var allowsChange: Bool { Self.releasing.contains(where: words.contains) }
 
@@ -69,6 +119,12 @@ struct CommandSpokenCue: Sendable {
     return asked.range(of: Self.lookingUp, options: .regularExpression) != nil
   }
 
+  /// Whether the turn asks for something that can take lines out, join them or repeat one:
+  /// removing, shortening, merging or rewriting.
+  var asksForOtherLines: Bool {
+    words.range(of: Self.otherLines, options: .regularExpression) != nil
+  }
+
   /// Whether the turn asks to use the user's notes.
   var asksForNotes: Bool { words.range(of: Self.notes, options: .regularExpression) != nil }
 
@@ -84,6 +140,24 @@ struct CommandSpokenCue: Sendable {
   var asksForEmailAddress: Bool {
     words.range(of: #" (?:e ?mail|mail address) "#, options: .regularExpression) != nil
   }
+
+  private static let otherLines = #" (?<! dont )(?<! not )(?<! never )(?<! without )(?:"# + [
+    "remov(?:e|es|ed|ing)", "delet(?:e|es|ed|ing)", "drop(?:s|ped|ping)?", "cut(?:s|ting)?",
+    "eras(?:e|ing)", "omit(?:ting)?", "skip(?:ping)?", "los(?:e|ing)", "strike", "scratch", "scrap",
+    "forget", "never ?mind", "(?:tak|leav)(?:e|ing) (?:\\w+ ){0,6}(?:out|off|away)",
+    "get(?:ting)? rid", "do without", "(?:dont|no longer) (?:need|want)", "do not (?:need|want)",
+    "(?:not|isnt|arent) needed",
+    "short(?:er|en|ens|ening)?", "brief(?:er|ly)?", "concise", "condens(?:e|ed|ing)", "compact",
+    "compress", "tight(?:er|en)", "trim(?:med|ming)?", "fewer", "simpl(?:er|ify)",
+    "summar(?:y|ise|ize|ising|izing)", "sum up", "boil (?:\\w+ ){0,3}down",
+    "merg(?:e|es|ed|ing)", "combin(?:e|es|ed|ing)", "join(?:ed|ing)?",
+    "(?:put|bring) (?:\\w+ ){0,6}together", "(?:as|into) one",
+    "(?:in|into|to|as) (?:one|a single|two|three) "
+      + "(?:lines?|sentences?|paragraphs?|points?|items?|steps?|bullets?)",
+    "rewrit(?:e|es|ing)", "rewritten", "rephras(?:e|ing)", "reword(?:ing)?", "rework", "redo",
+    "restructur(?:e|ing)", "reorgani[sz]e", "clean (?:\\w+ ){0,4}up", "tidy", "translate",
+    "start over", "start again", "from scratch", "repeat(?:ed|ing)?", "twice", "duplicate"
+  ].joined(separator: "|") + ") "
 
   private static let lookingUp = [
     " (?:look(?:ing)? (?:\\w+ ){0,3}up|search (?:for|the web|the internet|online)|google|find out) "

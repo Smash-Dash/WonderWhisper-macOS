@@ -176,40 +176,62 @@ started, only when the user says so.
   that grows too long old drafts are left out until half of it remains, oldest first, never the current draft, the
   instructions or protected phrases. Rules the user edited under Command are sent as writing
   instructions; the built-in ones are not.
-- **Changing a part:** the draft goes to the model with its lines numbered. For a request about a
-  part of it the model names the lines it may change and sends only those. The app copies every
+- **Changing a part:** the draft goes to the model with a label before every line,
+  "[b4] ". A bare number is never read as a label, because it could be the one of a list item: such
+  an answer is refused. For a request about a part of the draft the model names the lines it may change and sends only those. The app copies every
   other line, its line end and the empty lines around it byte for byte. An answer that touches a
   line it did not name, a line that does not exist or an older draft is refused as a whole.
   Requests about all of the text ("shorter", "in German") get the whole text back.
 - When the user says to leave the rest alone ("don't touch the rest", "only change …") an answer
   that still claims the whole text, in one word or line by line, is refused, whatever the model
-  says. The second answer may change only lines the first one named. This holds for a turn that is
-  answered together with later ones, after a failure or an interruption, until one of those speaks
-  of the whole text ("rewrite the whole thing") or starts by taking it back ("never mind"). It is
-  recognised in English; in other languages the lines the model named still hold.
+  says. The second answer may change only lines the first one named, whether or not the first one
+  kept to them itself. An answer without such a list names the lines its edits are for; when there
+  are none either, the second has to name its lines, and never all of them. This holds for a turn that is answered together with later ones, after a
+  failure or an interruption, until one of those speaks of the whole text ("rewrite the whole
+  thing") or starts by taking it back ("never mind"). It is recognised in English; in other
+  languages the lines the model named still hold.
 - An answer with a tag that is broken, unclosed or inside the text is refused, so that no tag
-  becomes part of a draft. Line numbers the model copied along are removed only where they are the
-  numbers of those lines; "3| " the user wrote stays.
+  becomes part of a draft, nor a cut or misspelt piece of one ("</DRAF>"). HTML, code and any
+  other "<" are text. So is a word that only resembles a tag when it was in the draft before or
+  was said. Labels the model copied along are removed only where they are the labels of those
+  lines; "[b3] " the user wrote stays.
+- **Lines that go missing:** when edits leave nothing in place of a line, or write a line twice in a
+  row, and no word of the turn asks for that, the answer is asked for once more. Words for removing,
+  shortening, merging, rewriting or repeating count as asking ("remove the last point", "shorter",
+  "in one line"), so such a turn stays one request. They are recognised in English; in other
+  languages a removal takes the second request. A line that moved or was joined to another is not
+  missing. The second answer is taken even if it leaves out the same line. It is not held to the
+  lines the first one named, because those were probably the wrong ones.
+- A text that ends in the middle is refused too, also for a first draft: it is shown while it
+  arrives, and asked for once more when it stops there. An answer that the provider reports as cut
+  at its length limit is a failure at once, because a second one would end there too. A text is
+  not shown while nobody can tell which lines it may change.
 - **Kept words:** "Don't change …" and "Keep the word …" lock those exact words, or a whole line,
   for the rest of the session. They must be in the draft letter for letter; otherwise nothing is
   locked and nothing is shown. When the user does not say the words themselves ("don't change the
-  greeting") the model picks them, only from the draft as it was before the turn. The panel
-  underlines them with dots and lists them under the draft, each with a × that lets them go. "You
-  can change it now" does the same for one of them, naming the words for those, and "you can
-  change them all" for several. Locking and letting go by voice are recognised in English only.
+  greeting") the model picks them, only from the draft as it was before the turn; a label
+  that belongs to another draft picks nothing. The panel underlines them with dots and lists them
+  under the draft, each with a × that lets them go. "You can change it now" does the same for one
+  of them, naming the words for those, and "you can change them all" for several. Locking and
+  letting go by voice are recognised in English only.
 - Only what the user says can lock or let go of words, never the screen, the clipboard, the field,
   a selection or the draft, and never words that are used as text.
 - Every finished answer is checked. One that is refused, because it alters kept words, changes
-  more than the user allowed or cannot be used, is asked for once more by itself; the panel just
-  keeps writing. After edits that cannot be used that is a full redraft, with kept words put back
-  and only the lines the first answer named changed. Words the first answer was asked to keep are
-  kept and locked, whether the second one names them or not. If the second answer is refused too the draft
-  and the words stay, the panel says why, and Try again sends one more request.
+  more than the user allowed or cannot be used, is asked for once more by itself; the panel goes
+  back to the draft and keeps writing. After edits that cannot be used that is a full redraft,
+  with kept words put back and only the lines the first answer named changed, unless the second
+  names its lines itself. Words the first answer was asked to keep are kept and locked, whether
+  the second one names them or not. If the second answer is refused too the draft and the words
+  stay, the panel says why, and Try again sends one more request. It is held to the lines the
+  refused answers named, as long as nothing more is said.
 - The user may change kept words by hand. A lock holds in every draft that has the words, and
   Reopen keeps it, with two exceptions: a turn that only locked words, or only let them go, holds
   from its own draft on, and words that are used as text lock nothing. × lets go in all
   drafts, and Try again does not lock the words again; only saying it anew does.
-- While edits arrive the panel shows the whole draft and follows the line being written.
+- While edits arrive the panel shows the whole draft and follows the line being written. It shows
+  only what the finished answer could still be used for: words that stay are there all the time, a
+  line with such words waits until they are written, and the start of a tag waits until it is
+  known what it is. When it turns out that the answer cannot be used, the draft is back at once.
 - Changed paragraphs have a bar beside them, compared with the draft they were made from.
 - **Drafts:** every change and every stretch of typing is a draft of its own with a fixed number.
   From the second on the header shows "‹ Draft 2 of 3 ›"; the chevrons, ⌘[ and ⌘], and ⌘Z and ⇧⌘Z
@@ -262,6 +284,10 @@ started, only when the user says so.
     address of", "put their opening hours in"). This is recognised in English. Any other turn makes
     one request, as before. A private detail ("my address", "her number", "their home address")
     never starts one.
+  - A fact the model writes from memory instead is not used: when the turn asks for one, there are
+    no brackets, and the answer has a number or a name that is nowhere in the request, it is asked
+    once more to leave the brackets, and the search runs. A fact that is in the draft, on the
+    screen or in the notes may stay. If the second answer still has such a number it is refused.
   - When the brackets are there and no search was started, the panel offers "Look it up" (⌘R),
     also after later turns. That click is the request, in any language. It is not offered while
     lookups are off, the gateway has no search, or a search runs for another draft.
@@ -280,7 +306,8 @@ started, only when the user says so.
     its words are sent end the search. A late result changes nothing.
   - What comes back is one line of plain text of at most 300 characters, with a page the search
     itself reports. Anything else counts as not found: tags, brackets, or a link or email address
-    nobody asked for. It can lock nothing and start no other search.
+    nobody asked for. It can lock nothing and start no other search. Words the sentence already has
+    around the brackets are not put in twice ("is … tall").
   - The page is named under the draft and opens in the default browser by a click only. It must be
     https and is never pasted.
   - Nothing reliable found, a failed search, lookups switched off, or a model on Vercel or a local

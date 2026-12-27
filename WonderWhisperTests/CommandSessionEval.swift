@@ -46,7 +46,13 @@ enum CommandSessionEval {
     var ready: Double?
     /// Characters the model wrote, over all tries.
     var written = 0
+    /// Characters sent to it, over all tries.
+    var sent = 0
     var tries = 0
+    /// Its answers as they came, one for each try.
+    var raw: [String] = []
+    /// Why it was asked again.
+    var askedAgain: String?
     var form: String?
     var problem: String?
     var failedChecks: [String] = []
@@ -138,6 +144,7 @@ enum CommandSessionEval {
     let firstText = OSAllocatedUnfairLock<Double?>(initialState: nil)
     func ask(_ messages: [CommandPrompt.Message]) async throws -> String {
       result.tries += 1
+      result.sent += messages.reduce(0) { $0 + $1.text.count }
       let raw = try await write(messages) { text in
         lookUp(text)
         guard firstText.withLock({ $0 == nil }), hasText(text, arm: arm, resolver: resolver) else {
@@ -147,6 +154,7 @@ enum CommandSessionEval {
         firstText.withLock { $0 = $0 ?? now - started }
       }
       result.written += raw.count
+      result.raw.append(raw)
       lookUp(raw)
       return raw
     }
@@ -156,14 +164,26 @@ enum CommandSessionEval {
       switch arm {
       case .whole: answer = try asWritten(raw, exchange: exchange, resolver: resolver)
       case .edits:
+        // As `CommandModeController` does it.
+        let slips = CommandAnswerCheck(exchange, messages: messages)
         do {
-          answer = try resolver.answer(in: raw)
-        } catch let refusal as CommandAnswerResolver.Refusal {
-          guard let second = resolver.forSecondTry(after: refusal, to: raw),
-                session.writeAgain(ticket: ticket) else { throw refusal }
-          answer = try second.answer(
-            in: try await ask(CommandPrompt.correcting(raw, refused: refusal, in: messages))
-          )
+          let first = try resolver.answer(in: raw)
+          try slips.check(first)
+          answer = first
+        } catch where error is CommandAnswerResolver.Refusal || error is CommandAnswerSlip {
+          let refusal = error as? CommandAnswerResolver.Refusal ?? .unusable
+          let slip = error as? CommandAnswerSlip
+          result.askedAgain = slip?.name ?? refusal.name
+          let next = slip.map {
+            resolver.forSecondTry(afterSlipIn: raw, isScopeInDoubt: $0.isScopeInDoubt)
+          } ?? resolver.forSecondTry(after: refusal, to: raw)
+          guard let second = next, session.writeAgain(ticket: ticket) else { throw refusal }
+          answer = try second.answer(in: try await ask(
+            slip?.correcting(raw, in: messages) ?? CommandPrompt.correcting(
+              raw, refused: refusal, hasDraft: second.hasDraft, in: messages
+            )
+          ))
+          try slips.checkSecond(answer)
         }
       }
       if case .edits = answer.form { result.form = "edits" } else { result.form = "whole" }
@@ -181,7 +201,14 @@ enum CommandSessionEval {
       }
     } catch let refusal as CommandAnswerResolver.Refusal {
       result.problem = refusal.name
+      if arm == .whole, result.raw.last?.contains("<EDIT") == true {
+        // Says nothing about writing the whole text: the model did not do it.
+        result.problem = "answered with edits"
+      }
       session.refuseAnswer(refusal, ticket: ticket)
+    } catch let slip as CommandAnswerSlip {
+      result.problem = slip.name
+      session.refuseAnswer(.unusable, ticket: ticket)
     } catch {
       // The type only: an error of the connection may quote the request.
       result.problem = "request failed (\(type(of: error)))"
@@ -215,7 +242,7 @@ enum CommandSessionEval {
     let checked = try? resolver.answer(in: raw)
     return CommandAnswer(
       reading: parts.reading,
-      draft: CommandDraftBlocks(exchange.start ?? "").withoutNumbers(draft),
+      draft: CommandDraftBlocks(exchange.start ?? "").withoutLabels(draft),
       lookup: parts.lookup, locks: checked?.locks ?? [], releases: checked?.releases ?? []
     )
   }
@@ -227,7 +254,8 @@ enum CommandSessionEval {
     for model in Set(turns.map(\.model)).sorted() {
       lines += [
         "## \(model)", "",
-        "| Turns | Arm | Passed | First text (median) | Ready (median) | Characters written |",
+        "| Turns | Arm | Passed | First text (median, 95%) | Ready (median, 95%) | "
+          + "Characters written |",
         "|---|---|---|---|---|---|"
       ]
       let groups: [(String, (Turn) -> Bool)] = [
@@ -242,12 +270,24 @@ enum CommandSessionEval {
           let written = median(group.map { Double($0.written) }).map { String(Int($0)) } ?? "-"
           lines.append(
             "| \(title) | \(arm.rawValue) | \(group.filter(\.passes).count)/\(group.count) | "
-              + "\(seconds(group.compactMap(\.firstText))) | "
-              + "\(seconds(group.compactMap(\.ready))) | \(written) |"
+              + "\(range(group.compactMap(\.firstText))) | "
+              + "\(range(group.compactMap(\.ready))) | \(written) |"
           )
         }
       }
-      lines.append("")
+      let all = turns.filter { $0.model == model }
+      lines += [
+        "", "Requests: \(all.reduce(0) { $0 + $1.tries }), of them "
+          + "\(all.filter { $0.tries > 1 }.count) second tries. Characters sent "
+          + "\(all.reduce(0) { $0 + $1.sent }), written \(all.reduce(0) { $0 + $1.written }).", ""
+      ]
+      for turn in all where turn.askedAgain != nil {
+        lines.append(
+          "- asked again (\(turn.askedAgain ?? "")): \(turn.name), turn \(turn.turn), "
+            + "run \(turn.run + 1), \(turn.passes ? "passed" : "failed")"
+        )
+      }
+      if all.contains(where: { $0.askedAgain != nil }) { lines.append("") }
       let searches = turns.filter { $0.model == model && $0.searched != nil }
       if !searches.isEmpty {
         lines.append(
@@ -277,6 +317,14 @@ enum CommandSessionEval {
 
   /// From here on a draft counts as long.
   static let longDraft = 1_000
+
+  /// The median, and what 95 of 100 stay under.
+  private static func range(_ values: [Double]) -> String {
+    guard !values.isEmpty else { return "-" }
+    let sorted = values.sorted()
+    let high = sorted[Int((Double(sorted.count) * 0.95).rounded(.up)) - 1]
+    return seconds(values) + String(format: ", %.2f s", high)
+  }
 
   private static func seconds(_ values: [Double]) -> String {
     median(values).map { String(format: "%.2f s", $0) } ?? "-"

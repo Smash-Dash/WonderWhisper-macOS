@@ -224,13 +224,40 @@ struct CommandSessionLockTests {
     #expect(session.exchanges.last?.hint == nil)
   }
 
+  /// What an answer named holds for the same words about the same draft, and only for those.
+  @Test func namedBlocksHoldForTryAgainOnly() throws {
+    let named = CommandScope.blocks([2...2])
+    var session = try Base.written("One.\nTwo.\nThree.")
+    var ticket = try Base.say("change two and leave the rest alone", in: &session)
+    session.refuseAnswer(.unusable, named: named, ticket: ticket)
+    var other = session
+    ticket = try need(session.retry())
+    #expect(session.exchanges.last?.named == named)
+    // A failed connection and a stop do not lose it.
+    session.writingFailed(ticket: ticket)
+    _ = try need(session.retry())
+    session.stopWriting()
+    ticket = try need(session.retry())
+    #expect(session.exchanges.last?.named == named)
+    // Nor does an answer that went too far or broke a lock.
+    for refusal in [CommandAnswerResolver.Refusal.outsideScope, .brokenLock(["One"], asked: [])] {
+      session.refuseAnswer(refusal, named: named, ticket: ticket)
+      ticket = try need(session.retry())
+      #expect(session.exchanges.last?.named == named)
+    }
+    // More words can be about another line.
+    _ = try Base.say("and three too", in: &other)
+    #expect(other.exchanges.last?.hint == .wholeText && other.exchanges.last?.named == nil)
+  }
+
   @Test func aTurnIsAskedForAgainOnceWithoutTheUser() throws {
     var session = try Base.written("One two.")
     var ticket = try Base.say("shorter", in: &session)
     session.receivePartial("One", ticket: ticket)
     var allowed = [session.writeAgain(ticket: ticket)]
     #expect(session.state == .writing)
-    #expect(session.partial == "One")
+    // What a refused answer had put on screen goes with it.
+    #expect(session.partial == nil)
     allowed.append(session.writeAgain(ticket: ticket))
     session.refuseAnswer(.unusable, ticket: ticket)
     let old = ticket

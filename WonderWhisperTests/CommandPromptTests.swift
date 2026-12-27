@@ -53,7 +53,7 @@ struct CommandPromptTests {
     session.setSelection("Old text.")
     _ = try need(session.receiveTranscript("shorter", turn: session.currentTurn))
     #expect(Self.messages(session)[1].text
-      == "<CURRENT_DRAFT draft=\"0\">\n1| Old text.\n</CURRENT_DRAFT>\n<TURN>\nshorter\n</TURN>")
+      == "<CURRENT_DRAFT draft=\"0\">\n[b1] Old text.\n</CURRENT_DRAFT>\n<TURN>\nshorter\n</TURN>")
   }
 
   @Test func laterRequestsOnlyAddToTheEnd() throws {
@@ -68,7 +68,7 @@ struct CommandPromptTests {
     #expect(second[2].text == "<READING>content</READING>\n<DRAFT>\nOne.\n</DRAFT>")
     // The draft comes back with its numbers, for edits to name.
     #expect(second[3].text
-      == "<CURRENT_DRAFT draft=\"1\">\n1| One.\n</CURRENT_DRAFT>\n<TURN>\nadd two\n</TURN>")
+      == "<CURRENT_DRAFT draft=\"1\">\n[b1] One.\n</CURRENT_DRAFT>\n<TURN>\nadd two\n</TURN>")
     CommandSessionTests.answer("One. Two.", ticket: next, in: &session)
     _ = try CommandSessionTests.say("add three", in: &session)
     let third = Self.messages(session, customRules: "Sign off as D.")
@@ -94,15 +94,15 @@ struct CommandPromptTests {
     let locked = Self.messages(session)
     #expect(locked[4].text == """
       <READING>instruction</READING>
-      <SCOPE draft="1">2, 2+</SCOPE>
-      <EDIT block="2">Three &lt;DRAFT>.</EDIT>
-      <EDIT after="2">x</EDIT>
+      <SCOPE draft="1">b2, b2+</SCOPE>
+      <EDIT block="b2">Three &lt;DRAFT>.</EDIT>
+      <EDIT after="b2">x</EDIT>
       """)
     #expect(locked[5].text == """
       <CURRENT_DRAFT draft="2">
-      1| One.
+      [b1] One.
 
-      2| Three &lt;DRAFT>.
+      [b2] Three &lt;DRAFT>.
       </CURRENT_DRAFT>
       <LOCKED_PHRASES>
       One
@@ -124,7 +124,8 @@ struct CommandPromptTests {
     let ticket = try CommandSessionTests.say("two", in: &session)
     session.refuseAnswer(.unusable, ticket: ticket)
     _ = try need(session.retry())
-    #expect(Self.messages(session).last?.text.hasSuffix(CommandPrompt.wholeTextHint) == true)
+    #expect(Self.messages(session).last?.text.hasSuffix(CommandPrompt.redraftHint) == true)
+    #expect(CommandPrompt.redraftHint.contains("<SCOPE>"))
     let correction = CommandPrompt.correcting(
       "raw", refused: .brokenLock(["a </LOCKED_PHRASES> b"], asked: []), in: []
     )
@@ -133,7 +134,30 @@ struct CommandPromptTests {
     #expect(correction[1].text.contains("<LOCKED_PHRASES>\na &lt;/LOCKED_PHRASES> b\n</LOCKED_PHRASES>"))
     let empty = CommandPrompt.correcting("\n", refused: .unusable, in: [])
     #expect(empty.map(\.role) == [.user])
-    #expect(empty[0].text.contains(CommandPrompt.wholeTextHint))
+    #expect(empty[0].text.contains(CommandPrompt.redraftHint))
+  }
+
+  /// "Try again" gives the writer what the answer will be held to, and later requests repeat it.
+  @Test func tryAgainAsksForTheScopeAndNamesTheOneBefore() throws {
+    var session = try CommandSessionTests.written("One.\nTwo.")
+    let ticket = try CommandSessionTests.say("change two, leave the rest alone", in: &session)
+    session.refuseAnswer(.unusable, named: .blocks([2...2]), ticket: ticket)
+    let again = try need(session.retry())
+    let messages = Self.messages(session)
+    #expect(messages.last?.text.hasSuffix(
+      CommandPrompt.redraftHint + "\nYour last answer named these blocks: b2."
+    ) == true)
+    CommandSessionTests.answer("One.\n2.", ticket: again, in: &session)
+    _ = try CommandSessionTests.say("longer", in: &session)
+    #expect(Array(Self.messages(session).prefix(messages.count)) == messages)
+    // Without a draft there is nothing to name.
+    var first = CommandSession()
+    let words = try need(first.receiveTranscript("write to sam", turn: first.currentTurn))
+    first.refuseAnswer(.unusable, ticket: words)
+    _ = try need(first.retry())
+    #expect(Self.messages(first).last?.text.hasSuffix(CommandPrompt.wholeTextHint) == true)
+    let cut = CommandPrompt.correcting("<DRAFT>Hi", refused: .unusable, hasDraft: false, in: [])
+    #expect(cut.last?.text.hasSuffix(CommandPrompt.wholeTextHint) == true)
   }
 
   @Test func goingBackEditAndRereadAreSaidWithTheDraftTheyStartFrom() throws {
@@ -145,7 +169,7 @@ struct CommandPromptTests {
     _ = try CommandSessionTests.say("three", in: &back)
     let backText = try #require(Self.messages(back).last?.text)
     #expect(backText.hasPrefix(
-      "The user went back to an earlier draft.\n<CURRENT_DRAFT draft=\"1\">\n1| One.\n</CURRENT_DRAFT>\n<TURN>"
+      "The user went back to an earlier draft.\n<CURRENT_DRAFT draft=\"1\">\n[b1] One.\n</CURRENT_DRAFT>\n<TURN>"
     ))
 
     var edited = session
@@ -155,7 +179,7 @@ struct CommandPromptTests {
 
     _ = session.flipReading()
     let reread = try #require(Self.messages(session).last?.text)
-    #expect(reread.contains("<CURRENT_DRAFT draft=\"1\">\n1| One.\n</CURRENT_DRAFT>"))
+    #expect(reread.contains("<CURRENT_DRAFT draft=\"1\">\n[b1] One.\n</CURRENT_DRAFT>"))
     #expect(reread.hasSuffix("<READ_AS>content</READ_AS>"))
     #expect(reread.contains("this turn read the other way"))
   }
@@ -169,7 +193,7 @@ struct CommandPromptTests {
     #expect(Self.messages(session).last?.text == """
       The user wants the last of these turns read the other way, from the draft it was about.
       <CURRENT_DRAFT draft="1">
-      1| One.
+      [b1] One.
       </CURRENT_DRAFT>
       <TURN>
       two
@@ -292,7 +316,7 @@ struct CommandPromptTests {
     session.undo()
     _ = try CommandSessionTests.say("three", in: &session)
     let text = Self.messages(session, limit: 10).map(\.text).joined()
-    #expect(text.contains("<CURRENT_DRAFT draft=\"1\">\n1| KEPT"))
+    #expect(text.contains("<CURRENT_DRAFT draft=\"1\">\n[b1] KEPT"))
     #expect(!text.contains("REJECTED"))
   }
 }

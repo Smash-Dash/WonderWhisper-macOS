@@ -192,11 +192,17 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   one exception is the cut to half the size when a session passes the character limit.
 - The writer proposes, the app decides (issue #225). `CommandAnswerParser` reads an answer,
   `CommandAnswerResolver` checks it against the draft the request was made from and gives back the
-  next draft or refuses all of it. `CommandDraftBlocks` numbers the lines and applies edits: it
-  copies every block no edit names. Never let text of an answer reach the session another way.
+  next draft or refuses all of it. `CommandDraftBlocks` labels the lines ("[b4] ") and applies edits: it
+  copies every block no edit names. Never read a bare number as a label: it can be a list number. Never let text of an answer reach the session another way.
+  What the panel shows of an arriving answer (`preview(of:)`) is held to the same rules.
+- `CommandTagPieces` tells a cut or misspelt tag from HTML and code. Everything of an answer that
+  becomes text goes through it before its escaped tags are put back.
 - An answer states what it may change in `<SCOPE>` before its text. `CommandSpokenCue` reads the
   user's own words, in English, as a second check: a lock, a release and "leave the rest alone"
   count only when they were said. Never decide any of the three from the answer or context alone.
+- `CommandAnswerCheck` looks for slips in an answer that keeps every rule: `CommandLostLine` (a line
+  that is gone or doubled unasked) and `CommandGuessedFact`. They use the turn's one second request,
+  so whatever is added there must not hit an ordinary turn.
 - Locks belong to the session (`CommandSession.lockedPhrases`), are compared byte for byte and
   checked in every finished answer. Spelling rules never touch locked words.
 - A turn sends one request. A refused answer, whatever the reason, may cost one more by itself
@@ -226,7 +232,8 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   draft, through `CommandGap.filling` and the block edits. `CommandSession` says which search is
   current; the controller cancels every other one. A search belongs to a version and its
   descendants (`line(of:)`), never to `cursor`: only `isSearching` is about the search itself, all
-  the panel asks is about the draft on screen.
+  the panel asks is about the draft on screen. `CommandGuessedFact` refuses a fact the writer wrote
+  from memory in such a turn; it uses the turn's one second request.
 - Context besides the field is a `CommandReference`: `CommandSurroundings` reads it during the first
   turn (`CommandWindowTextReader`, or `CommandBeeperReader`) and is never waited for;
   `CommandNotesReader` runs when a turn asks for notes. New sources belong there: escaped, listed in
@@ -260,6 +267,8 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   `Scripts/check.sh`. Run it after changing the rules in `CommandPrompt`. After changing
   `CommandLearningPrompt` or what is remembered, `--memory-only` runs that part alone
   (`CommandSessionEvalMemoryCases`, `CommandLearningEval`), with the time and price of a request.
+  Never give a key to xcodebuild (`TEST_RUNNER_…`): it writes the environment of the tests into the
+  result bundle. The script hands it over through a named pipe and searches what the run left behind.
 
 ### Command Mode Memory
 What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.md`).
@@ -277,6 +286,9 @@ What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.
   a name that is not clear saves nothing, never "everywhere".
   Saves and undos run in one chain (`CommandMemoryUse.saving`), because the store can only undo the
   last save.
+- A turn has one automatic second request, and memory must never cost it: `<REMEMBER>` is taken out
+  of an answer before anything is judged, and `CommandLostLine` and `CommandGuessedFact` know what
+  a memory or a "never …" can change.
 - `CommandFixedPreference` has the preferences with a few fixed values (spelling, emojis, times and
   so on). What is learnt comes out in those words however the model says it. Its values, the list
   in `CommandLearningPrompt` and `CommandMemoryTopic` belong together; a test compares them.

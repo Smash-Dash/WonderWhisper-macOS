@@ -12,6 +12,8 @@ enum CommandAnswerParser {
     /// The number of the draft the block numbers belong to.
     var draftNumber: Int?
     var draft: String?
+    /// Whether the text has no end: it is still being written, or the answer broke off in it.
+    var isDraftOpen = false
     var edits: [CommandEdit] = []
     /// Whether the last of `edits` is still being written.
     var isLastEditOpen = false
@@ -45,9 +47,7 @@ enum CommandAnswerParser {
     let isClosed: Bool
   }
 
-  private static let names = [
-    "READING", "SCOPE", "DRAFT", "EDIT", "LOCK", "UNLOCK", "LOOKUP", "REMEMBER"
-  ]
+  private static let names = CommandTagPieces.names
   private static let opening = try? NSRegularExpression(
     pattern: "<(" + names.joined(separator: "|") + ")"
       + #"((?:\s+[a-z]+\s*=\s*(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>/]+))*)\s*(/?)>"#,
@@ -57,23 +57,48 @@ enum CommandAnswerParser {
     pattern: #"([a-z]+)\s*=\s*["']?([^"'<>]*?)["']?(?=\s+[a-z]+\s*=|\s*$)"#, options: .caseInsensitive
   )
 
-  static func parts(of raw: String) -> Parts {
-    let text = withoutThinking(raw)
-    let (elements, outside) = elements(in: text)
-    var parts = Parts()
-    if elements.isEmpty, !containsTag(text) {
+  /// `pieces` knows what of a tag may be text. `isArriving`: there is more to come, so what has no
+  /// end yet is no mistake.
+  static func parts(
+    of raw: String, pieces: CommandTagPieces = CommandTagPieces(), isArriving: Bool = false
+  ) -> Parts {
+    let (text, remembers) = takingOutMarks(
+      withoutThinking(isArriving ? CommandTagPieces.settled(raw) : raw)
+    )
+    var (elements, outside) = elements(in: text)
+    if isArriving, let last = elements.last, !last.isClosed,
+       !["DRAFT", "EDIT"].contains(last.name) {
+      elements.removeLast()
+    }
+    var parts = Parts(remembers: remembers)
+    if elements.isEmpty, !pieces.isIn(text) {
       let plain = cleaned(text)
       parts.plainText = plain.isEmpty ? nil : plain
     }
-    for element in elements { read(element, into: &parts) }
+    for element in elements { read(element, pieces: pieces, into: &parts) }
     // A tag that is there and could not be read as one is a rule nobody knows.
-    if containsTag(outside, among: ["SCOPE"], opening: true) { parts.hasUnreadableScope = true }
-    if containsTag(outside, among: ["EDIT"], opening: true) { parts.isMalformed = true }
-    if containsTag(outside, among: ["LOCK"], opening: true) { parts.hasUnreadableLock = true }
+    let unread = CommandTagPieces.names(openedIn: outside)
+    if unread.contains("SCOPE") { parts.hasUnreadableScope = true }
+    if unread.contains("EDIT") { parts.isMalformed = true }
+    if unread.contains("LOCK") { parts.hasUnreadableLock = true }
+    // An end too many: the text went on after the first one.
+    let ended = CommandTagPieces.names(closedIn: outside)
+    if ended.contains("DRAFT") { parts.draft = nil }
+    if ended.contains("DRAFT") || ended.contains("EDIT") { parts.isMalformed = true }
     return parts
   }
 
-  private static func read(_ element: Element, into parts: inout Parts) {
+  /// What the writer marked to be remembered, and the answer without it. It only repeats words of
+  /// the turn, so it does no harm wherever it is, also in the text.
+  private static func takingOutMarks(_ text: String) -> (text: String, words: [String]) {
+    let mark = #/\s*<REMEMBER\s*>([^<]*)</REMEMBER\s*>/#.ignoresCase()
+    let words = text.matches(of: mark).map { cleaned(String($0.output.1)) }
+    return (text.replacing(mark, with: ""), words.filter { !$0.isEmpty })
+  }
+
+  private static func read(
+    _ element: Element, pieces: CommandTagPieces, into parts: inout Parts
+  ) {
     guard element.isClosed || element.name == "DRAFT" || element.name == "EDIT" else {
       // Nobody knows where it was to end.
       switch element.name {
@@ -96,15 +121,16 @@ enum CommandAnswerParser {
         if parts.draftNumber == nil { parts.hasUnreadableScope = true }
       }
     case "DRAFT":
+      if !element.isClosed { parts.isDraftOpen = true }
       // Tags belong next to the text. In it they are escaped, or a mistake in the form.
-      guard !containsTag(element.content) else {
+      guard !pieces.isIn(element.content) else {
         parts.isMalformed = true
         return
       }
       let draft = cleaned(element.content)
       if parts.draft == nil, !draft.isEmpty { parts.draft = draft }
     case "EDIT":
-      guard let place = place(of: element), !containsTag(element.content) else {
+      guard let place = place(of: element), !pieces.isIn(element.content) else {
         parts.isMalformed = true
         return
       }
@@ -120,11 +146,8 @@ enum CommandAnswerParser {
     case "UNLOCK":
       let words = cleaned(element.content)
       if !words.isEmpty { parts.unlocks.append(words) }
-    case "REMEMBER":
-      let words = cleaned(element.content)
-      if !words.isEmpty { parts.remembers.append(words) }
     case "LOOKUP":
-      let lookup = containsTag(element.content) ? "" : cleaned(element.content)
+      let lookup = pieces.isIn(element.content) ? "" : cleaned(element.content)
       if parts.lookup == nil, !lookup.isEmpty { parts.lookup = lookup }
     default: break
     }
@@ -133,7 +156,7 @@ enum CommandAnswerParser {
   private static func place(of element: Element) -> CommandEdit.Place? {
     switch (element.attributes["block"], element.attributes["after"]) {
     case (let block?, nil): return CommandScope.range(block).map(CommandEdit.Place.replacing)
-    case (nil, let after?): return CommandScope.number(after).map(CommandEdit.Place.after)
+    case (nil, let after?): return CommandScope.block(after).map(CommandEdit.Place.after)
     default: return nil
     }
   }
@@ -164,10 +187,10 @@ enum CommandAnswerParser {
         start = close.upperBound
       } else if tag == "DRAFT" || tag == "EDIT" {
         // Still arriving: the rest is its text.
-        let rest = droppingPartialTag("</\(tag)>", from: text[whole.upperBound...])
-        elements.append(
-          Element(name: tag, attributes: attributes, content: String(rest), isClosed: false)
-        )
+        elements.append(Element(
+          name: tag, attributes: attributes, content: String(text[whole.upperBound...]),
+          isClosed: false
+        ))
         return (elements, outside)
       } else {
         elements.append(Element(name: tag, attributes: attributes, content: "", isClosed: false))
@@ -188,17 +211,6 @@ enum CommandAnswerParser {
     return values
   }
 
-  /// Whether `text` holds one of the answer's own tags, whole or broken off, which it can only by
-  /// a mistake in the form: in text they are escaped.
-  private static func containsTag(
-    _ text: String, among names: [String] = names, opening: Bool = false
-  ) -> Bool {
-    text.range(
-      of: (opening ? "<" : "</?") + "(?:" + names.joined(separator: "|") + #")(?=[\s/>]|$)"#,
-      options: [.regularExpression, .caseInsensitive]
-    ) != nil
-  }
-
   /// The answer without the thinking a reasoning model put in front of it. Nothing is left while
   /// that has not ended yet.
   private static func withoutThinking(_ raw: String) -> String {
@@ -208,15 +220,6 @@ enum CommandAnswerParser {
     }
     guard let end = text.range(of: "</think>", options: .caseInsensitive) else { return "" }
     return withoutThinking(String(text[end.upperBound...]))
-  }
-
-  /// Text without the start of a closing tag at its end, which is still arriving.
-  private static func droppingPartialTag(_ tag: String, from text: Substring) -> Substring {
-    for length in stride(from: min(tag.count - 1, text.count), to: 0, by: -1)
-    where text.suffix(length).lowercased() == tag.prefix(length).lowercased() {
-      return text.dropLast(length)
-    }
-    return text
   }
 
   private static func cleaned(_ text: String) -> String {

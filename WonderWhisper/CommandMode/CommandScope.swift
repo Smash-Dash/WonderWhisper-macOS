@@ -1,6 +1,7 @@
 import Foundation
 
-/// Which blocks a request may change, as the writer states it before it writes anything.
+/// Which blocks a request may change, as the writer states it before it writes anything. A block
+/// goes by its label, "b4". A bare number is never one: it could be the number of a list item.
 enum CommandScope: Codable, Equatable, Sendable {
   case all
   /// `after`: blocks that new text may follow, which are not to be changed themselves.
@@ -8,7 +9,7 @@ enum CommandScope: Codable, Equatable, Sendable {
 
   static let nothing = CommandScope.blocks([])
 
-  /// Reads "all", "none" or a list such as "2, 4-6, 7+". Nil when any part of it is something else.
+  /// Reads "all", "none" or a list such as "b2, b4-b6, b7+". Nil when any part is something else.
   init?(_ text: String) {
     let text = text.lowercased()
       .replacingOccurrences(of: #"\bblocks?\b"#, with: "", options: .regularExpression)
@@ -22,7 +23,7 @@ enum CommandScope: Codable, Equatable, Sendable {
       for part in text.split(separator: ",", omittingEmptySubsequences: false) {
         let part = part.trimmingCharacters(in: .whitespacesAndNewlines)
         if part.hasSuffix("+") {
-          guard let number = Self.number(String(part.dropLast())) else { return nil }
+          guard let number = Self.block(String(part.dropLast())) else { return nil }
           after.append(number)
         } else {
           guard let range = Self.range(part) else { return nil }
@@ -72,18 +73,27 @@ enum CommandScope: Codable, Equatable, Sendable {
   /// The way the writer writes it.
   var text: String {
     guard case .blocks(let ranges, let after) = self else { return "all" }
-    let parts = ranges.map { Self.text($0) } + after.map { "\($0)+" }
+    let parts = ranges.map { Self.text($0) } + after.map { "\(Self.label($0))+" }
     return parts.isEmpty ? "none" : parts.joined(separator: ", ")
   }
 
   static func text(_ range: ClosedRange<Int>) -> String {
-    range.count == 1 ? "\(range.lowerBound)" : "\(range.lowerBound)-\(range.upperBound)"
+    range.count == 1 ? label(range.lowerBound)
+      : "\(label(range.lowerBound))-\(label(range.upperBound))"
   }
 
-  /// "3" or "3-5".
+  static func label(_ block: Int) -> String { "b\(block)" }
+
+  /// "b3", also with the brackets it has in the draft.
+  static func block(_ text: String) -> Int? {
+    guard let match = text.wholeMatch(of: #/\[?[bB]([0-9]+)\]?/#) else { return nil }
+    return number(String(match.output.1))
+  }
+
+  /// "b3" or "b3-b5".
   static func range(_ text: String) -> ClosedRange<Int>? {
     let ends = text.split(separator: "-", omittingEmptySubsequences: false).map {
-      number($0.trimmingCharacters(in: .whitespaces))
+      block($0.trimmingCharacters(in: .whitespaces))
     }
     guard let first = ends.first ?? nil, let last = ends.last ?? nil, ends.count <= 2,
           first >= 1, first <= last else { return nil }

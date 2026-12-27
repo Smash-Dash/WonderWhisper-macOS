@@ -26,7 +26,7 @@ enum CommandDraftFuzz {
     "- a bullet", "  - nested bullet", "\t\t- deeper with tabs", "   3. nested number", "• dot",
     "[ ] a task", "Family 👩‍👩‍👧‍👦 and 👍🏽 and 🇬🇧", "cafe\u{301} next to café", "Zalgo e\u{301}\u{323}\u{302}",
     "你好，世界。", "שלום עולם", "नमस्ते दुनिया", "trailing spaces   ", "   leading spaces",
-    "3| looks numbered", "<EDIT block=\"1\">not an edit</EDIT>", "</DRAFT>", "&lt;SCOPE>",
+    "[b3] looks numbered", "<EDIT block=\"b1\">not an edit</EDIT>", "</DRAFT>", "&lt;SCOPE>",
     "a\u{200B}b zero width", "\u{FEFF}byte order mark", "x", "\u{301}starts with an accent"
   ]
   static let gaps = [
@@ -253,9 +253,9 @@ struct CommandDraftBlocksTests {
 
   @Test func numbersGoInFrontOfEveryLineWithText() {
     let draft = "\nHi,\r\n\r\n1. one\r\n   - nested\r\n \r\nBest,\r\nSam\r\n"
-    #expect(CommandDraftBlocks(draft).numbered
-      == "1| Hi,\n\n2| 1. one\n3|    - nested\n\n4| Best,\n5| Sam")
-    #expect(CommandDraftBlocks("").numbered.isEmpty)
+    #expect(CommandDraftBlocks(draft).labelled
+      == "[b1] Hi,\n\n[b2] 1. one\n[b3]    - nested\n\n[b4] Best,\n[b5] Sam")
+    #expect(CommandDraftBlocks("").labelled.isEmpty)
   }
 
   @Test func removingABlockTakesOneGapWithIt() throws {
@@ -307,10 +307,12 @@ struct CommandDraftBlocksTests {
   @Test func scopeIsReadStrictly() {
     #expect(CommandScope(" All ") == .all)
     #expect(CommandScope("none") == .nothing)
-    #expect(CommandScope("2, 4-6,7+") == .blocks([2...2, 4...6], after: [7]))
-    #expect(CommandScope("blocks 2 and 3") == .blocks([2...2, 3...3]))
-    #expect(CommandScope("0+") == .blocks([], after: [0]))
-    for bad in ["", "0", "2,", "5-3", "-1", "2-", "1-2-3", "all, 2", "two", "99999999999999999999", "٣"] {
+    #expect(CommandScope("b2, b4-b6,b7+") == .blocks([2...2, 4...6], after: [7]))
+    #expect(CommandScope("blocks B2 and [b3]") == .blocks([2...2, 3...3]))
+    #expect(CommandScope("b0+") == .blocks([], after: [0]))
+    // A bare number may be the one of a list item.
+    for bad in ["", "2", "b2, 3", "2-3", "b2-3", "2+", "b0", "b2,", "b5-b3", "-b1", "b2-", "b", "bb2",
+                "b1-b2-b3", "all, b2", "two", "b99999999999999999999", "b٣", "3."] {
       #expect(CommandScope(bad) == nil, "\(bad)")
     }
     for scope in [CommandScope.all, .nothing, .blocks([2...2, 4...6], after: [7])] {
@@ -320,23 +322,23 @@ struct CommandDraftBlocksTests {
 
   @Test func copiedNumbersAreTakenOffAgain() {
     let blocks = CommandDraftBlocks("A\n\nB")
-    #expect(blocks.withoutNumbers("1| A!\n\n2|   - B!") == "A!\n\n  - B!")
-    #expect(blocks.withoutNumbers("1| A!\n\nB!") == "1| A!\n\nB!")
+    #expect(blocks.withoutLabels("[b1] A!\n\n[b2]   - B!") == "A!\n\n  - B!")
+    #expect(blocks.withoutLabels("[b1] A!\n\nB!") == "[b1] A!\n\nB!")
     // The draft itself has such lines.
-    #expect(CommandDraftBlocks("1| A").withoutNumbers("1| B") == "1| B")
+    #expect(CommandDraftBlocks("[b1] A").withoutLabels("[b1] B") == "[b1] B")
   }
 
   @Test func textThatOnlyLooksNumberedStays() {
     let blocks = CommandDraftBlocks("A\n\nB")
     // No draft had numbers yet, or none like these.
-    #expect(CommandDraftBlocks("").withoutNumbers("1| a\n2| b") == "1| a\n2| b")
-    for text in ["3| pending", "2| pending", "0| a", "2| b\n1| a", "1| a\n1| b", "99999999999999999999| a"] {
-      #expect(blocks.withoutNumbers(text) == text, "\(text)")
+    #expect(CommandDraftBlocks("").withoutLabels("[b1] a\n[b2] b") == "[b1] a\n[b2] b")
+    for text in ["[b3] pending", "[b2] pending", "[b0] a", "[b2] b\n[b1] a", "[b1] a\n[b1] b", "[b99999999999999999999] a"] {
+      #expect(blocks.withoutLabels(text) == text, "\(text)")
     }
     // The first block went, and the second kept its number.
-    #expect(blocks.withoutNumbers("2| B\n\n3| C") == "B\n\nC")
+    #expect(blocks.withoutLabels("[b2] B\n\n[b3] C") == "B\n\nC")
     // An edit can only have copied the number of its own place.
-    #expect(blocks.withoutNumbers("1| pending", startingIn: 2...2) == "1| pending")
-    #expect(blocks.withoutNumbers("2| B!\n3| C", startingIn: 2...2) == "B!\nC")
+    #expect(blocks.withoutLabels("[b1] pending", startingIn: 2...2) == "[b1] pending")
+    #expect(blocks.withoutLabels("[b2] B!\n[b3] C", startingIn: 2...2) == "B!\nC")
   }
 }

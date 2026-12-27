@@ -152,6 +152,38 @@ struct CommandMemoryUseTests {
     #expect(fixture.use.notice == nil)
   }
 
+  /// A turn has one more request for an answer that went wrong. What it asks to have remembered
+  /// must not cost that one.
+  @Test(arguments: [
+    // The greeting goes, as the turn says.
+    ("never start with a greeting",
+     "<SCOPE>b1</SCOPE><EDIT block=\"b1\"></EDIT>", "See you at noon.",
+     "Never start with a greeting"),
+    // Nothing about this draft.
+    ("in Mail never use exclamation marks",
+     "<REMEMBER>in Mail never use exclamation marks</REMEMBER>", "Hi Ann,\nSee you at noon.",
+     "Never use exclamation marks"),
+    // Marked in the wrong place.
+    ("always sign off with Sam", "<SCOPE>all</SCOPE><DRAFT>Hi Ann,\nSee you at noon.\nSam\n"
+      + "<REMEMBER>always sign off with Sam</REMEMBER></DRAFT>",
+     "Hi Ann,\nSee you at noon.\nSam", "Always sign off with Sam")
+  ])
+  func rememberingCostsNoSecondRequest(
+    _ said: String, _ answer: String, _ draft: String, _ statement: String
+  ) async throws {
+    let fixture = try await CommandUseFixture()
+    defer { fixture.remove() }
+    await fixture.turn("hi ann see you at noon", "Hi Ann,\nSee you at noon.", reading: "content")
+    fixture.world.answer(raw: "<READING>instruction</READING>" + answer)
+    await fixture.command.say(said)
+    await fixture.command.reach(.ready)
+    #expect(fixture.world.requests.count == 2)
+    #expect(fixture.controller.session?.draft == draft)
+    await fixture.wait("the save") {
+      await fixture.onDisk().map(\.preference.statement) == [statement]
+    }
+  }
+
   @Test func aSaveThatEndsInTheNextSessionSaysNothingThere() async throws {
     let fixture = try await CommandUseFixture()
     defer { fixture.remove() }

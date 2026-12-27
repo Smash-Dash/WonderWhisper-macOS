@@ -106,7 +106,7 @@ struct CommandRecentSessionsTests {
     let request = try #require(fixture.world.requests.last)
     #expect(fixture.world.windowReads == reads)
     #expect(!request.contains { $0.text.contains("CANARY") })
-    #expect(request.last?.text.contains("1| Hi Ann, thanks.") == true)
+    #expect(request.last?.text.contains("[b1] Hi Ann, thanks.") == true)
     #expect(request.contains { $0.text.contains("say thanks") })
     #expect(fixture.sentMemories == "- Use British spelling")
     #expect(fixture.controller.session?.draftCount == 3)

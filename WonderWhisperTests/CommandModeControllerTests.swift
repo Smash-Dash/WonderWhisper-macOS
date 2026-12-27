@@ -32,6 +32,7 @@ final class CommandModeFixture {
     private var _copied: String?
     private var _placeReads = 0
     private var _holdsWriter = false
+    private var _partsSent = Int.max
     private var _landsInField = true
     private var _silentReads = 0
     private var _exposureRequests = 0
@@ -88,6 +89,11 @@ final class CommandModeFixture {
     var holdsWriter: Bool {
       get { lock.withLock { _holdsWriter } }
       set { lock.withLock { _holdsWriter = newValue } }
+    }
+    /// How much of an answer arrives, in parts that end at a "§".
+    var partsSent: Int {
+      get { lock.withLock { _partsSent } }
+      set { lock.withLock { _partsSent = newValue } }
     }
     /// How many readings of the place find no focused element at first.
     var silentReads: Int {
@@ -220,7 +226,9 @@ final class CommandModeFixture {
     }
     /// An answer exactly as the writer sends it.
     func answer(raw: String) { lock.withLock { _answers.append(.success(raw)) } }
-    func failNextAnswer() { lock.withLock { _answers.append(.failure(URLError(.timedOut))) } }
+    func failNextAnswer(_ error: Error = URLError(.timedOut)) {
+      lock.withLock { _answers.append(.failure(error)) }
+    }
 
     func nextAnswer(for messages: [CommandPrompt.Message]) -> Result<String, Error> {
       lock.withLock {
@@ -361,9 +369,14 @@ final class CommandModeFixture {
         openPage: { [weak self] in self?.opened.append($0) },
         write: { messages, _, onText in
           let answer = world.nextAnswer(for: messages)
-          if let text = try? answer.get() { onText(String(text.dropLast(9))) }
+          let parts = (try? answer.get())?.components(separatedBy: "§") ?? []
+          for index in parts.indices.dropLast() {
+            while world.partsSent <= index { try await Task.sleep(nanoseconds: 20_000_000) }
+            onText(parts[...index].joined())
+          }
+          if parts.count == 1 { onText(String(parts[0].dropLast(9))) }
           while world.holdsWriter { try await Task.sleep(nanoseconds: 20_000_000) }
-          return try answer.get()
+          return try answer.map { _ in parts.joined() }.get()
         },
         prepareInsertion: { _ in },
         discardInsertion: {},
@@ -696,7 +709,7 @@ struct CommandModeControllerTests {
     + "<LOCK>before the film</LOCK>"
 
   private static func edit(_ block: Int, _ text: String) -> String {
-    "<READING>instruction</READING><SCOPE>\(block)</SCOPE><EDIT block=\"\(block)\">\(text)</EDIT>"
+    "<READING>instruction</READING><SCOPE>b\(block)</SCOPE><EDIT block=\"b\(block)\">\(text)</EDIT>"
   }
 
   /// A session with "before the film" locked by its second turn.
@@ -724,7 +737,7 @@ struct CommandModeControllerTests {
     let draft = Self.mail.replacingOccurrences(of: "Hi", with: "Hello")
     #expect(fixture.controller.session?.draft == draft)
     #expect(fixture.world.requests.count == 2)
-    #expect(fixture.world.requests[1].last?.text.contains("3| Sam") == true)
+    #expect(fixture.world.requests[1].last?.text.contains("[b3] Sam") == true)
     fixture.controller.paste()
     await fixture.reach(.pasted(confirmed: true))
     #expect(fixture.world.inserted == [draft])
@@ -836,6 +849,125 @@ struct CommandModeControllerTests {
     #expect(fixture.world.requests.count == 6)
     #expect(fixture.world.requests[5].last?.text.contains("wants the rest left alone") == true)
     #expect(fixture.controller.session?.draft == Self.mail)
+  }
+
+  /// A session about a list, with the raw `answers` to its next turn.
+  private static func listed(_ answers: String...) async -> CommandModeFixture {
+    let fixture = CommandModeFixture()
+    fixture.world.answer(CommandLostLineTests.list)
+    await fixture.say("write the list")
+    await fixture.reach(.ready)
+    for answer in answers { fixture.world.answer(raw: answer) }
+    return fixture
+  }
+
+  @Test func aLineThatWentMissingIsAskedForOnceMore() async {
+    let fixture = await Self.listed(CommandLostLineTests.shifted, CommandLostLineTests.right)
+    await fixture.say(CommandLostLineTests.asking)
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 3)
+    #expect(fixture.world.requests[2].last?.text.contains("nothing in place of b2,") == true)
+    #expect(fixture.controller.session?.draft == CommandLostLineTests.list.replacingOccurrences(
+      of: "3. Test the brakes\n4.", with: "3. Check the tyres\n4. Test the brakes\n5."
+    ))
+    #expect(fixture.controller.session?.versions.count == 2)
+  }
+
+  /// The first answer was about the wrong lines, so the second one may name others, also when the
+  /// rest is to stay.
+  @Test func theLinesOfAnAnswerThatLostOneDoNotBindTheNext() async {
+    let fixture = await Self.listed(
+      Self.edit(3, "2. Test the brakes"), Self.edit(4, "3. Test both brakes")
+    )
+    await fixture.say("only change the third step to test both brakes, leave the rest alone")
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 3)
+    #expect(fixture.controller.session?.draft == CommandLostLineTests.list.replacingOccurrences(
+      of: "Test the", with: "Test both"
+    ))
+  }
+
+  @Test func theSecondAnswerMayLeaveTheLineOutAgain() async {
+    let fixture = await Self.listed(CommandLostLineTests.shifted, CommandLostLineTests.shifted)
+    await fixture.say(CommandLostLineTests.asking)
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 3)
+    #expect(fixture.controller.session?.draft?.contains("Charge") == false)
+  }
+
+  @Test func removingALineStaysOneRequest() async {
+    let fixture = await Self.listed(Self.edit(5, ""))
+    await fixture.say("remove the last point")
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 2)
+    #expect(fixture.controller.session?.draft?.contains("Lock the shed") == false)
+  }
+
+  /// Two slips in the form, then a whole text that says it is about everything.
+  @Test func tryAgainHoldsTheAnswerToWhatTheUserProtected() async {
+    let fixture = CommandModeFixture()
+    fixture.world.answer(Self.mail)
+    await fixture.say("write to priya")
+    await fixture.reach(.ready)
+    fixture.world.answer(raw: Self.edit(3, "a") + "<EDIT block=\"b3\">b</EDIT>")
+    fixture.world.answer(raw: Self.edit(9, "x"))
+    await fixture.say("write my whole name, leave the rest alone")
+    await fixture.reach(.failed(.writing))
+    #expect(fixture.world.requests.count == 3)
+    fixture.world.answer(raw: "<SCOPE>all</SCOPE><DRAFT>Dear Priya,\n\nBye.\n\nSamuel</DRAFT>")
+    fixture.controller.retry()
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 4)
+    let last = fixture.world.requests.last?.last?.text ?? ""
+    #expect(last.contains(CommandPrompt.redraftHint) && last.hasSuffix("these blocks: b3."), "\(last)")
+    #expect(fixture.controller.session?.draft == Self.mail.replacingOccurrences(of: "Sam", with: "Samuel"))
+  }
+
+  /// Half an answer is asked for once more, never used, and never asked for in a loop.
+  @Test func answerThatBreaksOffIsNoDraft() async {
+    let fixture = CommandModeFixture()
+    fixture.world.answer(raw: "<READING>content</READING><DRAFT>\nHi Priya,\n\nWe me")
+    fixture.world.answer(Self.mail)
+    await fixture.say("write to priya")
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 2)
+    #expect(fixture.world.requests[1].last?.text.contains("<SCOPE>") == false)
+    #expect(fixture.controller.session?.versions.map(\.text) == [Self.mail])
+    for _ in 1...3 { fixture.world.answer(raw: "<SCOPE>all</SCOPE><DRAFT>Hi Pri") }
+    await fixture.say("shorter")
+    await fixture.reach(.failed(.writing))
+    #expect(fixture.world.requests.count == 4)
+    #expect(fixture.controller.session?.draft == Self.mail)
+
+    // Cut at the provider's length limit, which it says itself: another try would end there too.
+    let long = CommandModeFixture()
+    long.world.failNextAnswer(ChatStreamError.truncated(reason: "length"))
+    long.world.answer(Self.mail)
+    await long.say("write a very long mail")
+    await long.reach(.failed(.writing))
+    #expect(long.world.requests.count == 1)
+    #expect(long.controller.session?.versions.isEmpty == true)
+  }
+
+  /// What was on screen of an answer goes as soon as that answer breaks a rule.
+  @Test func draftIsBackWhenAnArrivingAnswerBreaksARule() async {
+    let fixture = await Self.locked()
+    fixture.world.partsSent = 1
+    fixture.world.answer(raw: "<READING>instruction</READING><SCOPE>b2-b3</SCOPE>"
+      + "<EDIT block=\"b3\">Samuel</EDIT>§<EDIT block=\"b2\">We met.</EDIT>§")
+    fixture.world.answer(raw: Self.edit(3, "Samuel"))
+    await fixture.say("write my whole name")
+    await fixture.wait("the first edit") {
+      fixture.controller.session?.partial == Self.mail + "uel"
+    }
+    fixture.world.holdsWriter = true
+    fixture.world.partsSent = 2
+    await fixture.wait("the draft") { fixture.controller.session?.partial == nil }
+    #expect(fixture.controller.session?.state == .writing)
+    #expect(fixture.controller.session?.draft == Self.mail)
+    fixture.world.holdsWriter = false
+    await fixture.reach(.ready)
+    #expect(fixture.controller.session?.draft == Self.mail + "uel")
   }
 
   @Test func anOrdinaryTurnIsOneRequest() async {
