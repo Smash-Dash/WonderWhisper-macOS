@@ -26,7 +26,7 @@ struct NeutralTabBar<Tab: Hashable>: View {
     }
     .padding(Self.inset)
     .background(DesignTokens.Palette.cardFill, in: trackShape)
-    .overlay(trackShape.strokeBorder(DesignTokens.Palette.separator, lineWidth: 1))
+    .surfaceOutline(trackShape, DesignTokens.Palette.separator, lineWidth: 1)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(label)
   }
