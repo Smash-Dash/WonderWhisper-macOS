@@ -16,7 +16,7 @@ struct CommandMemoryPageServices {
   }
   /// Asks where to save the text and writes it. False when the person cancels.
   var export: (String) async throws -> Bool = CommandMemoryPageServices.saveMarkdown
-  /// Shows the damaged files that were set aside.
+  /// Shows the damaged files that were set aside, or the folder they were in.
   var showSetAside: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
 
   static let exportName = "Command Mode memory.md"

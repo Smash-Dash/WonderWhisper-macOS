@@ -346,7 +346,12 @@ struct CommandMemoryPageClickTests {
     await stage.settle()
     #expect(model.status == .setAside)
     try await stage.click(ID.showInFinder)
-    #expect(fixture.reveals == 1)
+    let kept = try #require(model.library.store?.setAsideFiles.first)
+    #expect(fixture.revealed.map(\.lastPathComponent) == [kept.lastPathComponent])
+    // Somebody has moved it since: the folder is shown.
+    try FileManager.default.removeItem(at: kept)
+    try await stage.click(ID.showInFinder)
+    #expect(fixture.revealed.map(\.lastPathComponent) == ["CommandMemory"])
     try await stage.click(ID.statusOK)
     #expect(!stage.has(ID.statusOK) && !model.showsSetAside && model.isUsable)
   }

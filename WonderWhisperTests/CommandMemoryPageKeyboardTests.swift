@@ -169,6 +169,26 @@ struct CommandMemoryPageKeyboardTests {
     }
   }
 
+  @Test func anEditorKeepsTheFocusFromTheRowBeforeIt() async throws {
+    let (first, second) = (Fixture.signOff, Fixture.mailDates)
+    try await withStage([first, second]) { stage, model in
+      // The row that was edited asks for the keyboard for a while. The next editor opens then.
+      for wait in [0, 30, 60] {
+        for isAdding in [true, false] {
+          model.startEditing(first.id)
+          await stage.settle()
+          model.closeEditor()
+          if wait > 0 { try await Task.sleep(for: .milliseconds(wait)) }
+          if isAdding { model.startAdding() } else { model.startEditing(second.id) }
+          await stage.settle(seconds: 0.6)
+          #expect(stage.window.firstResponder is NSTextView, "\(wait) ms, adding: \(isAdding)")
+          model.closeEditor()
+          await stage.settle()
+        }
+      }
+    }
+  }
+
   @Test func theKeyboardGoesBackToTheRowOrItsNeighbour() async throws {
     let (first, second) = (Fixture.signOff, Fixture.mailDates)
     let last = Fixture.said("Use short words", topic: "words", in: .app(Fixture.safari))

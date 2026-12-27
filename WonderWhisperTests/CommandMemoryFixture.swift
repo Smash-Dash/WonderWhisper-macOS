@@ -22,7 +22,8 @@ final class CommandMemoryFixture {
   var file: URL { directory.appendingPathComponent("memory.json") }
 
   private(set) var exports: [String] = []
-  private(set) var reveals = 0
+  /// What Finder was last asked to show.
+  private(set) var revealed: [URL] = []
   /// What the save panel answers: true for saved, false for Cancel, nil for a failed write.
   var exportAnswer: Bool? = true
   /// Holds the saves of this page's store, or makes them fail.
@@ -52,7 +53,7 @@ final class CommandMemoryFixture {
         if answer { self?.exports.append(text) }
         return answer
       },
-      showSetAside: { [weak self] in self?.reveals += $0.count }
+      showSetAside: { [weak self] in self?.revealed = $0 }
     )
   }
 
@@ -88,8 +89,12 @@ final class CommandMemoryFixture {
 
   // MARK: - Records
 
+  /// Stands still in a test that compares days. Otherwise the clock runs.
+  @TaskLocal static var clock: Date?
+
   static func day(_ days: Int, hour: Int = 0) -> Date {
-    let day = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
+    let now = clock ?? Date()
+    let day = Calendar.current.date(byAdding: .day, value: -days, to: now) ?? now
     return day.addingTimeInterval(Double(-60 - hour * 3_600))
   }
 

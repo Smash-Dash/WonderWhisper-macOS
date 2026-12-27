@@ -93,6 +93,52 @@ struct CommandMemoryPageChangeTests {
     #expect(model.notice?.text == Copy.deletedEverything)
   }
 
+  @Test func anAddThatFinishesLeavesAnotherEditorAlone() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let model = try await fixture.model([Fixture.signOff, Fixture.mailDates])
+    fixture.gate.isClosed = true
+    model.startAdding()
+    model.draft.statement = "Use short words"
+    let add = Task { await model.add() }
+    await until("it is being saved") { fixture.gate.holdsASave }
+    model.startEditing(Fixture.mailDates.id)
+    model.editedText = "Write 14 Dec"
+    let focus = model.focusRequest
+    fixture.gate.isClosed = false
+    await add.value
+    #expect(model.memory.records.count == 3)
+    #expect(model.editor == .edit(Fixture.mailDates.id) && model.editedText == "Write 14 Dec")
+    #expect(model.changedMeanwhile == nil && model.focusRequest == focus)
+    #expect(model.draft == CommandMemoryDraft() && !model.keepsDraft, "it is not added twice")
+  }
+
+  /// The other memory has its own wording, or the very words that are being saved.
+  @Test(arguments: ["Use bullet points", "Write 14 Dec"])
+  func anEditThatFinishesLeavesAnotherEditorAlone(wording: String) async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let other = Fixture.said(wording, .format, topic: "other", in: .app(Fixture.notes))
+    let model = try await fixture.model([Fixture.mailDates, other])
+    fixture.gate.isClosed = true
+    model.startEditing(Fixture.mailDates.id)
+    model.editedText = "Write 14 Dec"
+    let save = Task { await model.saveEdit() }
+    await until("it is being saved") { fixture.gate.holdsASave }
+    model.startEditing(other.id)
+    let focus = model.focusRequest
+    fixture.gate.isClosed = false
+    await save.value
+    #expect(model.record(Fixture.mailDates.id)?.preference.statement == "Write 14 Dec")
+    #expect(model.editor == .edit(other.id) && model.editedText == wording)
+    #expect(model.changedMeanwhile == nil && model.focusRequest == focus)
+    // Nor is it compared with the memory that was saved.
+    model.editedText = "Use numbered lists"
+    await model.saveEdit()
+    #expect(model.record(other.id)?.preference.statement == "Use numbered lists")
+    #expect(model.editor == nil)
+  }
+
   @Test func tryAgainIsOffWhileItReads() async throws {
     let fixture = try Fixture()
     defer { fixture.remove() }
@@ -187,6 +233,31 @@ struct CommandMemoryPageChangeTests {
       model.record(id)?.preference.statement == "Write 14 Dec"
     }
     #expect(model.editor == nil && model.changedMeanwhile == nil)
+  }
+
+  @Test func anEditorClosesWhenTheMemoriesComeBackEmpty() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let model = try await fixture.model([Fixture.mailDates])
+    let id = Fixture.mailDates.id
+    let stage = CommandMemoryStage(model)
+    defer { stage.close() }
+    model.toggle(id)
+    model.startEditing(id)
+    await stage.settle()
+    try await stage.type("Write 14 Dec", into: ID.editField)
+    // A file that can't be read yet, so that the page is drawn with the store empty.
+    try Data(#"{"version":2}"#.utf8).write(to: fixture.file)
+    try await stage.click(ID.save)
+    await stage.until("read again") { model.status == .unavailable }
+    #expect(model.memory.records.isEmpty && model.editor == .edit(id))
+    // The file is empty too, so now only the status changes.
+    try fixture.save([])
+    _ = try await #require(model.library.store).reload().value
+    await stage.settle()
+    #expect(model.status == .ready && model.openRow == nil)
+    #expect(model.editor == nil && model.editedText.isEmpty)
+    #expect(model.notice?.text == Copy.missing)
   }
 
   @Test func savingChecksAgainForAChangeNobodyHasSeen() async throws {

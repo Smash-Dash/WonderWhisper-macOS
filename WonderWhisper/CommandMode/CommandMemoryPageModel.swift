@@ -198,7 +198,13 @@ final class CommandMemoryPageModel {
     }
   }
 
-  func showSetAside() { services.showSetAside(library.store?.setAsideFiles ?? []) }
+  /// The files, or their folder when they have been moved since.
+  func showSetAside() {
+    guard let store = library.store else { return }
+    let files = store.setAsideFiles
+    services.showSetAside(files.isEmpty ? [store.folder] : files)
+  }
+
   func dismissSetAside() { library.hasSeenSetAside = true }
 
   func toggle(_ id: UUID) { openRow = openRow == id ? nil : id }
@@ -297,7 +303,7 @@ final class CommandMemoryPageModel {
   // MARK: - Changes made elsewhere
 
   /// Undo, a reload or Command Mode itself can change or remove the memory that an editor or a
-  /// question is about. The page calls this when the memories change.
+  /// question is about. The page calls this when the memories or their status change.
   func reconcile() {
     // An action that is still under way ends with this. While nothing can be read there is
     // nothing to compare with, and what was typed waits for the memories to come back.
@@ -356,6 +362,8 @@ final class CommandMemoryPageModel {
       guard await submit(.say(saved.preference, saved.scope, id: id),
                          done: CommandMemoryCopy.added), draft == saved else { return }
       draft = CommandMemoryDraft()
+      // Another editor that was opened meanwhile keeps its text and the keyboard.
+      guard editor == .add else { return }
       clearEditor()
       focus(id)
     }
@@ -369,7 +377,8 @@ final class CommandMemoryPageModel {
       let change = CommandMemory.Change.edit(
         id, statement: edited(record).statement, scope: record.scope
       )
-      guard await submit(change, done: CommandMemoryCopy.changed) else { return }
+      guard await submit(change, done: CommandMemoryCopy.changed),
+            editor == .edit(id) else { return }
       // Typed on while it was being saved: the field stays, over the text that is saved now.
       if editedText == text { closeEditor() } else { editBase = self.record(id) }
     }

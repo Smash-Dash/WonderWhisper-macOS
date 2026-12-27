@@ -29,6 +29,7 @@ final class CommandMemoryStore {
   /// Damaged files kept for the user to recover, also from earlier launches. Only Delete
   /// Everything removes them, so a deleted memory's text can still be in one.
   var setAsideFiles: [URL] { files.setAsideFiles() }
+  var folder: URL { files.directory }
 
   /// A reload replaces both the visible snapshot and the revision used for the next save.
   func reload(at date: Date = Date(), calendar: Calendar = .current) -> Task<LoadStatus, Error> {
@@ -147,7 +148,7 @@ private actor CommandMemoryFiles {
     self.beforeReplace = beforeReplace
   }
 
-  private nonisolated var directory: URL {
+  nonisolated var directory: URL {
     (supportRoot ?? AppStoragePaths.appSupportRoot()).appendingPathComponent("CommandMemory")
   }
 

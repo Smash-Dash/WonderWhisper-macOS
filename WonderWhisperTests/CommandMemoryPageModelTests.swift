@@ -27,9 +27,17 @@ struct CommandMemoryPageModelTests {
     let fixture = try Fixture()
     defer { fixture.remove() }
     let model = try await fixture.model()
+    let day = DateComponents(year: 2026, month: 12, day: 14, hour: 12)
+    let noon = try #require(Calendar.current.date(from: day))
+    try Fixture.$clock.withValue(noon) { try expectTheLines(of: model) }
+  }
+
+  private func expectTheLines(of model: CommandMemoryPageModel) throws {
     func line(_ record: CommandMemory.Record) -> String { model.subtitle(of: record) }
-    #expect(line(Fixture.signOff).hasPrefix("You asked for this on "))
-    #expect(line(Fixture.signOff).hasSuffix(" · used today"))
+    // Not the shared `signOff`, which counts from when the tests began.
+    let signOff = Fixture.said("Always sign off with “Thanks”", topic: "sign-off", used: 0)
+    #expect(line(signOff).hasPrefix("You asked for this on "))
+    #expect(line(signOff).hasSuffix(" · used today"))
     #expect(line(try Fixture.spelling()) == "Learnt in Mail and Notes · used yesterday")
     #expect(line(try Fixture.greeting()).hasPrefix("Learnt from 3 drafts in Mail · used on "))
     #expect(line(try Fixture.excepted()) == "Everywhere except Slack · learnt in Mail and Notes")

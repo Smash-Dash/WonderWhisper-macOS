@@ -60,7 +60,14 @@ struct CommandMemoryPage: View {
         focusedRow = nil
       }
     }
+    .onChange(of: model.editor) { _, editor in
+      // The keyboard belongs to its text field now.
+      if editor != nil { focusing?.cancel() }
+    }
+    .onDisappear { focusing?.cancel() }
     .onChange(of: model.memory) { model.reconcile() }
+    // An outdated store is empty. If the file it reads again is empty too, only this changes.
+    .onChange(of: model.status) { model.reconcile() }
     .onChange(of: model.notice) { _, notice in
       if let notice { AccessibilityNotification.Announcement(notice.text).post() }
     }
