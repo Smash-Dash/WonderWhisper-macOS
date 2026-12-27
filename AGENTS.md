@@ -682,7 +682,8 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
 ## Changelog
 - 2026-12-27 (#236) While the Command panel asks for a place, a click in another app no longer
   brings the keyboard back to the panel: it stays with that app, and only Return is claimed, to
-  paste there. The claim ends with typing, a password field, a dictation or another app in front.
+  paste there. The claim ends with typing, a password field, a dictation, another app in front, or
+  30 seconds after the last click.
   New `CommandAppClicks` and `CommandReturnKey`. The panel's outline takes no clicks
   (`surfaceOutline`): as a plain overlay it can take those for the buttons on macOS 26.
 - 2026-12-26 (#225) Command Mode edits only the lines a request is about: the writer names them and

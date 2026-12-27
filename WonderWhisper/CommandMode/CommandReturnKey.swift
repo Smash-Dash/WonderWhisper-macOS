@@ -22,6 +22,9 @@ final class CommandReturnKey {
   private var keys: [EventHotKeyRef] = []
   private var handler: EventHandlerRef?
 
+  /// `onPress` runs while the system handles the key, so it must not give the keys back itself:
+  /// that would free what is in use.
+  ///
   /// Claims the keys until the returned closure is called or let go. Nil when it is not possible;
   /// they then stay with the app.
   static func claim(_ onPress: @escaping @MainActor () -> Void) -> (() -> Void)? {
@@ -63,15 +66,13 @@ final class CommandReturnKey {
     handler = nil
   }
 
-  private func pressed() { if handler != nil { onPress() } }
-
   nonisolated fileprivate static func handle(
     _ event: EventRef?, _ info: UnsafeMutableRawPointer?
   ) -> OSStatus {
     guard let info, isOurs(event) else { return OSStatus(eventNotHandledErr) }
     let key = Unmanaged<CommandReturnKey>.fromOpaque(info).takeUnretainedValue()
-    // Unregistering while its own handler runs would free what is in use.
-    DispatchQueue.main.async { key.pressed() }
+    // At once: a key typed right after it is seen before anything that is queued here.
+    MainActor.assumeIsolated { key.onPress() }
     return noErr
   }
 

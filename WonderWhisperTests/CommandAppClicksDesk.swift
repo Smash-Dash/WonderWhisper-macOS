@@ -10,8 +10,11 @@ final class CommandAppClicksDesk {
   private(set) var now: TimeInterval = 0
   var isSecureInputOn = false
   var canClaimReturn = true
+  /// The app in front, and the one whose window is clicked, if the system tells.
+  var front: pid_t? = 1
+  var clicked: pid_t? = 1
   private var isButtonDown = false
-  private var due: (time: TimeInterval, act: @MainActor () -> Void, id: Int)?
+  private var due: [(time: TimeInterval, act: @MainActor () -> Void, id: Int)] = []
   private var timers = 0
   private var claimed: (@MainActor () -> Void)?
   /// Of this desk only, so that no window of another test counts.
@@ -24,11 +27,13 @@ final class CommandAppClicksDesk {
     clicks = CommandAppClicks(
       isButtonDown: { [unowned self] in isButtonDown },
       isSecureInputOn: { [unowned self] in isSecureInputOn },
+      front: { [unowned self] in front },
+      now: { [unowned self] in now },
       timer: { [unowned self] time, act in
         timers += 1
         let id = timers
-        due = (now + time, act, id)
-        return { [weak self] in if self?.due?.id == id { self?.due = nil } }
+        due.append((now + time, act, id))
+        return { [weak self] in self?.due.removeAll { $0.id == id } }
       },
       returnKey: { [unowned self] press in
         guard canClaimReturn else { return nil }
@@ -45,17 +50,19 @@ final class CommandAppClicksDesk {
 
   func pass(_ time: TimeInterval) {
     let end = now + time
-    while let next = due, next.time <= end + 1e-9 {
+    while let next = due.min(by: { ($0.time, $0.id) < ($1.time, $1.id) }), next.time <= end + 1e-9 {
       now = max(now, next.time)
-      due = nil
+      due.removeAll { $0.id == next.id }
       next.act()
     }
     now = end
   }
+  /// Time passes, and nothing runs.
+  func sleep(_ time: TimeInterval) { now += time }
 
   func press() {
     isButtonDown = true
-    clicks.receive(.mouseDown)
+    clicks.receive(.mouseDown(clicked))
   }
   func release() { isButtonDown = false }
   /// Clicks that begin `every` seconds apart. Ends with the last release.
@@ -72,9 +79,12 @@ final class CommandAppClicksDesk {
     windows.post(name: NSWindow.didBecomeKeyNotification, object: nil)
   }
   func quit() { windows.post(name: NSApplication.willTerminateNotification, object: nil) }
-  func appComesToTheFront() {
+  func comesToTheFront(_ app: pid_t) {
+    front = app
     apps.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
   }
+  /// The system has taken the key from the app; what follows from it comes a moment later.
+  func takeReturn() { claimed?() }
   /// The app gets the key when it is not claimed.
   @discardableResult func pressReturn() -> Bool {
     guard let claimed else {
@@ -82,6 +92,7 @@ final class CommandAppClicksDesk {
       return false
     }
     claimed()
+    pass(0)
     return true
   }
 }

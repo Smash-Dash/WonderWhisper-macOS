@@ -14,8 +14,8 @@ struct CommandAppClicksTests {
     return desk
   }
 
-  /// However the place is selected, and however long ago.
-  @Test func returnPastesAtAnyTimeAfterAClick() {
+  /// However the place is selected.
+  @Test func returnPastesAfterAClick() {
     let ways: [(String, (Desk) -> Void)] = [
       ("click", { $0.click() }), ("triple click", { $0.click(times: 3) }),
       ("long drag", { desk in
@@ -30,7 +30,7 @@ struct CommandAppClicksTests {
       })
     ]
     for (name, select) in ways {
-      for time in [0.02, 0.3, 600] {
+      for time in [0.02, 0.3, 20] {
         let desk = Self.desk()
         #expect(!desk.isReturnClaimed)
         select(desk)
@@ -58,7 +58,7 @@ struct CommandAppClicksTests {
       ("a dictation", { $0.clicks.release() })
     ]
     for (name, end) in ends {
-      for time in [0.05, 60] {
+      for time in [0.05, 20] {
         let desk = Self.desk()
         desk.click()
         desk.pass(time)
@@ -74,16 +74,78 @@ struct CommandAppClicksTests {
     }
   }
 
-  /// The click itself brings its app to the front. Any other way there is no answer.
-  @Test func anotherAppInFrontGivesReturnBack() {
+  /// Also when the Mac slept in between, and no timer ran.
+  @Test func theClaimEndsByItselfAfterTheLastSignOfSelecting() {
+    let time = CommandAppClicks.claimTime
     let desk = Self.desk()
     desk.click()
-    desk.pass(0.2)
-    desk.appComesToTheFront()
+    desk.pass(time - 1)
+    desk.clicks.receive(.selectingKey)
+    desk.pass(time - 1)
     #expect(desk.isReturnClaimed)
-    desk.pass(1)
-    desk.appComesToTheFront()
+    desk.pass(2)
     #expect(!desk.isReturnClaimed)
+    let asleep = Self.desk()
+    asleep.click()
+    asleep.pass(1)
+    asleep.sleep(time)
+    #expect(asleep.pressReturn() && asleep.returns == 0)
+    #expect(!asleep.isReturnClaimed)
+  }
+
+  /// The click itself brings its app to the front, soon or at once. Any other app there, or the
+  /// lock screen, is no answer.
+  @Test func anotherAppInFrontGivesReturnBack() {
+    // App 1 is in front. Without the owner of the window, the first to come is the clicked one.
+    for (clicked, isKnown) in [(1, true), (2, true), (2, false)] as [(pid_t, Bool)] {
+      for time in [0.1, 20] {
+        let desk = Self.desk()
+        desk.clicked = isKnown ? clicked : nil
+        desk.click()
+        if clicked != 1 { desk.comesToTheFront(clicked) }
+        desk.pass(time)
+        #expect(desk.isReturnClaimed)
+        desk.comesToTheFront(3)
+        #expect(!desk.isReturnClaimed, "\(clicked), \(isKnown), \(time) s")
+      }
+    }
+    // Nobody tells of it: when Return is pressed, or a moment later.
+    for isPressed in [true, false] {
+      let desk = Self.desk()
+      desk.click()
+      desk.pass(1)
+      desk.front = 3
+      if isPressed { #expect(desk.pressReturn()) } else { desk.pass(0.1) }
+      #expect(!desk.isReturnClaimed && desk.returns == 0)
+    }
+    // The clicked app is not in front yet: the paste would go to the one before it.
+    let early = Self.desk()
+    early.clicked = 2
+    early.click()
+    #expect(early.pressReturn() && early.returns == 0)
+    // A palette never comes to the front.
+    let palette = Self.desk()
+    palette.clicked = 2
+    palette.click()
+    palette.pass(1)
+    #expect(palette.pressReturn() && palette.returns == 1)
+  }
+
+  /// The app never got that Return.
+  @Test func aReturnThatWasTakenCountsWhateverIsTypedNext() {
+    let desk = Self.desk()
+    desk.click()
+    desk.takeReturn()
+    desk.clicks.receive(.otherKey)
+    #expect(!desk.isReturnClaimed && desk.returns == 0)
+    desk.pass(0)
+    #expect(desk.returns == 1)
+    // A dictation or a window of WonderWhisper does end it.
+    desk.click()
+    desk.takeReturn()
+    desk.clicks.release()
+    desk.pass(1)
+    #expect(desk.returns == 1)
   }
 
   /// While a password is typed no key is seen, so nothing would end the claim.
@@ -99,7 +161,7 @@ struct CommandAppClicksTests {
     desk.click()
     #expect(!desk.isReturnClaimed)
     // The field turns it on a moment after the click.
-    for time in [0.05, 0.15, 0.35] {
+    for time in [0.05, 0.35, 5] {
       let field = Self.desk()
       field.click()
       field.pass(time)
@@ -107,10 +169,10 @@ struct CommandAppClicksTests {
       field.pass(CommandAppClicks.lookInterval)
       #expect(!field.isReturnClaimed, "\(time)")
     }
-    // Later still: that Return pastes nothing, and the next one is the field's.
+    // Only just: that Return pastes nothing, and the next one is the field's.
     let late = Self.desk()
     late.click()
-    late.pass(60)
+    late.pass(5)
     late.isSecureInputOn = true
     #expect(late.pressReturn() && late.returns == 0)
     #expect(!late.pressReturn() && late.returns == 0)
@@ -127,7 +189,7 @@ struct CommandAppClicksTests {
       end(desk)
       #expect(!desk.isReturnClaimed, "\(name)")
       desk.pass(10)
-      desk.clicks?.receive(.mouseDown)
+      desk.clicks?.receive(.mouseDown(nil))
       #expect(!desk.isReturnClaimed && desk.returns == 0, "\(name)")
     }
   }

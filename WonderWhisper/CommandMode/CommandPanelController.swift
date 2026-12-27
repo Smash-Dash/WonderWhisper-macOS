@@ -163,8 +163,9 @@ final class CommandPanelController: CommandPanelPresenting {
   private func watchClicks() {
     clicks.start { [weak self] in
       guard let self else { return }
-      // Return belongs to an input method while it is composing a word in the draft.
-      if window.isComposing { clicks.release() } else { perform(.paste) }
+      // Return belongs to an input method while it is composing a word in the draft. One that was
+      // left there does not count.
+      if window.isKeyWindow, window.isComposing { clicks.release() } else { perform(.paste) }
     }
   }
 

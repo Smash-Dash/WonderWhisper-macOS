@@ -222,7 +222,7 @@ struct CommandPanelClickTests {
     defer { stage.close() }
     let taken = stage.keyboardTaken
     desk.click(times: 3, every: 0.3)
-    desk.pass(60)
+    desk.pass(20)
     #expect(stage.keyboardTaken == taken)
     #expect(desk.pressReturn())
     await stage.fixture.reach(.pasted(confirmed: true))
@@ -291,8 +291,8 @@ struct CommandPanelClickTests {
     #expect(stage.keyboardTaken == taken && stage.fixture.world.inserted.isEmpty)
   }
 
-  /// An input method finishes its word with Return.
-  @Test func returnThatFinishesAComposedWordNeverPastes() async throws {
+  /// An input method has a word open in the draft, but the keyboard is in the other app.
+  @Test func aWordLeftOpenInTheDraftDoesNotStopThePaste() async throws {
     let desk = CommandAppClicksDesk()
     let stage = try await asking(desk, "One.")
     defer { stage.close() }
@@ -305,9 +305,8 @@ struct CommandPanelClickTests {
     try #require(text.hasMarkedText())
     desk.click()
     #expect(desk.pressReturn())
-    await stage.settle()
-    #expect(stage.fixture.world.inserted.isEmpty && text.hasMarkedText())
-    #expect(!desk.isReturnClaimed)
+    await stage.fixture.reach(.pasted(confirmed: true))
+    #expect(stage.fixture.world.inserted.count == 1)
   }
 
   @Test func anotherDraftByClickAndByKey() async throws {
