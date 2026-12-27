@@ -3,7 +3,7 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
-## 2026-12-27: The keyboard after a click in another app (Command Mode)
+## 2026-12-27: The keyboard after a click in another app (Command Mode, issue #236)
 
 | Choice | Rejected | Why |
 |---|---|---|

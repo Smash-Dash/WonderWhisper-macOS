@@ -680,7 +680,7 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
-- 2026-12-27 While the Command panel asks for a place it takes the keyboard back only when the
+- 2026-12-27 (#236) While the Command panel asks for a place it takes the keyboard back only when the
   clicking in the other app is over, so what is typed right after a click goes to that app. Return
   works meanwhile. New `CommandAppClicks` and `CommandReturnKey`. Its outline takes no clicks
   (`surfaceOutline`): as a plain overlay it can take those for the buttons on macOS 26.
