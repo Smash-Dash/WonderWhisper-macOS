@@ -99,7 +99,9 @@ struct CommandTagPiecesTests {
       let edit = "<SCOPE>2</SCOPE><EDIT block=\"2\">\(text)</EDIT>"
       #expect(try Base.resolver().answer(in: edit).draft.contains(text))
     }
-    let sentences = Self.elements.map { "Put <\($0)>x</\($0)> here" }
+    // Only these begin like one of the tags, so that there is something to wait for.
+    let sentences = Self.elements.filter { "delrsu".contains($0.prefix(1)) }
+      .map { "Put <\($0)>x</\($0)> here" }
     for text in Self.signs + Self.lookalikes + sentences {
       // Other tests wait for the clock meanwhile.
       await Task.yield()
@@ -162,17 +164,20 @@ struct CommandTagPiecesTests {
   /// The start of a tag waits until it is known what it is, wherever the answer is cut.
   @Test func noPreviewShowsAPieceOfATag() async {
     let resolver = Base.resolver(base: "Oak\nRain\nRiver", said: "rewrite my note")
+    // Many of them begin the same way: each beginning is looked at once.
+    var arrived: Set<String> = []
     for piece in Self.tags + Self.brokenEnds {
-      await Task.yield()
       let isWhole = Self.tags.contains(piece)
       for raw in ["<SCOPE>all</SCOPE><DRAFT>New note\(piece)\(isWhole ? " Wind" : "")</DRAFT>"]
         + (isWhole ? ["<SCOPE>2</SCOPE><EDIT block=\"2\">New note \(piece) Wind</EDIT>"] : []) {
         guard let start = raw.range(of: "note")?.upperBound else { continue }
-        for end in raw[start...].indices {
-          let shown = resolver.partial(of: String(raw[...end]))?.text ?? ""
-          #expect(!shown.contains("<"), "\(raw[...end]) shows \(shown)")
-        }
+        for end in raw[start...].indices { arrived.insert(String(raw[...end])) }
       }
+    }
+    for (index, raw) in arrived.sorted().enumerated() {
+      if index.isMultiple(of: 50) { await Task.yield() }
+      let shown = resolver.partial(of: raw)?.text ?? ""
+      #expect(!shown.contains("<"), "\(raw) shows \(shown)")
     }
   }
 

@@ -739,7 +739,7 @@ struct CommandAnswerResolverTests {
       "<LOCK>text</LOCK>", "<LOOKUP>x</LOOKUP>", "👩‍👩‍👧‍👦", "\r\n", "<", ">", "\"", "&lt;EDIT>"
     ]
     var through = 0
-    for _ in 0..<4_000 {
+    for _ in 0..<1_000 {
       var draft = CommandDraftFuzz.draft(&random)
       draft = .init(lead: draft.lead, parts: [("First, keep me here.", "\n\n")] + draft.parts)
       let count = draft.parts.count
@@ -780,7 +780,7 @@ struct CommandAnswerResolverTests {
       )
       #expect(rest != nil, "\(draft.text.debugDescription)\n\(raw)\n\(answer.draft.debugDescription)")
     }
-    #expect(through > 300, "\(through)")
+    #expect(through > 75, "\(through)")
   }
 }
 

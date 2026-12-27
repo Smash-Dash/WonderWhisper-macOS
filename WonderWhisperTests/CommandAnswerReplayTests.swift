@@ -175,8 +175,9 @@ struct CommandAnswerReplayTests {
       var resolver = CommandAnswerResolver(try #require(session.exchanges.last))
       var first: CommandAnswerResolver.Refusal?
       while session.state == .writing, let next = answers.popFirst() {
-        let raw = "<READING>instruction</READING>" + next.replacingOccurrences(of: "§", with: "")
-        for end in raw.indices {
+        let reading = "<READING>instruction</READING>"
+        let raw = reading + next.replacingOccurrences(of: "§", with: "")
+        for end in raw.indices.dropFirst(reading.count) {
           switch resolver.preview(of: String(raw[...end])) {
           case .nothingNew: break
           case .draft: session.dropPartial(ticket: ticket)

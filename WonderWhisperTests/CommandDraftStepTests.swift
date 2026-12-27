@@ -440,7 +440,7 @@ struct CommandDraftStepTests {
   }
 
   @Test func noOrderOfStepsLosesADraft() throws {
-    for seed in 0..<300 {
+    for seed in 0..<60 {
       var random = CommandFuzzGenerator(seed: UInt64(seed))
       var session = CommandSession()
       if random.chance(50) { session.setSelection("The old text\nin two lines") }

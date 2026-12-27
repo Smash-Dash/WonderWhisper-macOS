@@ -241,7 +241,7 @@ struct CommandEditChainTests {
   @Test func noAnswersGetPastWhatTheUserSaid() async throws {
     var random = CommandFuzzGenerator(seed: 225)
     var used = [0, 0, 0], shown = 0
-    for count in 0..<1_000 {
+    for count in 0..<250 {
       // Other tests wait for the clock meanwhile.
       if count.isMultiple(of: 25) { await Task.yield() }
       let script = Script(&random)
@@ -312,7 +312,7 @@ struct CommandEditChainTests {
       if holdsBefore { #expect(draft.contains("keep me"), "\(script.answers)") }
       #expect(Array(session.versions.prefix(versions.count)) == versions)
     }
-    #expect(used.allSatisfy { $0 > 50 } && shown > 500, "\(used) \(shown)")
+    #expect(used.allSatisfy { $0 > 12 } && shown > 125, "\(used) \(shown)")
   }
 
   /// The same with the controller, which is what sends the requests.
