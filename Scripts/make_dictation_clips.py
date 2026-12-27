@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Made-up dictations for DictationSegmentE2ETests: several voices, pauses, soft endings, noise.
 
-Usage: make_dictation_clips.py <output folder>   (macOS: needs `say` and `afconvert`)
+Usage: make_dictation_clips.py <output folder> [--no-repeats]   (macOS: needs `say` and `afconvert`)
 
 Each clip is 16 kHz mono 16-bit, with the spoken words beside it in a .txt file. The same command
-always makes the same clips on one Mac.
+always makes the same clips on one Mac. By default a long clip can say a sentence twice, which the
+engine's own merge of long audio can take for one; with --no-repeats every sentence is said once.
 """
 import array
 import os
@@ -47,11 +48,25 @@ Most of the feedback was about the menu | which people found hard to read.
 """.strip().splitlines()
 
 
-def script(rng, seconds, pause, rate):
+# Only for --no-repeats, which needs more of them.
+MORE = """
+The museum opens a new room next month | with maps from the coast.
+Our neighbour painted the fence white | after the storm broke two boards.
+Bring a warm jacket on Saturday | since the boat leaves before sunrise.
+He repaired the old radio himself | using parts from a broken lamp.
+The recipe asks for lemon and honey | yet orange works just as well.
+Please label every box clearly | before the movers come at noon.
+Her flight was cancelled last night | which gave us one more dinner together.
+The choir practises in the school hall | whenever the church is too cold.
+""".strip().splitlines()
+
+
+def script(rng, seconds, pause, rate, repeats=True):
+    left = [] if repeats else rng.sample(SENTENCES + MORE, len(SENTENCES + MORE))
     words = 0
     spoken, plain = [], []
     while words < seconds * rate / 60 * (0.62 if pause and pause[0] >= 500 else 0.85):
-        for clause in rng.choice(SENTENCES).split("|"):
+        for clause in (rng.choice(SENTENCES) if repeats else left.pop()).split("|"):
             clause = clause.strip()
             plain.append(clause)
             spoken.append(clause + (f" [[slnc {rng.randint(*pause)}]]" if pause else ""))
@@ -79,10 +94,10 @@ def add_room(samples, rng, noise):
     return out
 
 
-def make(folder, voice, seconds, style):
+def make(folder, voice, seconds, style, repeats):
     name, pause, rate, noise = style
     rng = random.Random(f"{voice}-{seconds}-{name}")
-    spoken, plain = script(rng, seconds, pause, rate)
+    spoken, plain = script(rng, seconds, pause, rate, repeats)
     base = os.path.join(folder, f"{seconds:03d}-{name}-{voice}")
     subprocess.run(["say", "-v", voice, "-r", str(rate), "-o", base + ".aiff", spoken], check=True)
     subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", base + ".aiff", base + ".wav"], check=True)
@@ -103,7 +118,8 @@ def main():
     from concurrent.futures import ProcessPoolExecutor
     folder = sys.argv[1]
     os.makedirs(folder, exist_ok=True)
-    jobs = [(folder, v, s, t) for v in VOICES for s in SECONDS for t in STYLES]
+    repeats = "--no-repeats" not in sys.argv[2:]
+    jobs = [(folder, v, s, t, repeats) for v in VOICES for s in SECONDS for t in STYLES]
     with ProcessPoolExecutor(4) as pool:
         for job in [pool.submit(make, *j) for j in jobs]:
             job.result()
