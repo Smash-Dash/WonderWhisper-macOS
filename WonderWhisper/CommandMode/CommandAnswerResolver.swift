@@ -40,7 +40,6 @@ struct CommandAnswerResolver: Sendable {
   private var askedBefore: [String] = []
   private let cue: CommandSpokenCue
   private let spoken: [String]
-  private let appName: String?
   private let readAs: CommandReading?
   /// Whether this turn can need a search at all. Asked with every piece of an answer.
   private let mayLookUp: Bool
@@ -51,9 +50,8 @@ struct CommandAnswerResolver: Sendable {
   private var statedBefore: CommandScope?
   private let spellingRules: String
 
-  init(_ exchange: CommandExchange, spellingRules: String = "", appName: String? = nil) {
+  init(_ exchange: CommandExchange, spellingRules: String = "") {
     spoken = exchange.spoken.map(\.transcript)
-    self.appName = appName
     base = exchange.start
     blocks = CommandDraftBlocks(exchange.start ?? "")
     draftNumber = exchange.draftNumber
@@ -177,7 +175,7 @@ struct CommandAnswerResolver: Sendable {
     answer.locks = asked.filter { CommandLockedPhrase.contains($0, in: answer.draft) }
     answer.releases = released
     answer.remembers = CommandMemoryRequest(
-      turns: spoken, reading: answer.reading, marked: parts.remembers, appName: appName
+      turns: spoken, reading: answer.reading, marked: parts.remembers
     )
     return answer
   }

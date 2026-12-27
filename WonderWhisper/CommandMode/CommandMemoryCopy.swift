@@ -105,7 +105,7 @@ enum CommandMemoryCopy {
   static let deleted = "Deleted. Command Mode won’t learn it again."
   static let deletedEverything = "Everything is deleted."
   static let undone = "Undone."
-  static let cannotUndo = "This can’t be undone any more."
+  static let cannotUndo = "You can no longer undo this."
   static let exported = "Exported."
   static let exportFailed = "Couldn’t save the file. Try another folder."
   static let nothingChanged = "Nothing changed. This was up to date."

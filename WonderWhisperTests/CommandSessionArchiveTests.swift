@@ -82,6 +82,9 @@ struct CommandSessionArchiveTests {
     #expect(fixture.names == ["\(id.uuidString)_\(second.uuidString).json"])
     let entries = try #require(await fixture.archive.session(id)).entries
     #expect(entries == [first, second])
+    // What the question before a deletion goes by.
+    let files = fixture.archive.files
+    #expect(files.has(entry: first) && files.has(entry: second) && !files.has(entry: UUID()))
     // The user deletes the older one: what was said in it goes, so the session does too.
     let entry = try #require(fixture.history.entries.first { $0.id == first })
     #expect(await fixture.history.delete(entry: entry) == .success)

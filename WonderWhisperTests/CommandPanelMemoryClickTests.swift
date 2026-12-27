@@ -182,7 +182,7 @@ struct CommandPanelMemoryClickTests {
       await fixture.turn("always sign off with Sam", "Hi. Sam")
       await fixture.wait("the notice") { fixture.use.canUndo }
       await stage.settle()
-      #expect(stage.said.last == "Saved for all apps: “Always sign off with Sam”")
+      #expect(stage.said.last == "Saved for use everywhere: “Always sign off with Sam”")
       if isClick {
         try await stage.click(.undoMemory)
       } else {

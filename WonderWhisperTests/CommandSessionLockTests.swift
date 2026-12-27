@@ -170,6 +170,18 @@ struct CommandSessionLockTests {
     #expect(prompt(session).hasSuffix("They may change:\ntwo"))
   }
 
+  @Test func whatWasLetGoStaysLetGoInAnEarlierSession() throws {
+    var session = try Self.locked()
+    session.unlock("two")
+    let stored = try JSONEncoder().encode(session.kept)
+    session = try need(CommandSession(
+      kept: try JSONDecoder().decode(CommandSession.Kept.self, from: stored)
+    ))
+    #expect(session.lockedPhrases.isEmpty)
+    _ = try need(session.flipReading())
+    #expect(session.exchanges.last?.letGo == ["two"])
+  }
+
   @Test func onlySayingItAnewLocksWhatWasLetGoInThePanel() throws {
     var session = try Self.locked()
     session.unlock("two")

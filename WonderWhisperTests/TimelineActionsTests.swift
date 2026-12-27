@@ -29,6 +29,14 @@ struct RecordDeleteConfirmationTests {
       ))
     }
   }
+
+  @Test(arguments: [false, true])
+  func aCommandSessionThatGoesTooIsNamed(recordsSyncEnabled: Bool) {
+    let copy = RecordDeleteConfirmation(
+      .entry, recordsSyncEnabled: recordsSyncEnabled, isImported: false, hasCommandSession: true
+    )
+    #expect(copy.message.hasSuffix(" This also deletes its Command Mode session with all drafts."))
+  }
 }
 
 @MainActor

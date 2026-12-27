@@ -409,9 +409,7 @@ final class CommandModeController {
     // memory: deleting everything has to leave none behind.
     run.record.messages = open.references.isEmpty && memories.isEmpty ? request : messages([], [])
     run.record.writerModel = settings.model
-    let resolver = CommandAnswerResolver(
-      exchange, spellingRules: preferences.spellingRules, appName: run.target?.appName
-    )
+    let resolver = CommandAnswerResolver(exchange, spellingRules: preferences.spellingRules)
     run.timings?.request = DictationClock.now()
     let started = DictationClock.now()
     run.writing?.cancel()

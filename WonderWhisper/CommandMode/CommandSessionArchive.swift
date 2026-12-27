@@ -97,16 +97,22 @@ struct CommandSessionFiles: Sendable {
     files().first { $0.session == id && hasEntry($0.entry) }.flatMap { read($0.url) }
   }
 
+  /// The sessions `entry` belongs to, whichever of their entries it is.
+  private func files(with entry: UUID) -> [File] {
+    let all = files()
+    // By name, and by content only for the older entries of a session.
+    let named = all.filter { $0.entry == entry }
+    return named.isEmpty ? all.filter { read($0.url)?.entries.contains(entry) == true } : named
+  }
+
+  func has(entry: UUID) -> Bool { !files(with: entry).isEmpty }
+
   // MARK: - Removing, for History
 
   /// The user deleted `entry`: the session goes with all its drafts, whichever of its entries it
   /// was. False when a file could not be removed.
   func remove(withEntry entry: UUID, using remove: (URL) throws -> Void) -> Bool {
-    let all = files()
-    // By name, and by content only for the older entries of a session.
-    let named = all.filter { $0.entry == entry }
-    let found = named.isEmpty ? all.filter { read($0.url)?.entries.contains(entry) == true } : named
-    return found.reduce(true) { isRemoved, file in
+    files(with: entry).reduce(true) { isRemoved, file in
       do {
         try remove(file.url)
         return isRemoved

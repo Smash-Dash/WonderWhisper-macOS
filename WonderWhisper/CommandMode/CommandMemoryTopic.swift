@@ -70,9 +70,19 @@ enum CommandMemoryTopic: String, CaseIterable, Sendable {
     _ statement: String, suggested: String? = nil
   ) -> CommandMemory.Preference {
     let suggested = suggested.flatMap { CommandMemoryTopic(rawValue: $0.lowercased()) }
-    guard let topic = find(in: statement) ?? suggested else {
+    // "Spell out numbers" is about numbers.
+    let fixed = CommandFixedPreference(statement)?.topic
+    guard let topic = fixed ?? find(in: statement) ?? suggested else {
       return .init(.style, topic: CommandMemoryCopy.ownTopic(for: statement), statement: statement)
     }
     return .init(topic.kind, topic: topic.rawValue, statement: statement)
+  }
+
+  /// The same for what the learning step found: a value of the list in its fixed words. What the
+  /// user said themselves is always kept in their words.
+  static func learnt(
+    _ statement: String, suggested: String? = nil
+  ) -> CommandMemory.Preference {
+    preference(CommandFixedPreference(statement)?.statement ?? statement, suggested: suggested)
   }
 }

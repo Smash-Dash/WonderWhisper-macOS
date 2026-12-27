@@ -255,7 +255,9 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   what was said, written, read or searched for.
 - `Scripts/eval-command-mode.sh` runs the scripted sessions (`CommandSessionEvalCases`) against
   real models with `OPENROUTER_API_KEY` from the environment. It costs money and never runs in
-  `Scripts/check.sh`. Run it after changing the rules in `CommandPrompt`.
+  `Scripts/check.sh`. Run it after changing the rules in `CommandPrompt`. After changing
+  `CommandLearningPrompt` or what is remembered, `--memory-only` runs that part alone
+  (`CommandSessionEvalMemoryCases`, `CommandLearningEval`), with the time and price of a request.
 
 ### Command Mode Memory
 What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.md`).
@@ -269,6 +271,11 @@ What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.
 - `CommandMemoryRequest` finds "always", "never" and "remember" in the user's own words. Only words
   the user said are saved, and only from a turn that was read as an instruction or, in a mixed turn,
   where the writer marked them. The topic comes from the list in `CommandMemoryTopic`.
+  `CommandMemoryPlace` finds the app they name among the apps of this Mac (`CommandInstalledApp`);
+  a name that is not clear saves nothing, never "everywhere".
+- `CommandFixedPreference` has the preferences with a few fixed values (spelling, emojis, times and
+  so on). What is learnt comes out in those words however the model says it. Its values, the list
+  in `CommandLearningPrompt` and `CommandMemoryTopic` belong together; a test compares them.
 - `CommandMemoryLearner` is the learning step after a paste. Nothing waits for it. It looks at the
   switch, the times it was turned off and `CommandMemoryStore.removals` before the request and again
   right before each save. `CommandLearning` decides what the request holds, and the page promises it
@@ -724,6 +731,9 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-27 (#227) Command Mode uses its memories, saves "always …" and "never …" at once (for the
+  app they name), learns after a paste in fixed words and opens earlier sessions. Deleting a
+  History entry says when a session goes with it. `eval-command-mode.sh --memory-only` tests it live.
 - 2026-12-27 (#227) The Memory page under Set up shows what Command Mode remembers, by app, with
   the words each memory was learnt from. Memories can be added, edited, limited to an app, pinned,
   deleted and exported; "Learn from my changes" is stored for the learning step that follows

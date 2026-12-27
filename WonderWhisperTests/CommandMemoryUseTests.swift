@@ -156,7 +156,7 @@ struct CommandMemoryUseTests {
     let fixture = try await CommandUseFixture()
     defer { fixture.remove() }
     let request = try #require(CommandMemoryRequest(
-      turns: ["always sign off with Sam"], reading: .instruction, marked: [], appName: nil
+      turns: ["always sign off with Sam"], reading: .instruction, marked: []
     ))
     fixture.use.beginSession()
     fixture.use.remember(request, turn: 0, target: nil)
@@ -164,6 +164,44 @@ struct CommandMemoryUseTests {
     await fixture.wait("the save") { await fixture.onDisk().count == 1 }
     try await Task.sleep(for: .milliseconds(100))
     #expect(fixture.use.notice == nil && !fixture.use.canUndo)
+  }
+
+  /// Said while the draft is for Slack.
+  @Test func aMemoryForAnotherAppIsSavedForThatAppOnly() async throws {
+    let fixture = try await CommandUseFixture()
+    defer { fixture.remove() }
+    await fixture.turn("in Mail, never use full stops", "Yes.")
+    await fixture.wait("the notice") { fixture.use.notice != nil }
+    #expect(fixture.use.notice == .saved("Never use full stops", app: "Mail"))
+    #expect(await fixture.onDisk().map(\.scope) == [.app("com.apple.mail")])
+    fixture.controller.close()
+    await fixture.turn("yes", "Yes.", reading: "content")
+    #expect(fixture.sentMemories == nil)
+  }
+
+  @Test func anAppThatIsNotClearSavesNothingAndSaysSo() async throws {
+    let fixture = try await CommandUseFixture()
+    defer { fixture.remove() }
+    await fixture.turn("in Discord, never use full stops", "Yes.")
+    await fixture.wait("the notice") { fixture.use.notice != nil }
+    #expect(fixture.use.notice == .unclearApp && !fixture.use.canUndo)
+    #expect(await fixture.onDisk().isEmpty)
+  }
+
+  @Test func anUndoThatGoesWrongSaysSo() async throws {
+    let fixture = try await CommandUseFixture()
+    defer { fixture.remove() }
+    await fixture.turn("always sign off with Sam", "Yes. Sam")
+    await fixture.wait("the notice") { fixture.use.canUndo }
+    // Somebody else wrote the file meanwhile.
+    let other = await CommandMemoryStore(supportRoot: fixture.home.root)
+    _ = try await other.submit(
+      .say(CommandMemoryTopic.preference("Never use emojis"), .everywhere)
+    ).value
+    await fixture.use.undo()?.value
+    #expect(fixture.use.notice == .notUndone && !fixture.use.canUndo)
+    // Both are still there, once the library has read the file again.
+    await fixture.wait("both") { await fixture.onDisk().count == 2 }
   }
 
   @Test func theSameWordsAsTextSaveNothing() async throws {
@@ -304,6 +342,31 @@ struct CommandMemoryUseTests {
     }
     #expect(await fixture.onDisk().map(\.status) == [.active])
     #expect(await fixture.onDisk().map(\.preference.statement) == ["Use British spelling"])
+  }
+
+  /// A model that words it another way each time still gives one preference.
+  @Test func differentWordsForOneValueCountTogether() async throws {
+    let fixture = try await CommandUseFixture()
+    defer { fixture.remove() }
+    let learner = CommandMemoryLearner(library: fixture.library, defaults: fixture.home.defaults) {
+      [model = fixture.model] messages, _ in await model.answer(messages)
+    }
+    var session = try CommandSessionTests.written()
+    let ticket = try CommandSessionTests.say("shorter", in: &session)
+    CommandSessionTests.answer("One.", ticket: ticket, in: &session)
+    for (day, words) in [(2, "Be concise"), (1, "Make it shorter"), (1, "Use fewer words")] {
+      fixture.model.answer = "<PREFERENCE change=\"1\" topic=\"tone\">\(words)</PREFERENCE>"
+      await learner.learn(
+        from: .init(sessionID: UUID(), bundleID: Self.app, date: CommandMemoryFixture.day(day),
+                    source: .init(session: session)),
+        settings: CommandWriterTests.settings()
+      )?.value
+    }
+    let records = await fixture.onDisk()
+    #expect(records.map(\.preference) == [
+      .init(.format, topic: "length", statement: "Keep it short")
+    ])
+    #expect(records.map(\.status) == [.active])
   }
 
   @Test func withTheSwitchOffNothingIsSent() async throws {

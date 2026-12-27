@@ -106,8 +106,10 @@ struct CommandEarlierDraftTests {
     let busy = DispatchSemaphore(value: 0)
     queue.async { busy.wait() }
     let start = DictationClock.now()
+    // Without a limit of its own it would never come back. The bound leaves room for a Mac that is
+    // busy with other tests.
     let text = await archive.earlierDraft(for: "like my last one", preferences: .init())
-    #expect(text.isEmpty && DictationClock.now() - start < 3)
+    #expect(text.isEmpty && DictationClock.now() - start < 15)
     busy.signal()
   }
 }

@@ -53,7 +53,9 @@ final class CommandUseFixture {
     library = home.library()
     if isOpen { await library.open() }
     let model = model
-    use = CommandMemoryUse(library: library, defaults: home.defaults) { messages, _ in
+    use = CommandMemoryUse(
+      library: library, defaults: home.defaults, apps: { CommandMemoryPlaceTests.apps }
+    ) { messages, _ in
       await model.answer(messages)
     }
     archive = CommandSessionArchive(

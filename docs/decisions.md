@@ -11,6 +11,9 @@ in [spec.md](spec.md).
 | "Always …" is recognised in the user's words, and the answer to the same turn says whether they were text | A request of its own; the model's word alone | It costs no time, text on the screen can save nothing, and dictated sentences are not saved. |
 | What is saved are the user's own words | The model's wording of them | The user reads back what they said, and Undo needs no explaining. |
 | A memory asked for is used everywhere unless the words name the app | In this app only | "Always sign off with Sam" says nothing of an app. The panel says where it is used, with Undo. |
+| An app that is named but not clear saves nothing, and the panel says so | Save it everywhere; ask | "In Slack, never use full stops" would change every app. A question would stand in the way of the draft. |
+| Learnt preferences with a few values have one fixed wording, in the prompt and again in Swift | Trust the prompt; compare meanings with a model | The store counts equal words. "Be concise" and "Make it shorter" have to be the same, at no cost, and the app cannot rely on a model for it. |
+| What the user said is not reworded, even when it is one of those values | The fixed wording for all | They read back their own words. Only its topic comes from the list. |
 | The learning request leaves out removed words that came from elsewhere, and all of them for a session from an earlier day | Send the edit as it is | A removed word can be from the dictation or the screen, and the page promises that neither is sent. |
 | A mixed turn is no evidence for learning | Send it whole | Its words are partly text. |
 | The topic is found in the preference from a fixed list | Take the model's topic | A topic decides which memory is replaced and which examples count together. |

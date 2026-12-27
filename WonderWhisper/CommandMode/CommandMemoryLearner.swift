@@ -69,7 +69,7 @@ final class CommandMemoryLearner {
     let inputs = findings.map { finding in
       CommandMemory.Input.correction(CommandMemory.UserCorrection(
         preference: CommandMemorySameness.known(
-          CommandMemoryTopic.preference(finding.statement, suggested: finding.topic),
+          CommandMemoryTopic.learnt(finding.statement, suggested: finding.topic),
           in: store.memory, app: paste.bundleID
         ),
         words: changes[finding.change].words
@@ -98,6 +98,9 @@ enum CommandMemorySameness {
 
   /// The same names, numbers and negation, and at least half of the other words that matter.
   static func isSame(_ one: String, _ other: String) -> Bool {
+    if let value = CommandFixedPreference(one), let second = CommandFixedPreference(other) {
+      return value == second
+    }
     let first = parts(of: one), second = parts(of: other)
     guard first.exact == second.exact, first.isNegative == second.isNegative else { return false }
     let all = first.words.union(second.words)
@@ -119,10 +122,12 @@ enum CommandMemorySameness {
     let names = quoted.flatMap { CommandSpokenCue.plain($0).split(separator: " ").map(String.init) }
     let words = CommandSpokenCue.plain(statement).split(separator: " ").map(String.init)
     let numbers = words.filter { $0.contains(where: \.isNumber) }
-    let exact = Set(names + numbers)
+    // "Keep it short" and "Keep sentences short" are two things.
+    let sentences = words.filter { $0 == "sentence" || $0 == "sentences" }.map { _ in "sentences" }
+    let exact = Set(names + numbers + sentences)
     return (
       exact, words.contains(where: negations.contains),
-      Set(words.filter { !negations.contains($0) && !fillers.contains($0) && !exact.contains($0) }
+      Set(words.filter { $0 != "sentence" && !negations.union(fillers).union(exact).contains($0) }
         .map { $0.count > 3 && $0.hasSuffix("s") ? String($0.dropLast()) : $0 })
     )
   }

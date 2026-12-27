@@ -319,8 +319,9 @@ started, only when the user says so.
   - Its place is gone, so it has "Paste here" only: into the field that has the cursor then, with the
     same checks. Talking goes on from its draft without reading the app.
   - Sessions are kept on this Mac with their History entry and leave with it: by the History limit
-    or when the user deletes it. Kept are what was said and every draft, not what was read on the
-    screen, in messages or notes, nor the memories. Looking at one changes nothing.
+    or when the user deletes it, and the question before that says so. Kept
+    are what was said and every draft, not what was read on the screen, in messages or notes, nor
+    the memories. Looking at one changes nothing.
 - "Reopen Last Command" in the menu bar menu brings the last session back until the app quits. A
   session that was pasted already is only pasted again with "Paste here", which Return presses too:
   the draft on screen, the Original included, goes to where the cursor or the selection is now, and
@@ -348,20 +349,25 @@ what is learnt, suspended and removed are in `datamodel.md`.
 - A deleted memory is not learnt again; the user can still add it. Delete Everything also removes
   the examples and leaves History alone. Both ask first, and Return does not confirm.
 - **In a session** up to 15 memories that are in use go with its requests: those of the app first, then
-  Everywhere. What the user says always wins over them. They can lock nothing, change nothing else
-  in the draft and start no search. The panel says "3 memories"; a click or ⌘I lists them, and ×
+  Everywhere. The turn comes first, then what was said earlier in the session, then the user's own
+  rules under Command, then memories. Memories can lock nothing, change nothing else in the draft
+  and start no search. The panel says "3 memories"; a click or ⌘I lists them, and ×
   or ⇧⌘I takes them out for the rest of the session. They are chosen once, at its first request,
   from what is loaded: no turn waits for them.
 - **Asked for:** "always …", "never …", "remember …" and "from now on …" in a turn that is an
   instruction save that sentence at once, in the user's own words. It is used everywhere, or only in
-  the app when the words say "in this app" or name it. The panel says what was saved, with Undo
-  (⌘U) until the next turn. The same words as text to write save nothing, and "Use as text" takes
-  back what was saved. English only.
+  the app the words name: "in this app", or any app on this Mac, also one that is not in front
+  ("In Slack, never …" said in Mail). When the name is not clear or that app is not on this Mac,
+  nothing is saved and the panel points to the Memory page. What else was said about when it holds
+  stays in the words ("In emails, never …"). "In this message" saves nothing. The panel says what
+  was saved, with Undo (⌘U) until the next turn. The same words as text to write save nothing, and
+  "Use as text" takes back what was saved. English only.
 - **Learning:** after a paste one request, apart from the session, looks for lasting preferences in
   the changes. It holds only what the user asked for and what they typed. A word they removed is
   left out when it was dictated, selected or read on the screen; so is a passage put in from there.
   Nothing is sent when nothing was changed, from an excluded app, or a second time for the same
   change. A result that arrives after the switch was turned off or something was deleted is dropped.
+  The same correction is learnt in the same words each time, whatever words were used for it.
 - While the file cannot be read a session works without memory and the panel says so once.
 - "Learn from my changes" is on until the user turns it off, on each Mac by itself. Off, nothing is
   sent after a paste and saved memories are still used. The page says what the request holds.

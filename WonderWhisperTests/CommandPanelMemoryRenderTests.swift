@@ -126,7 +126,9 @@ struct CommandPanelMemoryRenderTests {
         $0.memories = .init(
           statements: (0..<15).map { saved[$0 % saved.count] }, isListOpen: true, isRemovable: true
         )
-      })
+      }),
+      Picture(name: "65-memory-unclear-app", content: remembering(line, .unclearApp)),
+      Picture(name: "66-memory-not-undone", content: remembering(line, .notUndone))
     ]
   }
 

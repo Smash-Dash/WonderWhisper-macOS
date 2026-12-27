@@ -584,6 +584,11 @@ Delete Everything ignores the loaded revision and refuses a linked directory. Af
 failure the store stays empty and blocks writes and reload until a successful retry.
 Repeated erasure is safe.
 
+A learnt preference with a few fixed values (spelling, emojis, times, numbers, exclamation marks,
+full stops, contractions, dashes, lists, "Keep it short") is stored in one fixed statement for each
+(`CommandFixedPreference`), whatever words the model used, so that the same correction counts as
+the same. Statements the user said or typed are stored as they are.
+
 Each record has a UUID, a preference (kind, topic and statement), scope (one bundle ID or
 everywhere), origin (said or learnt), status (candidate, active, suspended or dormant), pin,
 creation and change dates, optional activation and last use, optional status before dormancy
@@ -1043,7 +1048,8 @@ struct AppConfig {
 
 - **v1.42 (December 27, 2026)**: Added `History/command-sessions/` (Command Mode sessions with all
   their drafts, removed with their History entry) and `command.memory.learning.timesTurnedOff` (per
-  Mac, not synced). Sessions from before this version have no file and are not listed.
+  Mac, not synced). Sessions from before this version have no file and are not listed. Learnt
+  preferences with a few fixed values are stored in fixed words. No schema change to the memory.
 - **v1.41 (December 27, 2026)**: Added `command.memory.learning` (per Mac, not synced; absent: on)
   and the sidebar value `memory`. A dormant learnt memory is now removed 90 days after it was saved
   as dormant instead of 180 days after its last use. No schema change.

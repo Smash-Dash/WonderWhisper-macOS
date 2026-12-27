@@ -12,14 +12,18 @@ final class CommandMemoryUse {
     case saved(String, app: String?)
     case undone
     case cannotUndo
+    /// It named an app, and it is not clear which.
+    case unclearApp
     case notSaved
+    /// The undo itself went wrong.
+    case notUndone
     case full
     case unavailable
 
     var isProblem: Bool {
       switch self {
       case .saved, .undone: return false
-      case .cannotUndo, .notSaved, .full, .unavailable: return true
+      case .cannotUndo, .unclearApp, .notSaved, .notUndone, .full, .unavailable: return true
       }
     }
   }
@@ -32,6 +36,8 @@ final class CommandMemoryUse {
 
   @ObservationIgnored private let library: CommandMemoryLibrary
   @ObservationIgnored private let learner: CommandMemoryLearner
+  /// The apps on this Mac, for a memory that names one.
+  @ObservationIgnored private let apps: @Sendable () -> [CommandInstalledApp]
   /// Counts the sessions, so that a late save does not speak up in the next one.
   @ObservationIgnored private var session = 0
   /// What was chosen for this session. It stays, so that the start of every request does too.
@@ -46,9 +52,13 @@ final class CommandMemoryUse {
 
   init(
     library: CommandMemoryLibrary, defaults: UserDefaults = AppConfig.defaults,
+    apps: @escaping @Sendable () -> [CommandInstalledApp] = {
+      CommandInstalledApp.onThisMac()
+    },
     send: @escaping CommandMemoryLearner.Send
   ) {
     self.library = library
+    self.apps = apps
     learner = CommandMemoryLearner(library: library, defaults: defaults, send: send)
   }
 
@@ -131,11 +141,28 @@ final class CommandMemoryUse {
   /// Saves what turn `turn` asked to have remembered, and says so once it is on disk.
   func remember(_ request: CommandMemoryRequest, turn: Int, target: ContextTarget?) {
     let session = session
-    let app = request.isForApp ? target?.bundleID : nil
-    let change = CommandMemory.Change.say(
-      CommandMemoryTopic.preference(request.statement), app.map { .app($0) } ?? .everywhere
-    )
-    saving = Task { [library] in
+    let front = target.flatMap { target in
+      target.bundleID.map { CommandInstalledApp(name: target.appName ?? $0, bundleID: $0) }
+    }
+    saving = Task { [library, apps, before = saving] in
+      await before?.value
+      // Looking through the apps takes a moment, and only words that can name one need it.
+      let place = !CommandMemoryPlace.mayNameAnApp(request) ? .everywhere
+        : await Task.detached(priority: .userInitiated) {
+          CommandMemoryPlace(of: request, front: front, apps: apps())
+        }.value
+      let app: CommandInstalledApp?
+      switch place {
+      case .everywhere: app = nil
+      case .app(let named): app = named
+      case .unclear:
+        if session == self.session { notice = .unclearApp }
+        return
+      }
+      let statement = request.statement(for: place)
+      let change = CommandMemory.Change.say(
+        CommandMemoryTopic.preference(statement), app.map { .app($0.bundleID) } ?? .everywhere
+      )
       let store = await library.open()
       var result = try? await store.submit(change).value
       if result == nil {
@@ -148,7 +175,7 @@ final class CommandMemoryUse {
       switch result {
       case .applied(let id):
         saved = (turn, id)
-        notice = .saved(request.statement, app: app == nil ? nil : target?.appName ?? app)
+        notice = .saved(statement, app: app?.name)
       case .full: notice = .full
       case .unchanged, .invalid, .occupied, .missing, nil: notice = .notSaved
       }
@@ -173,7 +200,7 @@ final class CommandMemoryUse {
       switch result {
       case .undone: notice = .undone
       case .noLongerPossible: notice = .cannotUndo
-      case nil: notice = .notSaved
+      case nil: notice = .notUndone
       }
     }
   }

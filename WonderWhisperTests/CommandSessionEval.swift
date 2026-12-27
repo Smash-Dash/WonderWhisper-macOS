@@ -27,6 +27,9 @@ enum CommandSessionEval {
     var context = CommandContext()
     /// What was read around the field, as the app would have added it.
     var references: [CommandReference] = []
+    var memories: [String] = []
+    /// The user's own Command rules.
+    var customRules: String?
     var selection: String?
     let steps: [Step]
   }
@@ -85,7 +88,7 @@ enum CommandSessionEval {
         )
         if let ticket = session.receiveTranscript(words, turn: session.currentTurn) {
           await answer(
-            ticket, in: &session, context: script.context, arm: arm, result: &turn, search: search,
+            ticket, in: &session, script: script, arm: arm, result: &turn, search: search,
             write: write
           )
         } else {
@@ -101,14 +104,14 @@ enum CommandSessionEval {
   }
 
   private static func answer(
-    _ ticket: CommandTicket, in session: inout CommandSession, context: CommandContext, arm: Arm,
+    _ ticket: CommandTicket, in session: inout CommandSession, script: Case, arm: Arm,
     result: inout Turn, search: @escaping Search, write: Write
   ) async {
     guard let exchange = session.exchanges.last else { return }
     let resolver = CommandAnswerResolver(exchange)
     var messages = CommandPrompt.messages(
-      context: context, customRules: nil, references: session.references,
-      exchanges: session.exchanges
+      context: script.context, customRules: script.customRules, memories: script.memories,
+      references: session.references, exchanges: session.exchanges
     )
     let said = session.turns.map(\.transcript)
     let lookup = OSAllocatedUnfairLock<Lookup?>(initialState: nil)

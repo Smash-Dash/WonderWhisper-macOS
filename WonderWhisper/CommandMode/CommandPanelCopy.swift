@@ -77,17 +77,20 @@ enum CommandPanelCopy {
 
   // Memory
   static func memories(_ count: Int) -> String { count == 1 ? "1 memory" : "\(count) memories" }
-  static let showMemories = "Show the memories used for this draft"
-  static let hideMemories = "Hide the memories"
+  static let showMemories = "Show the memories for this session"
+  static let hideMemories = "Hide memories"
   static let stopMemories = "Stop using memories in this session"
   static func memory(_ notice: CommandMemoryUse.Notice) -> String {
     switch notice {
     case .saved(let statement, let app):
-      let place = app.map { "for \($0)" } ?? "for all apps"
+      let place = app.map { "for \($0)" } ?? "for use everywhere"
       return "Saved \(place): \(CommandMemoryCopy.quoted(CommandMemoryCopy.short(statement)))"
     case .undone: return "Removed from memory."
     case .cannotUndo: return CommandMemoryCopy.cannotUndo
-    case .notSaved: return "Couldn’t save that to memory. You can add it on the Memory page."
+    case .unclearApp:
+      return "Couldn’t tell which app you meant, so this wasn’t saved. Add it on the Memory page."
+    case .notSaved: return "Couldn’t save that to memory. Try adding it on the Memory page."
+    case .notUndone: return "Couldn’t undo that change. Check the Memory page."
     case .full: return CommandMemoryCopy.full
     case .unavailable: return "Couldn’t open your memories, so Command Mode isn’t using them."
     }
@@ -95,10 +98,9 @@ enum CommandPanelCopy {
   static let undoMemory = "Undo"
 
   // Earlier sessions
-  static let recent = "Recent"
-  static let showRecent = "Earlier sessions"
+  static let recent = "Earlier sessions"
   static let noRecent = "No earlier sessions yet."
-  static let recentGone = "That session is no longer in History."
+  static let recentGone = "Couldn’t open that session."
   static func drafts(_ count: Int) -> String {
     count == 0 ? "No drafts" : count == 1 ? "1 draft" : "\(count) drafts"
   }

@@ -27,8 +27,8 @@ struct CommandClockButton: View {
     .buttonStyle(.plain)
     .focusable(false)
     .disabled(!isEnabled)
-    .help("\(CommandPanelCopy.showRecent) (⌘Y)")
-    .accessibilityLabel(CommandPanelCopy.showRecent)
+    .help("\(CommandPanelCopy.recent) (⌘Y)")
+    .accessibilityLabel(CommandPanelCopy.recent)
     .accessibilityHint("Key: Command Y")
     .accessibilityIdentifier(CommandPanelAction.recent.controlID)
     .hitTestAnchor(CommandPanelAction.recent.controlID)
@@ -104,7 +104,7 @@ struct CommandRecentList: View {
       RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Colors.listBorder)
     }
     .accessibilityElement(children: .contain)
-    .accessibilityLabel(CommandPanelCopy.showRecent)
+    .accessibilityLabel(CommandPanelCopy.recent)
   }
 
   private func message(_ text: String, _ color: Color) -> some View {

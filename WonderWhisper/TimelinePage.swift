@@ -24,7 +24,9 @@ struct TimelinePage: View {
   private func confirmation(for entry: HistoryEntry) -> RecordDeleteConfirmation {
     RecordDeleteConfirmation(
       .entry, recordsSyncEnabled: vm.recordsSyncEnabled,
-      isImported: history.isImported(entry)
+      isImported: history.isImported(entry),
+      hasCommandSession: entry.kind == .command && !history.isImported(entry)
+        && CommandSessionFiles(historyDirectory: history.historyDirectory).has(entry: entry.id)
     )
   }
 
