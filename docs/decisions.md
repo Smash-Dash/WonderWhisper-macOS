@@ -13,6 +13,8 @@ in [spec.md](spec.md).
 | Results are compared by their weighted median, and an earlier provider keeps its place until another is over 25% quicker | The mean; always the quickest one | One stall must not turn the order over, and small differences would change the provider, and lose its prompt cache, every time. A provider that turned slow is left after 2 or 3 slow answers and tried again later. |
 | A result is a time for a typical answer with a weight, whatever it came from | Only finished cleanups | Another sign of a provider's speed can be added without a change to the ordering. |
 | A lost race, silence and being passed over count against the provider that was asked | Count answers only | The slowest requests are the ones that never give an answer of their own. |
+| The time this Mac took to read an answer that had arrived is left out of a result | Count what the user waited | A busy Mac would push the quickest provider down. |
+| No test request to find the quickest provider while the user speaks | Send one to each provider | Over 89 rounds its time said nothing about the next request (rank correlation -0.16 to 0.27), and choosing by it gave 487 / 849 ms (median / 90th percentile) against 467 / 608 for Morph first. |
 | Results are kept in memory | On disk | They are worth nothing after an hour. |
 | Fallbacks stay on for the list | `provider.only` | A provider that is down or gone is passed over, so an old list never costs a dictation. |
 | A list belongs to one exact revision. The `~…-latest` alias has the list of the revision it stood for when it was measured | Lists for a model family | Another revision runs on other machines. When the alias moves on, the list still only orders, and is to be measured again. |
