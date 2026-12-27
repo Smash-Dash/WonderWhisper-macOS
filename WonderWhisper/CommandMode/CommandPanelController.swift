@@ -20,7 +20,7 @@ final class CommandPanelController: CommandPanelPresenting {
   /// Has VoiceOver say something.
   private let announce: @MainActor (String, NSPanel) -> Void
   let window = CommandPanelWindow()
-  private var clickMonitor: Any?
+  private let clicks: CommandAppClicks
   private var announced: CommandSession.State?
   private var shownSession: Int?
   private var cancellables: Set<AnyCancellable> = []
@@ -32,7 +32,8 @@ final class CommandPanelController: CommandPanelPresenting {
     makeKey: @escaping (NSPanel) -> Void = { $0.makeKey() },
     announce: @escaping @MainActor (String, NSPanel) -> Void = {
       CommandPanelController.announce($0, in: $1)
-    }
+    },
+    clicks: CommandAppClicks? = nil
   ) {
     self.commandMode = commandMode
     self.shortcut = shortcut
@@ -40,6 +41,7 @@ final class CommandPanelController: CommandPanelPresenting {
     self.orderFront = orderFront
     self.makeKey = makeKey
     self.announce = announce
+    self.clicks = clicks ?? CommandAppClicks()
     window.onAction = { [weak self] in self?.perform($0) }
     commandMode.panel = self
     heard.sink { [weak commandMode] in commandMode?.hear($0) }.store(in: &cancellables)
@@ -83,7 +85,7 @@ final class CommandPanelController: CommandPanelPresenting {
   }
 
   func hide() {
-    stopWatchingClicks()
+    clicks.stop()
     window.orderOut(nil)
   }
 
@@ -122,7 +124,7 @@ final class CommandPanelController: CommandPanelPresenting {
     if window.isVisible, commandMode.session?.asksForPlace == true {
       watchClicks()
     } else {
-      stopWatchingClicks()
+      clicks.stop()
     }
     guard state != announced else { return }
     announced = state
@@ -155,21 +157,15 @@ final class CommandPanelController: CommandPanelPresenting {
   }
 
   /// While the panel asks for a place, a click into another app is the answer. The keyboard then
-  /// comes back here, so that Return pastes there.
+  /// comes back here, so that Return pastes there. Return pressed before that does it too.
   private func watchClicks() {
-    guard clickMonitor == nil, !AppConfig.runsHeadless else { return }
-    clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
-      Task { @MainActor in
-        try? await Task.sleep(nanoseconds: 150_000_000)
-        guard let self, self.clickMonitor != nil else { return }
-        self.takeKeyboard()
+    clicks.start(
+      onSettled: { [weak self] in self?.takeKeyboard() },
+      onReturn: { [weak self] in
+        self?.takeKeyboard()
+        self?.perform(.paste)
       }
-    }
-  }
-
-  private func stopWatchingClicks() {
-    if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
-    clickMonitor = nil
+    )
   }
 
   // MARK: - Place on screen

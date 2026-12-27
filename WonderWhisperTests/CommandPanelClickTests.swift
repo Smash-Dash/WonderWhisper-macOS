@@ -21,6 +21,7 @@ struct CommandPanelClickTests {
   @MainActor
   private final class Announcements {
     var said: [String] = []
+    var keyboardTaken = 0
   }
 
   @MainActor
@@ -28,9 +29,11 @@ struct CommandPanelClickTests {
     let fixture = CommandModeFixture()
     let panel: CommandPanelController
     var cancelled = 0
+    /// How often the panel asked for the keyboard.
+    var keyboardTaken: Int { announcements.keyboardTaken }
     private let announcements: Announcements
 
-    init() {
+    init(clicks: CommandAppClicks? = nil) {
       let announcements = Announcements()
       self.announcements = announcements
       panel = CommandPanelController(
@@ -43,8 +46,9 @@ struct CommandPanelClickTests {
           (window as? CommandPanelWindow)?.takesKeyboard = false
           window.orderFrontRegardless()
         },
-        makeKey: { _ in },
-        announce: { message, _ in announcements.said.append(message) }
+        makeKey: { _ in announcements.keyboardTaken += 1 },
+        announce: { message, _ in announcements.said.append(message) },
+        clicks: clicks
       )
       fixture.controller.cancelRecording = { [weak self] in
         self?.cancelled += 1
@@ -195,6 +199,41 @@ struct CommandPanelClickTests {
     try await stage.click(.paste)
     await stage.fixture.reach(.pasted(confirmed: true))
     #expect(stage.fixture.world.inserted == ["One."])
+  }
+
+  /// While the panel asks for a place the person selects it in the app: the keyboard stays there
+  /// until they are done, and Return pastes at any moment.
+  @Test func theKeyboardWaitsForTheSelectionInTheApp() async throws {
+    for isReturnFirst in [false, true] {
+      let desk = CommandAppClicksDesk()
+      let stage = Stage(clicks: desk.clicks)
+      defer { stage.close() }
+      await stage.ready("One.")
+      let before = stage.keyboardTaken
+      desk.click()
+      desk.pass(2)
+      #expect(stage.keyboardTaken == before && !desk.isReturnClaimed, "No place is asked for")
+      stage.fixture.world.title = "random"
+      stage.press(kVK_Return)
+      await stage.fixture.wait("refusal") { stage.session?.placeMismatch == .otherTitle }
+      await stage.settle()
+      let taken = stage.keyboardTaken
+      desk.click(times: 3, every: 0.3)
+      #expect(stage.keyboardTaken == taken)
+      if isReturnFirst {
+        desk.pressReturn()
+      } else {
+        desk.pass(CommandAppClicksDesk.interval)
+        #expect(stage.keyboardTaken == taken + 1)
+        #expect(!desk.isReturnClaimed)
+        stage.press(kVK_Return)
+      }
+      await stage.fixture.reach(.pasted(confirmed: true))
+      #expect(stage.fixture.world.inserted == ["One."])
+      desk.pass(2)
+      #expect(stage.keyboardTaken == taken + 1)
+      #expect(!desk.isReturnClaimed)
+    }
   }
 
   @Test func anotherDraftByClickAndByKey() async throws {
