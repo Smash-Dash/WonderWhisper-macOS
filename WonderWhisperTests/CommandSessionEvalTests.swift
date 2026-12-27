@@ -4,7 +4,8 @@ import Testing
 
 /// The scripted Command Mode sessions. The first tests check the script itself with canned
 /// answers. The live one asks real models, costs money and only runs through
-/// `Scripts/eval-command-mode.sh`, with a key from the environment.
+/// `Scripts/eval-command-mode.sh`, which hands the key over through a named pipe: xcodebuild
+/// writes the environment of the tests into the result bundle.
 struct CommandSessionEvalTests {
   private typealias Eval = CommandSessionEval
 
@@ -12,6 +13,16 @@ struct CommandSessionEvalTests {
     let value = ProcessInfo.processInfo.environment[name]?
       .trimmingCharacters(in: .whitespacesAndNewlines)
     return value?.isEmpty == false ? value : nil
+  }
+
+  /// Waits until the script writes. The key is in the memory of this process only.
+  private static func key(from pipe: String) throws -> String {
+    let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: pipe))
+    defer { try? file.close() }
+    let key = String(decoding: try file.readToEnd() ?? Data(), as: UTF8.self)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    try #require(!key.isEmpty, "No key came through the pipe")
+    return key
   }
 
   private static let isLive = value("WW_COMMAND_EVAL") == "1"
@@ -116,11 +127,24 @@ struct CommandSessionEvalTests {
     #expect(turns.first?.failedChecks == ["lacks Pelican, look up"])
   }
 
+  @Test func theKeyComesThroughAPipe() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let pipe = folder.appendingPathComponent("key").path
+    try #require(mkfifo(pipe, 0o600) == 0)
+    // Each end waits for the other one to open the pipe.
+    Thread.detachNewThread {
+      let writer = FileHandle(forWritingAtPath: pipe)
+      try? writer?.write(contentsOf: Data("made-up key\n".utf8))
+      try? writer?.close()
+    }
+    #expect(try Self.key(from: pipe) == "made-up key")
+  }
+
   @Test(.enabled(if: isLive), .timeLimit(.minutes(60)))
   func runsTheScriptedSessionsAgainstRealModels() async throws {
-    let key = try #require(
-      Self.value("OPENROUTER_API_KEY"), "OPENROUTER_API_KEY is not set in the environment"
-    )
+    let key = try Self.key(from: try #require(Self.value("WW_COMMAND_EVAL_KEY_PIPE")))
     let folder = URL(fileURLWithPath: try #require(Self.value("WW_COMMAND_EVAL_OUT")))
     let runs = max(1, Self.value("WW_COMMAND_EVAL_RUNS").flatMap(Int.init) ?? 3)
     let models = (Self.value("WW_COMMAND_EVAL_MODELS") ?? CommandLLMSettings.defaultModel)

@@ -245,7 +245,9 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   what was said, written, read or searched for.
 - `Scripts/eval-command-mode.sh` runs the scripted sessions (`CommandSessionEvalCases`) against
   real models with `OPENROUTER_API_KEY` from the environment. It costs money and never runs in
-  `Scripts/check.sh`. Run it after changing the rules in `CommandPrompt`.
+  `Scripts/check.sh`. Run it after changing the rules in `CommandPrompt`. Never give a key to
+  xcodebuild (`TEST_RUNNER_…`): it writes the environment of the tests into the result bundle. The
+  script hands it over through a named pipe and searches what the run left behind.
 
 ### MCP Server
 A read-only MCP server for meetings (`MCP*.swift`, guide in `docs/mcp.md`), off by default,
