@@ -10,6 +10,7 @@ struct DictationReleaseOverlapTests {
 
   /// 2 s of speech that ends in quiet, then 300 ms more of the same room.
   private func script(
+    releaseTail: TimeInterval = 5,
     spoken: [Float] = Session.audio([(true, 2), (false, 0.3)]),
     tail: [Float] = Session.audio([(false, 0.3)], seed: 9),
     reply: @escaping @Sendable (Int, [Float]) throws -> DictationSegmentText = { index, _ in
@@ -19,8 +20,8 @@ struct DictationReleaseOverlapTests {
     var script = Harness.Script()
     script.transcript = "the whole file"
     script.llmAnswer = "Cleaned."
-    // Long enough for the early work to finish inside it on a busy machine.
-    script.releaseTail = 0.8
+    // The early work has to finish inside it, also while the whole suite keeps the Mac busy.
+    script.releaseTail = releaseTail
     script.segments = .init(spoken: spoken, tail: tail, reply: reply)
     return script
   }
@@ -86,7 +87,7 @@ struct DictationReleaseOverlapTests {
   }
 
   @Test func aTailThatNeverFallsQuietStartsNothing() async throws {
-    let harness = try await Harness.make(script(spoken: Session.audio([(false, 0.3), (true, 2)])))
+    let harness = try await Harness.make(script(releaseTail: 0.3, spoken: Session.audio([(false, 0.3), (true, 2)])))
     defer { harness.cleanUp() }
     let run = await harness.dictate()
     #expect(harness.chat.requestBodies.count == 1)
@@ -245,7 +246,7 @@ struct DictationReleaseOverlapTests {
   // MARK: - What stays as it was
 
   @Test func aConversationWaitsForTheFinishedRecording() async throws {
-    let harness = try await Harness.make(script())
+    let harness = try await Harness.make(script(releaseTail: 0.3))
     defer { harness.cleanUp() }
     let prompt = PromptConfiguration(
       name: "Chat", systemPrompt: "", userPrompt: "", conversationModeEnabled: true

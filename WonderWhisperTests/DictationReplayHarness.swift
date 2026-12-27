@@ -569,6 +569,7 @@ struct DictationReplayHarness {
     private let gate: BlockingGate?
     private var bodies: [Data] = []
     private var hosts: [String] = []
+    private var times: [TimeInterval] = []
 
     init(
       answer: String, status: Int, pace: Pace, delay: TimeInterval, ending: StreamEnding = .complete,
@@ -585,6 +586,8 @@ struct DictationReplayHarness {
     var url: URL { URL(string: "https://\(host)/api/v1/chat/completions") ?? URL(fileURLWithPath: "/") }
     var requestBodies: [Data] { lock.withLock { bodies } }
     var requestHosts: [String] { lock.withLock { hosts } }
+    /// When each request arrived (`DictationClock`).
+    var requestTimes: [TimeInterval] { lock.withLock { times } }
     func setAnswer(_ text: String) { lock.withLock { answer = text } }
 
     /// The user messages of every request, in order.
@@ -600,6 +603,7 @@ struct DictationReplayHarness {
       let (status, answer) = lock.withLock { () -> (Int, String) in
         bodies.append(body)
         hosts.append(request.url?.host ?? "")
+        times.append(DictationClock.now())
         return (self.status, self.answer)
       }
       pace.spend(delay)
