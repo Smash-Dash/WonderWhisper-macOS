@@ -138,7 +138,8 @@ struct CommandMemoryPageClickTests {
     try await withStage([record, Fixture.signOff]) { stage, model, _ in
       try await stage.choose(Copy.deleteMenu, in: ID.row(.menu, record.id))
       #expect(model.confirmation == .delete(record))
-      #expect(Copy.deleteMessage("x").contains("won’t learn the same wording again"))
+      #expect(Copy.deleteMessage("x", keepsDamagedFile: false)
+        .contains("won’t learn the same wording again"))
 
       // Nothing under the question takes a click while it is there.
       let row = try stage.frame(ID.row(.open, Fixture.signOff.id))
@@ -247,6 +248,38 @@ struct CommandMemoryPageClickTests {
       #expect(model.draftEffects.map(\.id) == [Fixture.signOff.id])
       try await stage.click(ID.cancel)
       #expect(model.editor == nil && model.memory.records.map(\.id) == [Fixture.signOff.id])
+    }
+  }
+
+  @Test func aLongTopicKeepsTheKeyboard() async throws {
+    try await withStage([Fixture.signOff]) { stage, model, _ in
+      try await stage.click(ID.add)
+      let short = try stage.frame(ID.topic)
+      try await stage.type(String(repeating: "a", count: 97), into: ID.topic)
+      #expect(model.draftProblem == nil || model.draftProblem == .topicTooLong)
+      #expect(try stage.frame(ID.topic).minX == short.minX, "typing moves nothing")
+      let editor = try #require(stage.window.firstResponder as? NSTextView)
+      editor.selectAll(nil)
+      editor.insertText("custom", replacementRange: editor.selectedRange())
+      await stage.settle()
+      #expect(model.draft.topic == "custom")
+    }
+  }
+
+  @Test func anUnfinishedMemoryWaitsWhileAnotherIsEdited() async throws {
+    let record = Fixture.mailDates
+    try await withStage([record]) { stage, model, _ in
+      try await stage.click(ID.add)
+      try await stage.type("Use short words", into: ID.statement)
+      try await stage.choose(Copy.edit, in: ID.row(.menu, record.id))
+      #expect(model.editor == .edit(record.id) && !stage.has(ID.statement))
+      try await stage.click(ID.cancel)
+      #expect(model.keepsDraft)
+      try await stage.click(ID.add)
+      #expect(model.editor == .add && model.draft.statement == "Use short words")
+      try await stage.click(ID.save)
+      await stage.until("added") { model.memory.records.count == 2 }
+      #expect(!model.keepsDraft && model.draft == CommandMemoryDraft())
     }
   }
 

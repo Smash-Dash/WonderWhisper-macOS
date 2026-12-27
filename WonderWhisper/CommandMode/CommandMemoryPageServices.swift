@@ -16,8 +16,8 @@ struct CommandMemoryPageServices {
   }
   /// Asks where to save the text and writes it. False when the person cancels.
   var export: (String) async throws -> Bool = CommandMemoryPageServices.saveMarkdown
-  /// Shows the damaged file that was set aside.
-  var showSetAside: () -> Void = CommandMemoryPageServices.revealSetAside
+  /// Shows the damaged files that were set aside.
+  var showSetAside: ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
 
   static let exportName = "Command Mode memory.md"
 
@@ -34,14 +34,5 @@ struct CommandMemoryPageServices {
     guard response == .OK, let url = panel.url else { return false }
     try Data(text.utf8).write(to: url, options: .atomic)
     return true
-  }
-
-  private static func revealSetAside() {
-    let folder = AppStoragePaths.appSupportRoot().appendingPathComponent("CommandMemory")
-    let files = (try? FileManager.default.contentsOfDirectory(
-      at: folder, includingPropertiesForKeys: nil
-    )) ?? []
-    let damaged = files.filter { $0.lastPathComponent.hasPrefix("unreadable-") }
-    NSWorkspace.shared.activateFileViewerSelecting(damaged.isEmpty ? [folder] : damaged)
   }
 }

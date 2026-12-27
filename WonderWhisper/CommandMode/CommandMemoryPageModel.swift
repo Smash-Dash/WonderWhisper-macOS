@@ -46,6 +46,8 @@ final class CommandMemoryPageModel {
   private(set) var confirmation: Confirmation?
   /// The question was answered and its deletion isn’t finished.
   private(set) var isConfirming = false
+  /// A damaged file was kept when the question was asked, so the question has to mention it.
+  private(set) var keepsDamagedFile = false
   private(set) var notice: Notice?
   private(set) var focusRequest: FocusRequest?
   /// The row the keyboard was on last, to go back to when a form or a question closes.
@@ -196,9 +198,13 @@ final class CommandMemoryPageModel {
     }
   }
 
+  func showSetAside() { services.showSetAside(library.store?.setAsideFiles ?? []) }
   func dismissSetAside() { library.hasSeenSetAside = true }
 
   func toggle(_ id: UUID) { openRow = openRow == id ? nil : id }
+
+  /// An unfinished new memory waits while something else is edited, until Add or Cancel.
+  var keepsDraft: Bool { editor != .add && draft != CommandMemoryDraft() }
 
   func startAdding() {
     clearEditor()
@@ -220,26 +226,32 @@ final class CommandMemoryPageModel {
     case .edit(let id), .use(let id): id
     case .add, nil: lastFocusedRow
     }
+    if editor == .add { draft = CommandMemoryDraft() }
     clearEditor()
     focus(row)
   }
 
-  /// Nothing typed stays behind, least of all the text of a memory that was deleted.
+  /// No edited text stays behind, least of all that of a memory that was deleted. A new memory
+  /// that is not finished does: only adding or cancelling it ends it.
   private func clearEditor() {
     editor = nil
     editBase = nil
     changedMeanwhile = nil
     editedText = ""
-    draft = CommandMemoryDraft()
   }
 
   func askToDelete(_ id: UUID) {
     guard let record = record(id) else { return report(.init(text: CommandMemoryCopy.missing)) }
     rememberOrder()
-    confirmation = .delete(record)
+    ask(.delete(record))
   }
 
-  func askToDeleteEverything() { confirmation = .everything }
+  func askToDeleteEverything() { ask(.everything) }
+
+  private func ask(_ question: Confirmation) {
+    keepsDamagedFile = library.store?.setAsideFiles.isEmpty == false
+    confirmation = question
+  }
 
   func cancelConfirmation() {
     guard !isConfirming else { return }
@@ -343,6 +355,7 @@ final class CommandMemoryPageModel {
       let (saved, id) = (draft, UUID())
       guard await submit(.say(saved.preference, saved.scope, id: id),
                          done: CommandMemoryCopy.added), draft == saved else { return }
+      draft = CommandMemoryDraft()
       clearEditor()
       focus(id)
     }
@@ -372,7 +385,8 @@ final class CommandMemoryPageModel {
       let change = CommandMemory.Change.edit(
         id, statement: record.preference.statement, scope: scope
       )
-      if await submit(change, done: CommandMemoryCopy.changed) { followRow() }
+      // The row goes to another group, so the keyboard goes there with it.
+      if await submit(change, done: CommandMemoryCopy.changed), editor == nil { focus(id) }
     }
   }
 
@@ -395,7 +409,7 @@ final class CommandMemoryPageModel {
         .say(record.preference, record.scope, id: id),
         done: CommandMemoryCopy.usedAsIs(hadExamples: !record.evidence.isEmpty)
       ) else { return }
-      if editor == .use(id) { closeEditor() } else { followRow() }
+      if editor == .use(id) { closeEditor() } else if editor == nil { focus(id) }
     }
   }
 
@@ -476,6 +490,7 @@ final class CommandMemoryPageModel {
     guard let store = library.store else { return }
     openRow = nil
     notice = nil
+    draft = CommandMemoryDraft()
     clearEditor()
     do {
       try await store.deleteEverything().value

@@ -76,11 +76,11 @@ struct CommandMemoryPage: View {
           .tracking(-0.56)
           .accessibilityAddTraits(.isHeader)
         Spacer(minLength: DesignTokens.Spacing.small)
-        Button(Copy.add) { model.startAdding() }
+        Button(model.keepsDraft ? Copy.continueAdding : Copy.add) { model.startAdding() }
           .buttonStyle(.outline)
           .disabled(!model.isUsable || model.editor == .add)
-          .help(Copy.addHelp)
-          .accessibilityLabel(Copy.addHelp)
+          .help(model.keepsDraft ? Copy.continueHelp : Copy.addHelp)
+          .accessibilityLabel(model.keepsDraft ? Copy.continueAdding : Copy.addHelp)
           .hitTestAnchor(ControlID.add)
         pageMenu
       }
@@ -149,7 +149,7 @@ struct CommandMemoryPage: View {
     switch model.status {
     case .setAside where model.showsSetAside:
       statusCard(Copy.setAside) {
-        Button(Copy.showInFinder) { model.services.showSetAside() }
+        Button(Copy.showInFinder) { model.showSetAside() }
           .hitTestAnchor(ControlID.showInFinder)
         Button(Copy.ok) { model.dismissSetAside() }
           .hitTestAnchor(ControlID.statusOK)
@@ -318,9 +318,9 @@ struct CommandMemoryPage: View {
           .fill(DesignTokens.Palette.raisedFill)
           .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
       }
-      .overlay(
-        RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous)
-          .strokeBorder(DesignTokens.Palette.outline, lineWidth: 0.5)
+      .surfaceOutline(
+        RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous),
+        DesignTokens.Palette.outline
       )
       .frame(maxWidth: 560)
       .padding(DesignTokens.Spacing.medium)
@@ -338,9 +338,19 @@ struct CommandMemoryPage: View {
           .accessibilityHidden(true)
         switch confirmation {
         case .delete(let record):
-          card(Copy.deleteTitle, Copy.deleteMessage(record.preference.statement), Copy.delete)
+          card(
+            Copy.deleteTitle,
+            Copy.deleteMessage(
+              record.preference.statement, keepsDamagedFile: model.keepsDamagedFile
+            ),
+            Copy.delete
+          )
         case .everything:
-          card(Copy.deleteEverythingTitle, Copy.deleteEverythingMessage, Copy.deleteEverything)
+          card(
+            Copy.deleteEverythingTitle,
+            Copy.deleteEverythingMessage(keepsDamagedFile: model.keepsDamagedFile),
+            Copy.deleteEverything
+          )
         }
       }
     }

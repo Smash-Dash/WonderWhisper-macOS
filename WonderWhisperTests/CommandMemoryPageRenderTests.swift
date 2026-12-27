@@ -149,6 +149,43 @@ struct CommandMemoryPageRenderTests {
   }
 
   @Test(.enabled(if: directory != nil))
+  func whatGoesAndWhatStays() async throws {
+    let records = try Fixture.filled()
+    let rows = (0..<255).map {
+      Fixture.said("Sample preference \($0 + 1)", topic: "sample \($0)", days: 20)
+    }
+    try await render("41-add-makes-room", rows + [try Fixture.candidate()]) { model in
+      model.startAdding()
+      model.draft.statement = "Use short words"
+    }
+    for (name, isEverything) in [("42-delete-damaged-file", false),
+                                 ("43-delete-everything-damaged-file", true)] {
+      try await render(name, file: "not JSON") { model in
+        model.dismissSetAside()
+        model.startAdding()
+        model.draft.statement = "Use short words"
+        await model.add()
+        guard let id = model.memory.records.first?.id else { return }
+        if isEverything { model.askToDeleteEverything() } else { model.askToDelete(id) }
+      }
+    }
+    try await render("44-continue-adding", records) { model in
+      model.startAdding()
+      model.draft.statement = "Use short words"
+      model.startEditing(records[2].id)
+    }
+    try await render("45-long-topic", records) { model in
+      model.startAdding()
+      model.draft.statement = "Use short words"
+      model.draft.topic = String(repeating: "a long topic ", count: 9)
+    }
+    try await render("46-save-failed", records) { model in
+      gate?.failure = .fileWriteNoPermission
+      await model.togglePin(records[2].id)
+    }
+  }
+
+  @Test(.enabled(if: directory != nil))
   func staleAndFailedErase() async throws {
     for (name, status) in [("21-stale", CommandMemoryStore.LoadStatus.stale),
                            ("22-erase-failed", .eraseFailed)] {

@@ -233,6 +233,10 @@ What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.
   `reconcile()` handles a memory that changed or went while an editor or a question is about it;
   what the user typed is never lost to it and never overwrites it unseen.
 - `CommandMemory.sideEffects` applies a change to a copy to show what it does to other memories.
+- Draw the line around anything with controls in it with `surfaceOutline`. A `strokeBorder` overlay
+  takes the clicks at some heights on macOS 26 only, so tests on macOS 27 don't notice.
+- A set-aside file (`setAsideFiles`) holds memories that are not in the store. Only Delete
+  Everything may remove it.
 - Tests: `CommandMemoryFixture` writes made-up memories to a scratch folder, `CommandMemoryStage`
   drives the page off screen, `SaveGate` holds a save or makes it fail; `MenuCatcher` and
   `PopoverCatcher` keep menus and popovers from opening. Suites that focus a SwiftUI text field

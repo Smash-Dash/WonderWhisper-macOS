@@ -232,9 +232,7 @@ private struct RowSurface: ViewModifier {
       .padding(isOpen ? CommandMemoryPage.Layout.cardPadding : 0)
       .padding(.vertical, isOpen ? 0 : DesignTokens.Spacing.small)
       .background(isOpen ? DesignTokens.Palette.cardFill : .clear, in: shape)
-      .overlay {
-        if isOpen { shape.strokeBorder(DesignTokens.Palette.separator, lineWidth: 0.5) }
-      }
+      .surfaceOutline(shape, isOpen ? DesignTokens.Palette.separator : .clear)
       .overlay(alignment: .top) {
         if !isOpen { Rectangle().fill(DesignTokens.Palette.separator).frame(height: 0.5) }
       }
@@ -243,6 +241,7 @@ private struct RowSurface: ViewModifier {
           shape.strokeBorder(DesignTokens.Palette.sidebarSymbol, lineWidth: 1.5)
             .padding(.horizontal, isOpen ? 0 : -DesignTokens.Spacing.xSmall)
             .padding(.vertical, isOpen ? 0 : 2)
+            .allowsHitTesting(false)
         }
       }
       .padding(.vertical, isOpen ? 6 : 0)

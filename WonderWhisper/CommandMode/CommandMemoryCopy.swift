@@ -23,6 +23,8 @@ enum CommandMemoryCopy {
   // Actions
   static let add = "Add"
   static let addHelp = "Add a memory"
+  static let continueAdding = "Continue Adding"
+  static let continueHelp = "Go back to the memory you were adding"
   static let pageMenu = "More memory options"
   static let export = "Export as Markdown…"
   static let deleteEverythingMenu = "Delete Everything…"
@@ -83,10 +85,11 @@ enum CommandMemoryCopy {
     count == 1 ? "This replaces:" : "This replaces \(count) memories:"
   }
 
+  static let makesRoom = "Memory is full. This will be deleted to make room:"
   static let alsoChanges = "This also changes:"
   static func detail(of effect: CommandMemory.SideEffect, appName: (String) -> String) -> String? {
     switch effect.kind {
-    case .replaced: return nil
+    case .replaced, .makesRoom: return nil
     case .usedEverywhere:
       guard case .app(let id) = effect.record.scope else { return nil }
       return "Will be used everywhere, not only in \(appName(id))"
@@ -114,14 +117,21 @@ enum CommandMemoryCopy {
 
   // Confirmations
   static let deleteTitle = "Delete this memory?"
-  static func deleteMessage(_ statement: String) -> String {
+  static func deleteMessage(_ statement: String, keepsDamagedFile: Bool) -> String {
     "This deletes \(quoted(short(statement))) and its examples. Command Mode won’t learn the same "
       + "wording again for this type of memory. You can still add it yourself. You can’t undo this."
+      + (keepsDamagedFile
+        ? "\n\nCommand Mode also kept a damaged memory file, and this text may still be in it. "
+          + "Delete Everything removes that file too."
+        : "")
   }
   static let deleteEverythingTitle = "Delete everything Command Mode remembers?"
-  static let deleteEverythingMessage = "This deletes all memories and their examples. "
-    + "Command Mode can learn previously deleted preferences again. Your History stays. "
-    + "You can’t undo this."
+  static func deleteEverythingMessage(keepsDamagedFile: Bool) -> String {
+    "This deletes all memories and their examples. "
+      + (keepsDamagedFile ? "It also deletes the damaged memory file that was kept. " : "")
+      + "Command Mode can learn previously deleted preferences again. Your History stays. "
+      + "You can’t undo this."
+  }
   static let deleteEverything = "Delete Everything"
 
   // Notices
@@ -140,7 +150,8 @@ enum CommandMemoryCopy {
   static let invalid = "Couldn’t save this text. Shorten it, then try again."
   static let full = "Memory is full. Delete a memory you don’t need, then try again."
   static let missing = "This memory is no longer here."
-  static let saveFailed = "Couldn’t save that. Check that your Mac has free space, then try again."
+  static let saveFailed = "Couldn’t save that. Check that your Mac has free space and that "
+    + "WonderWhisper can write to its folder, then try again."
   static let changedElsewhere = "Your memories changed elsewhere. Check the list and try again."
   static func occupied(by statement: String?, in place: String?) -> String {
     let what = statement.map { quoted(short($0)) } ?? "Another memory"

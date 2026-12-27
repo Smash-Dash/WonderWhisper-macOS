@@ -367,14 +367,30 @@ extension CommandMemoryStoreTests {
     _ = try await store.submit(.say(phrase, .everywhere)).value
     let stale = await CommandMemoryStore(supportRoot: root)
     let id = try #require(stale.memory.records.first?.id)
-    let saved = directory.appendingPathComponent("unreadable-damaged.json")
-    try Data(phrase.statement.utf8).write(to: saved)
     _ = try await store.submit(.delete(id)).value
-    #expect(!files.fileExists(atPath: saved.path))
     await #expect(throws: CocoaError.self) { _ = try await stale.submit(.say(other, .everywhere)).value }
     for item in try contents() {
       #expect(try !String(contentsOf: item, encoding: .utf8).contains(phrase.statement))
     }
+  }
+
+  /// A damaged file can hold other text that the user can still recover.
+  @Test func onlyDeleteEverythingRemovesADamagedFile() async throws {
+    defer { try? files.removeItem(at: root) }
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    let damaged = Data("not JSON, but still readable".utf8)
+    try damaged.write(to: file)
+    let store = await CommandMemoryStore(supportRoot: root)
+    let kept = try #require(store.setAsideFiles.first)
+    _ = try await store.submit(.say(phrase, .everywhere)).value
+    let id = try #require(store.memory.records.first?.id)
+    #expect(try await store.submit(.delete(id)).value.changeID != nil)
+    #expect(try Data(contentsOf: kept) == damaged)
+
+    let next = await CommandMemoryStore(supportRoot: root)
+    #expect(next.loadStatus == .ready && next.setAsideFiles.count == 1, "known after a restart")
+    try await next.deleteEverything().value
+    #expect(next.setAsideFiles.isEmpty && !files.fileExists(atPath: directory.path))
   }
 
   @Test func failedEraseDisablesStaleWritesAndRefusesSymlink() async throws {

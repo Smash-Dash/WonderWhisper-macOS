@@ -69,6 +69,53 @@ struct CommandMemoryPageKeyboardTests {
     }
   }
 
+  @Test func noKeyWorksBehindAQuestion() async throws {
+    let candidate = try Fixture.candidate()
+    let records = [Fixture.signOff, candidate, try Fixture.fullStops()]
+    try await withStage(records) { stage, model in
+      let before = model.memory
+      model.show(candidate.id)
+      await stage.settle()
+      await stage.press(.escape)
+      for isEverything in [false, true] {
+        if isEverything { model.askToDeleteEverything() } else { model.askToDelete(candidate.id) }
+        await stage.settle()
+        let question = model.confirmation
+        // Not the window itself: from there the arrows go to the sidebar.
+        #expect(stage.window.firstResponder !== stage.window, "the question has the keyboard")
+        for key in [CommandMemoryStage.Key.character("u"), .character("p"), .character("e"),
+                    .returnKey, .up, .down] {
+          await stage.press(key)
+        }
+        #expect(model.memory == before && model.confirmation == question)
+        #expect(model.openRow == nil && model.editor == nil)
+        await stage.press(.escape)
+        #expect(model.confirmation == nil, "the first Escape cancels")
+      }
+      #expect(model.memory == before)
+    }
+  }
+
+  @Test func theKeyboardFollowsARowToItsNewGroup() async throws {
+    let candidate = try Fixture.candidate()
+    try await withStage([Fixture.signOff, Fixture.mailDates, candidate]) { stage, model in
+      model.show(candidate.id)
+      await stage.settle()
+      await stage.press(.character("u"))
+      await stage.until("in use") { model.record(candidate.id)?.status == .active }
+      await stage.press(.up)
+      await stage.press(.character("p"))
+      await stage.until("pinned the row above") {
+        model.record(Fixture.mailDates.id)?.pinned == true
+      }
+      // By mouse too, although the keyboard was on another row.
+      try await stage.choose(Copy.useEverywhere, in: ID.row(.menu, candidate.id))
+      await stage.until("everywhere") { model.record(candidate.id)?.scope == .everywhere }
+      await stage.press(.character("p"))
+      await stage.until("pinned") { model.record(candidate.id)?.pinned == true }
+    }
+  }
+
   @Test func useAgainAndUndoHaveKeys() async throws {
     let record = try Fixture.suspended()
     try await withStage([record]) { stage, model in

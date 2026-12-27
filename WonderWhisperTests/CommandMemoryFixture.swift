@@ -52,7 +52,7 @@ final class CommandMemoryFixture {
         if answer { self?.exports.append(text) }
         return answer
       },
-      showSetAside: { [weak self] in self?.reveals += 1 }
+      showSetAside: { [weak self] in self?.reveals += $0.count }
     )
   }
 

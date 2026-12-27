@@ -327,4 +327,65 @@ struct CommandMemoryPageChangeTests {
     await model.add()
     #expect(model.record(greeting.id)?.scope == .everywhere)
   }
+
+  @Test func useNowShowsAMemoryThatBecomesADefault() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let greeting = try Fixture.greeting()
+    let candidate = try Fixture.learnt(
+      greeting.preference.statement, topic: "greeting", in: .app(Fixture.notes),
+      status: .candidate, votes: [(2, Fixture.notes, "Start with “Hi”")]
+    )
+    let formal = Fixture.said("Start with “Dear”", topic: "greeting", in: .app(Fixture.notes))
+    let model = try await fixture.model([greeting, candidate, formal])
+    await model.useAsIs(candidate.id)
+    #expect(model.editor == .use(candidate.id), "asks first")
+    let effects = model.effects(ofUsing: candidate)
+    #expect(effects.first { $0.id == formal.id }?.kind == .replaced)
+    #expect(effects.first { $0.id == greeting.id }?.kind == .usedEverywhere)
+    #expect(effects.count == 2)
+    await model.useAsIs(candidate.id)
+    #expect(model.record(greeting.id)?.scope == .everywhere && model.record(formal.id) == nil)
+  }
+
+  @Test func addNamesTheMemoryThatGoesWhenAllAreTaken() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let candidate = try Fixture.candidate()
+    let rows = (0..<255).map { Fixture.said("Sample preference \($0)", topic: "sample \($0)") }
+    let model = try await fixture.model(rows + [candidate])
+    model.startAdding()
+    model.draft.statement = "One more"
+    let effect = try #require(model.draftEffects.first)
+    #expect(effect.record == candidate && effect.kind == .makesRoom)
+    #expect(model.draftEffects.count == 1)
+    await model.add()
+    #expect(model.record(candidate.id) == nil && model.memory.records.count == 256)
+    // One that takes the place of another needs no room.
+    model.startAdding()
+    model.draft = CommandMemoryDraft(statement: "Another sample", topic: "sample 3")
+    #expect(model.draftEffects.map(\.kind) == [.replaced])
+  }
+
+  @Test func theQuestionMentionsADamagedFileThatWasKept() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try Data("not JSON".utf8).write(to: fixture.file)
+    let model = try await fixture.model()
+    model.startAdding()
+    model.draft.statement = "Use short words"
+    await model.add()
+    let id = try #require(model.memory.records.first?.id)
+    model.askToDelete(id)
+    #expect(model.keepsDamagedFile)
+    #expect(Copy.deleteMessage("x", keepsDamagedFile: true).contains("may still be in it"))
+    await model.confirm()
+    #expect(model.record(id) == nil && model.library.store?.setAsideFiles.count == 1)
+    model.askToDeleteEverything()
+    #expect(model.keepsDamagedFile)
+    await model.confirm()
+    #expect(model.library.store?.setAsideFiles.isEmpty == true)
+    model.askToDeleteEverything()
+    #expect(!model.keepsDamagedFile)
+  }
 }

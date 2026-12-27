@@ -155,8 +155,9 @@ struct CommandMemoryPageModelTests {
   @Test func wordingHasNoEmDashes() {
     let texts = [
       Copy.subtitle, Copy.learningOn, Copy.learningOff, Copy.learningInfo, Copy.setAside,
-      Copy.unavailable, Copy.stale, Copy.eraseFailed, Copy.deleteEverythingMessage,
-      Copy.deleteMessage("x"), Copy.emptyMessage(learns: true), Copy.emptyMessage(learns: false),
+      Copy.unavailable, Copy.stale, Copy.eraseFailed, Copy.makesRoom,
+      Copy.deleteEverythingMessage(keepsDamagedFile: true),
+      Copy.deleteMessage("x", keepsDamagedFile: true), Copy.emptyMessage(learns: true), Copy.emptyMessage(learns: false),
       Copy.changedElsewhere, Copy.saveFailed, Copy.full, Copy.occupied(by: nil, in: nil),
       Copy.changedMeanwhile, Copy.topicInfo, Copy.useHint(hasExamples: true)
     ]

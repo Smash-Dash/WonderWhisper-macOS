@@ -26,6 +26,10 @@ final class CommandMemoryStore {
     await read(at: date, calendar: calendar)
   }
 
+  /// Damaged files kept for the user to recover, also from earlier launches. Only Delete
+  /// Everything removes them, so a deleted memory's text can still be in one.
+  var setAsideFiles: [URL] { files.setAsideFiles() }
+
   /// A reload replaces both the visible snapshot and the revision used for the next save.
   func reload(at date: Date = Date(), calendar: Calendar = .current) -> Task<LoadStatus, Error> {
     enqueue {
@@ -55,11 +59,7 @@ final class CommandMemoryStore {
       var next = self.memory
       let result = next.apply(change, at: date, calendar: calendar)
       let changed = next != self.memory
-      if changed {
-        let deleting: Bool
-        if case .delete = change { deleting = result.changeID != nil } else { deleting = false }
-        try await self.save(next, deleting: deleting)
-      }
+      if changed { try await self.save(next) }
       switch change {
       case .say, .edit:
         if let id = result.changeID { self.previous = (id, self.memory) }
@@ -102,9 +102,9 @@ final class CommandMemoryStore {
     }
   }
 
-  private func save(_ next: CommandMemory, deleting: Bool = false) async throws {
+  private func save(_ next: CommandMemory) async throws {
     do {
-      try await files.save(next, deleting: deleting)
+      try await files.save(next)
     } catch CocoaError.fileWriteFileExists {
       // Another writer may have deleted text. Stop using the stale copy immediately.
       previous = nil
@@ -147,11 +147,20 @@ private actor CommandMemoryFiles {
     self.beforeReplace = beforeReplace
   }
 
-  private var directory: URL {
+  private nonisolated var directory: URL {
     (supportRoot ?? AppStoragePaths.appSupportRoot()).appendingPathComponent("CommandMemory")
   }
 
   private var file: URL { directory.appendingPathComponent("memory.json") }
+
+  static let setAsidePrefix = "unreadable-"
+
+  nonisolated func setAsideFiles() -> [URL] {
+    let files = try? FileManager.default.contentsOfDirectory(
+      at: directory, includingPropertiesForKeys: nil
+    )
+    return (files ?? []).filter { $0.lastPathComponent.hasPrefix(Self.setAsidePrefix) }
+  }
 
   private func lock() throws -> Int32 {
     try fm.createDirectory(at: directory, withIntermediateDirectories: true,
@@ -207,7 +216,9 @@ private actor CommandMemoryFiles {
         revision = SHA256.hash(data: data)
         return (value, .ready)
       }
-      try fm.moveItem(at: file, to: directory.appendingPathComponent("unreadable-\(UUID()).json"))
+      try fm.moveItem(
+        at: file, to: directory.appendingPathComponent("\(Self.setAsidePrefix)\(UUID()).json")
+      )
       return (CommandMemory(), .setAside)
     } catch {
       return (CommandMemory(), .unavailable)
@@ -221,7 +232,7 @@ private actor CommandMemoryFiles {
     }
   }
 
-  func save(_ memory: CommandMemory, deleting: Bool = false) async throws {
+  func save(_ memory: CommandMemory) async throws {
     guard memory.isValid else { throw CocoaError(.fileWriteUnknown) }
     let lockFD = try await writeLock()
     defer { close(lockFD) }
@@ -238,7 +249,6 @@ private actor CommandMemoryFiles {
     try handle.close()
     try await beforeReplace()
     try checkRevision()
-    if deleting { try removeCopies(prefix: "unreadable-") }
     guard rename(pending.path, file.path) == 0 else {
       throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
