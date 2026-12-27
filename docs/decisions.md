@@ -3,6 +3,33 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-28: A fast, steady provider for the cleanup of a dictation (issue #242)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| A measured model has a short list of its quickest providers, sent as `provider.order` | OpenRouter's `sort: latency` | The sort drew 14 different offers in 168 requests. Whole answers took 558 ms at the median and 1,105 at the 90th percentile. |
+| DeepSeek V4.1 Flash 1214 starts with Morph, Particle AI and Wafer, each in its fast tier | Fireworks ultrafast first; the bare provider names | 449, 486 and 512 ms at the median, 695, 862 and 794 at the 90th percentile, 120 made-up dictations each, with the same text quality. A bare name is a provider's slower standard offer. One night's 26 minutes: to be checked again in the daytime. |
+| The order changes with what this Mac saw lately: the last 4 results of each provider, halved every 20 minutes, against the measured time | A list that never changes | The gateway moves on when a provider fails, not when it is slow. Fireworks was the quickest and ten minutes later took more than twice as long, once 38.9 s. |
+| Results are compared by their weighted median, and an earlier provider keeps its place until another is over 25% quicker | The mean; always the quickest one | One stall must not turn the order over, and small differences would change the provider, and lose its prompt cache, every time. A provider that turned slow is left after 2 or 3 slow answers and tried again later. |
+| A result is a time for a typical answer with a weight, whatever it came from | Only finished cleanups | Another sign of a provider's speed can be added without a change to the ordering. |
+| A lost race, silence and being passed over count against the provider that was asked | Count answers only | The slowest requests are the ones that never give an answer of their own. |
+| Results are kept in memory | On disk | They are worth nothing after an hour. |
+| Fallbacks stay on for the list | `provider.only` | A provider that is down or gone is passed over, so an old list never costs a dictation. |
+| A list belongs to one exact revision. The `~…-latest` alias has the list of the revision it stood for when it was measured | Lists for a model family | Another revision runs on other machines. When the alias moves on, the list still only orders, and is to be measured again. |
+| No other model has a list yet | Lists from the first pass | It had 9 answers per provider, too few to rank them. |
+| The list is for Auto and Latency at any length. An explicit Throughput keeps its sort, and a model without a list is asked for as before | Replace every routing | Throughput is the user's own choice. The listed providers are the quickest for long dictations too. |
+| A list the gateway refuses (400, 403, 404 before any token) is dropped until the app is opened again, and the same dictation is sent as before | Fail; remember for good | An account can forbid a fast tier, and OpenRouter then refuses the whole request. |
+| With a list, the second request goes to another provider after 550 ms without a first token, always | A delay measured from past answers; the same request again; two requests every time | A measured delay grows with the slowness it is there for. The same request often meets the same slow provider. Two every time gained under 30 ms for twice the price. There is still one at most, and `[LLMHedge]` counts them. |
+| A provider the user chooses is the only one (`provider.only`), for the second request, Reprocess, Compare Models and Beeper cleanup too. When it fails, the raw transcript is pasted | Prefer it and fall back to another | Whoever picks one provider may do so for where the text goes, and a dictation must not leave for another company unasked and unseen. Automatic is there for whoever wants the text cleaned up above all. The dictation itself is never lost. |
+| With a chosen provider the request asks for the standard price (`service_tier: default`) unless the choice is a fast tier | Leave the tier open | A bare name can stand for flex and priority offers too, and Settings showed one price. The measured list names its tiers and is sent as it was measured, without this field. |
+| The choice is kept per model and per Mac | One choice for all models; sync it | The names differ from model to model, and which model is used stays on each Mac. |
+| A chosen provider that is gone stays selected and Settings says so | Go back to automatic | The text would go somewhere else without being asked. |
+| `[LLMNet]` names the provider, reduced to letters, digits, `-`, `.` and `_`, 40 at most | Log what the gateway sends | The field comes from outside and must not carry anything else into the log. |
+| Reasoning stays off with `effort: none` | Another way to turn it off | No DeepSeek provider wrote a reasoning token in 2,331 answers. |
+| The default header and footer stay as they are | Two shorter versions | They saved no time that could be measured, and missed names and @mentions more often (9 of 40 mentions, now none). |
+| The answer is still taken at `finish_reason`, never at `</OUTPUT>` | Stop at the closing tag | The finish came 0.2 ms after the last text at the median and 17 ms at the 90th percentile (2,731 answers). A dictation can contain the tag, and a cut-off answer would look complete. |
+| No `session_id` | Send one, to stay with a provider that has the prompt cached | OpenRouter does not use it with `provider.order`. |
+
 ## 2026-12-27: Command Mode uses memory and earlier sessions (issue #227)
 
 | Choice | Rejected | Why |

@@ -23,11 +23,23 @@ struct StreamedCleanup {
 final class OpenRouterLLMProvider {
     private let client: OpenRouterHTTPClient
     private let routingPrefProvider: () -> String // returns "latency" or "throughput"
+    private let providerChoice: (String) -> String?
+    private let measuredProviders: MeasuredCleanupProviders
     private static let log = OSLog(subsystem: AppConfig.bundleIdentifier, category: "OpenRouterLLM")
 
-    init(client: OpenRouterHTTPClient, routingPrefProvider: @escaping () -> String = { AppConfig.defaults.string(forKey: "llm.openrouter.routing") ?? "latency" }) {
+    /// `providerChoice`: the one provider the user chose for a model, if any; every request this
+    /// provider makes with that model goes only there. Dictation passes it. `measuredProviders`:
+    /// the quick providers of known models, which a live dictation's cleanup asks for.
+    init(
+        client: OpenRouterHTTPClient,
+        routingPrefProvider: @escaping () -> String = { AppConfig.defaults.string(forKey: "llm.openrouter.routing") ?? "latency" },
+        providerChoice: @escaping (String) -> String? = { _ in nil },
+        measuredProviders: MeasuredCleanupProviders = .shared
+    ) {
         self.client = client
         self.routingPrefProvider = routingPrefProvider
+        self.providerChoice = providerChoice
+        self.measuredProviders = measuredProviders
     }
 
     struct ChatResponse: Decodable {
@@ -57,6 +69,12 @@ final class OpenRouterLLMProvider {
         let timeout: TimeInterval
         /// The cleanup message sent, set only for dictation cleanup (see `decodeContent`).
         let dictationInput: String?
+        /// Which providers `body` asks for.
+        var route = CleanupProviderRoute.routing
+        /// The second request when it goes to another provider; nil sends `body` again.
+        var hedgeBody: OpenRouterHTTPClient.ChatRequest?
+        /// The request without its provider list, for a gateway that turns the list down.
+        var bodyWithoutList: OpenRouterHTTPClient.ChatRequest?
     }
 
     /// `stripsThinkBlocks`: dictation cleanup, whose answer loses a reasoning model's leaked
@@ -86,9 +104,10 @@ final class OpenRouterLLMProvider {
             typed.append(.init(role: "user", text: userPrompt, attachment: nil))
         }
 
+        let preference = routingPrefProvider()
         let routing = dictation.map {
-            Self.dictationRouting(preference: routingPrefProvider(), transcriptWords: $0.transcriptWords)
-        } ?? routingPrefProvider()
+            Self.dictationRouting(preference: preference, transcriptWords: $0.transcriptWords)
+        } ?? preference
         let (provider, reasoning) = Self.gatewayRequestOptions(
             endpoint: endpoint,
             routingPref: routing,
@@ -103,6 +122,10 @@ final class OpenRouterLLMProvider {
             provider: provider,
             reasoning: reasoning
         )
+        let providerRoute = providerRoute(
+            for: settings.model, requestModel: route.requestModel, endpoint: endpoint, isLocal: isLocal,
+            preference: preference, isLiveDictation: dictation != nil
+        )
 
         // Use extended timeout for multimodal requests (image + text)
         // Image requests take longer due to base64 encoding and vision model processing
@@ -116,7 +139,7 @@ final class OpenRouterLLMProvider {
                effectiveTimeout,
                imageAttachment?.detail.rawValue ?? "none",
                settings.openRouterReasoning.rawValue,
-               provider?.sort ?? "auto")
+               providerRoute == .routing ? provider?.sort ?? "auto" : providerRoute.budgetKey)
 
         if hasImage, let imageData = imageAttachment?.data {
             let imageSizeKB = Double(imageData.count) / 1024.0
@@ -127,12 +150,34 @@ final class OpenRouterLLMProvider {
                    imageSizeKB,
                    base64Size)
         }
+        func asking(
+            _ options: OpenRouterHTTPClient.ChatRequest.ProviderOptions?
+        ) -> OpenRouterHTTPClient.ChatRequest? {
+            options.map { req.with(provider: $0, serviceTier: providerRoute.serviceTier) }
+        }
         return PreparedRequest(
             endpoint: endpoint,
-            body: req,
+            body: asking(providerRoute.options) ?? req,
             isLocal: isLocal,
             timeout: effectiveTimeout,
-            dictationInput: stripsThinkBlocks ? text + "\n" + userPrompt : nil
+            dictationInput: stripsThinkBlocks ? text + "\n" + userPrompt : nil,
+            route: providerRoute,
+            hedgeBody: asking(providerRoute.hedgeOptions),
+            bodyWithoutList: providerRoute.isMeasured ? req : nil
+        )
+    }
+
+    /// Provider routing is OpenRouter's own; no other gateway is sent any of it. The user's
+    /// choice holds for every request, the measured list only for a live dictation's cleanup.
+    private func providerRoute(
+        for model: String, requestModel: String, endpoint: URL, isLocal: Bool,
+        preference: String, isLiveDictation: Bool
+    ) -> CleanupProviderRoute {
+        guard endpoint.host != AppConfig.vercelGatewayChatCompletions.host, !isLocal else { return .routing }
+        return .resolve(
+            fixed: providerChoice(model),
+            measured: isLiveDictation ? measuredProviders.order(for: requestModel) : [],
+            preference: preference
         )
     }
 
@@ -180,7 +225,8 @@ final class OpenRouterLLMProvider {
     /// at once, or an error: a partial answer is never returned.
     ///
     /// `dictation` is set for dictation cleanup only: its transcript length decides the routing,
-    /// and leaked leading `<think>` blocks are dropped (see `prepare`). `deadlines` defaults to
+    /// a measured model asks for its quickest providers (`MeasuredCleanupProviders`), and leaked
+    /// leading `<think>` blocks are dropped (see `prepare`). `deadlines` defaults to
     /// `settings.timeout` as the longest silence and the measured hedge delay for this model.
     /// A local model server has no streaming path and answers as `process` does.
     func processStreamed(
@@ -210,18 +256,49 @@ final class OpenRouterLLMProvider {
         }
 
         let model = request.body.model
-        let streamed = await client.completeStreamedChat(
-            to: request.endpoint,
-            body: request.body,
-            deadlines: deadlines ?? Self.streamDeadlines(
-                timeout: request.timeout,
-                hedgeDelay: ChatFirstTokenBudget.hedgeDelay(url: request.endpoint, model: model)
+        func stream(_ route: CleanupProviderRoute, body: OpenRouterHTTPClient.ChatRequest) async -> StreamedChat {
+            await client.completeStreamedChat(
+                to: request.endpoint,
+                body: body,
+                hedgeBody: route == request.route ? request.hedgeBody : nil,
+                deadlines: deadlines ?? Self.streamDeadlines(
+                    timeout: request.timeout,
+                    hedgeDelay: route.hedgeDelay ?? ChatFirstTokenBudget.hedgeDelay(
+                        url: request.endpoint, model: model, route: route.budgetKey
+                    )
+                )
             )
-        )
+        }
+        var route = request.route
+        var streamed = await stream(route, body: request.body)
+        if case .measured(let asked) = route {
+            var characters = 0
+            var failure: Error?
+            switch streamed.result {
+            case .success(let text): characters = text.count
+            case .failure(let error): failure = error
+            }
+            measuredProviders.record(
+                streamed.report, failure: failure, characters: characters, asked: asked, model: model
+            )
+        }
+        if let plain = request.bodyWithoutList, streamed.report.firstToken == nil,
+           case .failure(let error) = streamed.result, MeasuredCleanupProviders.isRefusal(error) {
+            // Turned down for the providers it named, before any answer: sent as it would be
+            // without a list, and the list is left alone until the app is opened again.
+            route = .routing
+            streamed = await stream(route, body: plain)
+            if case .success = streamed.result {
+                measuredProviders.markRefused(model: model)
+            }
+        }
+        if dictation != nil { CleanupHedgeCount.shared.note(streamed.report) }
         switch streamed.result {
         case .success(let content):
             if let firstToken = streamed.report.requestFirstToken {
-                ChatFirstTokenBudget.record(firstToken, url: request.endpoint, model: model)
+                ChatFirstTokenBudget.record(
+                    firstToken, url: request.endpoint, model: model, route: route.budgetKey
+                )
             }
             os_log("LLM stream completed in %.2fs", log: OpenRouterLLMProvider.log, type: .debug,
                    Date().timeIntervalSince(startTime))

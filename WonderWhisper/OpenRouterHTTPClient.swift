@@ -171,7 +171,16 @@ struct OpenRouterHTTPClient {
                 }
             }
         }
-        struct ProviderOptions: Encodable { let sort: String }
+        /// OpenRouter's provider routing. `order` replaces its sorting, so the two are never sent
+        /// together. A slug may name a tier (`fireworks/ultrafast`), which also opts into it.
+        struct ProviderOptions: Encodable, Equatable {
+            var sort: String?
+            /// Tried in this order, then every other provider of the model.
+            var order: [String]?
+            /// No other provider is ever used.
+            var only: [String]?
+            var ignore: [String]?
+        }
         struct ReasoningOptions: Encodable {
             static let disabled = ReasoningOptions(effort: "none", enabled: nil, exclude: true)
 
@@ -204,6 +213,9 @@ struct OpenRouterHTTPClient {
         /// Left out of the JSON when nil: newer reasoning models reject any `temperature`.
         let temperature: Double?
         let provider: ProviderOptions?
+        /// `default` keeps a request off the flex and priority prices of a provider unless a
+        /// slug in `provider` names one. Left out of the JSON when nil.
+        let service_tier: String?
         let reasoning: ReasoningOptions?
         /// Only set for `streamChat`; left out of the JSON otherwise, so existing requests are
         /// unchanged.
@@ -216,6 +228,7 @@ struct OpenRouterHTTPClient {
             messages: [Message],
             temperature: Double?,
             provider: ProviderOptions?,
+            serviceTier: String? = nil,
             reasoning: ReasoningOptions? = nil,
             stream: Bool? = nil,
             tools: [ServerTool]? = nil
@@ -224,6 +237,7 @@ struct OpenRouterHTTPClient {
             self.messages = messages
             self.temperature = temperature
             self.provider = provider
+            self.service_tier = serviceTier
             self.reasoning = reasoning
             self.stream = stream
             self.tools = tools
@@ -235,6 +249,21 @@ struct OpenRouterHTTPClient {
                 messages: messages,
                 temperature: temperature,
                 provider: provider,
+                serviceTier: service_tier,
+                reasoning: reasoning,
+                stream: stream,
+                tools: tools
+            )
+        }
+
+        /// The same request to the providers in `provider`.
+        func with(provider: ProviderOptions, serviceTier: String?) -> ChatRequest {
+            ChatRequest(
+                model: model,
+                messages: messages,
+                temperature: temperature,
+                provider: provider,
+                serviceTier: serviceTier,
                 reasoning: reasoning,
                 stream: stream,
                 tools: tools
@@ -384,7 +413,7 @@ struct OpenRouterHTTPClient {
                     // Only the HTTP status is retried, before any text has been yielded.
                     let stream = try await openStream(to: url, body: body, timeout: timeout)
                     try await OpenRouterStreamParser.relay(stream.bytes.lines) {
-                        stream.firstToken.note()
+                        stream.mark.noteFirstToken()
                         continuation.yield($0)
                     }
                     // Remembered only once the answer without the field has finished.
@@ -398,28 +427,32 @@ struct OpenRouterHTTPClient {
         }
     }
 
-    /// An open streamed answer: its body, the mark for its first content token, and what to
+    /// An open streamed answer: its body, the mark for what its reader sees, and what to
     /// remember once it has finished.
     struct OpenedStream {
         let bytes: URLSession.AsyncBytes
-        let firstToken: ChatFirstTokenMark
+        let mark: ChatStreamMark
         /// Records the fields the model refused. Call once the answer is complete.
         let remember: @Sendable () -> Void
     }
 
     /// Sends `body` as a streaming request and returns its body once the status is a success,
-    /// after dropping any field the model refuses.
-    func openStream(to url: URL, body: ChatRequest, timeout: TimeInterval) async throws -> OpenedStream {
+    /// after dropping any field the model refuses. `isHedge` is given for a
+    /// dictation cleanup: its reader closes the mark when it stops, and the request is logged
+    /// only then.
+    func openStream(
+        to url: URL, body: ChatRequest, timeout: TimeInterval, isHedge: Bool? = nil
+    ) async throws -> OpenedStream {
         let streamingBody = body.with(temperature: body.temperature, stream: true)
         let sent = try await sendDroppingRejectedFields(try encoded(streamingBody, for: url)) { request in
-            try await sendStream(to: url, body: request, timeout: timeout)
+            try await sendStream(to: url, body: request, timeout: timeout, isHedge: isHedge)
         }
         let client = self
         let dropped = sent.dropped
         let model = body.model
         return OpenedStream(
             bytes: sent.response.bytes,
-            firstToken: sent.response.firstToken,
+            mark: sent.response.mark,
             remember: { client.remember(dropped, url: url, model: model) }
         )
     }
@@ -428,17 +461,21 @@ struct OpenRouterHTTPClient {
     private func sendStream(
         to url: URL,
         body: Data,
-        timeout: TimeInterval
-    ) async throws -> (bytes: URLSession.AsyncBytes, firstToken: ChatFirstTokenMark) {
+        timeout: TimeInterval,
+        isHedge: Bool?
+    ) async throws -> (bytes: URLSession.AsyncBytes, mark: ChatStreamMark) {
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         try setGatewayHeaders(on: &req, local: false)
         req.httpBody = body
-        let firstToken = ChatFirstTokenMark()
+        let mark = ChatStreamMark(isHedge: isHedge)
+        // Closed here only when nobody will read the answer.
+        var opened = false
+        defer { if !opened { mark.close() } }
         let metrics = OpenRouterMetricsCollector.delegate(
-            kind: .stream, url: url, local: false, sink: metricsSink, firstToken: firstToken
+            kind: .stream, url: url, local: false, sink: metricsSink, mark: mark
         )
         let (bytes, resp) = try await (customSession ?? Self.session).bytes(for: req, delegate: metrics)
         if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
@@ -453,7 +490,8 @@ struct OpenRouterHTTPClient {
                 body: OpenRouterStreamParser.errorMessage(in: data)
             )
         }
-        return (bytes, firstToken)
+        opened = true
+        return (bytes, mark)
     }
 
     struct TranscriptionRequest: Encodable {
@@ -563,6 +601,49 @@ enum OpenRouterStreamParser {
         }
         guard !text.isEmpty else { return .ignore }
         return .delta(text)
+    }
+
+    /// What a chunk says about the request besides its text.
+    struct Details: Equatable {
+        var provider: String?
+        var reasoningTokens: Int?
+        var cachedTokens: Int?
+    }
+
+    private struct DetailsChunk: Decodable {
+        struct Usage: Decodable {
+            struct Completion: Decodable { let reasoning_tokens: Int? }
+            struct Prompt: Decodable { let cached_tokens: Int? }
+            let completion_tokens_details: Completion?
+            let prompt_tokens_details: Prompt?
+        }
+        let provider: String?
+        let usage: Usage?
+    }
+
+    /// The provider and token counts in a stream line; nil when it has neither.
+    static func details(in line: String) -> Details? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("data:"), trimmed.contains("\"provider\"") || trimmed.contains("\"usage\""),
+              let chunk = try? JSONDecoder().decode(DetailsChunk.self, from: Data(trimmed.dropFirst(5).utf8))
+        else { return nil }
+        let details = Details(
+            provider: chunk.provider.flatMap(providerName),
+            reasoningTokens: chunk.usage?.completion_tokens_details?.reasoning_tokens,
+            cachedTokens: chunk.usage?.prompt_tokens_details?.cached_tokens
+        )
+        return details == Details() ? nil : details
+    }
+
+    /// A provider's name made safe for a log line: ASCII letters, digits, `-`, `.` and `_`, and
+    /// at most 40 characters. The gateway writes this field, so nothing else in it is trusted.
+    static func providerName(_ name: String) -> String? {
+        let safe = name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40).compactMap { character in
+            if character == " " { return Character("_") }
+            let isPlain = character.isASCII && (character.isLetter || character.isNumber)
+            return isPlain || "-._".contains(character) ? character : nil
+        }
+        return safe.isEmpty ? nil : String(safe)
     }
 
     /// The `finish_reason` of an answer the provider gave up on. Whatever text came with it

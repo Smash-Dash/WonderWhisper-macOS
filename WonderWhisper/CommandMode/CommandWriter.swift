@@ -74,7 +74,7 @@ struct CommandWriter {
     var isEventStream = false
     func add(_ piece: String) {
       guard !piece.isEmpty else { return }
-      if text.isEmpty { stream.firstToken.note() }
+      if text.isEmpty { stream.mark.noteFirstToken() }
       text += piece
       activity.touch(started: true)
       onText(text)

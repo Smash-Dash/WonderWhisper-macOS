@@ -80,7 +80,8 @@ struct OpenRouterRequestMetricsTests {
     )
     #expect(metrics.connectionReused == false)
     #expect(metrics.logLine() == "[LLMNet] kind=chat route=openrouter status=200 proto=h2 "
-      + "reused=0 transactions=1 dnsMs=12 tcpMs=30 tlsMs=45 requestMs=2 ttfbMs=380 ttftMs=- totalMs=640")
+      + "reused=0 transactions=1 dnsMs=12 tcpMs=30 tlsMs=45 requestMs=2 ttfbMs=380 ttftMs=- totalMs=640 hedge=- provider=- firstDataMs=- "
+      + "maxGapMs=- finishMs=- reasoningTokens=- cachedTokens=-")
   }
 
   @Test func reusedConnectionHasNoSetupPhases() {
@@ -93,7 +94,8 @@ struct OpenRouterRequestMetricsTests {
     )
     #expect(metrics.dns == nil && metrics.tcp == nil && metrics.tls == nil)
     #expect(metrics.logLine() == "[LLMNet] kind=stream route=vercel status=200 proto=h2 "
-      + "reused=1 transactions=1 dnsMs=- tcpMs=- tlsMs=- requestMs=2 ttfbMs=380 ttftMs=- totalMs=410")
+      + "reused=1 transactions=1 dnsMs=- tcpMs=- tlsMs=- requestMs=2 ttfbMs=380 ttftMs=- totalMs=410 hedge=- provider=- firstDataMs=- "
+      + "maxGapMs=- finishMs=- reasoningTokens=- cachedTokens=-")
   }
 
   @Test func requestThatNeverConnectedStillReportsItsTotal() {
@@ -101,7 +103,8 @@ struct OpenRouterRequestMetricsTests {
       kind: .chat, route: "custom", transaction: nil, transactions: 0, total: 1.5
     )
     #expect(metrics.logLine() == "[LLMNet] kind=chat route=custom status=- proto=- reused=- "
-      + "transactions=0 dnsMs=- tcpMs=- tlsMs=- requestMs=- ttfbMs=- ttftMs=- totalMs=1500")
+      + "transactions=0 dnsMs=- tcpMs=- tlsMs=- requestMs=- ttfbMs=- ttftMs=- totalMs=1500 hedge=- provider=- firstDataMs=- "
+      + "maxGapMs=- finishMs=- reasoningTokens=- cachedTokens=-")
   }
 
   /// The first response byte is HTTP time to first byte. The first generated token, which a
@@ -223,5 +226,111 @@ struct OpenRouterRequestMetricsTests {
     #expect(try #require(metrics.ttfb) >= 0)
     #expect(metrics.logLine().contains(" ttfbMs="))
     #expect(!metrics.logLine().contains("overloaded"))
+  }
+
+  // MARK: - What the reader of a stream notes
+
+  private static let details = #"""
+  data: {"provider":"Together","choices":[],"usage":{"completion_tokens_details":\#
+  {"reasoning_tokens":7},"prompt_tokens_details":{"cached_tokens":512}}}
+  """#
+
+  @Test func streamDetailsAreNumbersAndAPlainProviderName() throws {
+    #expect(OpenRouterStreamParser.details(in: Self.details)
+      == .init(provider: "Together", reasoningTokens: 7, cachedTokens: 512))
+    // Text that only looks like it is not read, and neither is a chunk without any of it.
+    #expect(OpenRouterStreamParser.details(in: ServerEvents.delta("the \"provider\" said")) == nil)
+    #expect(OpenRouterStreamParser.details(in: ": OPENROUTER PROCESSING") == nil)
+    #expect(OpenRouterStreamParser.details(in: "data: [DONE]") == nil)
+    #expect(OpenRouterStreamParser.details(in: ServerEvents.usage) == nil)
+
+    #expect(OpenRouterStreamParser.providerName("Particle AI") == "Particle_AI")
+    #expect(OpenRouterStreamParser.providerName("a=1\nkey: b/c") == "a1key_bc")
+    #expect(OpenRouterStreamParser.providerName(String(repeating: "x", count: 90))?.count == 40)
+    #expect(OpenRouterStreamParser.providerName(" \n ") == nil)
+  }
+
+  private enum ServerEvents {
+    static func delta(_ text: String) -> String {
+      ChatStreamStubServer.delta(text).trimmingCharacters(in: .newlines)
+    }
+    static let usage = ChatStreamStubServer.usage.trimmingCharacters(in: .newlines)
+  }
+
+  /// Each time is measured from the request, the gap only up to the end of the answer.
+  @Test func theMarkTimesTheStream() throws {
+    let now = Now()
+    let mark = ChatStreamMark(isHedge: false, clock: { now.value })
+    for (time, isToken) in [(100.3, false), (100.5, true), (101.2, false)] {
+      now.value = time
+      mark.noteData()
+      if isToken { mark.noteFirstToken() }
+    }
+    mark.noteFinish()
+    now.value = 109
+    mark.noteData()
+    mark.noteFinish()
+    mark.note(.init(provider: "Together", reasoningTokens: 0, cachedTokens: nil))
+    mark.note(.init(provider: nil, reasoningTokens: nil, cachedTokens: 9))
+
+    let read = Read()
+    mark.whenRead { read.facts = $0 }
+    #expect(read.facts == nil, "handed over before the reader had finished")
+    mark.close()
+    let facts = try #require(read.facts)
+    func isClose(_ value: TimeInterval?, _ expected: TimeInterval) -> Bool {
+      value.map { abs($0 - expected) < 0.000_1 } ?? false
+    }
+    #expect(isClose(facts.firstData, 0.3))
+    #expect(isClose(facts.firstToken, 0.5))
+    #expect(isClose(facts.longestGap, 0.7))
+    #expect(isClose(facts.finish, 1.2))
+    #expect(facts.provider == "Together" && facts.reasoningTokens == 0 && facts.cachedTokens == 9)
+
+    // A mark nobody closes hands over at once.
+    let plain = Read()
+    ChatStreamMark().whenRead { plain.facts = $0 }
+    #expect(plain.facts == ChatStreamFacts())
+  }
+
+  private final class Now: @unchecked Sendable { var value: TimeInterval = 100 }
+  private final class Read: @unchecked Sendable { var facts: ChatStreamFacts? }
+
+  /// The line of a cleanup request says who answered and how, though the usage comes after the
+  /// answer has already been returned. A failed one is logged too.
+  @Test func aCleanupRequestLogsItsProviderAndTokens() async throws {
+    typealias Server = ChatStreamStubServer
+    let server = try Server([
+      .stream([
+        .send(Server.delta("Clean")), .wait(0.3), .send(Server.delta(" text.") + Server.finish()),
+        .wait(0.3), .send(Self.details + "\n\n" + Server.done), .end
+      ]),
+      .error(503, #"{"error":{"message":"upstream overloaded"}}"#)
+    ])
+    let url = try await server.start()
+    defer { server.stop() }
+    let sink = Sink()
+    let client = Self.client(sink)
+    let deadlines = ChatStreamDeadlines(firstToken: 60, idle: 60)
+
+    let answer = await client.completeStreamedChat(to: url, body: Self.request(), deadlines: deadlines)
+
+    #expect(try answer.result.get() == "Clean text.")
+    let metrics = try #require(await sink.first())
+    #expect(metrics.stream.provider == "Together")
+    #expect(metrics.stream.reasoningTokens == 7 && metrics.stream.cachedTokens == 512)
+    #expect(try #require(metrics.stream.longestGap) >= 0.25)
+    let finish = try #require(metrics.stream.finish)
+    #expect(finish >= 0.25 && finish < metrics.total)
+    #expect(try #require(metrics.stream.firstData) <= finish)
+    let line = metrics.logLine()
+    #expect(line.contains(" hedge=0 provider=Together ") && line.hasSuffix(" reasoningTokens=7 cachedTokens=512"))
+    Self.expectNoRequestDetails(in: line, port: UInt16(url.port ?? 0))
+
+    let failed = await client.completeStreamedChat(to: url, body: Self.request(), deadlines: deadlines)
+    #expect(throws: ProviderError.self) { try failed.result.get() }
+    #expect(await server.wait { _ in sink.all.count == 2 })
+    #expect(sink.all.last?.status == 503)
+    #expect(sink.all.last?.stream == ChatStreamFacts(isHedge: false))
   }
 }

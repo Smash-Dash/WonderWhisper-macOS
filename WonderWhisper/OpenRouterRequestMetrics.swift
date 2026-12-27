@@ -2,8 +2,8 @@ import Foundation
 import OSLog
 
 /// Network timings of one chat request, taken from `URLSessionTaskMetrics` and logged as one
-/// `[LLMNet]` line. It carries durations, the gateway class, the HTTP status and the protocol
-/// only: never the URL, headers, API key, request body or answer.
+/// `[LLMNet]` line. It carries durations, token counts, the gateway class, the provider that
+/// answered, the HTTP status and the protocol only: never the URL, headers, API key, request body or answer.
 struct OpenRouterRequestMetrics: Sendable, Equatable {
   enum Kind: String, Sendable {
     case chat
@@ -48,7 +48,12 @@ struct OpenRouterRequestMetrics: Sendable, Equatable {
   /// Time to first token: from handing the request to the session until the first piece of
   /// the answer's text arrived, on the monotonic clock. Streamed requests only, and nil when
   /// no text arrived. It includes opening the connection, which `ttfb` does not.
-  var ttft: TimeInterval?
+  var ttft: TimeInterval? {
+    get { stream.firstToken }
+    set { stream.firstToken = newValue }
+  }
+  /// What the reader of a streamed answer saw. Empty for other requests.
+  var stream = ChatStreamFacts()
   /// The whole task, from creation to completion.
   var total: TimeInterval
 
@@ -73,8 +78,7 @@ struct OpenRouterRequestMetrics: Sendable, Equatable {
   /// The last exchange describes the connection the answer came over. `taskStatus` is the
   /// task's own response status, used when the exchange does not carry one.
   init(
-    kind: Kind, route: String, metrics: URLSessionTaskMetrics, taskStatus: Int? = nil,
-    firstToken: TimeInterval? = nil
+    kind: Kind, route: String, metrics: URLSessionTaskMetrics, taskStatus: Int? = nil
   ) {
     let last = metrics.transactionMetrics.last
     self.init(
@@ -100,7 +104,6 @@ struct OpenRouterRequestMetrics: Sendable, Equatable {
       total: metrics.taskInterval.duration
     )
     status = status ?? taskStatus
-    ttft = firstToken
   }
 
   /// The gateway class for a chat endpoint. A custom endpoint's host is not logged.
@@ -113,7 +116,7 @@ struct OpenRouterRequestMetrics: Sendable, Equatable {
     }
   }
 
-  /// `[LLMNet] kind=stream route=openrouter status=200 proto=h2 reused=1 ... ttftMs=412 totalMs=640`
+  /// `[LLMNet] kind=stream route=openrouter status=200 proto=h2 reused=1 ... ttftMs=412 totalMs=640 provider=Together ...`
   func logLine() -> String {
     let fields: [(String, String)] = [
       ("kind", kind.rawValue),
@@ -128,7 +131,14 @@ struct OpenRouterRequestMetrics: Sendable, Equatable {
       ("requestMs", Self.ms(request)),
       ("ttfbMs", Self.ms(ttfb)),
       ("ttftMs", Self.ms(ttft)),
-      ("totalMs", Self.ms(total))
+      ("totalMs", Self.ms(total)),
+      ("hedge", stream.isHedge.map { $0 ? "1" : "0" } ?? "-"),
+      ("provider", stream.provider ?? "-"),
+      ("firstDataMs", Self.ms(stream.firstData)),
+      ("maxGapMs", Self.ms(stream.longestGap)),
+      ("finishMs", Self.ms(stream.finish)),
+      ("reasoningTokens", stream.reasoningTokens.map(String.init) ?? "-"),
+      ("cachedTokens", stream.cachedTokens.map(String.init) ?? "-")
     ]
     return "[LLMNet] " + fields.map { "\($0.0)=\($0.1)" }.joined(separator: " ")
   }
@@ -144,30 +154,6 @@ struct OpenRouterRequestMetrics: Sendable, Equatable {
   }
 }
 
-/// When a streamed request was sent and when its first content token arrived, on the monotonic
-/// clock. The reader of the stream notes the token; the request's metrics read it afterwards.
-final class ChatFirstTokenMark: @unchecked Sendable {
-  private let lock = NSLock()
-  private let startedAt: TimeInterval
-  private var tokenAt: TimeInterval?
-  private let clock: @Sendable () -> TimeInterval
-
-  init(clock: @escaping @Sendable () -> TimeInterval = DictationClock.now) {
-    self.clock = clock
-    startedAt = clock()
-  }
-
-  /// Notes the first content token. Later calls change nothing.
-  func note() {
-    lock.withLock { if tokenAt == nil { tokenAt = clock() } }
-  }
-
-  /// Request sent to first content token; nil until one has arrived.
-  var elapsed: TimeInterval? {
-    lock.withLock { tokenAt.map { $0 - startedAt } }
-  }
-}
-
 /// Per-task delegates that turn a finished chat request's `URLSessionTaskMetrics` into one
 /// `[LLMNet]` log line. They read timings only and never change how the request is made.
 enum OpenRouterMetricsCollector {
@@ -175,11 +161,11 @@ enum OpenRouterMetricsCollector {
 
   static func delegate(
     kind: OpenRouterRequestMetrics.Kind, url: URL, local: Bool, sink: Sink?,
-    firstToken: ChatFirstTokenMark? = nil
+    mark: ChatStreamMark? = nil
   ) -> URLSessionTaskDelegate {
     let report = Report(
       kind: kind, route: OpenRouterRequestMetrics.route(for: url, local: local), sink: sink,
-      firstToken: firstToken
+      mark: mark
     )
     return local ? LocalRequest(report: report) : GatewayRequest(report: report)
   }
@@ -188,14 +174,22 @@ enum OpenRouterMetricsCollector {
     let kind: OpenRouterRequestMetrics.Kind
     let route: String
     let sink: Sink?
-    let firstToken: ChatFirstTokenMark?
+    let mark: ChatStreamMark?
 
     func record(_ metrics: URLSessionTaskMetrics, for task: URLSessionTask) {
       let timings = OpenRouterRequestMetrics(
         kind: kind, route: route, metrics: metrics,
-        taskStatus: (task.response as? HTTPURLResponse)?.statusCode,
-        firstToken: firstToken?.elapsed
+        taskStatus: (task.response as? HTTPURLResponse)?.statusCode
       )
+      guard let mark else { return log(timings) }
+      mark.whenRead { facts in
+        var read = timings
+        read.stream = facts
+        log(read)
+      }
+    }
+
+    private func log(_ timings: OpenRouterRequestMetrics) {
       os_log("%{public}@", log: OpenRouterHTTPClient.log, type: .default, timings.logLine())
       sink?(timings)
     }
