@@ -28,6 +28,8 @@ struct CommandLookupClient {
 
     - Copy names, numbers and addresses exactly. No introduction, no explanation, no link in <FACT> \
     unless a link was asked for.
+    - <SOURCE> is the page that states the fact. When several do, name the one that is about it, not \
+    a legal or privacy page.
     - <FACT> is the value and never a sentence: "120 metres", not "The bridge is 120 metres long". \
     Give one unit only, metric unless another one was asked for.
     - When the results do not clearly give the fact, or the words could mean several things, answer \
@@ -93,7 +95,7 @@ struct CommandLookupClient {
     guard let choice = try JSONDecoder().decode(Response.self, from: data).choices.first else {
       throw ProviderError.decodingFailed
     }
-    let content = choice.message.content ?? ""
+    let content = CommandAnswerParser.withoutThinking(choice.message.content ?? "")
     try OpenRouterStreamParser.throwIfFailed(finishReason: choice.finish_reason)
     if let reason = choice.finish_reason, OpenRouterStreamParser.isTruncation(reason) {
       return .notFound

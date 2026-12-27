@@ -130,7 +130,11 @@ struct CommandPanelContent: Equatable {
   var hasNoText: Bool { text == .spoken("") && !notices.isEmpty }
 
   /// `offersLookup`: whether a detail that is missing can be looked up with a click.
-  init(session: CommandSession, liveText: String, shortcut: String, offersLookup: Bool = false) {
+  /// `canSearch`: whether a search that failed or was stopped can be made again.
+  init(
+    session: CommandSession, liveText: String, shortcut: String, offersLookup: Bool = false,
+    canSearch: Bool = true
+  ) {
     let draft = session.draft
     let talkAgain = Key(
       action: nil, cap: shortcut,
@@ -187,14 +191,14 @@ struct CommandPanelContent: Equatable {
 
     case .ready, .failed, .pasting:
       quote = Self.quote(for: session)
-      notices = Self.notices(for: session, offersLookup: offersLookup)
+      notices = Self.notices(for: session, offersLookup: offersLookup, canSearch: canSearch)
       if session.state == .ready, session.isLookingUp {
         status = CommandPanelCopy.lookingUp
         keys = [talkAgain, Key(action: .escape, cap: "Esc", title: CommandPanelCopy.stop)]
       } else if session.placeMismatch != nil, session.state == .ready {
         // An earlier session was opened to go on with it.
         keys = (session.placeMismatch == .earlierSession ? [talkAgain] : []) + [copy, close]
-      } else if session.canRetry || session.canLookUpAgain {
+      } else if session.canRetry || (session.canLookUpAgain && canSearch) {
         keys = [Key(action: .retry, cap: "⌘R", title: CommandPanelCopy.tryAgain), close]
       } else if offersLookup {
         keys = [Key(action: .retry, cap: "⌘R", title: CommandPanelCopy.lookItUp), close]
@@ -264,7 +268,9 @@ struct CommandPanelContent: Equatable {
     )
   }
 
-  private static func notices(for session: CommandSession, offersLookup: Bool) -> [Notice] {
+  private static func notices(
+    for session: CommandSession, offersLookup: Bool, canSearch: Bool
+  ) -> [Notice] {
     var notices: [Notice] = []
     if case .failed(let failure) = session.state {
       switch failure {
@@ -274,6 +280,7 @@ struct CommandPanelContent: Equatable {
         ))
       case .noSpeech: notices.append(Notice(title: CommandPanelCopy.noSpeech, tone: .attention))
       case .writing: notices.append(Notice(title: CommandPanelCopy.writerFailed, tone: .failure))
+      case .busy: notices.append(Notice(title: CommandPanelCopy.writerBusy, tone: .attention))
       case .lock(let phrases):
         notices.append(Notice(
           title: CommandPanelCopy.keptWordsWouldChange(phrases), tone: .attention
@@ -292,18 +299,21 @@ struct CommandPanelContent: Equatable {
         tone: .attention
       ))
     }
-    if notices.isEmpty, let notice = gapNotice(for: session, offersLookup: offersLookup) {
+    if notices.isEmpty,
+       let notice = gapNotice(for: session, offersLookup: offersLookup, canSearch: canSearch) {
       notices.append(Notice(title: notice, tone: .attention))
     }
     return notices
   }
 
   /// What to do about a detail that is missing, unless it is being looked up.
-  private static func gapNotice(for session: CommandSession, offersLookup: Bool) -> String? {
+  private static func gapNotice(
+    for session: CommandSession, offersLookup: Bool, canSearch: Bool
+  ) -> String? {
     guard !session.isLookingUp else { return nil }
     switch session.unfilledLookup {
     case .notFound: return CommandPanelCopy.lookupNotFound
-    case .failed: return CommandPanelCopy.lookupFailed
+    case .failed where canSearch: return CommandPanelCopy.lookupFailed
     default: break
     }
     if offersLookup { return CommandPanelCopy.lookupOffered }

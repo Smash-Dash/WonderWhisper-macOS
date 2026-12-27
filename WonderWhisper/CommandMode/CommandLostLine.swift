@@ -3,26 +3,28 @@ import Foundation
 /// Finds a line that edits took out, or wrote twice, although nobody asked for it. A model that
 /// counts list items instead of blocks puts the second item in the place of the first: every rule
 /// is kept, and one step of the user's list is gone.
+///
+/// Asking again costs the user a second request, so only what is certain counts: a line with
+/// nothing at all in its place, and more lines than were replaced with a neighbour among them.
 struct CommandLostLine: Sendable {
-  /// Whether the user asked for fewer or other lines, so that nothing has to be looked for. It
-  /// must hold for every ordinary "remove the last point", which stays a single request.
+  /// Whether the user asked for fewer or other lines, or in a language nobody can read here, so
+  /// that nothing is looked for. Every ordinary "remove the last point" stays a single request.
   private let isExpected: Bool
   private let base: String
 
   init(_ exchange: CommandExchange) {
-    isExpected = CommandSpokenCue(turns: exchange.spoken.map(\.transcript)).asksForOtherLines
+    let cue = CommandSpokenCue(turns: exchange.spoken.map(\.transcript))
+    isExpected = cue.asksForOtherLines || !cue.isEnglish
     base = exchange.start ?? ""
   }
 
-  /// Throws when the edits of `answer` leave nothing in the place of a line, or repeat the line
-  /// next to one. Lines that moved, or that were joined to another, are still there.
+  /// Throws when the edits of `answer` leave nothing in the place of a line, or write the line
+  /// next to them once more. A line that moved, was reworded or was joined to another is there.
   func check(_ answer: CommandAnswer) throws {
-    // "From now on, don't start with a greeting" is for this draft too, and takes its greeting
-    // out. What is remembered must not cost the turn its second request.
-    guard !isExpected, answer.remembers == nil, case .edits = answer.form else { return }
-    let old = Self.lines(of: base), new = Self.lines(of: answer.draft)
-    let lost = Self.lost(from: old, to: new)
-    guard !lost.isEmpty || Self.repeats(new, since: old) else { return }
+    guard !isExpected, case .edits(let edits, _) = answer.form else { return }
+    let old = Self.lines(of: base)
+    let lost = Self.lost(from: old, to: Self.lines(of: answer.draft))
+    guard !lost.isEmpty || edits.contains(where: { Self.repeats(old, in: $0) }) else { return }
     let labels = lost.map { CommandScope.label($0 + 1) }.joined(separator: ", ")
     let what = lost.isEmpty ? "has the same line twice" : "leaves nothing in place of \(labels)"
     throw CommandAnswerSlip(name: "lostLine", correction: """
@@ -32,7 +34,8 @@ struct CommandLostLine: Sendable {
       """, isScopeInDoubt: true)
   }
 
-  /// The lines of `old` that are gone, wherever more of them went than new ones came.
+  /// The lines of `old` that are gone with nothing in their place. New text that shares a word
+  /// with one, wherever it is, can be that line, moved and reworded.
   private static func lost(from old: [String], to new: [String]) -> [Int] {
     var removed: Set<Int> = [], inserted: Set<Int> = []
     for change in new.difference(from: old) {
@@ -41,6 +44,7 @@ struct CommandLostLine: Sendable {
       case .insert(let offset, _, _): inserted.insert(offset)
       }
     }
+    let fresh = inserted.reduce(into: Set<String>()) { $0.formUnion(stems(of: new[$1])) }
     var lost: [Int] = []
     var from = 0, to = 0
     while from < old.count || to < new.count {
@@ -50,18 +54,41 @@ struct CommandLostLine: Sendable {
       if from == start, to == newStart {
         from += 1
         to += 1
-        continue
+      } else if to == newStart {
+        lost += (start..<from).filter { index in
+          let words = stems(of: old[index])
+          return !words.isEmpty && words.isDisjoint(with: fresh)
+            && !new.contains { $0.contains(old[index]) }
+        }
       }
-      let gone = (start..<from).filter { index in !new.contains { $0.contains(old[index]) } }
-      let fresh = (newStart..<to).filter { !old.contains(new[$0]) }
-      if gone.count > fresh.count { lost += gone }
     }
     return lost
   }
 
-  private static func repeats(_ new: [String], since old: [String]) -> Bool {
-    zip(new, new.dropFirst()).contains { line, next in
-      line == next && new.count { $0 == line } > old.count { $0 == line }
+  /// The beginnings of the longer words, so that "test" and "testing" are the same. None for a
+  /// line in which nothing can be recognised that way.
+  private static func stems(of line: String) -> Set<String> {
+    Set(line.split { !$0.isLetter }.filter { $0.count > 3 && $0.allSatisfy(\.isASCII) }
+      .map { String($0.prefix(4)) })
+  }
+
+  /// Whether `edit` puts more lines than it replaces, and the same one twice in a row, counting
+  /// the lines around it.
+  private static func repeats(_ old: [String], in edit: CommandEdit) -> Bool {
+    let replaced: Range<Int>
+    switch edit.place {
+    case .replacing(let range): replaced = range.lowerBound - 1..<range.upperBound
+    case .after(let block): replaced = block..<block
+    }
+    let written = lines(of: edit.text)
+    guard written.count > max(1, replaced.count), replaced.upperBound <= old.count else {
+      return false
+    }
+    let before = old[..<replaced.lowerBound].suffix(1)
+    let after = old[replaced.upperBound...].prefix(1)
+    let was = before + old[replaced] + after, now = before + written + after
+    return zip(now, now.dropFirst()).contains { line, next in
+      line == next && now.count { $0 == line } > was.count { $0 == line }
     }
   }
 

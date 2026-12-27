@@ -68,6 +68,13 @@ struct CommandLookupQueryTests {
     #expect(CommandLookupQuery.confirmedWords(wanted: "CANARY", asking: [], said: ["Hi"]) == nil)
   }
 
+  @Test func anAbbreviationEndsNoSentence() {
+    #expect(Self.words("CANARY", asking: "Write to Tom. Insert the address of St. Paul's Cathedral")
+      == "Insert the address of St. Paul's Cathedral")
+    #expect(Self.words("CANARY", asking: "Insert the address of Dr. Oetker. We meet at 7.30.")
+      == "Insert the address of Dr. Oetker")
+  }
+
   @Test func everyWordSentWasSpoken() {
     let said = "um so insert the opening hours of the Café Noir in Straße 7 please"
     let spoken = Set(said.split(separator: " ").map(String.init))
@@ -293,6 +300,16 @@ struct CommandLookupClientTests {
     #expect(try outcome("<FACT>NONE</FACT>", [Self.page]) == .notFound)
     #expect(try outcome("It is 8 Grange Road.", [Self.page]) == .notFound)
     #expect(try outcome(Self.answer, []) == .notFound)
+    // What a model thinks first is not its answer.
+    for thought in ["<FACT>NONE</FACT>", "<FACT>1 Old Road</FACT><SOURCE>https://a.example</SOURCE>"] {
+      guard case .found(let fact) = try outcome(
+        "<think>Maybe \(thought)?</think>\n\(Self.answer)", [Self.page]
+      ) else {
+        Issue.record("not found after \(thought)")
+        continue
+      }
+      #expect(fact.text == "8 Grange Road, Singapore 239695")
+    }
     #expect(try outcome(Self.answer, [Self.page], finish: "length") == .notFound)
     // A page the model names and the search does not is no source.
     var other = Self.page

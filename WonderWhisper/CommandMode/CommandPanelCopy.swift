@@ -133,6 +133,7 @@ enum CommandPanelCopy {
 
   // Notices
   static let writerFailed = "Couldn’t write a draft. Try again."
+  static let writerBusy = "The model is busy. Try again in a moment."
   static func keptWordsWouldChange(_ words: [String]) -> String {
     words.count == 1
       ? "Your draft hasn’t changed. That would have changed “\(short(words[0]))”."

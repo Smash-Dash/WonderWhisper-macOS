@@ -176,6 +176,7 @@ final class CommandPanelController: CommandPanelPresenting {
     case .ready where commandMode.session?.isLookingUp == true: message = CommandPanelCopy.lookingUp
     case .ready: message = "Draft ready"
     case .failed(.writing): message = CommandPanelCopy.writerFailed
+    case .failed(.busy): message = CommandPanelCopy.writerBusy
     case .failed(.lock(let phrases)): message = CommandPanelCopy.keptWordsWouldChange(phrases)
     case .failed(.outsideScope): message = CommandPanelCopy.restWouldChange
     case .failed(.noSpeech): message = CommandPanelCopy.noSpeech
@@ -289,7 +290,7 @@ struct CommandPanelRoot: View {
   private func content(of session: CommandSession) -> CommandPanelContent {
     var content = CommandPanelContent(
       session: session, liveText: commandMode.liveText, shortcut: shortcut(),
-      offersLookup: commandMode.offersLookup
+      offersLookup: commandMode.offersLookup, canSearch: commandMode.canSearch
     )
     content.add(
       memory: commandMode.memory, of: session,

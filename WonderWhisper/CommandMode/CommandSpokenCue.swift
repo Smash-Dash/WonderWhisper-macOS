@@ -119,11 +119,15 @@ struct CommandSpokenCue: Sendable {
     return asked.range(of: Self.lookingUp, options: .regularExpression) != nil
   }
 
-  /// Whether the turn asks for something that can take lines out, join them or repeat one:
-  /// removing, shortening, merging or rewriting.
+  /// Whether the turn asks for something that can take lines out, join them, move them or repeat
+  /// one: removing, shortening, merging, rewriting, another order or another tone.
   var asksForOtherLines: Bool {
     words.range(of: Self.otherLines, options: .regularExpression) != nil
   }
+
+  /// Whether the turn has a common word of English that other languages do not write the same way.
+  /// Without one, nobody can tell here what was asked for.
+  var isEnglish: Bool { Self.english.contains(where: words.contains) }
 
   /// Whether the turn asks to use the user's notes.
   var asksForNotes: Bool { words.range(of: Self.notes, options: .regularExpression) != nil }
@@ -141,6 +145,11 @@ struct CommandSpokenCue: Sendable {
     words.range(of: #" (?:e ?mail|mail address) "#, options: .regularExpression) != nil
   }
 
+  private static let english = [
+    " the ", " this ", " that ", " it ", " and ", " with ", " add ", " make ", " change ",
+    " please ", " insert ", " put ", " say ", " write "
+  ]
+
   private static let otherLines = #" (?<! dont )(?<! not )(?<! never )(?<! without )(?:"# + [
     "remov(?:e|es|ed|ing)", "delet(?:e|es|ed|ing)", "drop(?:s|ped|ping)?", "cut(?:s|ting)?",
     "eras(?:e|ing)", "omit(?:ting)?", "skip(?:ping)?", "los(?:e|ing)", "strike", "scratch", "scrap",
@@ -156,7 +165,19 @@ struct CommandSpokenCue: Sendable {
       + "(?:lines?|sentences?|paragraphs?|points?|items?|steps?|bullets?)",
     "rewrit(?:e|es|ing)", "rewritten", "rephras(?:e|ing)", "reword(?:ing)?", "rework", "redo",
     "restructur(?:e|ing)", "reorgani[sz]e", "clean (?:\\w+ ){0,4}up", "tidy", "translate",
-    "start over", "start again", "from scratch", "repeat(?:ed|ing)?", "twice", "duplicate"
+    "start over", "start again", "from scratch", "repeat(?:ed|ing)?", "twice", "duplicate",
+    "mov(?:e|es|ed|ing)", "swap(?:s|ped|ping)?", "switch(?:ed|ing)?", "reorder(?:ed|ing)?",
+    "rearrang(?:e|ed|ing)", "sort(?:ed|ing)?", "order(?:ed|ing)?", "reverse", "shift(?:ed|ing)?",
+    "(?:put|bring|place) (?!(?:an?|one|another|in) )(?:\\w+ ){1,6}"
+      + "(?:first|last|before|after|above|below|top|bottom|start|end)",
+    "(?:comes?|goes|go) (?:first|last|before|after|above|below|(?:at|to) the)",
+    "avoid(?:ing)?", "(?:dont|do not) (?:start|begin|end|open|include|mention|say|use|write)",
+    "undo", "revert", "go back", "keep only", "only keep", "just (?:keep )?the", "no",
+    "(?:not|without) (?:the|an?|any)",
+    "(?:more|less) (?!(?:steps?|points?|lines?|items?|things?|sentences?|paragraphs?|about) )\\w+",
+    "tone", "friendl(?:y|ier)", "casual(?:ly)?", "formal(?:ly)?", "polite(?:r|ly)?", "warmer",
+    "softer", "nicer", "better", "clearer", "improve", "polish",
+    "(?:turn|convert|change|make) (?:\\w+ ){1,4}into"
   ].joined(separator: "|") + ") "
 
   private static let lookingUp = [

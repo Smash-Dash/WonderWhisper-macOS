@@ -26,8 +26,8 @@ struct ModelsSettingsClickTests {
     await stage.settle()
 
     // Model: the default is offered by name and can be returned to.
-    #expect(try await stage.selected(ID.commandModel) == "Default (Kimi K3.2 Flash)")
-    // Kimi always reasons, so only the levels it takes are offered.
+    #expect(try await stage.selected(ID.commandModel) == "Default (GPT-6.2 Sol)")
+    // It always reasons, so only the levels it takes are offered.
     #expect(try await stage.choices(ID.commandReasoning) == ["Low", "Medium"])
     try await stage.choose(favorite.name, in: ID.commandModel)
     #expect(vm.commandLLMPreferences.model == favorite.id)
@@ -49,10 +49,10 @@ struct ModelsSettingsClickTests {
     try await stage.clickStepper(up: false, in: ID.commandTimeout)
     #expect(vm.commandLLMSettings.timeout == 5)
 
-    try await stage.choose("Default (Kimi K3.2 Flash)", in: ID.commandModel)
+    try await stage.choose("Default (GPT-6.2 Sol)", in: ID.commandModel)
     #expect(vm.commandLLMPreferences.model == nil)
     #expect(vm.commandLLMSettings.model == CommandLLMSettings.defaultModel)
-    #expect(vm.commandLLMSettings.reasoning == .low, "Off is not sent to Kimi")
+    #expect(vm.commandLLMSettings.reasoning == .low, "Off is not sent to a model that always reasons")
 
     #expect(DictationChoices(vm) == dictation)
     #expect(!stage.window.isKeyWindow && !NSApp.isActive)

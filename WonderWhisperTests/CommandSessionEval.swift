@@ -183,7 +183,6 @@ enum CommandSessionEval {
               raw, refused: refusal, hasDraft: second.hasDraft, in: messages
             )
           ))
-          try slips.checkSecond(answer)
         }
       }
       if case .edits = answer.form { result.form = "edits" } else { result.form = "whole" }
@@ -210,8 +209,9 @@ enum CommandSessionEval {
       result.problem = slip.name
       session.refuseAnswer(.unusable, ticket: ticket)
     } catch {
-      // The type only: an error of the connection may quote the request.
-      result.problem = "request failed (\(type(of: error)))"
+      // The kind only, with the status: an error of the connection may quote the request.
+      let kind = (error as? ProviderError)?.logCategory ?? "\(type(of: error))"
+      result.problem = "request failed (\(kind))"
       session.writingFailed(ticket: ticket)
     }
     result.firstText = firstText.withLock { $0 }

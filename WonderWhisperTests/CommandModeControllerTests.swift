@@ -692,6 +692,27 @@ struct CommandModeControllerTests {
     #expect(fixture.world.requests[0] == fixture.world.requests[1])
   }
 
+  /// One request, and the panel says that waiting helps. Any other status is a plain failure.
+  @Test(arguments: [(429, CommandSession.Failure.busy), (500, .writing), (402, .writing)])
+  func aRateLimitReadsAsBusy(_ status: Int, _ failure: CommandSession.Failure) async throws {
+    let fixture = CommandModeFixture()
+    fixture.world.failNextAnswer(ProviderError.http(status: status, body: "CANARY"))
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.failed(failure))
+    #expect(fixture.world.requests.count == 1)
+    let content = CommandPanelContent(
+      session: try #require(fixture.controller.session), liveText: "", shortcut: ""
+    )
+    #expect(content.notices.map(\.title) == [status == 429
+      ? "The model is busy. Try again in a moment." : "Couldn’t write a draft. Try again."])
+    #expect(content.keys.first?.title == "Try again")
+    #expect(content.button == .init(title: "Paste as spoken", isEnabled: true))
+    fixture.controller.retry()
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 2)
+  }
+
   @Test func wordsCanBePastedAsSpokenWhenTheWriterFails() async {
     let fixture = CommandModeFixture()
     fixture.world.failNextAnswer()
@@ -877,7 +898,7 @@ struct CommandModeControllerTests {
   /// rest is to stay.
   @Test func theLinesOfAnAnswerThatLostOneDoNotBindTheNext() async {
     let fixture = await Self.listed(
-      Self.edit(3, "2. Test the brakes"), Self.edit(4, "3. Test both brakes")
+      Self.edit(3, ""), Self.edit(4, "3. Test both brakes")
     )
     await fixture.say("only change the third step to test both brakes, leave the rest alone")
     await fixture.reach(.ready)
@@ -893,6 +914,47 @@ struct CommandModeControllerTests {
     await fixture.reach(.ready)
     #expect(fixture.world.requests.count == 3)
     #expect(fixture.controller.session?.draft?.contains("Charge") == false)
+  }
+
+  /// No request is left after a loss and a broken connection, so the same answer is taken.
+  @Test func tryAgainMayLeaveTheLineOut() async {
+    let fixture = await Self.listed(CommandLostLineTests.shifted)
+    fixture.world.failNextAnswer()
+    await fixture.say(CommandLostLineTests.asking)
+    await fixture.reach(.failed(.writing))
+    #expect(fixture.world.requests.count == 3)
+    fixture.world.answer(raw: CommandLostLineTests.shifted)
+    fixture.controller.retry()
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 4)
+    #expect(fixture.controller.session?.draft?.contains("Check the tyres") == true)
+  }
+
+  /// That is about lines only: a number from memory and a broken lock stay refused.
+  @Test func tryAgainTakesAFactFromMemoryButNoBrokenLock() async {
+    let guess = Self.edit(1, "Before you ride 330 metres:")
+    let fixture = await Self.listed(guess)
+    fixture.world.failNextAnswer()
+    await fixture.say("insert the address of the shed")
+    await fixture.reach(.failed(.writing))
+    fixture.world.answer(raw: guess)
+    fixture.controller.retry()
+    await fixture.reach(.ready)
+    #expect(fixture.world.requests.count == 4)
+    #expect(fixture.controller.session?.draft?.contains("330 metres") == true)
+
+    let locked = await Self.locked()
+    locked.world.answer(raw: Self.edit(2, "We meet at 6."))
+    locked.world.failNextAnswer()
+    let count = locked.world.requests.count
+    await locked.say("make it six")
+    await locked.wait("both") { locked.world.requests.count == count + 2 }
+    await locked.reach(.failed(.lock(["before the film"])))
+    locked.world.answer(raw: Self.edit(2, "We meet at 6."))
+    locked.controller.retry()
+    await locked.wait("last request") { locked.world.requests.count == count + 3 }
+    await locked.reach(.failed(.lock(["before the film"])))
+    #expect(locked.controller.session?.draft == Self.mail)
   }
 
   @Test func removingALineStaysOneRequest() async {

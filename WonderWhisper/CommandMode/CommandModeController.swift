@@ -442,7 +442,9 @@ final class CommandModeController {
         AppLog.dictation.error(
           "Command writer failed: \(SpeechEngineLog.describe(error), privacy: .public)"
         )
-        session?.writingFailed(ticket: ticket)
+        var isBusy = false
+        if case ProviderError.http(status: 429, _) = error { isBusy = true }
+        session?.writingFailed(ticket: ticket, isBusy: isBusy)
         logTimings("writerFailed")
       }
     }
@@ -467,7 +469,7 @@ final class CommandModeController {
     let slips = session?.exchanges.last.map { CommandAnswerCheck($0, messages: messages) }
     do {
       let answer = try resolver.answer(in: first)
-      try slips?.check(answer)
+      if session?.canWriteAgain == true { try slips?.check(answer) }
       return answer
     } catch where error is CommandAnswerResolver.Refusal || error is CommandAnswerSlip {
       let refusal = error as? CommandAnswerResolver.Refusal ?? .unusable
@@ -500,11 +502,7 @@ final class CommandModeController {
         throw refused
       }
       do {
-        let answer = try resolver.answer(in: second)
-        try slips?.checkSecond(answer)
-        return answer
-      } catch is CommandAnswerSlip {
-        throw refused
+        return try resolver.answer(in: second)
       } catch let last as CommandAnswerResolver.Refusal {
         // A broken lock is always worth naming. Otherwise the first reason is the one to tell.
         let named = resolver.named(in: second)
@@ -577,7 +575,7 @@ final class CommandModeController {
   var offersLookup: Bool { session?.gapToOffer != nil && canSearch }
 
   /// Whether lookups are on and the writer's gateway has a search.
-  private var canSearch: Bool {
+  var canSearch: Bool {
     services.preferences().looksUpFacts
       && CommandLookupClient.isAvailable(for: services.writerSettings())
   }

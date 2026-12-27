@@ -248,6 +248,14 @@ struct CommandPanelContentTests {
     stopped.stopLookup()
     #expect(Self.content(stopped).notices.map(\.title) == [CommandPanelCopy.lookup])
     #expect(Self.content(stopped).keys.map(\.title) == ["Try again", "Close"])
+    // Nothing to try with once lookups are off or the model has no search.
+    for session in [failed, stopped] {
+      let off = CommandPanelContent(
+        session: session, liveText: "", shortcut: "Right ⌥", canSearch: false
+      )
+      #expect(off.notices.map(\.title) == [CommandPanelCopy.lookup])
+      #expect(off.keys.map(\.title) == ["Change", "Copy", "Close"])
+    }
 
     session.finishLookup(.found(try CommandLookupSessionTests.fact()), id: lookup.id)
     let filled = Self.content(session)

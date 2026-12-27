@@ -123,12 +123,13 @@ engine menu). Issue #23.
 
 - Command Mode has its own model, routing priority, reasoning and timeout, in the Command section
   of Settings → Models. Changing them never changes dictation, and the reverse.
-- Until the user chooses, it uses `moonshotai/kimi-k3.2-flash` on OpenRouter with reasoning low,
+- Until the user chooses, it uses `openai/gpt-6.2-sol` on OpenRouter with reasoning low,
   routing on Auto and a 10 second timeout. Auto asks for the provider with the lowest latency.
 - When dictation runs on a Vercel or local model, it uses dictation's model and timeout until the
   user chooses a Command model, even with an OpenRouter key saved. The picker then says "Same as
   Dictation".
-- Kimi K3.2 Flash always reasons, so Low and Medium are the only levels offered for it.
+- GPT-6.2 Sol and Kimi K3.2 Flash always reason, so Low and Medium are the only levels offered for
+  them.
 - Reprocess and Compare Models run a command with the Command settings and a dictation with the
   dictation settings.
 
@@ -195,14 +196,17 @@ started, only when the user says so.
   other "<" are text. So is a word that only resembles a tag when it was in the draft before or
   was said. Labels the model copied along are removed only where they are the labels of those
   lines; "[b3] " the user wrote stays.
-- **Lines that go missing:** when edits leave nothing in place of a line, or write a line twice in a
-  row, and no word of the turn asks for that, the answer is asked for once more. Words for removing,
-  shortening, merging, rewriting or repeating count as asking ("remove the last point", "shorter",
-  "in one line"), so such a turn stays one request. They are recognised in English; in other
-  languages a removal takes the second request. A turn that saves a memory is not checked: "from now
-  on, don't start with a greeting" takes this greeting out too. A line that moved or was joined to
-  another is not missing. The second answer is taken even if it leaves out the same line. It is not held to the
-  lines the first one named, because those were probably the wrong ones.
+- **Lines that go missing:** when edits leave nothing at all in place of a line, or add lines and
+  repeat the one next to them, and no word of the turn asks for that, the answer is asked for once
+  more. Words for removing, shortening, merging, moving, rewriting or repeating count as asking
+  ("remove the last point", "shorter", "in one line"), so such a turn stays one request. So does
+  every turn without a common English word, because nobody can tell there what was asked for. Any
+  other text in the place of a line counts as its replacement, and a line that moved, was reworded
+  or was joined to another is not missing. The second answer is taken even if it leaves out the
+  same line, and so is any answer after "Try again" once the second request is used. It is not held
+  to the lines the first one named, because those were probably the wrong ones. A turn that saves a
+  memory is not checked, for lines or for facts: "never start with a greeting" takes this greeting
+  out too.
 - A text that ends in the middle is refused too, also for a first draft: it is shown while it
   arrives, and asked for once more when it stops there. An answer that the provider reports as cut
   at its length limit is a failure at once, because a second one would end there too. A text is
@@ -275,8 +279,10 @@ started, only when the user says so.
   never showed. So its own Copy menu item is pressed once before the paste and the clipboard put
   back. If that copies anything, or if there is no way to tell because the app has no such menu
   item, nothing is pasted and the panel offers "Paste here", which does not ask again.
-- **When something fails** the words stay in the panel, with Try again and "Paste as spoken". A
-  recording that cannot be transcribed goes to History, where it can be run again.
+- **When something fails** the words stay in the panel, with Try again and "Paste as spoken". When
+  the provider refuses the request because of a rate limit (HTTP 429), the panel says that the model
+  is busy; nothing is sent again by itself, and no other model is asked. A recording that cannot be
+  transcribed goes to History, where it can be run again.
 - **Looking up a fact:** "Insert the address of …" leaves `[look up: …]` in the draft, and the app
   searches the web for it with a request of its own (OpenRouter's web search, with the model of
   Command Mode). The rest of the draft is shown and can be edited meanwhile. The fact takes the
@@ -288,7 +294,12 @@ started, only when the user says so.
   - A fact the model writes from memory instead is not used: when the turn asks for one, there are
     no brackets, and the answer has a number or a name that is nowhere in the request, it is asked
     once more to leave the brackets, and the search runs. A fact that is in the draft, on the
-    screen or in the notes may stay. If the second answer still has such a number it is refused.
+    screen, in the notes or in the user's rules may stay. The second answer is taken as it is, and
+    so is any answer after "Try again" once the second request is used, so this check never costs
+    the user the turn. Numbers are compared by value ("1,000,000" is 1000000, "09" is 9). Times are
+    not checked when the user or the page gave any time, dates when they gave any date, and amounts
+    when the user said one like "a hundred" or "half", because the writer may put them in another
+    form. Phone numbers and a house number before a street are always checked.
   - When the brackets are there and no search was started, the panel offers "Look it up" (⌘R),
     also after later turns. That click is the request, in any language. It is not offered while
     lookups are off, the gateway has no search, or a search runs for another draft.

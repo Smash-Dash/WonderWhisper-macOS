@@ -202,7 +202,8 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   count only when they were said. Never decide any of the three from the answer or context alone.
 - `CommandAnswerCheck` looks for slips in an answer that keeps every rule: `CommandLostLine` (a line
   that is gone or doubled unasked) and `CommandGuessedFact`. They use the turn's one second request,
-  so whatever is added there must not hit an ordinary turn.
+  never look at an answer when none is left, and so never refuse a turn. Whatever is added there
+  must not hit an ordinary turn.
 - Locks belong to the session (`CommandSession.lockedPhrases`), are compared byte for byte and
   checked in every finished answer. Spelling rules never touch locked words.
 - A turn sends one request. A refused answer, whatever the reason, may cost one more by itself
@@ -232,8 +233,8 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   draft, through `CommandGap.filling` and the block edits. `CommandSession` says which search is
   current; the controller cancels every other one. A search belongs to a version and its
   descendants (`line(of:)`), never to `cursor`: only `isSearching` is about the search itself, all
-  the panel asks is about the draft on screen. `CommandGuessedFact` refuses a fact the writer wrote
-  from memory in such a turn; it uses the turn's one second request.
+  the panel asks is about the draft on screen. `CommandGuessedFact` asks once more for an answer
+  with a fact from memory in such a turn; it uses the turn's one second request and never refuses.
 - Context besides the field is a `CommandReference`: `CommandSurroundings` reads it during the first
   turn (`CommandWindowTextReader`, or `CommandBeeperReader`) and is never waited for;
   `CommandNotesReader` runs when a turn asks for notes. New sources belong there: escaped, listed in
@@ -287,8 +288,8 @@ What Command Mode remembers, on the Memory page (issue #227; data in `datamodel.
   Saves and undos run in one chain (`CommandMemoryUse.saving`), because the store can only undo the
   last save.
 - A turn has one automatic second request, and memory must never cost it: `<REMEMBER>` is taken out
-  of an answer before anything is judged, `CommandLostLine` does not look at a turn that saves a
-  memory, and `CommandGuessedFact` knows what a memory can change.
+  of an answer before anything is judged, and `CommandAnswerCheck` does not look at a turn that
+  saves a memory.
 - `CommandFixedPreference` has the preferences with a few fixed values (spelling, emojis, times and
   so on). What is learnt comes out in those words however the model says it. Its values, the list
   in `CommandLearningPrompt` and `CommandMemoryTopic` belong together; a test compares them.
@@ -642,12 +643,12 @@ builds that lack them; use `isOnOrAfter` / `isOnOrBefore` (`DateOrdering.swift`)
 - Command Mode has its own model, reasoning, routing and timeout (issue #223), on the same
   gateways. `CommandLLMPreferences` holds what the user chose (`command.llm.*`, absent until
   chosen) and `CommandLLMSettings.resolve` turns it into what is sent; read
-  `DictationViewModel.commandLLMSettings`, never the keys. Defaults: `moonshotai/kimi-k3.2-flash`,
+  `DictationViewModel.commandLLMSettings`, never the keys. Defaults: `openai/gpt-6.2-sol`,
   reasoning low, routing auto (sent as `latency`), 10 s. While no Command model is chosen and
   dictation runs on a `vercel:` or `local:` model, commands use dictation's model and timeout,
   even with an OpenRouter key saved: text never moves to another provider unasked.
-  OpenRouter lists reasoning as mandatory for Kimi K3.2 Flash, low as its lowest level and its
-  maximum as the default, so the resolver never returns "omit" or a level below low for it
+  OpenRouter lists reasoning as mandatory for GPT-6.2 Sol and Kimi K3.2 Flash, low as their lowest
+  level and more as their default, so the resolver never returns "omit" or a level below low for them
   (`reasoningLevels(for:)`). Dictation never reads `command.llm.*` and Command never reads
   `llm.openrouter.*`; keep it that way (`CommandLLMSettingsTests` compares the encoded requests).
   Reprocess and Compare Models use the settings of the entry's own kind.

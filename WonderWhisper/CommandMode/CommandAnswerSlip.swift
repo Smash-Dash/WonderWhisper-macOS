@@ -31,12 +31,13 @@ struct CommandAnswerCheck: Sendable {
     facts = CommandGuessedFact(exchange, messages: messages)
   }
 
+  /// Only for an answer that can be asked for again by itself: not the second one, nor any after
+  /// "Try again". Those are taken, because a slip is a guess and must not cost the user the turn.
+  /// A turn that saves a memory is not looked at: "never start with a greeting" is for this draft
+  /// too, and what is remembered must not cost the second request.
   func check(_ answer: CommandAnswer) throws {
+    guard answer.remembers == nil else { return }
     try lines.check(answer)
     try facts.check(answer)
   }
-
-  /// The second answer may leave out the line again: then the user most likely asked for it in
-  /// words nobody thought of. A fact from memory stays one.
-  func checkSecond(_ answer: CommandAnswer) throws { try facts.check(answer, isSecond: true) }
 }

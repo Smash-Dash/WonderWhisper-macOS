@@ -57,7 +57,9 @@ enum CommandLookupQuery {
 
   /// The sentence of `turn` that asks, cut to the words around the request when it is long.
   private static func request(in turn: String) -> String? {
-    let sentence = turn.split(whereSeparator: { ".?!\n".contains($0) }).map(String.init)
+    let sentence = turn
+      .replacingOccurrences(of: sentenceEnd, with: "\n", options: .regularExpression)
+      .split(whereSeparator: \.isNewline).map(String.init)
       .last { CommandSpokenCue($0).asksForLookup } ?? turn
     let words = tokens(sentence)
     // The request starts at the last word from which on it is still one.
@@ -80,6 +82,10 @@ enum CommandLookupQuery {
     let query = words[first...last].joined(separator: " ")
     return query.count <= characterLimit ? query : nil
   }
+
+  /// Not the point of "St. Paul's" or "7.30".
+  private static let sentenceEnd =
+    #"[?!]|(?<!\b(?:St|Dr|Mr|Mrs|Ms|Mt|Prof))\.(?=\s|$)"#
 
   private static func tokens(_ text: String) -> [String] {
     text.split(whereSeparator: \.isWhitespace).map(String.init)
