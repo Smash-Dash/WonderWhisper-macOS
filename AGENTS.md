@@ -138,7 +138,8 @@ as `provider.only`), else the measured list of that exact model (`MeasuredCleanu
 in order from the measured times and this Mac's recent results; feed it another kind of result as a
 `Signal` with a weight. With a list the hedge asks for the others in it, ignores the first provider
 and is due after a fixed 550 ms, plus 0.2 ms a word and 300 ms when the key was cold (not answered
-for a minute): never derive that delay from past answers. The time of an answer to a cold key is in
+for a minute): never derive that delay from past answers. A first request that fails after the usual
+time starts it at once (`ChatStreamDeadlines.hedgeOnFailureAfter`). The time of an answer to a cold key is in
 no ranking and no first-token budget. With a chosen provider
 it asks for the same one. A list that is refused before any token (400, 403,
 404) is dropped for that model until relaunch and the same dictation is sent with the sort. A chosen

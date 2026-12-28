@@ -377,20 +377,20 @@ final class OpenRouterLLMProvider {
 
     /// The deadlines of a request that was given none. The second request's time follows from the
     /// text's length for a measured list, and otherwise from the route's own past answers. Both
-    /// were timed with a key in use, so one that was not adds to it.
+    /// were timed with a key in use, so one that was not adds to it. What is added never costs
+    /// the second request itself: it is left out when the timeout would come first.
     static func deadlines(
         for request: PreparedRequest, route: CleanupProviderRoute, isKeyCold: Bool = false
     ) -> ChatStreamDeadlines {
-        let measured = route.hedgeDelay.map {
-            $0 + CleanupProviderRoute.textDelay(words: request.transcriptWords)
-        }
-        let delay = measured ?? ChatFirstTokenBudget.hedgeDelay(
+        let usual = route.hedgeDelay ?? ChatFirstTokenBudget.hedgeDelay(
             url: request.endpoint, model: request.body.model, route: route.budgetKey
         )
-        return streamDeadlines(
-            timeout: request.timeout,
-            hedgeDelay: delay + (isKeyCold ? CleanupProviderRoute.coldKeyDelay : 0)
-        )
+        let later = usual + (isKeyCold ? CleanupProviderRoute.coldKeyDelay : 0)
+            + (route.hedgeDelay == nil ? 0 : CleanupProviderRoute.textDelay(words: request.transcriptWords))
+        let isLater = later > usual && later < request.timeout
+        var deadlines = streamDeadlines(timeout: request.timeout, hedgeDelay: isLater ? later : usual)
+        deadlines.hedgeOnFailureAfter = isLater ? usual : nil
+        return deadlines
     }
 
     /// The streamed request's deadlines for a `timeout`: the longest wait for the first token

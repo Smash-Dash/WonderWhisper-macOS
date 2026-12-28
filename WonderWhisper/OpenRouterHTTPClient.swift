@@ -63,6 +63,11 @@ struct OpenRouterHTTPClient {
         keyWarmth.state(for: url, key: apiKeyProvider())
     }
 
+    /// The key that `request` was sent with, which may have been changed in Settings since.
+    private static func key(in request: URLRequest) -> String? {
+        request.value(forHTTPHeaderField: "Authorization").map { String($0.dropFirst("Bearer ".count)) }
+    }
+
     private func authHeader() throws -> String {
         guard let key = apiKeyProvider(), !key.isEmpty else { throw ProviderError.missingAPIKey }
         return "Bearer \(key)"
@@ -421,7 +426,7 @@ struct OpenRouterHTTPClient {
             try Self.checkFieldRejection(status: http.statusCode, body: data, request: body)
             throw ProviderError.http(status: http.statusCode, body: String(data: data, encoding: .utf8) ?? "<no body>")
         }
-        if !local { keyWarmth.noteAnswer(from: url, key: apiKeyProvider()) }
+        if !local { keyWarmth.noteAnswer(from: url, key: Self.key(in: req)) }
         return data
     }
 
@@ -515,7 +520,7 @@ struct OpenRouterHTTPClient {
             )
         }
         opened = true
-        keyWarmth.noteAnswer(from: url, key: apiKeyProvider())
+        keyWarmth.noteAnswer(from: url, key: Self.key(in: req))
         return (bytes, mark)
     }
 

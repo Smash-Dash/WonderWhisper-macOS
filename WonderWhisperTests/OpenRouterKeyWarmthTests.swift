@@ -22,6 +22,7 @@ struct OpenRouterKeyWarmthTests {
     private var value: TimeInterval = 1_000
     var now: TimeInterval { lock.withLock { value } }
     func advance(_ seconds: TimeInterval) { lock.withLock { value += seconds } }
+    func set(_ time: TimeInterval) { lock.withLock { value = time } }
   }
 
   /// OpenRouter as this test's requests see it.
@@ -215,7 +216,12 @@ struct OpenRouterKeyWarmthTests {
   /// not wait for the second one, which here is never answered.
   @Test func aDictationUsesTheKeyAtItsStartAndAgainWhenItWasLong() async throws {
     let server = try Server { index, request in
-      guard request.head.hasPrefix("GET ") else { return .stream(Self.answer) }
+      guard request.head.hasPrefix("GET ") else {
+        // Not before the second use has left: this answer would make it needless.
+        var cleanup = Server.Response.stream(Self.answer)
+        cleanup.holdUntil = { $0.requests.count == 3 }
+        return cleanup
+      }
       return index == 0 ? Self.answered : .stream([.stall])
     }
     let url = try await server.start()
@@ -300,6 +306,66 @@ struct OpenRouterKeyWarmthTests {
     #expect(Self.hedgeAfter(words: 1_000) == 0.75)
     // However long the text, an answer that has not begun by then is late.
     #expect(Self.hedgeAfter(words: 100_000) == 1.05)
+  }
+
+  /// The longer wait gives way when the timeout would come before it: the second request then
+  /// keeps its usual time, and is never lost.
+  @Test func theLongerWaitNeverCostsTheSecondRequest() {
+    let model = "vendor/warmth-timeout-\(UUID().uuidString)"
+    let url = AppConfig.openrouterChatCompletions
+    for seconds in [0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 3.8] {
+      ChatFirstTokenBudget.record(seconds, url: url, model: model)
+    }
+    func deadlines(timeout: TimeInterval) -> ChatStreamDeadlines {
+      let request = OpenRouterLLMProvider(
+        client: OpenRouterHTTPClient(apiKeyProvider: { nil }), routingPrefProvider: { "auto" }
+      ).prepare(
+        text: "text", userPrompt: "",
+        settings: LLMSettings(endpoint: url, model: model, timeout: timeout),
+        imageAttachment: nil, stripsThinkBlocks: true,
+        dictation: DictationCleanupRequest(transcriptWords: 4)
+      )
+      return OpenRouterLLMProvider.deadlines(for: request, route: request.route, isKeyCold: true)
+    }
+    #expect(deadlines(timeout: 5)
+      == .init(firstToken: 5, idle: 5, hedgeAfter: 4.75, hedgeOnFailureAfter: nil))
+    #expect(deadlines(timeout: 6)
+      == .init(firstToken: 6, idle: 6, hedgeAfter: 5.05, hedgeOnFailureAfter: 4.75))
+  }
+
+  /// A first request that fails after the second one's usual time, and before its later one,
+  /// brings it forward. Before the usual time, and for a refusal, nothing more is sent.
+  @Test(arguments: [(0.58, 503, 2), (0.56, 429, 2), (0.54, 503, 1), (0.58, 401, 1)])
+  func aFailureDuringTheLongerWaitStartsTheSecondRequest(
+    failsAt: TimeInterval, status: Int, sent: Int
+  ) async throws {
+    let clock = Clock()
+    let start = clock.now
+    let server = try Server { index, _ in
+      guard index == 0 else { return .stream(Self.answer) }
+      return .error(status, #"{"error":{"message":"No"}}"#) { _ in
+        clock.set(start + failsAt)
+        return true
+      }
+    }
+    let url = try await server.start()
+    defer { server.stop() }
+    let client = OpenRouterHTTPClient(
+      apiKeyProvider: { Self.key }, session: URLSession(configuration: .ephemeral)
+    )
+    let answer = await client.completeStreamedChat(
+      to: url,
+      body: .init(
+        model: "vendor/model", messages: [.init(role: "user", text: "tidy", attachment: nil)],
+        temperature: nil, provider: nil
+      ),
+      // Real time never gets there: only the failure can start the second request.
+      deadlines: .init(firstToken: 600, idle: 600, hedgeAfter: 300, hedgeOnFailureAfter: 0.55),
+      clock: { clock.now }
+    )
+    #expect(server.requests.count == sent)
+    #expect((try? answer.result.get()) == (sent == 2 ? "Clean text." : nil))
+    #expect(answer.report.hedgeWon == (sent == 2))
   }
 
   /// Answers after a pause leave the first-token budget alone; the others fill it.
