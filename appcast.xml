@@ -5,6 +5,26 @@
     <description>Most recent updates to WonderWhisper</description>
     <language>en</language>
     <item>
+      <title>2026-12-28.1</title>
+      <pubDate>Mon, 28 Dec 2026 02:17:52 +0000</pubDate>
+      <sparkle:version>2026122801</sparkle:version>
+      <sparkle:shortVersionString>2026-12-28.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.5</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>With Cohere Nano, the wait after you release the key can be much shorter, especially for long dictations.</p>
+<h2>Dictation</h2>
+<ul>
+<li>Choose English or another supported language to let Cohere Nano transcribe as you speak. Japanese, Chinese and Auto-detect work as before.</li>
+<li>Transcription is unchanged for other engines, Command Mode, conversations, meetings and transcription-only recordings such as Beeper.</li>
+</ul>
+<h2>Text cleanup</h2>
+<ul>
+<li>In Settings › Models › Dictation, leave Provider on Automatic or choose a specific OpenRouter provider.</li>
+<li>With DeepSeek V4.1 Flash and Routing priority set to Auto or Latency, Automatic favours the provider with the quickest measured response time. If it’s slow, WonderWhisper can try another.</li>
+<li>If your chosen provider fails, WonderWhisper pastes your original transcript without trying another provider.</li>
+</ul>]]></description>
+      <enclosure url="https://github.com/Smash-Dash/WonderWhisper-macOS/releases/download/2026-12-28.1/WonderWhisper-2026-12-28.1.dmg" sparkle:edSignature="IKWTjxJifNq7glRMBBsTuakT/PFe/rv2An1lLrghdsEPhAqxa/jRF2WyswjgQMyFq9QZAkVkHnnFRmCCm5gICw==" length="15053125" type="application/octet-stream" />
+    </item>
+    <item>
       <title>2026-12-27.1</title>
       <pubDate>Sun, 27 Dec 2026 11:55:00 +0000</pubDate>
       <sparkle:version>2026122701</sparkle:version>
