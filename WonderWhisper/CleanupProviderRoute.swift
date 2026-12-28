@@ -54,6 +54,17 @@ enum CleanupProviderRoute: Sendable, Equatable {
   /// delay is measured (`ChatFirstTokenBudget`).
   var hedgeDelay: TimeInterval? { hedgeOptions == nil ? nil : 0.55 }
 
+  /// How much later that is after a minute without a request. The first byte then came 0.3 s
+  /// later, and the slowest of 20 answers began after 0.82 s: 0.55 s was too soon for all of
+  /// them, and 0.85 s for none.
+  static let coldKeyDelay: TimeInterval = 0.3
+
+  /// How much later it is for a long text. Up to 280 words the first token came at most 0.2 ms
+  /// later for each word. Past half a second more, an answer is late whatever its length.
+  static func textDelay(words: Int) -> TimeInterval {
+    min(0.5, Double(max(0, words)) * 0.000_2)
+  }
+
   /// The offers in `providers` that are not from the first one's provider.
   static func others(in providers: [String]) -> [String] {
     guard let first = providers.first.map(base) else { return [] }

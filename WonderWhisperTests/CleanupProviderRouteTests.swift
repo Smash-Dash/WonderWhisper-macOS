@@ -232,7 +232,7 @@ struct CleanupProviderRouteTests {
       )
       return OpenRouterLLMProvider.deadlines(for: request, route: request.route).hedgeAfter
     }
-    #expect(hedgeAfter(Self.provider()) == 0.55)
+    #expect(hedgeAfter(Self.provider()) == 0.55 + CleanupProviderRoute.textDelay(words: 12))
     // Without a list it follows the past answers, as before.
     #expect(hedgeAfter(Self.provider(list: [])) == 7.5)
   }

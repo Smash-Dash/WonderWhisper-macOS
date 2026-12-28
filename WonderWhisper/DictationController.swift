@@ -1473,6 +1473,7 @@ actor DictationController {
         // owns this session's timings when it resumes.
         noteReleaseTailEnded()
         sessionEpoch += 1
+        llm.cancelKeyWarmUp()
         discardSegments()
         releaseTailTask?.cancel()
         releaseTailTask = nil

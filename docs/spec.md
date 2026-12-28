@@ -113,7 +113,12 @@ engine menu). Issue #23.
 - For a model that was measured, dictation cleanup on "Auto" or "Latency" asks OpenRouter for the
   providers that were quickest. One that has become slow on this Mac moves down for a while.
   OpenRouter goes on to the model's other providers when none of them can answer. When nothing has
-  arrived after 550 ms, the second request goes to a different provider of the list.
+  arrived after 550 ms, the second request goes to a different provider of the list. It waits a
+  little longer for a long text, and after a minute without a request.
+- When a dictation that OpenRouter will clean up starts, and at its stop if it was long, the app
+  asks OpenRouter about the key once, unless it was used in the last 50 seconds. OpenRouter then
+  answers the cleanup sooner. Nothing of the dictation is in that request, and the cleanup does
+  not wait for it.
 - Settings → Models → Dictation → Provider sets one provider for the dictation model. "Automatic"
   is the default. A chosen provider is the only one a dictation is sent to, the second
   request, Reprocess, Compare Models and Beeper cleanup included. When it cannot answer, the

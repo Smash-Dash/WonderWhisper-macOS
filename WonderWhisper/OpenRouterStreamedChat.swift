@@ -34,6 +34,9 @@ struct ChatStreamReport: Sendable, Equatable {
   var finishDelay: TimeInterval?
   /// The provider the gateway named for the kept answer.
   var provider: String?
+  /// The request left with a key that OpenRouter had not seen for a minute, so part of the wait
+  /// was not the provider's (`OpenRouterKeyWarmth`).
+  var keyWasCold = false
 
   var hedged: Bool { hedgeStartedAfter != nil }
 
@@ -65,7 +68,7 @@ enum ChatStreamError: Error, LocalizedError, Equatable {
 /// A streamed chat request's whole answer, or why there is none, with what the request did.
 struct StreamedChat {
   let result: Result<String, Error>
-  let report: ChatStreamReport
+  var report: ChatStreamReport
   /// Why the first request failed before any text. The second one can fail later for a reason
   /// of its own, which is then the `result`.
   var firstRequestFailure: Error?

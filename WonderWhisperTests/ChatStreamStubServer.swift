@@ -25,6 +25,8 @@ final class ChatStreamStubServer: @unchecked Sendable {
     var steps: [Step] = []
     /// The JSON body of an answer that is not a stream (an error status).
     var body = ""
+    /// More header lines of such an answer, each ending in a line break.
+    var headers = ""
     /// Holds the answer to an error back until this is true (`Step.waitUntil` for a stream).
     var holdUntil: @Sendable (ChatStreamStubServer) -> Bool = { _ in true }
 
@@ -214,7 +216,7 @@ final class ChatStreamStubServer: @unchecked Sendable {
       return
     }
     let head = "HTTP/1.1 \(response.status) Status\r\nContent-Type: application/json\r\n"
-      + "Content-Length: \(response.body.utf8.count)\r\n\r\n"
+      + response.headers + "Content-Length: \(response.body.utf8.count)\r\n\r\n"
     send(Data((head + response.body).utf8), on: connection) { self.ended(request, on: connection) }
   }
 
