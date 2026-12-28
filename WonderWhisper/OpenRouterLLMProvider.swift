@@ -97,6 +97,8 @@ final class OpenRouterLLMProvider {
         var hedgeBody: OpenRouterHTTPClient.ChatRequest?
         /// The request without its provider list, for a gateway that turns the list down.
         var bodyWithoutList: OpenRouterHTTPClient.ChatRequest?
+        /// Words in a dictation's transcript; 0 for any other request.
+        var transcriptWords = 0
 
         var endpoint: URL { destination.endpoint }
     }
@@ -188,7 +190,8 @@ final class OpenRouterLLMProvider {
             dictationInput: stripsThinkBlocks ? text + "\n" + userPrompt : nil,
             route: providerRoute,
             hedgeBody: asking(providerRoute.hedgeOptions),
-            bodyWithoutList: providerRoute.isMeasured ? req : nil
+            bodyWithoutList: providerRoute.isMeasured ? req : nil,
+            transcriptWords: dictation?.transcriptWords ?? 0
         )
     }
 
@@ -297,12 +300,15 @@ final class OpenRouterLLMProvider {
         let model = request.body.model
         var lessons: [@Sendable () -> Void] = []
         func stream(_ route: CleanupProviderRoute, body: OpenRouterHTTPClient.ChatRequest) async -> StreamedChat {
-            await client.completeStreamedChat(
+            let isKeyCold = client.keyState(for: request.endpoint)?.isCold ?? false
+            var streamed = await client.completeStreamedChat(
                 to: request.endpoint,
                 body: body,
                 hedgeBody: route == request.route ? request.hedgeBody : nil,
-                deadlines: deadlines ?? Self.deadlines(for: request, route: route)
+                deadlines: deadlines ?? Self.deadlines(for: request, route: route, isKeyCold: isKeyCold)
             )
+            streamed.report.keyWasCold = isKeyCold
+            return streamed
         }
         var route = request.route
         var streamed = await stream(route, body: request.body)
@@ -345,7 +351,8 @@ final class OpenRouterLLMProvider {
         if isDictation { lessons.append { [hedgeCount] in hedgeCount.note(report) } }
         switch streamed.result {
         case .success(let content):
-            if let firstToken = report.requestFirstToken {
+            // A wait for the key says nothing about how soon this model usually answers.
+            if let firstToken = report.requestFirstToken, !report.keyWasCold {
                 let key = route.budgetKey
                 lessons.append {
                     ChatFirstTokenBudget.record(
@@ -368,15 +375,22 @@ final class OpenRouterLLMProvider {
         }
     }
 
-    /// The deadlines of a request that was given none. The second request's time is fixed for a
-    /// measured list, and otherwise comes from the route's own past answers.
-    static func deadlines(for request: PreparedRequest, route: CleanupProviderRoute) -> ChatStreamDeadlines {
-        streamDeadlines(
-            timeout: request.timeout,
-            hedgeDelay: route.hedgeDelay ?? ChatFirstTokenBudget.hedgeDelay(
-                url: request.endpoint, model: request.body.model, route: route.budgetKey
-            )
+    /// The deadlines of a request that was given none. The second request's time follows from the
+    /// text's length for a measured list, and otherwise from the route's own past answers. Both
+    /// were timed with a key in use, so one that was not adds to it. What is added never costs
+    /// the second request itself: it is left out when the timeout would come first.
+    static func deadlines(
+        for request: PreparedRequest, route: CleanupProviderRoute, isKeyCold: Bool = false
+    ) -> ChatStreamDeadlines {
+        let usual = route.hedgeDelay ?? ChatFirstTokenBudget.hedgeDelay(
+            url: request.endpoint, model: request.body.model, route: route.budgetKey
         )
+        let later = usual + (isKeyCold ? CleanupProviderRoute.coldKeyDelay : 0)
+            + (route.hedgeDelay == nil ? 0 : CleanupProviderRoute.textDelay(words: request.transcriptWords))
+        let isLater = later > usual && later < request.timeout
+        var deadlines = streamDeadlines(timeout: request.timeout, hedgeDelay: isLater ? later : usual)
+        deadlines.hedgeOnFailureAfter = isLater ? usual : nil
+        return deadlines
     }
 
     /// The streamed request's deadlines for a `timeout`: the longest wait for the first token
@@ -410,12 +424,17 @@ final class OpenRouterLLMProvider {
         return usesModelRoute ? AppConfig.llmRoute(for: settings.model).endpoint : settings.endpoint
     }
 
-    /// Opens the connection `process` will use for `settings` ahead of the request. A local
-    /// model server has no handshake worth warming.
+    /// Opens the connection `process` will use for `settings` ahead of the request, and uses
+    /// OpenRouter's key once. A local model server has no handshake worth warming, and no key.
     func prewarmConnection(settings: LLMSettings) {
         guard !settings.model.hasPrefix(LocalLLMServer.modelPrefix) else { return }
-        client.prewarm(Self.endpoint(for: settings))
+        let endpoint = Self.endpoint(for: settings)
+        client.prewarm(endpoint)
+        client.warmKey(for: endpoint)
     }
+
+    /// The dictation it was for is over: an early use of the key still under way ends.
+    func cancelKeyWarmUp() { client.cancelKeyWarmUp() }
 
     func process(
         text: String,

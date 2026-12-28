@@ -65,7 +65,9 @@ arrive in two tiers (`captureWindowContextTerms(for:preferAccurate:onLocalTerms:
 soon as the window is read, Apple Intelligence terms if they are back in time; the terms in place
 when the transcript arrives are used, without waiting, and the capture is cancelled for real); `ConnectionPrewarmer` opens the cleanup
 and upload connections (one unauthenticated `HEAD` per host, at most every 20 s, off under the
-test host); `DictationTextInserting.prepareInsertion` snapshots the clipboard
+test host); `OpenRouterKeyWarmth` uses the OpenRouter key once (`GET /api/v1/key`, issue #246) when it
+was not answered in the last 50 s, at the start and again at the stop, for cleanup through
+OpenRouter only (no other gateway may ever get it, nothing waits for it, Escape cancels it); `DictationTextInserting.prepareInsertion` snapshots the clipboard
 (`PreparedPasteboardSnapshot`, used only if `changeCount` is unchanged at the paste), resolves
 the Command-V key (`PasteKeyCodeCache`) and, for an app pasted into through System Events,
 compiles `PasteAppleScript` when Automation is already granted. Nothing is sent to System Events
@@ -109,7 +111,8 @@ OpenRouter gives, reduced to plain characters), `firstDataMs` (first stream even
 (`finish_reason`), `ttftDelayMs` and `finishDelayMs` (how long the first text and the end had been
 on this Mac when our code read them, `StreamDelivery`: a high number is our own delay, one near 0
 means the wait was the service's), `reasoningTokens` and `cachedTokens`, and `hedge` (1 for the second request);
-they are `-` elsewhere. Its line is written once the reader has read the stream to its end, because
+they are `-` elsewhere. `keyIdleMs` is the time since OpenRouter last answered this key (`-` when it
+never did, or for another gateway) and `keyWarmed` whether that was the early use. Its line is written once the reader has read the stream to its end, because
 the usage comes last. After each cleanup `[LLMHedge]` counts the cleanups, second requests and those
 that won since the app was opened (`CleanupHedgeCount`).
 
@@ -134,7 +137,10 @@ as `provider.only`), else the measured list of that exact model (`MeasuredCleanu
 `sort` as before. `order` and `sort` are never sent together. `ProviderRanking` (pure) puts the list
 in order from the measured times and this Mac's recent results; feed it another kind of result as a
 `Signal` with a weight. With a list the hedge asks for the others in it, ignores the first provider
-and is due after a fixed 550 ms: never derive that delay from past answers. With a chosen provider
+and is due after a fixed 550 ms, plus 0.2 ms a word and 300 ms when the key was cold (not answered
+for a minute): never derive that delay from past answers. A first request that fails after the usual
+time starts it at once (`ChatStreamDeadlines.hedgeOnFailureAfter`). The time of an answer to a cold key is in
+no ranking and no first-token budget. With a chosen provider
 it asks for the same one. A list that is refused before any token (400, 403,
 404) is dropped for that model until relaunch and the same dictation is sent with the sort. A chosen
 provider holds for everything that sends a dictation with that model (live, Reprocess, Beeper

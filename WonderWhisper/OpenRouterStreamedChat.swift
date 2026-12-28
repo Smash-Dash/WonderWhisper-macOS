@@ -10,6 +10,10 @@ struct ChatStreamDeadlines: Sendable, Equatable {
   /// No content token this long after the first request was sent: a second request starts (the
   /// hedge) and the first of the two to produce content is kept. Nil never hedges.
   var hedgeAfter: TimeInterval?
+  /// The hedge's usual time, when `hedgeAfter` was put off beyond it. A first request that fails
+  /// in between for a passing reason, without any text, starts the hedge there and then: without
+  /// the longer wait it would have been under way. Nil when nothing was put off.
+  var hedgeOnFailureAfter: TimeInterval?
 
   /// How long a finished answer's stream is still read, for its usage chunk and `[DONE]`.
   static let drainLimit: TimeInterval = 5
@@ -34,6 +38,9 @@ struct ChatStreamReport: Sendable, Equatable {
   var finishDelay: TimeInterval?
   /// The provider the gateway named for the kept answer.
   var provider: String?
+  /// The request left with a key that OpenRouter had not seen for a minute, so part of the wait
+  /// was not the provider's (`OpenRouterKeyWarmth`).
+  var keyWasCold = false
 
   var hedged: Bool { hedgeStartedAfter != nil }
 
@@ -65,7 +72,7 @@ enum ChatStreamError: Error, LocalizedError, Equatable {
 /// A streamed chat request's whole answer, or why there is none, with what the request did.
 struct StreamedChat {
   let result: Result<String, Error>
-  let report: ChatStreamReport
+  var report: ChatStreamReport
   /// Why the first request failed before any text. The second one can fail later for a reason
   /// of its own, which is then the `result`.
   var firstRequestFailure: Error?
@@ -115,7 +122,7 @@ private enum ChatStreamEvent {
   case token(request: Int, at: TimeInterval, delay: TimeInterval?)
   /// The answer ended: `reason` is its `finish_reason`, nil when only `[DONE]` said so.
   case finished(request: Int, text: String, reason: String?, facts: ChatStreamFacts)
-  case failed(request: Int, error: Error)
+  case failed(request: Int, error: Error, at: TimeInterval)
   case hedgeDue
   case firstTokenDeadline
   case idleDeadline
@@ -250,7 +257,7 @@ extension OpenRouterHTTPClient {
         }
         break loop
 
-      case .failed(let index, let error):
+      case .failed(let index, let error, let at):
         if let kept {
           guard index == kept else { continue }
           result = .failure(error)
@@ -261,6 +268,11 @@ extension OpenRouterHTTPClient {
         failures += 1
         result = .failure(error)
         if index == 0 { firstRequestFailure = error }
+        if requests.count == 1, deadlines.hedgeAfter != nil,
+           let usual = deadlines.hedgeOnFailureAfter, at - startedAt >= usual,
+           Self.isPassing(error) {
+          startRequest()
+        }
         if failures == requests.count { break loop }
 
       case .firstTokenDeadline:
@@ -372,8 +384,17 @@ extension OpenRouterHTTPClient {
       }
       if !ended { throw OpenRouterStreamParser.StreamError.endedEarly }
     } catch {
-      if !ended { sink.yield(.failed(request: index, error: error)) }
+      if !ended { sink.yield(.failed(request: index, error: error, at: clock())) }
     }
+  }
+
+  /// Whether another provider may well answer where this request failed: a busy or broken
+  /// server, or a lost connection. A refusal is not one.
+  private static func isPassing(_ error: Error) -> Bool {
+    if case ProviderError.http(let status, _) = error {
+      return status >= 500 || CloudHTTPRetry.retryableStatusCodes.contains(status)
+    }
+    return error is URLError || error is OpenRouterStreamParser.StreamError
   }
 
   /// The most of a body that is not an event stream that is kept to decode as one answer.

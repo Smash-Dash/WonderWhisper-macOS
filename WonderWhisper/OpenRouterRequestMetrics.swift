@@ -57,6 +57,8 @@ struct OpenRouterRequestMetrics: Sendable, Equatable {
   }
   /// What the reader of a streamed answer saw. Empty for other requests.
   var stream = ChatStreamFacts()
+  /// How the request found the user's key; nil when it did not go to OpenRouter.
+  var key: OpenRouterKeyWarmth.State?
   /// The whole task, from creation to completion.
   var total: TimeInterval
 
@@ -146,7 +148,9 @@ struct OpenRouterRequestMetrics: Sendable, Equatable {
       ("ttftDelayMs", Self.ms(stream.firstTokenDelay)),
       ("finishDelayMs", Self.ms(stream.finishDelay)),
       ("reasoningTokens", stream.reasoningTokens.map(String.init) ?? "-"),
-      ("cachedTokens", stream.cachedTokens.map(String.init) ?? "-")
+      ("cachedTokens", stream.cachedTokens.map(String.init) ?? "-"),
+      ("keyIdleMs", Self.ms(key?.idle)),
+      ("keyWarmed", key.map { $0.wasWarmed ? "1" : "0" } ?? "-")
     ]
     return "[LLMNet] " + fields.map { "\($0.0)=\($0.1)" }.joined(separator: " ")
   }
@@ -169,11 +173,11 @@ enum OpenRouterMetricsCollector {
 
   static func delegate(
     kind: OpenRouterRequestMetrics.Kind, url: URL, local: Bool, sink: Sink?,
-    mark: ChatStreamMark? = nil
+    mark: ChatStreamMark? = nil, key: OpenRouterKeyWarmth.State? = nil
   ) -> URLSessionTaskDelegate {
     let report = Report(
       kind: kind, route: OpenRouterRequestMetrics.route(for: url, local: local), sink: sink,
-      mark: mark
+      mark: mark, key: key
     )
     return local ? LocalRequest(report: report) : GatewayRequest(report: report)
   }
@@ -183,15 +187,17 @@ enum OpenRouterMetricsCollector {
     let route: String
     let sink: Sink?
     let mark: ChatStreamMark?
+    let key: OpenRouterKeyWarmth.State?
 
     func record(_ metrics: URLSessionTaskMetrics, for task: URLSessionTask) {
       mark?.stopFollowing()
-      let timings = OpenRouterRequestMetrics(
+      var timings = OpenRouterRequestMetrics(
         kind: kind, route: route, metrics: metrics,
         taskStatus: (task.response as? HTTPURLResponse)?.statusCode
       )
+      timings.key = key
       guard let mark else { return log(timings) }
-      mark.whenRead(bodyEnd: metrics.transactionMetrics.last?.responseEndDate) { facts in
+      mark.whenRead(bodyEnd: metrics.transactionMetrics.last?.responseEndDate) { [timings] facts in
         var read = timings
         read.stream = facts
         log(read)

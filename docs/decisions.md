@@ -3,6 +3,18 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-28: No wait for a key that was not used for a minute (issue #246)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| A dictation that will be cleaned up through OpenRouter uses the key once at its start (`GET /api/v1/key`), unless it was answered in the last 50 s | Only open the connection | After 60 s without a request, the first byte came 307 ms after the provider was ready instead of 70 ms, in 24 of 24 dictations and on an open connection. The `GET` took that away in 5 of 5 tries, a `HEAD` without the key in none. Each answer starts a new minute. |
+| Once more at the stop when the last answer is over 50 s old | A timer that keeps the key in use | A long recording outlasts its first one. The `GET` takes about 0.3 s, which the release tail and the transcript cover. The cleanup never waits for it, and nothing is sent while nobody dictates. |
+| Only the key is sent, only to OpenRouter's own address, and a redirect is not followed. What comes back is not read | Ask for something useful on the way | The answer holds account data the app does not need. |
+| A cleanup that leaves with a cold key gets its second request 0.3 s later | 550 ms always | All 20 dictations after a pause sent a second request, and none of them answered first. The slowest began after 0.82 s. |
+| A first request that fails for a passing reason after the usual time and before the later one brings the second forward at once. When the timeout would come before the later time, the usual one holds | Only wait longer | The longer wait would otherwise lose a second request that used to be on its way, and the transcript would be pasted as spoken. |
+| The time of such an answer counts for nothing. A lost race counts without those 0.3 s, and silence and being passed over count in full | Take 0.3 s off every answer | The key's share varied from 0.25 to 0.5 s, so what is left would say little. A provider that does not answer has still failed. |
+| The second request's time grows by 0.2 ms a word, half a second at most | A larger step for long texts | Long texts were not the reason for the second requests. The dictations of 150 to 280 words all came more than a minute after the last request. The provider's own time grew by 0.04 ms a word, the whole wait by 0.2 at most. Nothing over 280 words was measured. |
+
 ## 2026-12-28: Transcribing while recording, and working through the release tail (issue #241)
 
 | Choice | Rejected | Why |
@@ -51,7 +63,7 @@ Streaming engines still only measure.
 | A list the gateway refuses (400, 403, 404 before any token) is dropped until the app is opened again, and the same dictation is sent as before | Fail; remember for good | An account can forbid a fast tier, and OpenRouter then refuses the whole request. |
 | The first request's refusal is remembered when the second one fails later without any text, and the dictation is sent once more without the list | Go by the last failure | The refusal says that the plain request would work. Otherwise the raw transcript was pasted for nothing. |
 | A stall counts against the provider that stalled | Always the first one | The second one may have won and then broken off. |
-| With a list, the second request goes to another provider after 550 ms without a first token, always | A delay measured from past answers; the same request again; two requests every time | A measured delay grows with the slowness it is there for. The same request often meets the same slow provider. Two every time gained under 30 ms for twice the price. There is still one at most, and `[LLMHedge]` counts them. |
+| With a list, the second request goes to another provider after 550 ms without a first token (later for a long text or a cold key, issue #246) | A delay measured from past answers; the same request again; two requests every time | A measured delay grows with the slowness it is there for. The same request often meets the same slow provider. Two every time gained under 30 ms for twice the price. There is still one at most, and `[LLMHedge]` counts them. |
 | A provider the user chooses is the only one (`provider.only`), for the second request, Reprocess, Compare Models and Beeper cleanup too. When it fails, the raw transcript is pasted | Prefer it and fall back to another | Whoever picks one provider may do so for where the text goes, and a dictation must not leave for another company unasked and unseen. Automatic is there for whoever wants the text cleaned up above all. The dictation itself is never lost. |
 | With a chosen provider the request carries `service_tier: default` | Leave the tier open | A bare name can stand for flex and priority offers too. A tier named in the choice wins: 24 of 24 real requests to fast tiers with the field were served in that tier, at its price and no slower. The measured list names its tiers and is sent as it was measured, without this field. |
 | The choice is kept per model and per Mac | One choice for all models; sync it | The names differ from model to model, and which model is used stays on each Mac. |

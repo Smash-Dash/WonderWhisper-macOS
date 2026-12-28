@@ -161,6 +161,24 @@ struct ProviderRankingTests {
     #expect(Self.signals(won)["morph/fast"] == 0.55)
   }
 
+  /// After a minute without a request, part of the wait is OpenRouter's look at the key. The time
+  /// then says nothing about the provider; being passed over, silent or beaten still does.
+  @Test func aColdKeyIsNotTheProvidersDoing() {
+    var report = ChatStreamReport(firstToken: 0.7, finish: 0.8, waited: 0.8, provider: "Morph")
+    report.keyWasCold = true
+    #expect(Self.signals(report).isEmpty)
+    report.provider = "Together"
+    #expect(Self.signals(report) == ["morph/fast": MeasuredCleanupProviders.unavailableSeconds])
+
+    let beaten = ChatStreamReport(
+      firstToken: 1.3, hedgeStartedAfter: 0.85, hedgeWon: true, finish: 1.4, waited: 1.4,
+      provider: "Particle AI", keyWasCold: true
+    )
+    #expect(Self.signals(beaten) == ["morph/fast": 1])
+    let silent = ChatStreamReport(waited: 10, keyWasCold: true)
+    #expect(Self.signals(silent, failure: ChatStreamError.noFirstToken) == ["morph/fast": 10])
+  }
+
   /// The second one won and then broke off: the first one lost the race, but the silence after
   /// it is not its own. When neither began, both were silent.
   @Test func aStallCountsAgainstWhoeverStalled() {

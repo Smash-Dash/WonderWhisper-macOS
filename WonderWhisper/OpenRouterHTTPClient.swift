@@ -9,6 +9,7 @@ struct OpenRouterHTTPClient {
     private let metricsSink: OpenRouterMetricsCollector.Sink?
     /// Where the models that refuse "reasoning off" are remembered (`ChatReasoningSupport`).
     private let reasoningDefaults: UserDefaults
+    private let keyWarmth: OpenRouterKeyWarmth
     static let log = OSLog(subsystem: AppConfig.bundleIdentifier, category: "OpenRouter")
 
     init(
@@ -16,13 +17,15 @@ struct OpenRouterHTTPClient {
         session: URLSession? = nil,
         retryBaseDelay: TimeInterval = 0.5,
         metricsSink: OpenRouterMetricsCollector.Sink? = nil,
-        reasoningDefaults: UserDefaults = AppConfig.defaults
+        reasoningDefaults: UserDefaults = AppConfig.defaults,
+        keyWarmth: OpenRouterKeyWarmth = .shared
     ) {
         self.apiKeyProvider = apiKeyProvider
         self.customSession = session
         self.retryBaseDelay = retryBaseDelay
         self.metricsSink = metricsSink
         self.reasoningDefaults = reasoningDefaults
+        self.keyWarmth = keyWarmth
     }
 
     /// The longest any one request on the shared session may take, whatever it is doing.
@@ -44,6 +47,25 @@ struct OpenRouterHTTPClient {
     func prewarm(_ url: URL) {
         guard customSession == nil else { return }
         ConnectionPrewarmer.shared.warm(url) { Self.session }
+    }
+
+    /// Uses the key once ahead of a request to `url`, on the session that request will use, when
+    /// OpenRouter has not seen it lately (see `OpenRouterKeyWarmth`).
+    func warmKey(for url: URL) {
+        let client = self
+        keyWarmth.warm(for: url, key: { client.apiKeyProvider() }) { client.customSession ?? Self.session }
+    }
+
+    func cancelKeyWarmUp() { keyWarmth.cancel() }
+
+    /// How a request to `url` would find the key now; nil when it does not go to OpenRouter.
+    func keyState(for url: URL) -> OpenRouterKeyWarmth.State? {
+        keyWarmth.state(for: url, key: apiKeyProvider())
+    }
+
+    /// The key that `request` was sent with, which may have been changed in Settings since.
+    private static func key(in request: URLRequest) -> String? {
+        request.value(forHTTPHeaderField: "Authorization").map { String($0.dropFirst("Bearer ".count)) }
     }
 
     private func authHeader() throws -> String {
@@ -394,7 +416,8 @@ struct OpenRouterHTTPClient {
         req.httpBody = body
         // The delegate only reads the task's timings; a local one also refuses redirects.
         let metrics = OpenRouterMetricsCollector.delegate(
-            kind: .chat, url: url, local: local, sink: metricsSink
+            kind: .chat, url: url, local: local, sink: metricsSink,
+            key: local ? nil : keyState(for: url)
         )
         // Right at the launch: called off a moment ago, it is not sent.
         try Task.checkCancellation()
@@ -403,6 +426,7 @@ struct OpenRouterHTTPClient {
             try Self.checkFieldRejection(status: http.statusCode, body: data, request: body)
             throw ProviderError.http(status: http.statusCode, body: String(data: data, encoding: .utf8) ?? "<no body>")
         }
+        if !local { keyWarmth.noteAnswer(from: url, key: Self.key(in: req)) }
         return data
     }
 
@@ -477,7 +501,7 @@ struct OpenRouterHTTPClient {
         var opened = false
         defer { if !opened { mark.close() } }
         let metrics = OpenRouterMetricsCollector.delegate(
-            kind: .stream, url: url, local: false, sink: metricsSink, mark: mark
+            kind: .stream, url: url, local: false, sink: metricsSink, mark: mark, key: keyState(for: url)
         )
         // Right at the launch: called off a moment ago, it is not sent.
         try Task.checkCancellation()
@@ -496,6 +520,7 @@ struct OpenRouterHTTPClient {
             )
         }
         opened = true
+        keyWarmth.noteAnswer(from: url, key: Self.key(in: req))
         return (bytes, mark)
     }
 

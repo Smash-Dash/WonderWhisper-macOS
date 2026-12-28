@@ -72,8 +72,10 @@ final class MeasuredCleanupProviders: @unchecked Sendable {
     let hedgedAfter = report.hedgeStartedAfter ?? 0
     // The first provider had not answered when the second one's answer arrived. What this Mac
     // took to read that answer is not the first one's doing.
+    // Nor is what OpenRouter took over a key it had not seen for a minute.
+    let keyDelay = report.keyWasCold ? CleanupProviderRoute.coldKeyDelay : 0
     if report.hedgeWon, let read = report.firstToken ?? report.finish {
-      let arrived = max(hedgedAfter, read - (report.firstTokenDelay ?? 0))
+      let arrived = max(hedgedAfter, read - (report.firstTokenDelay ?? 0)) - keyDelay
       signals.append(.init(slug: first, seconds: arrived, at: now))
     }
     // Silence counts against whoever was silent: the one whose answer broke off, or everyone
@@ -99,7 +101,8 @@ final class MeasuredCleanupProviders: @unchecked Sendable {
       signals.append(.init(slug: expected, seconds: unavailableSeconds, at: now))
       answered = asked.first { isProvider($0, named: name) }
     }
-    if let answered {
+    // How much of an answer's time was the key's is not known, so a cold one has no time at all.
+    if let answered, !report.keyWasCold {
       // What this Mac took to read an answer that was already here is not the provider's doing.
       let first = max(0, firstToken - start - (report.firstTokenDelay ?? 0))
       signals.append(.init(

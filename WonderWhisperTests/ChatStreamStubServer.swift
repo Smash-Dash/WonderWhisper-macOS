@@ -25,7 +25,10 @@ final class ChatStreamStubServer: @unchecked Sendable {
     var steps: [Step] = []
     /// The JSON body of an answer that is not a stream (an error status).
     var body = ""
-    /// Holds the answer to an error back until this is true (`Step.waitUntil` for a stream).
+    /// More header lines of such an answer, each ending in a line break.
+    var headers = ""
+    /// Holds the whole answer back, its status included, until this is true (`Step.waitUntil`
+    /// for the rest of a stream).
     var holdUntil: @Sendable (ChatStreamStubServer) -> Bool = { _ in true }
 
     static func stream(_ steps: [Step]) -> Response { Response(steps: steps) }
@@ -197,6 +200,17 @@ final class ChatStreamStubServer: @unchecked Sendable {
     }
     connection.answering = index
     let response = respond(index, request)
+    answer(response, to: index, on: connection)
+  }
+
+  private func answer(_ response: Response, to index: Int, on connection: Connection) {
+    guard !connection.closed else { return }
+    guard response.holdUntil(self) else {
+      queue.asyncAfter(deadline: .now() + 0.01) {
+        self.answer(response, to: index, on: connection)
+      }
+      return
+    }
     guard response.status == 200 else { return sendError(response, to: index, on: connection) }
     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
       + "Cache-Control: no-cache\r\nTransfer-Encoding: chunked\r\n\r\n"
@@ -206,15 +220,8 @@ final class ChatStreamStubServer: @unchecked Sendable {
   }
 
   private func sendError(_ response: Response, to request: Int, on connection: Connection) {
-    guard !connection.closed else { return }
-    guard response.holdUntil(self) else {
-      queue.asyncAfter(deadline: .now() + 0.01) {
-        self.sendError(response, to: request, on: connection)
-      }
-      return
-    }
     let head = "HTTP/1.1 \(response.status) Status\r\nContent-Type: application/json\r\n"
-      + "Content-Length: \(response.body.utf8.count)\r\n\r\n"
+      + response.headers + "Content-Length: \(response.body.utf8.count)\r\n\r\n"
     send(Data((head + response.body).utf8), on: connection) { self.ended(request, on: connection) }
   }
 
