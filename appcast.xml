@@ -5,6 +5,31 @@
     <description>Most recent updates to WonderWhisper</description>
     <language>en</language>
     <item>
+      <title>2026-12-28.2</title>
+      <pubDate>Mon, 28 Dec 2026 04:27:52 +0000</pubDate>
+      <sparkle:version>2026122802</sparkle:version>
+      <sparkle:shortVersionString>2026-12-28.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.5</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>Dictation and Command Mode now share default instructions for short, easy-to-scan text.</p>
+<h2>What’s new</h2>
+<ul>
+<li>Expect headings and lists where helpful, digits, symbols and spoken emojis, without Markdown.</li>
+<li>On new installs, your Mac’s region sets British or American spelling. Edit the instructions to change it.</li>
+<li>Command has one Instructions box. The unused Header and Footer are gone.</li>
+</ul>
+<h2>Your instructions</h2>
+<ul>
+<li>Untouched defaults update automatically. Anything you edited or cleared stays unchanged.</li>
+<li>To switch, choose Restore Default on Command or Restore Default Rules on Dictation.</li>
+<li>If you’ve kept Dictation’s default footer, it now handles “new line”, “scratch that”, self-corrections and @mentions. It keeps your spoken language too. Your rules take priority.</li>
+</ul>
+<h2>Good to know</h2>
+<ul>
+<li>Long notes may lose small personal remarks. Dictation’s previous default, the Medium cleanup template, stays closer to your wording.</li>
+</ul>]]></description>
+      <enclosure url="https://github.com/Smash-Dash/WonderWhisper-macOS/releases/download/2026-12-28.2/WonderWhisper-2026-12-28.2.dmg" sparkle:edSignature="YkvjTTfpGAO6ykfC2yRaFHEGc+cbT6onLeIuAjqcwMeFkv1BrjFm4Rd/mTODtw9wJEOEVCtqF4FMixt7tov7BQ==" length="15052765" type="application/octet-stream" />
+    </item>
+    <item>
       <title>2026-12-28.1</title>
       <pubDate>Mon, 28 Dec 2026 02:17:52 +0000</pubDate>
       <sparkle:version>2026122801</sparkle:version>
