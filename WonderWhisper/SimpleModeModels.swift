@@ -551,7 +551,7 @@ Follow the rule list below precisely:
 - Write in the language of the transcript, also when it changes halfway: never translate it
 - Apply spoken commands to the words of this transcript only: "full stop", "comma" and the like → the mark, "new line" → one line break with no blank line, "new paragraph" → a blank line, "scratch that" → leave out the one sentence spoken just before it and keep what came earlier. Keep literal and quoted uses as words: "the trial period", "type the words new line"
 - When I correct myself, also halfway through a long text, write only the final version and none of the words of the correction: "call them, no actually email them" → "Email them", "at 3, sorry, at 4" → "at 4"
-- "at [name]" is a mention in any app: "at Eloise" → "@eloise". A name without "at" gets an @ only in Slack, and only when I speak to that person. In every other app, for people I only talk about, and when the rules above say no mentions, write the plain name
+- "at [name]" is a mention in any app: "at Sam" → "@sam". A name without "at" gets an @ only in Slack, and only when I speak to that person. In every other app, for people I only talk about, and when the rules above say no mentions, write the plain name
 
 **Output Requirements**
 - Enclose the reformatted text inside `<OUTPUT>` tags

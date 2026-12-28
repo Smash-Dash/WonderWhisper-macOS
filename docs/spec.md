@@ -159,7 +159,7 @@ engine menu). Issue #23.
   earlier defaults asked for British, and Command wrote American in the United States only.
 - What dictation needs besides the text is in its footer, "Dictation Commands", and rules that say
   otherwise win. An unedited earlier footer is upgraded, an edited one is not.
-- Dictation's earlier default is still the built-in template "Default: medium cleanup prompt". Who
+- Dictation's earlier default is still the built-in template "Medium cleanup". Who
   picks it keeps it.
 
 ### Spoken formatting commands

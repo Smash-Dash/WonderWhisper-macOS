@@ -37,7 +37,7 @@ enum SimplePromptTemplateLibrary {
     [
       SimplePromptTemplate(
         id: defaultTemplateID,
-        name: "Default: medium cleanup prompt",
+        name: "Medium cleanup",
         rules: mediumCleanupRules.map { "- \($0)" }.joined(separator: "\n\n"),
         footer: SimpleModeDefaults.systemFooter(for: .dictation),
         source: .builtIn

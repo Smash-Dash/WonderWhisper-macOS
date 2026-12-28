@@ -98,6 +98,7 @@ struct DefaultInstructionsTests {
   /// become the new one, in the British spelling they asked for.
   @MainActor @Test func theUneditedEarlierDefaultBecomesTheNewOne() throws {
     let earlier = try Self.template(SimplePromptTemplateLibrary.defaultTemplateID)
+    #expect(earlier.name == "Medium cleanup", "It is no longer the default")
     #expect(earlier.rules.hasPrefix("- **Voice & Tone**\n"))
     #expect(earlier.rules.contains("- Use British spelling"))
     try Self.withDefaults { defaults in
