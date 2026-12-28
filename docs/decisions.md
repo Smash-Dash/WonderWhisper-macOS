@@ -12,7 +12,7 @@ in [spec.md](spec.md).
 | A cleared box sends nothing | Going back to the default | An empty box is a choice, and the default is one click away. |
 | Replace saved rules only when they are exactly an earlier default | Offer the new text to everybody | What somebody wrote is theirs. |
 | The same default text for Dictation and Command | One for each | It was written for both, and one text is easier to know and to change. |
-| What only dictation needs is in its footer | Adding it to the text | The text stays short, and people with rules of their own get it too. |
+| What only dictation needs is in its footer: language, spoken commands, corrections, mentions | Adding it to the text; keeping the long rules | Without these 4 lines the text translated German, wrote out "scratch that", kept corrections and missed mentions. A fifth, for short chat messages, changed nothing. |
 | The spelling is part of the text, from the region of the Mac | A setting | It is one word that anybody can see and change. |
 | American spelling, except in regions that write British English | British everywhere but in the United States | A public app needs one fallback, and software usually falls back to American. |
 | An update keeps the spelling a saved default had | Following the region then too | Text that suddenly changes its spelling looks like a fault. |

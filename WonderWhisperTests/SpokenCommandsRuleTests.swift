@@ -7,7 +7,8 @@ import Testing
 /// spoken.
 @Suite(.serialized)
 struct SpokenCommandsRuleTests {
-  private static let ruleMarker = "- Apply spoken formatting commands"
+  private static let ruleMarker = "- Apply spoken commands"
+  private static let earlierRuleMarker = "- Apply spoken formatting commands"
 
   private static var currentFooter: String { SimpleModeDefaults.systemFooter(for: .dictation) }
 
@@ -24,7 +25,7 @@ struct SpokenCommandsRuleTests {
   private static var previousDefault: String {
     mediumDefault
       .components(separatedBy: "\n")
-      .filter { !$0.hasPrefix(ruleMarker) }
+      .filter { !$0.hasPrefix(earlierRuleMarker) }
       .joined(separator: "\n")
   }
 
@@ -48,14 +49,13 @@ struct SpokenCommandsRuleTests {
 
     for command in [
       "\"new line\" → one line break with no blank line", "\"new paragraph\" → a blank line",
-      "\"period\" or \"full stop\" → \".\"", "\"comma\" → \",\"",
-      "\"question mark\" → \"?\"", "\"exclamation mark\" → \"!\""
+      "\"full stop\", \"comma\" and the like → the mark"
     ] {
       #expect(line.contains(command), "\(command)")
     }
     #expect(line.contains("words of this transcript only"))
     #expect(line.contains(
-      "\"scratch that\" → drop the sentence spoken just before it"
+      "\"scratch that\" → leave out the one sentence spoken just before it and keep what came earlier"
     ))
     #expect(line.contains("Keep literal and quoted uses as words"))
     #expect(line.contains("\"the trial period\""))
