@@ -98,14 +98,14 @@ extension DictationViewModel {
 
   private var commandPreferences: CommandPreferences {
     CommandPreferences(
-      customRules: CommandRules.custom(in: simpleCommand.rules),
+      customRules: CommandRules.instructions(in: simpleCommand.rules),
       vocabulary: vocabCustom,
       spellingRules: vocabSpelling,
       readsFieldText: simpleCommand.enableActiveTextField,
       readsScreen: simpleCommand.enableScreenContext,
       looksUpFacts: commandContextPreferences.looksUpFacts,
       excludedApps: commandContextPreferences.excludedApps,
-      usesAmericanSpelling: Locale.current.region == .unitedStates
+      usesAmericanSpelling: DefaultInstructions.usesAmericanSpelling
     )
   }
 

@@ -2,50 +2,60 @@ import Foundation
 import Testing
 @testable import WonderWhisper
 
-/// The spoken formatting commands cleanup rule, how it reaches existing installs, and the
-/// raw paths (cleanup off, cleanup failure) that keep the words as spoken.
+/// The spoken formatting commands line of the cleanup prompt, how the earlier default rules that
+/// had it are upgraded, and the raw paths (cleanup off, cleanup failure) that keep the words as
+/// spoken.
 @Suite(.serialized)
 struct SpokenCommandsRuleTests {
-  private static let ruleMarker = "- Apply spoken formatting commands"
+  private static let ruleMarker = "- Apply spoken commands"
+  private static let earlierRuleMarker = "- Apply spoken formatting commands"
 
-  private static var currentDefault: String { SimpleModeDefaults.defaultRules(for: .dictation) }
+  private static var currentFooter: String { SimpleModeDefaults.systemFooter(for: .dictation) }
 
-  /// The default before this rule: the current default without the spoken commands line.
+  /// Every earlier default asked for British spelling, and an upgrade keeps that.
+  private static let upgradedDefault = DefaultInstructions.text(americanSpelling: false)
+
+  /// The last default before one text for both pages. It is still a built-in template.
+  private static var mediumDefault: String {
+    SimplePromptTemplateLibrary.builtInDictationTemplates
+      .first { $0.id == SimplePromptTemplateLibrary.defaultTemplateID }?.rules ?? ""
+  }
+
+  /// The default before that one: the same without the spoken commands line.
   private static var previousDefault: String {
-    currentDefault
+    mediumDefault
       .components(separatedBy: "\n")
-      .filter { !$0.hasPrefix(ruleMarker) }
+      .filter { !$0.hasPrefix(earlierRuleMarker) }
       .joined(separator: "\n")
   }
 
   private static var spokenCommandsLine: String? {
-    currentDefault.components(separatedBy: "\n").first { $0.hasPrefix(ruleMarker) }
+    currentFooter.components(separatedBy: "\n").first { $0.hasPrefix(ruleMarker) }
   }
 
   // MARK: - Prompt content
 
-  @Test func defaultRulesCarryOneBoundedSpokenCommandsBulletUnderPunctuation() throws {
-    let lines = Self.currentDefault.components(separatedBy: "\n")
+  /// In the footer, so that rules somebody wrote or picked get it too.
+  @Test func theDefaultFooterCarriesOneBoundedSpokenCommandsLine() throws {
+    let lines = Self.currentFooter.components(separatedBy: "\n")
     #expect(lines.filter { $0.hasPrefix(Self.ruleMarker) }.count == 1)
     let line = try #require(Self.spokenCommandsLine)
 
-    // It sits inside the Punctuation & Formatting section.
-    let section = try #require(Self.currentDefault
-      .components(separatedBy: "\n\n- **")
-      .first { $0.hasPrefix("Punctuation & Formatting**") })
+    // Rules that say otherwise win.
+    let section = try #require(Self.currentFooter
+      .components(separatedBy: "\n\n**")
+      .first { $0.hasPrefix("Dictation Commands (unless the rules above say otherwise)**") })
     #expect(section.contains(line))
 
     for command in [
       "\"new line\" → one line break with no blank line", "\"new paragraph\" → a blank line",
-      "\"period\" or \"full stop\" → \".\"", "\"comma\" → \",\"",
-      "\"question mark\" → \"?\"", "\"exclamation mark\" → \"!\""
+      "\"full stop\", \"comma\" and the like → the mark"
     ] {
       #expect(line.contains(command), "\(command)")
     }
     #expect(line.contains("words of this transcript only"))
     #expect(line.contains(
-      "\"scratch that\" → drop the sentence spoken just before it in this transcript, "
-        + "never earlier dictations, selected text or anything else in the app"
+      "\"scratch that\" → leave out the one sentence spoken just before it and keep what came earlier"
     ))
     #expect(line.contains("Keep literal and quoted uses as words"))
     #expect(line.contains("\"the trial period\""))
@@ -68,22 +78,19 @@ struct SpokenCommandsRuleTests {
   }
 
   @Test func commandModeAndMeetingNotesDoNotCarryTheRule() {
-    #expect(!SimpleModeDefaults.defaultRules(for: .command).contains("scratch that"))
+    #expect(!DefaultInstructions.text().contains("scratch that"))
+    #expect(!SimpleModeDefaults.systemFooter(for: .command).contains("scratch that"))
     #expect(!MeetingNoteGenerator.systemPrompt(customPrompt: "").contains("scratch that"))
     #expect(!MeetingNoteGenerator.systemPrompt(customPrompt: "").contains("new paragraph"))
-  }
-
-  @Test func builtInDefaultTemplateCarriesTheNewRules() {
-    let template = SimplePromptTemplateLibrary.builtInDictationTemplates
-      .first { $0.id == SimplePromptTemplateLibrary.defaultTemplateID }
-    #expect(template?.rules == Self.currentDefault)
   }
 
   // MARK: - Upgrade
 
   @Test func onlyAnExactPreviousDefaultIsUpgraded() {
-    #expect(SimpleModeDefaults.upgradedDictationRules(Self.previousDefault) == Self.currentDefault)
-    #expect(SimpleModeDefaults.upgradedDictationRules(Self.currentDefault) == nil)
+    #expect(SimpleModeDefaults.upgradedDictationRules(Self.previousDefault) == Self.upgradedDefault)
+    #expect(SimpleModeDefaults.upgradedDictationRules(Self.mediumDefault) == Self.upgradedDefault)
+    #expect(SimpleModeDefaults.upgradedDictationRules(Self.upgradedDefault) == nil)
+    #expect(SimpleModeDefaults.upgradedDictationRules(Self.mediumDefault + "\n- Mine") == nil)
     #expect(SimpleModeDefaults.upgradedDictationRules(Self.previousDefault + " ") == nil)
     #expect(SimpleModeDefaults.upgradedDictationRules(Self.previousDefault + "\n\n- Mine") == nil)
     #expect(SimpleModeDefaults.upgradedDictationRules("- Keep it short") == nil)
@@ -104,14 +111,6 @@ struct SpokenCommandsRuleTests {
     let key = kind == .dictation ? SimpleDefaultsKey.dictationSettings : SimpleDefaultsKey.commandSettings
     let data = try #require(defaults.data(forKey: key))
     return try JSONDecoder().decode(SimplePromptSettings.self, from: data)
-  }
-
-  @MainActor @Test func freshInstallGetsTheNewRules() {
-    let (defaults, name) = Self.suite()
-    defer { defaults.removePersistentDomain(forName: name) }
-    let loaded = DictationViewModel.loadSimpleSettings(for: .dictation, defaults: defaults)
-    #expect(loaded.rules == Self.currentDefault)
-    #expect(loaded.rules.contains(Self.ruleMarker))
   }
 
   @MainActor @Test func savedUnchangedPreviousDefaultIsUpgradedOnceAndOtherSettingsStay() throws {
@@ -139,7 +138,7 @@ struct SpokenCommandsRuleTests {
 
     let loaded = DictationViewModel.loadSimpleSettings(for: .dictation, defaults: defaults)
     var expected = old
-    expected.rules = Self.currentDefault
+    expected.rules = Self.upgradedDefault
     #expect(loaded == expected)
     #expect(try Self.saved(.dictation, in: defaults) == expected)
 
@@ -190,7 +189,7 @@ struct SpokenCommandsRuleTests {
       forKey: SimpleDefaultsKey.dictationSettings
     )
     let loaded = DictationViewModel.loadSimpleSettings(for: .dictation, defaults: defaults)
-    #expect(loaded.rules == Self.currentDefault)
+    #expect(loaded.rules == Self.upgradedDefault)
   }
 
   // MARK: - Raw paths keep the words as spoken
@@ -244,8 +243,8 @@ struct SpokenCommandsRuleTests {
     return inserter.inserted
   }
 
-  /// A successful cleanup: the request carries the default rules with the spoken commands
-  /// bullet and the raw words, and the model's cleaned text is what gets inserted.
+  /// A successful cleanup: the request carries the default prompt with the spoken commands
+  /// line and the raw words, and the model's cleaned text is what gets inserted.
   @Test func successfulCleanupSendsTheRuleAndInsertsTheCleanedText() async throws {
     let cleaned = "Book it for Wednesday.\nThe trial period ends on the 15th."
     let reply = try JSONSerialization.data(withJSONObject: [

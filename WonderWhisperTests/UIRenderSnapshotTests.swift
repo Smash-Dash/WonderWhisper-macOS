@@ -611,6 +611,28 @@ struct UIRenderSnapshotTests {
     return coordinator
   }
 
+  /// The Dictation and Command pages, and Command with a cleared instructions box.
+  @Test(.enabled(if: outputDirectory != nil))
+  func renderSetUpPages() async throws {
+    let directory = try #require(Self.outputDirectory)
+    try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+    let vm = CommandLLMSettingsTests.viewModel()
+    let rules = vm.simpleCommand.rules
+    defer { vm.updateSimpleRules(kind: .command, text: rules) }
+    for (name, kind, text) in [
+      ("dictation", SimplePromptKind.dictation, nil),
+      ("command", .command, DefaultInstructions.text()),
+      ("command-cleared", .command, "")
+    ] {
+      if let text { vm.updateSimpleRules(kind: kind, text: text) }
+      try await render(
+        AnyView(SimplePromptEditorView(vm: vm, kind: kind)
+          .background(DesignTokens.Palette.windowBackground)),
+        size: CGSize(width: 880, height: 1250), to: directory, name: "set-up-\(name)"
+      )
+    }
+  }
+
   private func liveViewModel() async throws -> DictationViewModel {
     for _ in 0..<50 {
       if let vm = SettingsRouter.shared.viewModel { return vm }

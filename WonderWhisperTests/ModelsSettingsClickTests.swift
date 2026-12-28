@@ -257,6 +257,54 @@ struct CommandContextSettingsClickTests {
   }
 }
 
+/// The text boxes of the Dictation and Command pages and their restore button.
+@MainActor
+@Suite(.serialized)
+struct CommandInstructionsClickTests {
+  @Test func restoreDefaultPutsTheDefaultInTheBox() async throws {
+    let vm = CommandLLMSettingsTests.viewModel()
+    let before = vm.simpleCommand, dictation = vm.simpleDictation
+    defer { vm.updateSimpleRules(kind: .command, text: before.rules) }
+    let stage = Stage(SimplePromptEditorView(vm: vm, kind: .command))
+    defer { stage.close() }
+
+    for text in ["- Made-up rule", ""] {
+      vm.updateSimpleRules(kind: .command, text: text)
+      await stage.settle()
+      #expect(stage.texts == [text])
+      await stage.click(try stage.centre(of: SimplePromptEditorView.restoreInstructionsID))
+      #expect(vm.simpleCommand.rules == DefaultInstructions.text())
+      #expect(stage.texts == [DefaultInstructions.text()])
+    }
+    #expect(vm.simpleDictation == dictation)
+    #expect(stage.segmentedControls == 0, "There are no prompt parts to switch between")
+    #expect(!stage.window.isKeyWindow && !NSApp.isActive)
+  }
+
+  /// It opens on the rules, which start with the same text.
+  @Test func restoreDefaultRulesPutsTheSameTextInTheDictationBox() async throws {
+    let vm = CommandLLMSettingsTests.viewModel()
+    let before = vm.simpleDictation, command = vm.simpleCommand
+    defer { vm.updateSimpleRules(kind: .dictation, text: before.rules) }
+    let stage = Stage(SimplePromptEditorView(vm: vm, kind: .dictation))
+    defer { stage.close() }
+
+    for text in ["- Made-up rule", ""] {
+      vm.updateSimpleRules(kind: .dictation, text: text)
+      await stage.settle()
+      #expect(stage.texts == [text])
+      await stage.click(try stage.centre(of: SimplePromptEditorView.restorePromptPartID))
+      #expect(vm.simpleDictation.rules == DefaultInstructions.text())
+      #expect(stage.texts == [DefaultInstructions.text()])
+    }
+    #expect(vm.simpleDictation.header == before.header && vm.simpleDictation.footer == before.footer)
+    #expect(vm.simpleCommand == command)
+    #expect(stage.segmentedControls == 1, "Header, Rules and Footer")
+    #expect(!stage.has(SimplePromptEditorView.restoreInstructionsID))
+    #expect(!stage.window.isKeyWindow && !NSApp.isActive)
+  }
+}
+
 /// In the local server suite because the server's address is a shared test default.
 extension LocalLLMServerTests {
   /// A saved entry run again while the other kind is selected gets its own kind's instructions
@@ -372,6 +420,11 @@ private final class Stage {
     let anchor = views(HitTestAnchor.AnchorView.self).first { $0.accessibilityIdentifier() == id }
     return frame(try #require(anchor, "No control \(id)"))
   }
+
+  /// What the text boxes hold.
+  var texts: [String] { views(NSTextView.self).map(\.string) }
+
+  var segmentedControls: Int { views(NSSegmentedControl.self).count }
 
   func has(_ id: String) -> Bool {
     views(HitTestAnchor.AnchorView.self).contains { $0.accessibilityIdentifier() == id }

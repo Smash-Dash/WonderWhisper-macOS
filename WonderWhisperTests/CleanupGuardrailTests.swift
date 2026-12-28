@@ -75,9 +75,16 @@ struct CleanupGuardrailTests {
       .joined(separator: "\n")
   }
 
+  /// The default footer before the dictation commands, which were in the rules (issue #248).
+  private static var footerBeforeCommands: String {
+    currentFooter.components(separatedBy: "\n\n")
+      .filter { !$0.hasPrefix("**Dictation Commands") }
+      .joined(separator: "\n\n")
+  }
+
   /// The default footer before the active text field and cursor lines (issue #203).
   private static var footerBeforeCursor: String {
-    footer(currentFooter, without: [fieldLine, cursorLine])
+    footer(footerBeforeCommands, without: [fieldLine, cursorLine])
   }
 
   /// The default footer before the do-not-answer lines.
@@ -93,14 +100,15 @@ struct CleanupGuardrailTests {
     #expect(field.contains("copy it into the output"))
     let cursor = try #require(lines.first { $0.hasPrefix(Self.cursorLine) })
     #expect(cursor.contains("never output it"))
-    #expect(lines.count == Self.footerBeforeCursor.components(separatedBy: "\n").count + 2)
+    #expect(Self.footerBeforeCommands.components(separatedBy: "\n").count
+      == Self.footerBeforeCursor.components(separatedBy: "\n").count + 2)
     // The tag it explains is the one that is sent.
     #expect(Self.cursorLine.contains(PromptBuilder.cursorMarker))
   }
 
-  /// Both earlier defaults move to the current one; an edited copy of either is kept.
+  /// Every earlier default moves to the current one; an edited copy of any is kept.
   @MainActor @Test func everyEarlierDefaultFooterIsUpgradedAndEditedOnesAreKept() throws {
-    for earlier in [Self.previousFooter, Self.footerBeforeCursor] {
+    for earlier in [Self.previousFooter, Self.footerBeforeCursor, Self.footerBeforeCommands] {
       #expect(earlier != Self.currentFooter)
       for (stored, expected) in [
         (earlier, Self.currentFooter),

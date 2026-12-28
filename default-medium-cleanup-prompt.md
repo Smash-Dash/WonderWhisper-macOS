@@ -1,4 +1,4 @@
-# Default Medium Cleanup Prompt
+# Medium Cleanup
 
 - **Voice & Tone**
   - Preserve my natural voice, intent, and word choice

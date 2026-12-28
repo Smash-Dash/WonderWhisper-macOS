@@ -1689,8 +1689,8 @@ final class DictationViewModel {
         }
     }
 
-    /// Editable form: an emptied Header, Rules or Footer stays empty (issue #42). Defaults are
-    /// applied only when the prompt is composed, in `buildSimplePromptConfigurations()`.
+    /// Editable form: an emptied Header, Rules or Footer stays empty (issue #42). Dictation's
+    /// defaults are applied only when the prompt is composed, in `buildSimplePromptConfigurations()`.
     private func sanitizedSimpleSettings(_ settings: SimplePromptSettings) -> SimplePromptSettings {
         SimpleModeDefaults.editableSettings(settings)
     }
@@ -1744,12 +1744,12 @@ final class DictationViewModel {
         setSimple(\.selection, to: selection, for: kind)
     }
 
-    func updateSimpleHeader(kind: SimplePromptKind, text: String) {
-        setSimple(\.header, to: text, for: kind)
+    func updateDictationHeader(_ text: String) {
+        setSimple(\.header, to: text, for: .dictation)
     }
 
-    func updateSimpleFooter(kind: SimplePromptKind, text: String) {
-        setSimple(\.footer, to: text, for: kind)
+    func updateDictationFooter(_ text: String) {
+        setSimple(\.footer, to: text, for: .dictation)
     }
 
     /// iCloud settings sync: runs `apply` (which assigns received values to cached properties)
@@ -1797,12 +1797,12 @@ final class DictationViewModel {
         }
     }
 
-    func restoreSimpleHeader(for kind: SimplePromptKind) {
-        editSimple(for: kind) { $0.header = SimpleModeDefaults.systemHeader(for: kind) }
+    func restoreDictationHeader() {
+        editSimple(for: .dictation) { $0.header = SimpleModeDefaults.systemHeader(for: .dictation) }
     }
 
-    func restoreSimpleFooter(for kind: SimplePromptKind) {
-        editSimple(for: kind) { $0.footer = SimpleModeDefaults.systemFooter(for: kind) }
+    func restoreDictationFooter() {
+        editSimple(for: .dictation) { $0.footer = SimpleModeDefaults.systemFooter(for: .dictation) }
     }
 
     func updateSimpleRules(kind: SimplePromptKind, text: String) {
@@ -1810,14 +1810,14 @@ final class DictationViewModel {
     }
 
     func restoreSimpleRules(for kind: SimplePromptKind) {
-        editSimple(for: kind) { $0.rules = SimpleModeDefaults.defaultRules(for: kind) }
+        editSimple(for: kind) { $0.rules = DefaultInstructions.text() }
     }
 
     func applyDictationPromptTemplate(id: UUID) {
         guard let template = dictationPromptTemplates.first(where: { $0.id == id }) else { return }
         selectedDictationPromptTemplateID = id
         editSimple(for: .dictation) {
-            $0.rules = template.rules
+            $0.rules = SimpleModeDefaults.rules(chosenFrom: template)
             $0.footer = template.footer
         }
     }
@@ -3106,10 +3106,16 @@ extension DictationViewModel {
                 upgradedAny = true
                 AppLog.dictation.log("SimpleSettings: upgraded unedited default dictation footer")
             }
+            // An unedited earlier Command default becomes the current one the same way.
+            if kind == .command, let upgraded = CommandRules.upgraded(decoded.rules) {
+                decoded.rules = upgraded
+                upgradedAny = true
+                AppLog.dictation.log("SimpleSettings: upgraded unedited default Command instructions")
+            }
             if upgradedAny, let upgradedData = try? JSONEncoder().encode(decoded) {
                 defaults.set(upgradedData, forKey: key)
             }
-            // An emptied part loads empty; its default applies when the prompt is composed.
+            // An emptied part loads empty; a dictation default applies when the prompt is composed.
             return SimpleModeDefaults.editableSettings(decoded)
         }
         return SimpleModeDefaults.settings(for: kind)

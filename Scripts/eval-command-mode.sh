@@ -9,7 +9,9 @@ set -euo pipefail
 # "remember" as a request and as text, drafts that follow memories, and what is learnt after a
 # paste, with the time and the price of that request. --memory-only runs just this part.
 # --edits-only leaves out the comparison with writing the whole text.
-# Costs money. Reads the key from the environment only (never Keychain, never printed).
+# --instructions-only runs just the cases with the default instructions of the Command page.
+# Costs money. Reads the key from the environment, or with --key-stdin from standard input, so that
+# it is in no environment at all (never Keychain, never printed).
 #
 # xcodebuild must not have the key: it writes the environment of the tests into the result bundle.
 # The test takes it from a named pipe instead. At the end everything the run wrote is searched for
@@ -17,6 +19,7 @@ set -euo pipefail
 #
 #   OPENROUTER_API_KEY=... ./Scripts/eval-command-mode.sh [--runs N] [--models a,b] [--out DIR]
 #       [--search-mode auto|fast|instant] [--memory-only] [--edits-only]
+#       [--instructions-only] [--key-stdin]
 #
 # WW_CHECK_CI=1 and WW_CHECK_DERIVED_DATA mean the same as in Scripts/check.sh.
 
@@ -27,6 +30,8 @@ OUT_DIR="${TMPDIR:-/tmp}/ww-command-eval"
 SEARCH_MODE=""
 MEMORY_ONLY=""
 EDITS_ONLY=""
+INSTRUCTIONS_ONLY=""
+KEY_STDIN=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -36,24 +41,44 @@ while [[ $# -gt 0 ]]; do
     --search-mode) SEARCH_MODE="$2"; shift 2 ;;
     --memory-only) MEMORY_ONLY="1"; shift ;;
     --edits-only) EDITS_ONLY="1"; shift ;;
+    --instructions-only) INSTRUCTIONS_ONLY="1"; shift ;;
+    --key-stdin) KEY_STDIN="1"; shift ;;
     -h|--help)
-      echo "Usage: $0 [--runs N] [--models MODEL,MODEL] [--out DIR] [--search-mode auto|fast|instant] [--memory-only] [--edits-only]"
+      echo "Usage: $0 [--runs N] [--models MODEL,MODEL] [--out DIR] [--search-mode auto|fast|instant] [--memory-only] [--edits-only] [--instructions-only] [--key-stdin]"
       exit 0
       ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
-if [[ -z "${OPENROUTER_API_KEY:-}" ]]; then
-  echo "OPENROUTER_API_KEY is not set in the environment." >&2
+if [[ -n "$MEMORY_ONLY" && -n "$INSTRUCTIONS_ONLY" ]]; then
+  echo "Use --memory-only or --instructions-only, not both: together they run nothing." >&2
   exit 2
 fi
 
 # From here on no process that is started has it in its environment. A KEY that was exported
 # before would stay exported, so it goes first.
 unset KEY
-KEY="$OPENROUTER_API_KEY"
+if [[ -n "$KEY_STDIN" && -t 0 ]]; then
+  # Typed or pasted: not shown, so that it is not in the scrollback. Off before the question
+  # appears: `read -s` asks first, and a key pasted right then would still be shown.
+  TERMINAL="$(stty -g)"
+  trap 'stty "$TERMINAL"' EXIT
+  stty -echo
+  IFS= read -r -p "OpenRouter key: " KEY || true
+  stty "$TERMINAL"
+  trap - EXIT
+  echo >&2
+elif [[ -n "$KEY_STDIN" ]]; then
+  IFS= read -r KEY || true
+else
+  KEY="${OPENROUTER_API_KEY:-}"
+fi
 unset OPENROUTER_API_KEY TEST_RUNNER_OPENROUTER_API_KEY
+if [[ -z "$KEY" ]]; then
+  echo "No key: set OPENROUTER_API_KEY, or use --key-stdin and write it to standard input." >&2
+  exit 2
+fi
 
 cd "$(dirname "$0")/.."
 mkdir -p "$OUT_DIR"
@@ -68,6 +93,7 @@ export TEST_RUNNER_WW_COMMAND_EVAL_OUT="$OUT_DIR"
 export TEST_RUNNER_WW_COMMAND_EVAL_SEARCH_MODE="$SEARCH_MODE"
 export TEST_RUNNER_WW_COMMAND_EVAL_MEMORY_ONLY="$MEMORY_ONLY"
 export TEST_RUNNER_WW_COMMAND_EVAL_EDITS_ONLY="$EDITS_ONLY"
+export TEST_RUNNER_WW_COMMAND_EVAL_INSTRUCTIONS_ONLY="$INSTRUCTIONS_ONLY"
 
 # Only the user can open this folder. A pipe holds nothing on disk.
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ww-command-eval-run.XXXXXX")"

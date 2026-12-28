@@ -366,8 +366,8 @@ erDiagram
 ```
 
 **SimplePromptSettings**: Simplified configuration for the two user-facing modes. Each mode can independently toggle OCR screen context, clipboard history, selected text, and the full active text field payload.
-- **Dictation**: Voice-to-text formatting. Fresh installs default to Fn/Globe, screen context on, clipboard context off, selected text off, and active field context on.
-- **Command**: Opens a Command session. Fresh installs default to Right Option, screen context on, clipboard context off, and active field context on. The selected text is always read, whatever `enableSelectedText` says. `rules` are sent as the user's writing instructions when they differ from every built-in default.
+- **Dictation**: Voice-to-text formatting. Fresh installs default to Fn/Globe, screen context on, clipboard context off, selected text off, and active field context on. `rules` start as `DefaultInstructions.text()`; unedited earlier default rules and footers are upgraded on load.
+- **Command**: Opens a Command session. Fresh installs default to Right Option, screen context on, clipboard context off, and active field context on. The selected text is always read, whatever `enableSelectedText` says. `rules` hold the page's Instructions and are sent as writing instructions; empty sends none. An unedited earlier default becomes `DefaultInstructions.text()` on load, in the spelling its sessions had. `header` and `footer` still decode and are kept, but are not used.
 
 **CommandSession** (`CommandMode/`): one Command Mode session. It works in memory; `CommandSession.Kept` (turns, versions, answered exchanges, locks and facts) is what is stored of it, see "Command Mode sessions" under Storage.
 - `turns`: `CommandTurn` (what was said and how it was read: content, instruction or mixed)
@@ -1177,8 +1177,7 @@ enum SimpleModeDefaults {
         // Moonshot, Meta LLaMA, OpenAI, Google Gemini, Anthropic Claude, Mistral
     ]
     
-    // Default rules for dictation mode (17 rules)
-    // Default rules for command mode (16 rules)
+    // The default rules of both modes are in DefaultInstructions.text()
 }
 ```
 

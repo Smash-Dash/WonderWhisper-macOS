@@ -9,6 +9,8 @@ the test does. The real one writes the environment of the tests into the result 
 
 import gzip
 import os
+import pty
+import select
 import shutil
 import subprocess
 import sys
@@ -73,7 +75,7 @@ def check_search(work: Path) -> None:
     assert find(folder / "not there").returncode == 2
 
 
-def run_eval(work: Path, name: str, **extra: str) -> tuple:
+def run_eval(work: Path, name: str, key_stdin: bool = False, **extra: str) -> tuple:
     folder = work / name
     for part in ("bin", "bin-trash", "tmp"):
         (folder / part).mkdir(parents=True)
@@ -88,14 +90,52 @@ def run_eval(work: Path, name: str, **extra: str) -> tuple:
         os.environ, PATH=f"{folder / 'bin'}:{os.environ['PATH']}", TMPDIR=str(folder / "tmp"),
         OPENROUTER_API_KEY=KEY, KEY="mine", SEEN=str(folder / "seen"), TAKEN=str(folder / "taken"), **extra,
     )
+    command = ["bash", str(HERE / "eval-command-mode.sh"), "--out", str(folder / "out")]
+    if key_stdin:
+        del env["OPENROUTER_API_KEY"]
+        command.append("--key-stdin")
     result = subprocess.run(
-        ["bash", str(HERE / "eval-command-mode.sh"), "--out", str(folder / "out")],
-        env=env, capture_output=True, text=True, timeout=60,
+        command, input=KEY + "\n" if key_stdin else "", env=env, capture_output=True, text=True,
+        timeout=60,
     )
     assert KEY not in result.stdout + result.stderr
     assert (folder / "taken").read_text() == KEY + "\n", "the key did not come through the pipe"
     assert KEY not in (folder / "seen").read_text(errors="replace"), "xcodebuild could see the key"
     return result, folder
+
+
+def check_terminal(work: Path) -> None:
+    """A key typed or pasted into a terminal is not shown."""
+    folder = work / "terminal"
+    folder.mkdir()
+    tool = folder / "xcodebuild"
+    tool.write_text("#!/bin/bash\ncat \"$TEST_RUNNER_WW_COMMAND_EVAL_KEY_PIPE\" > \"$TAKEN\"\n")
+    tool.chmod(0o755)
+    main_end, terminal = pty.openpty()
+    env = dict(os.environ, PATH=f"{folder}:{os.environ['PATH']}", TAKEN=str(folder / "taken"),
+               TMPDIR=str(folder))
+    process = subprocess.Popen(
+        ["bash", str(HERE / "eval-command-mode.sh"), "--key-stdin", "--out", str(folder / "out")],
+        env=env, stdin=terminal, stdout=terminal, stderr=terminal, start_new_session=True,
+    )
+    os.close(terminal)
+    shown = b""
+    typed = False
+    while select.select([main_end], [], [], 60)[0]:
+        try:
+            data = os.read(main_end, 4096)
+        except OSError:  # Linux: the other end is closed.
+            break
+        if not data:
+            break
+        shown += data
+        if not typed and b"OpenRouter key: " in shown:
+            typed = True
+            os.write(main_end, KEY.encode() + b"\n")
+    process.wait(timeout=60)
+    os.close(main_end)
+    assert typed and (folder / "taken").read_text() == KEY + "\n", shown
+    assert KEY.encode() not in shown, "the typed key was shown"
 
 
 def check_script(work: Path) -> None:
@@ -104,6 +144,26 @@ def check_script(work: Path) -> None:
     assert "# report" in result.stdout and "key found: no" in result.stdout
     assert (folder / "bin-trash" / "eval.xcresult").is_dir()
     assert not list((folder / "tmp").iterdir()), "something was left in the temporary folder"
+
+    result, _ = run_eval(work, "from standard input", key_stdin=True)
+    assert result.returncode == 0 and "key found: no" in result.stdout, result.stderr
+    # Nothing on standard input is no key, whatever the environment has.
+    result = subprocess.run(
+        ["bash", str(HERE / "eval-command-mode.sh"), "--key-stdin", "--out", str(work / "none")],
+        env=dict(os.environ, OPENROUTER_API_KEY=KEY), input="", capture_output=True, text=True,
+        timeout=60,
+    )
+    assert result.returncode == 2 and "No key" in result.stderr
+
+    check_terminal(work)
+
+    # Together they would run nothing and pass.
+    result = subprocess.run(
+        ["bash", str(HERE / "eval-command-mode.sh"), "--memory-only", "--instructions-only"],
+        env=dict(os.environ, OPENROUTER_API_KEY=KEY), input="", capture_output=True, text=True,
+        timeout=60,
+    )
+    assert result.returncode == 2 and "not both" in result.stderr
 
     result, folder = run_eval(work, "own folder", WW_CHECK_CI="1", WW_CHECK_DERIVED_DATA="/dd")
     seen = (folder / "seen").read_text(errors="replace")

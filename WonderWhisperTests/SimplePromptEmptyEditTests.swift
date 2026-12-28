@@ -3,8 +3,9 @@ import Testing
 @testable import WonderWhisper
 
 /// Issue #42: the Dictation and Command prompt editors (Header, Rules, Footer) must be able to
-/// hold an empty value while the user edits. An empty part falls back to its default only when
-/// the prompt is composed for use.
+/// hold an empty value while the user edits. An empty part of the Dictation prompt falls back to
+/// its default only when the prompt is composed for use; cleared Command instructions stay empty
+/// (`CommandRulesTests`).
 @Suite(.serialized)
 struct SimplePromptEmptyEditTests {
   private static let settingsKeys = [
@@ -31,10 +32,12 @@ struct SimplePromptEmptyEditTests {
 
     vm.updateSimpleRules(kind: kind, text: "")
     #expect(read().rules == "")
-    vm.updateSimpleHeader(kind: kind, text: "")
-    #expect(read().header == "")
-    vm.updateSimpleFooter(kind: kind, text: "")
-    #expect(read().footer == "")
+    if kind == .dictation {
+      vm.updateDictationHeader("")
+      #expect(read().header == "")
+      vm.updateDictationFooter("")
+      #expect(read().footer == "")
+    }
 
     // Typing after emptying works normally.
     vm.updateSimpleRules(kind: kind, text: "- Made-up QA rule")
@@ -76,15 +79,15 @@ struct SimplePromptEmptyEditTests {
 
   // MARK: - Use time
 
-  @Test(arguments: [SimplePromptKind.dictation, .command])
-  func emptyPromptPartsUseTheirDefaultsWhenComposed(kind: SimplePromptKind) {
+  @Test func emptyDictationPartsUseTheirDefaultsWhenComposed() {
+    let kind = SimplePromptKind.dictation
     var settings = SimpleModeDefaults.settings(for: kind)
     settings.rules = ""
     settings.header = "  \n"
     settings.footer = ""
 
     let effective = SimpleModeDefaults.effectiveSettings(settings, for: kind)
-    #expect(effective.rules == SimpleModeDefaults.defaultRules(for: kind))
+    #expect(effective.rules == DefaultInstructions.text())
     #expect(effective.header == SimpleModeDefaults.systemHeader(for: kind))
     #expect(effective.footer == SimpleModeDefaults.systemFooter(for: kind))
     #expect(

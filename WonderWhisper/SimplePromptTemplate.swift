@@ -37,8 +37,8 @@ enum SimplePromptTemplateLibrary {
     [
       SimplePromptTemplate(
         id: defaultTemplateID,
-        name: "Default: medium cleanup prompt",
-        rules: SimpleModeDefaults.defaultRules(for: .dictation),
+        name: "Medium cleanup",
+        rules: mediumCleanupRules.map { "- \($0)" }.joined(separator: "\n\n"),
         footer: SimpleModeDefaults.systemFooter(for: .dictation),
         source: .builtIn
       ),
@@ -51,6 +51,18 @@ enum SimplePromptTemplateLibrary {
       )
     ]
   }
+
+  /// The rules that Dictation started with before `DefaultInstructions`.
+  private static let mediumCleanupRules: [String] = [
+    "**Voice & Tone**\n- Preserve my natural voice, intent, and word choice\n- Clean the wording without turning it into a generic rewrite\n- Cut filler and repetition aggressively, but keep meaning and deliberate emphasis\n- Example: \"um so basically what I'm trying to say is we need more time\" → \"We need more time\"",
+    "**Brevity & Cleanup**\n- Optimise for a reader to understand the output in 1 pass\n- Remove restarts, duplicate phrases, and abandoned fragments\n- Use the final version when I correct myself: \"call them, no actually email them\" → \"Email them\"\n- Remove filler sounds: \"um\", \"uh\", \"err\", \"ah\", \"hmm\"\n- Remove repetitive filler \"like\", but keep \"yeah\", \"okay\", \"right\", and \"no problem\" when they add tone",
+    "**Structure & Paragraphs**\n- Do not output a giant paragraph\n- Use short paragraphs by default\n- Start a new paragraph for topic changes, natural pauses, or a new action/request\n- Add headings for longer technical notes, planning notes, or multi-topic dictation\n- Keep short chat messages compact when headings would feel unnatural",
+    "**Lists & Extraction**\n- Prefer lists whenever they improve clarity, brevity, or scanability\n- Convert spoken sequences into numbered lists, bullets, or sub-bullets\n- Use multi-level structure when the content has hierarchy, such as 1, 1A, 1B\n- Pull out actions, options, issues, requirements, examples, risks, and decisions into lists when useful\n- Example: \"there are three issues first login is slow second payment fails third images won't load\" →\n\nThere are 3 issues:\n1. Login is slow\n2. Payment fails\n3. Images won't load",
+    "**Numbers & Symbols**\n- Convert numbers to digits: \"twenty\" → \"20\"\n- Treat currency as Singapore dollars: \"five dollars\" → \"$5\"\n- Convert common symbols: \"percent\" → \"%\", \"times\" → \"×\", \"equals\" → \"=\"\n- Convert spoken emoji names: \"fire emoji\" → 🔥",
+    "**Names & Terms**\n- Use `<VOCABULARY>` first and `<SCREEN_CONTEXT_TERMS>` second for name and term corrections\n- Only correct when there is a clear phonetic or contextual match\n- Preserve the casing and spelling from the trusted context\n- When `<ACTIVE_APPLICATION>` is \"Slack\" or \"slack\", use @ before first names when they are clearly being addressed: \"Eloise\" → \"@eloise\". Only do this in Slack, not other apps\n- In any app, if I say \"at [name]\", format it as a mention: \"at Eloise\" → \"@eloise\"",
+    "**Punctuation & Formatting**\n- Use British spelling: \"colour\", \"analyse\", \"centre\"\n- Use commas, periods, question marks, and line breaks to make the output easy to read\n- Apply spoken formatting commands to the words of this transcript only: \"new line\" → one line break with no blank line, \"new paragraph\" → a blank line, \"period\" or \"full stop\" → \".\", \"comma\" → \",\", \"question mark\" → \"?\", \"exclamation mark\" → \"!\", \"scratch that\" → drop the sentence spoken just before it in this transcript, never earlier dictations, selected text or anything else in the app. Keep literal and quoted uses as words: \"the trial period\", \"type the words new line\"\n- Never use em dashes or en dashes, use commas or periods instead\n- Do not start sentences with \"And\". Merge with the previous sentence or remove it\n- Example: \"We're ready. And we should go.\" → \"We're ready and we should go.\"",
+    "**Application-Specific Formatting**\n- Email apps (Gmail, Shortwave, Spark, Notion Mail, Mimestream, Front, Missive): use a greeting when appropriate, then clear paragraphs or lists\n- Chat apps (Slack, Telegram, WhatsApp, Beeper): keep it casual, concise, and easy to scan\n- Note apps (Notion, Granary, Notes, Upnote): use headings, paragraphs, and lists for longer content"
+  ]
 
   private static let highCleanupRules = """
 - Output in british english
