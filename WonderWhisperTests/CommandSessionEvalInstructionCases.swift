@@ -55,7 +55,7 @@ extension CommandSessionEval {
   ]
 
   /// In the spelling the eval asks for, whatever the region of this Mac.
-  static let instructions = CommandRules.standard(americanSpelling: false)
+  static let instructions = DefaultInstructions.text(americanSpelling: false)
 
   private static func first(
     _ name: String, in app: String, _ words: String, memories: [String] = [], _ checks: [Check]

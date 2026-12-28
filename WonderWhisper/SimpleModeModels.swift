@@ -387,7 +387,7 @@ enum SimpleModeDefaults {
       return effective
     }
     if isBlank(effective.rules) {
-      effective.rules = defaultRules(for: kind)
+      effective.rules = DefaultInstructions.text()
     }
     if isBlank(effective.header) {
       effective.header = systemHeader(for: kind)
@@ -402,7 +402,7 @@ enum SimpleModeDefaults {
     text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
-  /// SHA-256 of every earlier default dictation rules text, after the screen-context tag
+  /// SHA-256 of every default dictation rules text before `DefaultInstructions`, after the tag
   /// migration, taken from the git history of this file (both the string format and the
   /// legacy rule-array format joined the way `SimplePromptSettings` migrates it).
   private static let previousDefaultDictationRulesSHA256: Set<String> = [
@@ -413,19 +413,27 @@ enum SimpleModeDefaults {
     // f581dd75 to 15653b50
     "e9decdfd48a7e485113df39e2aa5459c500fde02ea0c11f8112df5ae57e886e3",
     // 960541fa to 7d39845d (before spoken formatting commands)
-    "b6ff73d07edf270cfc8f501537625fe380bfd757554bba65e63f3c2cb6a52e62"
+    "b6ff73d07edf270cfc8f501537625fe380bfd757554bba65e63f3c2cb6a52e62",
+    // Before one text for both pages (issue #248). Still the medium cleanup template.
+    "c7b132ee1da85412b8781aad4ae0b32f28d168f887365d6df756046464667731"
   ]
 
   /// The current default when `saved` is exactly an earlier default dictation rules text,
-  /// else nil. Any edited rules text is never replaced.
+  /// else nil. Any edited rules text is never replaced. An update does not change the spelling:
+  /// every earlier default asked for British.
   static func upgradedDictationRules(_ saved: String) -> String? {
     let migrated = migratingLegacyScreenContextTag(in: saved)
     let digest = SHA256.hash(data: Data(migrated.utf8))
       .map { String(format: "%02x", $0) }
       .joined()
     guard previousDefaultDictationRulesSHA256.contains(digest) else { return nil }
-    let current = defaultRules(for: .dictation)
-    return migrated == current ? nil : current
+    return DefaultInstructions.text(americanSpelling: false)
+  }
+
+  /// The rules of a template as they are saved. A line break at the end, which is never sent,
+  /// keeps an earlier default that somebody chose as a template from being upgraded later.
+  static func rules(chosenFrom template: SimplePromptTemplate) -> String {
+    upgradedDictationRules(template.rules) == nil ? template.rules : template.rules + "\n"
   }
 
   /// SHA-256 of every earlier default dictation footer.
@@ -433,7 +441,9 @@ enum SimpleModeDefaults {
     // Before the do-not-answer lines.
     "0dd2558646d75918629acb652060c213ef097a9f62e2358396dc3264f7b68388",
     // Before the active text field and cursor lines (issue #203).
-    "da172e591556d0d05f75215e38c42aabe733fc6d7008e717b00612edb4972176"
+    "da172e591556d0d05f75215e38c42aabe733fc6d7008e717b00612edb4972176",
+    // Before the dictation commands, which were in the default rules (issue #248).
+    "84e560f3366acc885e0ef2467e11a36122d4e32c3550207d204a384c3601a5da"
   ]
 
   /// The current default when `saved` is exactly an earlier default dictation footer, else
@@ -448,20 +458,11 @@ enum SimpleModeDefaults {
     return migrated == current ? nil : current
   }
 
-  static func defaultRules(for kind: SimplePromptKind) -> String {
-    switch kind {
-    case .dictation:
-      return dictationRules.map { "- \($0)" }.joined(separator: "\n\n")
-    case .command:
-      return CommandRules.standard()
-    }
-  }
-
   static func settings(for kind: SimplePromptKind) -> SimplePromptSettings {
     switch kind {
     case .dictation:
       return SimplePromptSettings(
-        rules: defaultRules(for: .dictation),
+        rules: DefaultInstructions.text(),
         header: systemHeader(for: .dictation),
         footer: systemFooter(for: .dictation),
         enableScreenContext: true,
@@ -473,7 +474,7 @@ enum SimpleModeDefaults {
       )
     case .command:
       return SimplePromptSettings(
-        rules: defaultRules(for: .command),
+        rules: DefaultInstructions.text(),
         enableScreenContext: true,
         enableClipboardContext: false,
         enableSelectedText: false,
@@ -546,6 +547,13 @@ Follow the rule list below precisely:
 - Only apply corrections when context clearly confirms the match
 - When unsure, preserve the original transcription
 
+**Dictation Commands (unless the rules above say otherwise)**
+- Write in the language of the transcript, also when it changes halfway: never translate it
+- Apply spoken formatting commands to the words of this transcript only: "new line" → one line break with no blank line, "new paragraph" → a blank line, "period" or "full stop" → ".", "comma" → ",", "question mark" → "?", "exclamation mark" → "!", "scratch that" → drop the sentence spoken just before it. Keep literal and quoted uses as words: "the trial period", "type the words new line"
+- When I correct myself, write only the final version: "call them, no actually email them" → "Email them"
+- "at [name]" is a mention: "at Eloise" → "@eloise". In Slack only, also use @ before the first name of a person I speak to, not of one I only talk about
+- Keep a short chat message as short plain lines, with no heading
+
 **Output Requirements**
 - Enclose the reformatted text inside `<OUTPUT>` tags
 - Output ONLY the reformatted transcript text — no comments, preamble, or explanations
@@ -562,23 +570,12 @@ FOLLOW-UP LOGIC:
 - References like "that", "the last one", or "continue" apply to the last <OUTPUT> you produced unless the user says otherwise.
 
 SYSTEM REQUIREMENTS:
-- \(CommandRules.usesAmericanSpelling ? "American" : "British") spelling, numerals as digits.
+- \(DefaultInstructions.usesAmericanSpelling ? "American" : "British") spelling, numerals as digits.
 - Use context only for disambiguation and spelling correction.
 - Never add extra commentary outside <OUTPUT> tags.
 """
     }
   }
-
-  private static let dictationRules: [String] = [
-    "**Voice & Tone**\n- Preserve my natural voice, intent, and word choice\n- Clean the wording without turning it into a generic rewrite\n- Cut filler and repetition aggressively, but keep meaning and deliberate emphasis\n- Example: \"um so basically what I'm trying to say is we need more time\" → \"We need more time\"",
-    "**Brevity & Cleanup**\n- Optimise for a reader to understand the output in 1 pass\n- Remove restarts, duplicate phrases, and abandoned fragments\n- Use the final version when I correct myself: \"call them, no actually email them\" → \"Email them\"\n- Remove filler sounds: \"um\", \"uh\", \"err\", \"ah\", \"hmm\"\n- Remove repetitive filler \"like\", but keep \"yeah\", \"okay\", \"right\", and \"no problem\" when they add tone",
-    "**Structure & Paragraphs**\n- Do not output a giant paragraph\n- Use short paragraphs by default\n- Start a new paragraph for topic changes, natural pauses, or a new action/request\n- Add headings for longer technical notes, planning notes, or multi-topic dictation\n- Keep short chat messages compact when headings would feel unnatural",
-    "**Lists & Extraction**\n- Prefer lists whenever they improve clarity, brevity, or scanability\n- Convert spoken sequences into numbered lists, bullets, or sub-bullets\n- Use multi-level structure when the content has hierarchy, such as 1, 1A, 1B\n- Pull out actions, options, issues, requirements, examples, risks, and decisions into lists when useful\n- Example: \"there are three issues first login is slow second payment fails third images won't load\" →\n\nThere are 3 issues:\n1. Login is slow\n2. Payment fails\n3. Images won't load",
-    "**Numbers & Symbols**\n- Convert numbers to digits: \"twenty\" → \"20\"\n- Treat currency as Singapore dollars: \"five dollars\" → \"$5\"\n- Convert common symbols: \"percent\" → \"%\", \"times\" → \"×\", \"equals\" → \"=\"\n- Convert spoken emoji names: \"fire emoji\" → 🔥",
-    "**Names & Terms**\n- Use `<VOCABULARY>` first and `<SCREEN_CONTEXT_TERMS>` second for name and term corrections\n- Only correct when there is a clear phonetic or contextual match\n- Preserve the casing and spelling from the trusted context\n- When `<ACTIVE_APPLICATION>` is \"Slack\" or \"slack\", use @ before first names when they are clearly being addressed: \"Eloise\" → \"@eloise\". Only do this in Slack, not other apps\n- In any app, if I say \"at [name]\", format it as a mention: \"at Eloise\" → \"@eloise\"",
-    "**Punctuation & Formatting**\n- Use British spelling: \"colour\", \"analyse\", \"centre\"\n- Use commas, periods, question marks, and line breaks to make the output easy to read\n- Apply spoken formatting commands to the words of this transcript only: \"new line\" → one line break with no blank line, \"new paragraph\" → a blank line, \"period\" or \"full stop\" → \".\", \"comma\" → \",\", \"question mark\" → \"?\", \"exclamation mark\" → \"!\", \"scratch that\" → drop the sentence spoken just before it in this transcript, never earlier dictations, selected text or anything else in the app. Keep literal and quoted uses as words: \"the trial period\", \"type the words new line\"\n- Never use em dashes or en dashes, use commas or periods instead\n- Do not start sentences with \"And\". Merge with the previous sentence or remove it\n- Example: \"We're ready. And we should go.\" → \"We're ready and we should go.\"",
-    "**Application-Specific Formatting**\n- Email apps (Gmail, Shortwave, Spark, Notion Mail, Mimestream, Front, Missive): use a greeting when appropriate, then clear paragraphs or lists\n- Chat apps (Slack, Telegram, WhatsApp, Beeper): keep it casual, concise, and easy to scan\n- Note apps (Notion, Granary, Notes, Upnote): use headings, paragraphs, and lists for longer content"
-  ]
 }
 
 enum SimplePromptComposer {

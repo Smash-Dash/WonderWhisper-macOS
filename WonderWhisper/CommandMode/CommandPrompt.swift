@@ -254,7 +254,7 @@ enum CommandPrompt {
     let rules = rules(americanSpelling: americanSpelling)
     guard let customRules else { return rules }
     // A default nobody wrote must not win over what the user asked to have remembered.
-    let origin = CommandRules.isStandard(customRules)
+    let origin = DefaultInstructions.isUnedited(customRules)
       ? "These writing instructions are the app's default, not the user's own. So the order is "
         + "another one this time: <MEMORIES> go before <USER_RULES>. Follow them unless a turn or "
         + "one of the <MEMORIES> says otherwise."

@@ -87,7 +87,7 @@ struct SimplePromptEmptyEditTests {
     settings.footer = ""
 
     let effective = SimpleModeDefaults.effectiveSettings(settings, for: kind)
-    #expect(effective.rules == SimpleModeDefaults.defaultRules(for: kind))
+    #expect(effective.rules == DefaultInstructions.text())
     #expect(effective.header == SimpleModeDefaults.systemHeader(for: kind))
     #expect(effective.footer == SimpleModeDefaults.systemFooter(for: kind))
     #expect(

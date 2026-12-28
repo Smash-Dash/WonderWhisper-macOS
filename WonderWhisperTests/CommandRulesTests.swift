@@ -4,27 +4,10 @@ import Testing
 
 /// Issue #248: the instructions on the Command page, their default, and what is saved from before.
 struct CommandRulesTests {
-  // MARK: - The default
-
-  @Test func theDefaultFollowsTheSpellingOfTheMac() {
-    let british = CommandRules.standard(americanSpelling: false)
-    let american = CommandRules.standard(americanSpelling: true)
-    #expect(british.hasPrefix("Use British English and reformat the text to optimise for "))
-    #expect(american.hasPrefix("Use American English and reformat the text to optimise for "))
-    #expect(!american.contains("British"))
-    #expect(british.dropFirst("Use British".count) == american.dropFirst("Use American".count))
-    #expect(british.components(separatedBy: "\n").count == 20)
-    #expect(british.hasSuffix("without sacrificing important details."))
-    #expect(british.contains("\n• Never begin a sentence with \"And\".\n\n"))
-    #expect(!british.contains("—") && !british.contains("  "))
-    #expect(CommandRules.standard()
-      == CommandRules.standard(americanSpelling: CommandRules.usesAmericanSpelling))
-    #expect(CommandRules.isStandard(british + "\n") && CommandRules.isStandard(american))
-    #expect(!CommandRules.isStandard(british + "\n• Sign off as D.") && !CommandRules.isStandard(""))
-  }
+  // MARK: - What a session gets
 
   @Test func sessionsGetWhatIsInTheBox() {
-    let rules = CommandRules.standard()
+    let rules = DefaultInstructions.text()
     #expect(CommandRules.instructions(in: rules) == rules)
     #expect(CommandRules.instructions(in: "- Sign off as D.\n") == "- Sign off as D.")
     #expect(CommandRules.instructions(in: "") == nil)
@@ -38,7 +21,7 @@ struct CommandRulesTests {
         context: CommandContext(), customRules: rules, exchanges: []
       )[0].text
     }
-    let plain = system(nil), standard = CommandRules.standard()
+    let plain = system(nil), standard = DefaultInstructions.text()
     let own = system(standard + "\n• Sign off as D.")
     #expect(!plain.contains("<USER_RULES>\n"))
     #expect(system(standard).hasPrefix(plain) && own.hasPrefix(plain))
@@ -70,24 +53,19 @@ struct CommandRulesTests {
 
   @Test func onlyAnExactEarlierDefaultIsReplaced() {
     let old = Self.earlierDefault
-    #expect(CommandRules.upgraded(old, americanSpelling: false)
-      == CommandRules.standard(americanSpelling: false))
-    #expect(CommandRules.upgraded(old + "\n", americanSpelling: true)
-      == CommandRules.standard(americanSpelling: true))
+    // Sessions wrote American in the United States only, and an update does not change that.
+    #expect(CommandRules.upgraded(old + "\n", region: .unitedStates)
+      == DefaultInstructions.text(americanSpelling: true))
+    for region in [Locale.Region.unitedKingdom, .germany, nil] {
+      #expect(CommandRules.upgraded(old, region: region)
+        == DefaultInstructions.text(americanSpelling: false))
+    }
     let kept = [
       old + "\n\n- Mine", old.replacingOccurrences(of: "British", with: "American"),
-      String(old.dropLast()), CommandRules.standard(americanSpelling: false),
-      CommandRules.standard(americanSpelling: true), "- Sign off as D.", "", " \n"
+      String(old.dropLast()), DefaultInstructions.text(americanSpelling: false),
+      DefaultInstructions.text(americanSpelling: true), "- Sign off as D.", "", " \n"
     ]
     for rules in kept { #expect(CommandRules.upgraded(rules) == nil, "\(rules.prefix(40))") }
-  }
-
-  @MainActor @Test func aNewInstallStartsWithTheDefault() throws {
-    try Self.withDefaults { defaults in
-      let loaded = DictationViewModel.loadSimpleSettings(for: .command, defaults: defaults)
-      #expect(loaded.rules == CommandRules.standard())
-      #expect(defaults.data(forKey: SimpleDefaultsKey.commandSettings) == nil)
-    }
   }
 
   @MainActor @Test func anUneditedEarlierDefaultIsReplacedOnceAndNothingElse() throws {
@@ -96,7 +74,7 @@ struct CommandRulesTests {
       defaults.set(try JSONEncoder().encode(old), forKey: SimpleDefaultsKey.commandSettings)
 
       let loaded = DictationViewModel.loadSimpleSettings(for: .command, defaults: defaults)
-      #expect(loaded == Self.saved(rules: CommandRules.standard()))
+      #expect(loaded == Self.saved(rules: try #require(CommandRules.upgraded(Self.earlierDefault))))
       let written = try #require(defaults.data(forKey: SimpleDefaultsKey.commandSettings))
       #expect(try JSONDecoder().decode(SimplePromptSettings.self, from: written) == loaded)
 
@@ -109,7 +87,7 @@ struct CommandRulesTests {
   /// spelling stay as they are, down to the saved bytes.
   @MainActor @Test(arguments: [
     earlierDefault + "\n\n- Sign off as D.", "Use short lines.\n", "",
-    CommandRules.standard(americanSpelling: true), CommandRules.standard(americanSpelling: false)
+    DefaultInstructions.text(americanSpelling: true), DefaultInstructions.text(americanSpelling: false)
   ])
   func whatTheUserSavedIsNeverTouched(rules: String) throws {
     try Self.withDefaults { defaults in
@@ -136,7 +114,8 @@ struct CommandRulesTests {
 
       defaults.set(try json(Self.earlierRules), forKey: SimpleDefaultsKey.commandSettings)
       let unedited = DictationViewModel.loadSimpleSettings(for: .command, defaults: defaults)
-      #expect(unedited.rules == CommandRules.standard() && unedited.enableClipboardContext)
+      #expect(unedited.rules == CommandRules.upgraded(Self.earlierDefault))
+      #expect(unedited.enableClipboardContext)
     }
   }
 
@@ -155,7 +134,7 @@ struct CommandRulesTests {
     let trimmedFooter = footer.trimmingCharacters(in: .whitespacesAndNewlines)
     #expect(prompt("- Mine") == "\(header)\n\n- Mine\n\n\(trimmedFooter)")
     #expect(prompt(" \n") == "\(header)\n\n\(trimmedFooter)")
-    let spelling = CommandRules.usesAmericanSpelling ? "American" : "British"
+    let spelling = DefaultInstructions.usesAmericanSpelling ? "American" : "British"
     #expect(footer.contains("- \(spelling) spelling, numerals as digits."))
   }
 

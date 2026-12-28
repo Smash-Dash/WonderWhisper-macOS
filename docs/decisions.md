@@ -3,7 +3,7 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
-## 2026-12-28: One instructions box for Command Mode, with a default (issue #248)
+## 2026-12-28: One default text for Dictation and Command, one box for Command (issue #248)
 
 | Choice | Rejected | Why |
 |---|---|---|
@@ -11,7 +11,12 @@ in [spec.md](spec.md).
 | A default text in the box | An empty box with a hint | A new user gets well-structured drafts at once, and can see and change what asks for them. |
 | A cleared box sends nothing | Going back to the default | An empty box is a choice, and the default is one click away. |
 | Replace saved rules only when they are exactly an earlier default | Offer the new text to everybody | What somebody wrote is theirs. |
-| The spelling is part of the saved text | Changing it when the region changes | A user who writes the other spelling into the box would have it changed back. |
+| The same default text for Dictation and Command | One for each | It was written for both, and one text is easier to know and to change. |
+| What only dictation needs is in its footer | Adding it to the text | The text stays short, and people with rules of their own get it too. |
+| The spelling is part of the text, from the region of the Mac | A setting | It is one word that anybody can see and change. |
+| American spelling, except in regions that write British English | British everywhere but in the United States | A public app needs one fallback, and software usually falls back to American. |
+| An update keeps the spelling a saved default had | Following the region then too | Text that suddenly changes its spelling looks like a fault. |
+| The earlier dictation rules stay as a template, and picking it is a choice that later updates respect | Removing it | Who liked them gets them back with one click. |
 | Memories come before the default and after rules the user wrote | The same order for both | The user asked for a memory. Nobody asked for the default. |
 | A fixed header and footer for Compare Models and Reprocess | Using what an earlier version saved | They still send one request without a session. A saved text that no page shows would steer them unseen. |
 
@@ -243,7 +248,7 @@ Streaming engines still only measure.
 | Closing saves the words and the draft to History | Only pasted sessions are saved | Reopening ends when the app quits, and someone who spoke for minutes must find the text again. |
 | Quitting saves the open session without closing it, and waits 2 seconds at most for the disk | Close it; wait until it is done | A quit can be called off, and then the panel has to go on. A disk that hangs must not keep the app from quitting. |
 | Only a session of one turn keeps its recording | Keep the first turn's; join them | History can transcribe an entry again, and would replace every later turn with the first. The words are in the entry. |
-| Spelling follows the Mac's region | British for everyone | The app is public. Digits and no dashes stay: the Command rules the app ships say so too. |
+| Spelling follows the Mac's region (which regions: issue #248) | British for everyone | The app is public. Digits and no dashes stay: the Command rules the app ships say so too. |
 | A long session is cut to half the limit, and what was left out stays out | Leave out just enough each time | The start of the request then stays the same between two cuts, so prompt caches keep working. |
 | `ConversationHistory/` files stay, unread | Delete or migrate them | They are the user's, and four messages without their drafts are no use to a session. |
 

@@ -45,7 +45,7 @@ struct CommandGuessedFactTests {
   /// The "5" in the default instructions is an example. In the user's own it is theirs.
   @Test func theDefaultInstructionsGiveNoFacts() {
     let draft = "The church has 5 towers.", asking = "insert how many towers the church has"
-    let standard = CommandRules.standard()
+    let standard = DefaultInstructions.text()
     #expect(Self.isGuessed(draft, asking: asking, rules: standard))
     #expect(Self.isGuessed(draft, asking: asking, rules: standard + "\n• Sign off as D."))
     #expect(!Self.isGuessed(draft, asking: asking, rules: standard + "\n• Our church has 5 towers."))

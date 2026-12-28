@@ -146,9 +146,25 @@ engine menu). Issue #23.
 - Reprocess and Compare Models run a command with the Command settings and a dictation with the
   dictation settings.
 
+### The default instructions
+
+- Dictation's Rules and Command's Instructions start with the same text, on every new install and
+  after "Restore Default". It asks for clear, brief text with headings and lists where they fit,
+  digits and symbols, no markdown, and what the speaker would have typed.
+- Its first line names the spelling: British or American English, from the region of the Mac when
+  the text is put in. British English is for the regions that write it, American for all others.
+  After that it is text like the rest, to see and to edit.
+- An update replaces saved rules only when they are exactly a default the app came with before.
+  Edited rules and a cleared box stay as they are, and the spelling does not change: Dictation's
+  earlier defaults asked for British, and Command wrote American in the United States only.
+- What dictation needs besides the text is in its footer, "Dictation Commands", and rules that say
+  otherwise win. An unedited earlier footer is upgraded, an edited one is not.
+- Dictation's earlier default is still the built-in template "Default: medium cleanup prompt". Who
+  picks it keeps it.
+
 ### Spoken formatting commands
 
-- Applied by the default dictation cleanup rules whenever LLM cleanup runs, whatever the
+- Applied by the default dictation footer whenever LLM cleanup runs, whatever the
   transcription engine: "new line" (one line break), "new paragraph" (blank line), "period" or
   "full stop", "comma", "question mark", "exclamation mark", and "scratch that".
 - "Scratch that" drops only the sentence spoken just before it in the same dictation, never
@@ -163,8 +179,6 @@ engine menu). Issue #23.
   of a dictation it only drops itself). Applied before the spelling rules. All other text,
   including its line breaks, spacing and casing, is inserted as transcribed; there is no
   mid-sentence spoken punctuation. A leading or final spoken break is pasted as plain text.
-- A saved rules text that exactly matches an earlier default is upgraded to the new default once.
-  Edited rules, prompt templates, header, footer and every other setting stay as saved.
 
 ## Command Mode
 
@@ -423,15 +437,13 @@ started, only when the user says so.
   does not say whether a draft was pasted.
 - The recording is kept with a session of one turn. With more turns the recordings are deleted:
   "transcribe again" in History would replace the words of the whole session with those of one.
-- English text is written in American spelling on a Mac set to the United States and in British
-  spelling on any other. The instructions on the Command page come after that and win.
+- English text is written in British spelling on a Mac set to a region that writes British English
+  and in American spelling on any other. The instructions on the Command page come after that and win.
 - The Command page has one box of writing instructions, "Instructions", with "Restore Default". A
-  session is sent what is in it. The default asks for clear, brief text with headings and lists
-  where they fit, in the spelling above. What is said in a session comes before the instructions,
-  and instructions the user wrote come before memories. Memories come before the default.
+  session is sent what is in it. The default is the one under "The default instructions" above.
+  What is said in a session comes before the instructions, and instructions the user wrote come
+  before memories. Memories come before the default.
   - A cleared box sends no instructions, and the page says so.
-  - An update replaces saved rules only when they are exactly a default the app came with before.
-    Edited rules and a cleared box stay as they are.
   - Compare Models and Reprocess put the same instructions between a fixed header and footer. A
     header or footer saved by an earlier version is kept in the settings and not used.
 - Command Mode always uses its model, also with cleanup off, and never the cleanup rules of

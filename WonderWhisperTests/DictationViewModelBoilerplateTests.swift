@@ -201,7 +201,7 @@ struct DictationViewModelBoilerplateTests {
       #expect(read(vm, kind) == expected)
     }
     vm.restoreSimpleRules(for: kind)
-    expected.rules = SimpleModeDefaults.defaultRules(for: kind)
+    expected.rules = DefaultInstructions.text()
     #expect(read(vm, kind) == expected)
   }
 

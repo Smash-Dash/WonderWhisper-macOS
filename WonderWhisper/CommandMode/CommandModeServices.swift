@@ -67,7 +67,7 @@ struct CommandPreferences: Equatable {
   var looksUpFacts = true
   /// Bundle IDs of apps that nothing but the selection is read from.
   var excludedApps: [String] = []
-  /// For English text: American on a Mac set to the United States, British on any other.
+  /// For English text when the instructions do not say: see `DefaultInstructions`.
   var usesAmericanSpelling = false
 
   func excludes(_ bundleID: String?) -> Bool {

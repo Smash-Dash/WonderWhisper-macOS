@@ -10,6 +10,7 @@ struct SimplePromptEditorView: View {
   @State private var promptPart: PromptPart = .rules
 
   static let restoreInstructionsID = "command-restore-instructions"
+  static let restorePromptPartID = "dictation-restore-prompt-part"
 
   enum PromptPart: String, CaseIterable, Identifiable {
     case header = "Header"
@@ -253,6 +254,7 @@ struct SimplePromptEditorView: View {
           restoreDefault(promptPart)
         }
         .controlSize(.small)
+        .hitTestAnchor(Self.restorePromptPartID)
       }
     }
   }

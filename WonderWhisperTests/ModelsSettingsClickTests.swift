@@ -257,7 +257,7 @@ struct CommandContextSettingsClickTests {
   }
 }
 
-/// The Command page's instructions box and its one button.
+/// The text boxes of the Dictation and Command pages and their restore button.
 @MainActor
 @Suite(.serialized)
 struct CommandInstructionsClickTests {
@@ -273,20 +273,35 @@ struct CommandInstructionsClickTests {
       await stage.settle()
       #expect(stage.texts == [text])
       await stage.click(try stage.centre(of: SimplePromptEditorView.restoreInstructionsID))
-      #expect(vm.simpleCommand.rules == CommandRules.standard())
-      #expect(stage.texts == [CommandRules.standard()])
+      #expect(vm.simpleCommand.rules == DefaultInstructions.text())
+      #expect(stage.texts == [DefaultInstructions.text()])
     }
     #expect(vm.simpleDictation == dictation)
     #expect(stage.segmentedControls == 0, "There are no prompt parts to switch between")
     #expect(!stage.window.isKeyWindow && !NSApp.isActive)
   }
 
-  @Test func theDictationPageKeepsItsParts() async throws {
-    let stage = Stage(SimplePromptEditorView(vm: CommandLLMSettingsTests.viewModel(), kind: .dictation))
+  /// It opens on the rules, which start with the same text.
+  @Test func restoreDefaultRulesPutsTheSameTextInTheDictationBox() async throws {
+    let vm = CommandLLMSettingsTests.viewModel()
+    let before = vm.simpleDictation, command = vm.simpleCommand
+    defer { vm.updateSimpleRules(kind: .dictation, text: before.rules) }
+    let stage = Stage(SimplePromptEditorView(vm: vm, kind: .dictation))
     defer { stage.close() }
-    await stage.settle()
-    #expect(stage.segmentedControls == 1 && stage.texts.count == 1)
+
+    for text in ["- Made-up rule", ""] {
+      vm.updateSimpleRules(kind: .dictation, text: text)
+      await stage.settle()
+      #expect(stage.texts == [text])
+      await stage.click(try stage.centre(of: SimplePromptEditorView.restorePromptPartID))
+      #expect(vm.simpleDictation.rules == DefaultInstructions.text())
+      #expect(stage.texts == [DefaultInstructions.text()])
+    }
+    #expect(vm.simpleDictation.header == before.header && vm.simpleDictation.footer == before.footer)
+    #expect(vm.simpleCommand == command)
+    #expect(stage.segmentedControls == 1, "Header, Rules and Footer")
     #expect(!stage.has(SimplePromptEditorView.restoreInstructionsID))
+    #expect(!stage.window.isKeyWindow && !NSApp.isActive)
   }
 }
 

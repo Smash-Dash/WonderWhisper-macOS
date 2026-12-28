@@ -1810,14 +1810,14 @@ final class DictationViewModel {
     }
 
     func restoreSimpleRules(for kind: SimplePromptKind) {
-        editSimple(for: kind) { $0.rules = SimpleModeDefaults.defaultRules(for: kind) }
+        editSimple(for: kind) { $0.rules = DefaultInstructions.text() }
     }
 
     func applyDictationPromptTemplate(id: UUID) {
         guard let template = dictationPromptTemplates.first(where: { $0.id == id }) else { return }
         selectedDictationPromptTemplateID = id
         editSimple(for: .dictation) {
-            $0.rules = template.rules
+            $0.rules = SimpleModeDefaults.rules(chosenFrom: template)
             $0.footer = template.footer
         }
     }

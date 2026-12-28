@@ -105,7 +105,7 @@ extension DictationViewModel {
       readsScreen: simpleCommand.enableScreenContext,
       looksUpFacts: commandContextPreferences.looksUpFacts,
       excludedApps: commandContextPreferences.excludedApps,
-      usesAmericanSpelling: CommandRules.usesAmericanSpelling
+      usesAmericanSpelling: DefaultInstructions.usesAmericanSpelling
     )
   }
 

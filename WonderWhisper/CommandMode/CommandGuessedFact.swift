@@ -28,7 +28,7 @@ struct CommandGuessedFact: Sendable {
     let rules = messages.first { $0.role == .system }?.text
       .components(separatedBy: "<USER_RULES>\n").dropFirst().last ?? ""
     let example = Set([true, false].flatMap {
-      CommandRules.standard(americanSpelling: $0).components(separatedBy: "\n")
+      DefaultInstructions.text(americanSpelling: $0).components(separatedBy: "\n")
     })
     let own = rules.components(separatedBy: "\n").filter { !example.contains($0) }
       .joined(separator: "\n")

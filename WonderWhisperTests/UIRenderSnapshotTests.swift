@@ -620,7 +620,8 @@ struct UIRenderSnapshotTests {
     let rules = vm.simpleCommand.rules
     defer { vm.updateSimpleRules(kind: .command, text: rules) }
     for (name, kind, text) in [
-      ("dictation", SimplePromptKind.dictation, nil), ("command", .command, CommandRules.standard()),
+      ("dictation", SimplePromptKind.dictation, nil),
+      ("command", .command, DefaultInstructions.text()),
       ("command-cleared", .command, "")
     ] {
       if let text { vm.updateSimpleRules(kind: kind, text: text) }
