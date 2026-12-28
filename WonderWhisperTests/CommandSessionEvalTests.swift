@@ -208,7 +208,7 @@ struct CommandSessionEvalTests {
 
   /// An answer that also tidies up the rest of the text is a failure.
   @Test func defaultInstructionsMustNotWidenATurn() async throws {
-    #expect(Eval.instructionCases.allSatisfy { $0.customRules == CommandRules.standard() })
+    #expect(Eval.instructionCases.allSatisfy { $0.customRules == Eval.instructions })
     let word = try #require(Eval.instructionCases.first { $0.name == "one word" })
     let line = try #require(word.selection).components(separatedBy: "\n")[1]
       .replacingOccurrences(of: "Friday", with: "Monday")

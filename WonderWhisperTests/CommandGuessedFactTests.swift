@@ -47,6 +47,7 @@ struct CommandGuessedFactTests {
     let draft = "The church has 5 towers.", asking = "insert how many towers the church has"
     let standard = CommandRules.standard()
     #expect(Self.isGuessed(draft, asking: asking, rules: standard))
+    #expect(Self.isGuessed(draft, asking: asking, rules: standard + "\n• Sign off as D."))
     #expect(!Self.isGuessed(draft, asking: asking, rules: standard + "\n• Our church has 5 towers."))
   }
 

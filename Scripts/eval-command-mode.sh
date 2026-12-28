@@ -9,7 +9,7 @@ set -euo pipefail
 # "remember" as a request and as text, drafts that follow memories, and what is learnt after a
 # paste, with the time and the price of that request. --memory-only runs just this part.
 # --edits-only leaves out the comparison with writing the whole text.
-# --instructions-only runs just the 6 cases with the default instructions of the Command page.
+# --instructions-only runs just the cases with the default instructions of the Command page.
 # Costs money. Reads the key from the environment, or with --key-stdin from standard input, so that
 # it is in no environment at all (never Keychain, never printed).
 #
@@ -51,10 +51,19 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ -n "$MEMORY_ONLY" && -n "$INSTRUCTIONS_ONLY" ]]; then
+  echo "Use --memory-only or --instructions-only, not both: together they run nothing." >&2
+  exit 2
+fi
+
 # From here on no process that is started has it in its environment. A KEY that was exported
 # before would stay exported, so it goes first.
 unset KEY
-if [[ -n "$KEY_STDIN" ]]; then
+if [[ -n "$KEY_STDIN" && -t 0 ]]; then
+  # Typed or pasted: not shown, so that it is not in the scrollback.
+  IFS= read -rs -p "OpenRouter key: " KEY || true
+  echo >&2
+elif [[ -n "$KEY_STDIN" ]]; then
   IFS= read -r KEY || true
 else
   KEY="${OPENROUTER_API_KEY:-}"

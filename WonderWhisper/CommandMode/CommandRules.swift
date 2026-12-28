@@ -10,9 +10,11 @@ enum CommandRules {
   static func standard(americanSpelling: Bool = usesAmericanSpelling) -> String {
     let spelling = americanSpelling ? "American" : "British"
     return """
-      Use \(spelling) English and reformat the text to optimise for visual structure, brevity and readability.
+      Use \(spelling) English and reformat the text to optimise for visual structure, \
+      brevity and readability.
 
-      Assume the reader has ADHD. The goal is to make the content easy to scan, digest and fully understand in a single pass.
+      Assume the reader has ADHD. The goal is to make the content easy to scan, digest and \
+      fully understand in a single pass.
 
       Follow these formatting and writing guidelines:
 

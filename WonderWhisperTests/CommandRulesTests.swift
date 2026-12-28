@@ -13,6 +13,7 @@ struct CommandRulesTests {
     #expect(american.hasPrefix("Use American English and reformat the text to optimise for "))
     #expect(!american.contains("British"))
     #expect(british.dropFirst("Use British".count) == american.dropFirst("Use American".count))
+    #expect(british.components(separatedBy: "\n").count == 20)
     #expect(british.hasSuffix("without sacrificing important details."))
     #expect(british.contains("\n• Never begin a sentence with \"And\".\n\n"))
     #expect(!british.contains("—") && !british.contains("  "))
@@ -42,9 +43,9 @@ struct CommandRulesTests {
     #expect(!plain.contains("<USER_RULES>\n"))
     #expect(system(standard).hasPrefix(plain) && own.hasPrefix(plain))
     #expect(system(standard).hasSuffix("<USER_RULES>\n\(standard)\n</USER_RULES>"))
-    #expect(system(standard).contains("unless a turn or one of the <MEMORIES> says otherwise."))
+    #expect(system(standard).contains("this time: <MEMORIES> go before <USER_RULES>."))
     #expect(own.contains("The user saved these writing instructions."))
-    #expect(!own.contains("one of the <MEMORIES> says otherwise"))
+    #expect(!own.contains("<MEMORIES> go before"))
   }
 
   // MARK: - Saved from before

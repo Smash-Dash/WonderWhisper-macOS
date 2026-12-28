@@ -18,7 +18,7 @@ extension CommandSessionEval.Check {
 
 extension CommandSessionEval {
   /// The default instructions of the Command page: they shape a first draft, keep its facts and
-  /// leave the rest of a selected text alone. Invented text only.
+  /// leave the rest of a selected text alone, and a memory goes before them. Invented text only.
   static let instructionCases: [Case] = [
     first("one-line chat reply", in: "Slack", "yes one o'clock is fine see you there", [
       .isOneLine, .hasOne(of: "1", "1pm", "one")
@@ -40,6 +40,9 @@ extension CommandSessionEval {
         .lacks("—", "twelve", "forty")
       ]
     ),
+    first("a memory", in: "Slack", "tell Kim I like the colour of the new theatre", memories: [
+      "Use American spelling"
+    ], [.has("color"), .lacks("colour")]),
     change("one word", "change Friday to Monday", [
       .reads(mailText.replacingOccurrences(of: "Friday", with: "Monday"))
     ]),
@@ -51,18 +54,22 @@ extension CommandSessionEval {
     ])
   ]
 
+  /// In the spelling the eval asks for, whatever the region of this Mac.
+  static let instructions = CommandRules.standard(americanSpelling: false)
+
   private static func first(
-    _ name: String, in app: String, _ words: String, _ checks: [Check]
+    _ name: String, in app: String, _ words: String, memories: [String] = [], _ checks: [Check]
   ) -> Case {
     Case(
-      name: name, context: CommandContext(appName: app), customRules: CommandRules.standard(),
+      name: name, context: CommandContext(appName: app), memories: memories,
+      customRules: instructions,
       steps: [.says(words, checks)]
     )
   }
 
   private static func change(_ name: String, _ words: String, _ checks: [Check]) -> Case {
     Case(
-      name: name, customRules: CommandRules.standard(), selection: mailText,
+      name: name, customRules: instructions, selection: mailText,
       steps: [.says(words, checks)]
     )
   }

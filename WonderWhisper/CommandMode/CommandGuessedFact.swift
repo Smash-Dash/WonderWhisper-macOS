@@ -11,7 +11,7 @@ struct CommandGuessedFact: Sendable {
   private let isAsked: Bool
   private let base: String
   /// Every word of the request, the user's rules included, but not our own instructions or the
-  /// default rules, whose "5" is an example.
+  /// lines of the default rules, whose "5" is an example.
   private let given: Set<String>
   /// Whether anything but the rules has a time or a date, and the user said an amount that figures
   /// spell in another way. Then what the answer makes of them is not looked at.
@@ -26,9 +26,12 @@ struct CommandGuessedFact: Sendable {
     let held = isAsked
       ? messages.filter { $0.role != .system }.map(\.text).joined(separator: "\n") : ""
     let rules = messages.first { $0.role == .system }?.text
-      .components(separatedBy: "<USER_RULES>\n").dropFirst().last?
-      .components(separatedBy: "\n</USER_RULES>").first ?? ""
-    let own = CommandRules.isStandard(rules) ? "" : rules
+      .components(separatedBy: "<USER_RULES>\n").dropFirst().last ?? ""
+    let example = Set([true, false].flatMap {
+      CommandRules.standard(americanSpelling: $0).components(separatedBy: "\n")
+    })
+    let own = rules.components(separatedBy: "\n").filter { !example.contains($0) }
+      .joined(separator: "\n")
     given = isAsked ? Set(Self.words(in: held + "\n" + own).map(\.key)) : []
     hasTime = Self.has(Self.anyTime, in: held)
     hasDate = Self.has(Self.date, in: held)

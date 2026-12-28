@@ -346,8 +346,9 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   `Scripts/check.sh`. Run it after changing the rules in `CommandPrompt`. After changing
   `CommandLearningPrompt` or what is remembered, `--memory-only` runs that part alone
   (`CommandSessionEvalMemoryCases`, `CommandLearningEval`), with the time and price of a request.
-  After changing the default instructions (`CommandRules.standard`), `--instructions-only` runs 6
-  short cases with them. `--key-stdin` takes the key from standard input, so no environment has it.
+  After changing the default instructions (`CommandRules.standard`), `--instructions-only` runs
+  a few short cases with them. `--key-stdin` takes the key from standard input, so no environment
+  has it.
   `--edits-only` leaves out the comparison with writing the whole text. The report counts the gaps
   that were searched for without a click and lists the others.
   Never give a key to xcodebuild (`TEST_RUNNER_…`): it writes the environment of the tests into the
