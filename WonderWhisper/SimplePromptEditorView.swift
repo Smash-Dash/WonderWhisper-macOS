@@ -1,13 +1,15 @@
 import SwiftUI
 
-/// Dictation / Command: the mode's options as a short form, then one prompt editor with a
-/// Header | Rules | Footer switch instead of three stacked editors.
+/// Dictation / Command: the mode's options as a short form, then one editor. Dictation's has a
+/// Header | Rules | Footer switch instead of three stacked editors, Command's holds instructions.
 struct SimplePromptEditorView: View {
   var vm: DictationViewModel
   let kind: SimplePromptKind
   @State private var templateDraft: PromptTemplateDraft?
   @State private var pendingTemplateDeletion: SimplePromptTemplate?
   @State private var promptPart: PromptPart = .rules
+
+  static let restoreInstructionsID = "command-restore-instructions"
 
   enum PromptPart: String, CaseIterable, Identifiable {
     case header = "Header"
@@ -38,7 +40,10 @@ struct SimplePromptEditorView: View {
           get: { vm.commandContextPreferences }, set: { vm.commandContextPreferences = $0 }
         ))
       }
-      promptSection
+      switch kind {
+      case .dictation: promptSection
+      case .command: instructionsSection
+      }
     }
     .sheet(item: $templateDraft) { draft in
       PromptTemplateEditorSheet(draft: draft) { name, rules, footer in
@@ -224,26 +229,11 @@ struct SimplePromptEditorView: View {
 
   private var promptSection: some View {
     Section {
-      if kind == .dictation {
-        templateRow
-      }
-      ZStack(alignment: .topLeading) {
-        TextEditor(text: binding(for: promptPart))
-          .font(.body.monospaced())
-          .scrollContentBackground(.hidden)
-          .frame(minHeight: 380)
-          .accessibilityLabel("\(kind.title) prompt \(promptPart.rawValue.lowercased())")
-
-        if binding(for: promptPart).wrappedValue
-          .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          Text(emptyPlaceholder(for: promptPart))
-            .font(.body.monospaced())
-            .foregroundStyle(.tertiary)
-            .padding(.leading, 5)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
-      }
+      templateRow
+      promptEditor(
+        binding(for: promptPart), placeholder: emptyPlaceholder(for: promptPart),
+        label: "Dictation prompt \(promptPart.rawValue.lowercased())"
+      )
     } header: {
       SettingsSectionTitle("Prompt", info: promptPart.detail) {
         Picker("Prompt part", selection: $promptPart) {
@@ -267,6 +257,51 @@ struct SimplePromptEditorView: View {
     }
   }
 
+  /// Sent to every Command session as writing instructions; nothing when the box is empty.
+  private var instructionsSection: some View {
+    Section {
+      promptEditor(
+        rulesBinding,
+        placeholder: "Empty, so no instructions are sent.\n"
+          + "Type your own, or choose Restore Default.",
+        label: "Command instructions"
+      )
+    } header: {
+      SettingsSectionTitle(
+        "Instructions",
+        info: "How Command Mode writes. What you say in a session comes first."
+      )
+    } footer: {
+      HStack {
+        Spacer()
+        Button("Restore Default") { vm.restoreSimpleRules(for: .command) }
+          .controlSize(.small)
+          .hitTestAnchor(Self.restoreInstructionsID)
+      }
+    }
+  }
+
+  private func promptEditor(
+    _ text: Binding<String>, placeholder: String, label: String
+  ) -> some View {
+    ZStack(alignment: .topLeading) {
+      TextEditor(text: text)
+        .font(.body.monospaced())
+        .scrollContentBackground(.hidden)
+        .frame(minHeight: 380)
+        .accessibilityLabel(label)
+
+      if text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        Text(placeholder)
+          .font(.body.monospaced())
+          .foregroundStyle(.tertiary)
+          .padding(.leading, 5)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
+    }
+  }
+
   private func binding(for part: PromptPart) -> Binding<String> {
     switch part {
     case .header: return headerBinding
@@ -285,9 +320,9 @@ struct SimplePromptEditorView: View {
 
   private func restoreDefault(_ part: PromptPart) {
     switch part {
-    case .header: vm.restoreSimpleHeader(for: kind)
+    case .header: vm.restoreDictationHeader()
     case .rules: vm.restoreSimpleRules(for: kind)
-    case .footer: vm.restoreSimpleFooter(for: kind)
+    case .footer: vm.restoreDictationFooter()
     }
   }
 }
@@ -418,7 +453,7 @@ private extension SimplePromptEditorView {
   var headerBinding: Binding<String> {
     Binding(
       get: { settings.header },
-      set: { vm.updateSimpleHeader(kind: kind, text: $0) }
+      set: { vm.updateDictationHeader($0) }
     )
   }
 
@@ -432,7 +467,7 @@ private extension SimplePromptEditorView {
   var footerBinding: Binding<String> {
     Binding(
       get: { settings.footer },
-      set: { vm.updateSimpleFooter(kind: kind, text: $0) }
+      set: { vm.updateDictationFooter($0) }
     )
   }
 }

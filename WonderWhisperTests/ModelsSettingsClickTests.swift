@@ -257,6 +257,39 @@ struct CommandContextSettingsClickTests {
   }
 }
 
+/// The Command page's instructions box and its one button.
+@MainActor
+@Suite(.serialized)
+struct CommandInstructionsClickTests {
+  @Test func restoreDefaultPutsTheDefaultInTheBox() async throws {
+    let vm = CommandLLMSettingsTests.viewModel()
+    let before = vm.simpleCommand, dictation = vm.simpleDictation
+    defer { vm.updateSimpleRules(kind: .command, text: before.rules) }
+    let stage = Stage(SimplePromptEditorView(vm: vm, kind: .command))
+    defer { stage.close() }
+
+    for text in ["- Made-up rule", ""] {
+      vm.updateSimpleRules(kind: .command, text: text)
+      await stage.settle()
+      #expect(stage.texts == [text])
+      await stage.click(try stage.centre(of: SimplePromptEditorView.restoreInstructionsID))
+      #expect(vm.simpleCommand.rules == CommandRules.standard())
+      #expect(stage.texts == [CommandRules.standard()])
+    }
+    #expect(vm.simpleDictation == dictation)
+    #expect(stage.segmentedControls == 0, "There are no prompt parts to switch between")
+    #expect(!stage.window.isKeyWindow && !NSApp.isActive)
+  }
+
+  @Test func theDictationPageKeepsItsParts() async throws {
+    let stage = Stage(SimplePromptEditorView(vm: CommandLLMSettingsTests.viewModel(), kind: .dictation))
+    defer { stage.close() }
+    await stage.settle()
+    #expect(stage.segmentedControls == 1 && stage.texts.count == 1)
+    #expect(!stage.has(SimplePromptEditorView.restoreInstructionsID))
+  }
+}
+
 /// In the local server suite because the server's address is a shared test default.
 extension LocalLLMServerTests {
   /// A saved entry run again while the other kind is selected gets its own kind's instructions
@@ -372,6 +405,11 @@ private final class Stage {
     let anchor = views(HitTestAnchor.AnchorView.self).first { $0.accessibilityIdentifier() == id }
     return frame(try #require(anchor, "No control \(id)"))
   }
+
+  /// What the text boxes hold.
+  var texts: [String] { views(NSTextView.self).map(\.string) }
+
+  var segmentedControls: Int { views(NSSegmentedControl.self).count }
 
   func has(_ id: String) -> Bool {
     views(HitTestAnchor.AnchorView.self).contains { $0.accessibilityIdentifier() == id }

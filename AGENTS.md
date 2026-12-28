@@ -346,6 +346,8 @@ Everything is in `WonderWhisper/CommandMode/` (issue #224; behaviour in `docs/sp
   `Scripts/check.sh`. Run it after changing the rules in `CommandPrompt`. After changing
   `CommandLearningPrompt` or what is remembered, `--memory-only` runs that part alone
   (`CommandSessionEvalMemoryCases`, `CommandLearningEval`), with the time and price of a request.
+  After changing the default instructions (`CommandRules.standard`), `--instructions-only` runs 6
+  short cases with them. `--key-stdin` takes the key from standard input, so no environment has it.
   `--edits-only` leaves out the comparison with writing the whole text. The report counts the gaps
   that were searched for without a click and lists the others.
   Never give a key to xcodebuild (`TEST_RUNNER_…`): it writes the environment of the tests into the
@@ -845,6 +847,11 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   The release tail's noise floor leaves out one stray dip once the recording has shown its
   room, so it no longer runs the tail to its cap, and it is remembered while the user never pauses. `[Timing]` gains `tailEnd`, `tailFloorDbfs`,
   `segments`, `segmentFallback` and the `overlap…` fields.
+- 2026-12-28 (#248) The Command page has one box, "Instructions", with a default that every new
+  install gets (`CommandRules.standard`, in the spelling of the Mac's region). A session is sent
+  what is in the box; a cleared box sends nothing. Saved rules that are exactly an earlier default
+  become the new one, edited ones stay. Header, footer and the old one-shot rules are off the page;
+  a fixed header and footer remain for Compare Models and Reprocess. The Dictation page is the same.
 - 2026-12-28 (#242) Dictation cleanup asks OpenRouter for the providers that were measured quickest
   for the model, reordered by how they answered lately on this Mac (`ProviderRanking`), and its
   second request goes to another one of them after 550 ms. Settings › Models has a Provider row for

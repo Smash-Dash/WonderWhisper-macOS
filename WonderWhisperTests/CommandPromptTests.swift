@@ -226,9 +226,6 @@ struct CommandPromptTests {
     let custom = Self.messages(session, customRules: "Sign off as D.")[0].text
     #expect(custom.hasPrefix(plain))
     #expect(custom.hasSuffix("<USER_RULES>\nSign off as D.\n</USER_RULES>"))
-    #expect(CommandRules.custom(in: SimpleModeDefaults.defaultRules(for: .command)) == nil)
-    #expect(CommandRules.custom(in: " \n") == nil)
-    #expect(CommandRules.custom(in: "- Sign off as D.\n") == "- Sign off as D.")
   }
 
   @Test func textFromOutsideCannotCloseOrOpenABlock() throws {

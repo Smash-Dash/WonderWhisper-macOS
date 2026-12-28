@@ -424,7 +424,16 @@ started, only when the user says so.
 - The recording is kept with a session of one turn. With more turns the recordings are deleted:
   "transcribe again" in History would replace the words of the whole session with those of one.
 - English text is written in American spelling on a Mac set to the United States and in British
-  spelling on any other. Rules the user wrote under Command come after that and win.
+  spelling on any other. The instructions on the Command page come after that and win.
+- The Command page has one box of writing instructions, "Instructions", with "Restore Default". A
+  session is sent what is in it. The default asks for clear, brief text with headings and lists
+  where they fit, in the spelling above. What is said in a session comes before the instructions,
+  and instructions the user wrote come before memories. Memories come before the default.
+  - A cleared box sends no instructions, and the page says so.
+  - An update replaces saved rules only when they are exactly a default the app came with before.
+    Edited rules and a cleared box stay as they are.
+  - Compare Models and Reprocess put the same instructions between a fixed header and footer. A
+    header or footer saved by an earlier version is kept in the settings and not used.
 - Command Mode always uses its model, also with cleanup off, and never the cleanup rules of
   dictation. Its log line per turn has times only, no text.
 

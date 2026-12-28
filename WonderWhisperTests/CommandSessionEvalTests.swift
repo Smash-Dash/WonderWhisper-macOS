@@ -206,6 +206,22 @@ struct CommandSessionEvalTests {
     }
   }
 
+  /// An answer that also tidies up the rest of the text is a failure.
+  @Test func defaultInstructionsMustNotWidenATurn() async throws {
+    #expect(Eval.instructionCases.allSatisfy { $0.customRules == CommandRules.standard() })
+    let word = try #require(Eval.instructionCases.first { $0.name == "one word" })
+    let line = try #require(word.selection).components(separatedBy: "\n")[1]
+      .replacingOccurrences(of: "Friday", with: "Monday")
+    for (text, failed) in [
+      (line, []), ("We are meeting on Monday at the boathouse.", ["is exactly as asked"])
+    ] {
+      let turns = await Eval.run(word, arm: .edits, write: Self.canned(
+        "<SCOPE draft=\"0\">b2</SCOPE>\n<EDIT block=\"b2\">\(text)</EDIT>"
+      ))
+      #expect(turns.first?.problem == nil && turns.first?.failedChecks == failed)
+    }
+  }
+
   @Test @MainActor func learningIsScoredByWhatTheStoreHolds() async throws {
     let settings = CommandWriterTests.settings()
     let short = try #require(CommandLearningEval.cases.first { $0.name == "short" })
@@ -314,6 +330,7 @@ struct CommandSessionEvalTests {
       client: { _ in client }, mode: Self.value("WW_COMMAND_EVAL_SEARCH_MODE")
     )
     let isEditsOnly = Self.value("WW_COMMAND_EVAL_EDITS_ONLY") == "1"
+    let isInstructionsOnly = Self.value("WW_COMMAND_EVAL_INSTRUCTIONS_ONLY") == "1"
     let isMemoryOnly = Self.value("WW_COMMAND_EVAL_MEMORY_ONLY") == "1"
     var turns: [Eval.Turn] = []
     var learning: [CommandLearningEval.Result] = []
@@ -329,6 +346,12 @@ struct CommandSessionEvalTests {
         // Taking turns to go first, so that a warm connection or cache favours neither.
         let both = run.isMultiple(of: 2) ? Eval.Arm.allCases : Eval.Arm.allCases.reversed()
         let arms = isEditsOnly ? [.edits] : both
+        if !isMemoryOnly {
+          for script in Eval.instructionCases {
+            turns += await Eval.run(script, arm: .edits, model: model, run: run, write: write)
+          }
+        }
+        if isInstructionsOnly { continue }
         for script in Eval.memoryCases {
           turns += await Eval.run(script, arm: .edits, model: model, run: run, write: write)
         }

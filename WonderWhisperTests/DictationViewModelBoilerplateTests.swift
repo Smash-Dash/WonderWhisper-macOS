@@ -168,8 +168,10 @@ struct DictationViewModelBoilerplateTests {
     vm.setSimpleSelectedText(start.enableSelectedText, for: kind)
     vm.setSimpleActiveTextField(start.enableActiveTextField, for: kind)
     vm.setSimpleSelection(start.selection, for: kind)
-    vm.updateSimpleHeader(kind: kind, text: start.header)
-    vm.updateSimpleFooter(kind: kind, text: start.footer)
+    if kind == .dictation {
+      vm.updateDictationHeader(start.header)
+      vm.updateDictationFooter(start.footer)
+    }
     vm.updateSimpleRules(kind: kind, text: start.rules)
 
     #expect(read(vm, kind) == start)
@@ -180,20 +182,24 @@ struct DictationViewModelBoilerplateTests {
     let vm = DictationViewModel()
     var expected = read(vm, kind)
 
-    vm.updateSimpleHeader(kind: kind, text: "Made-up header")
-    vm.updateSimpleFooter(kind: kind, text: "Made-up footer")
+    if kind == .dictation {
+      vm.updateDictationHeader("Made-up header")
+      vm.updateDictationFooter("Made-up footer")
+      expected.header = "Made-up header"
+      expected.footer = "Made-up footer"
+    }
     vm.updateSimpleRules(kind: kind, text: "- Made-up rule")
-    expected.header = "Made-up header"
-    expected.footer = "Made-up footer"
     expected.rules = "- Made-up rule"
     #expect(read(vm, kind) == expected)
 
-    vm.restoreSimpleHeader(for: kind)
-    expected.header = SimpleModeDefaults.systemHeader(for: kind)
-    #expect(read(vm, kind) == expected)
-    vm.restoreSimpleFooter(for: kind)
-    expected.footer = SimpleModeDefaults.systemFooter(for: kind)
-    #expect(read(vm, kind) == expected)
+    if kind == .dictation {
+      vm.restoreDictationHeader()
+      expected.header = SimpleModeDefaults.systemHeader(for: kind)
+      #expect(read(vm, kind) == expected)
+      vm.restoreDictationFooter()
+      expected.footer = SimpleModeDefaults.systemFooter(for: kind)
+      #expect(read(vm, kind) == expected)
+    }
     vm.restoreSimpleRules(for: kind)
     expected.rules = SimpleModeDefaults.defaultRules(for: kind)
     #expect(read(vm, kind) == expected)
@@ -201,13 +207,13 @@ struct DictationViewModelBoilerplateTests {
 
   @Test func emptiedTextStaysEmptyAndRestoreBringsTheDefaultBack() {
     let vm = DictationViewModel()
-    let dictationBefore = vm.simpleDictation
+    let commandBefore = vm.simpleCommand
 
-    vm.updateSimpleHeader(kind: .command, text: "")
-    #expect(vm.simpleCommand.header == "")
-    vm.restoreSimpleHeader(for: .command)
-    #expect(vm.simpleCommand.header == SimpleModeDefaults.systemHeader(for: .command))
-    #expect(vm.simpleDictation == dictationBefore)
+    vm.updateDictationHeader("")
+    #expect(vm.simpleDictation.header == "")
+    vm.restoreDictationHeader()
+    #expect(vm.simpleDictation.header == SimpleModeDefaults.systemHeader(for: .dictation))
+    #expect(vm.simpleCommand == commandBefore)
   }
 
   @Test func applyingATemplateSetsOnlyTheDictationRulesAndFooter() {

@@ -3,6 +3,18 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-28: One instructions box for Command Mode, with a default (issue #248)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| One box, sent to a session as it is | Header, Rules and Footer | Since sessions, only edited rules were sent. The page showed three texts that did nothing. |
+| A default text in the box | An empty box with a hint | A new user gets well-structured drafts at once, and can see and change what asks for them. |
+| A cleared box sends nothing | Going back to the default | An empty box is a choice, and the default is one click away. |
+| Replace saved rules only when they are exactly an earlier default | Offer the new text to everybody | What somebody wrote is theirs. |
+| The spelling is part of the saved text | Changing it when the region changes | A user who writes the other spelling into the box would have it changed back. |
+| Memories come before the default and after rules the user wrote | The same order for both | The user asked for a memory. Nobody asked for the default. |
+| A fixed header and footer for Compare Models and Reprocess | Using what an earlier version saved | They still send one request without a session. A saved text that no page shows would steer them unseen. |
+
 ## 2026-12-28: No wait for a key that was not used for a minute (issue #246)
 
 | Choice | Rejected | Why |
