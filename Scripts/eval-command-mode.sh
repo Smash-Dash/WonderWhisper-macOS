@@ -60,8 +60,14 @@ fi
 # before would stay exported, so it goes first.
 unset KEY
 if [[ -n "$KEY_STDIN" && -t 0 ]]; then
-  # Typed or pasted: not shown, so that it is not in the scrollback.
-  IFS= read -rs -p "OpenRouter key: " KEY || true
+  # Typed or pasted: not shown, so that it is not in the scrollback. Off before the question
+  # appears: `read -s` asks first, and a key pasted right then would still be shown.
+  TERMINAL="$(stty -g)"
+  trap 'stty "$TERMINAL"' EXIT
+  stty -echo
+  IFS= read -r -p "OpenRouter key: " KEY || true
+  stty "$TERMINAL"
+  trap - EXIT
   echo >&2
 elif [[ -n "$KEY_STDIN" ]]; then
   IFS= read -r KEY || true
