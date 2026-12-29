@@ -16,8 +16,8 @@ struct LocalCleanupDictationTests {
     return script
   }
 
-  @Test func theAnswerIsMadeOnThisMacWithTheUsersInstructions() async throws {
-    let engine = FakeCleanupEngine()
+  @Test func theAnswerIsMadeOnThisMacFromTheRequestAnotherModelGets() async throws {
+    let engine = FakeCleanupEngine { _, _ in "<OUTPUT>Hello, world.</OUTPUT>" }
     var script = script(LocalCleanupFixture.runtime(engine))
     script.keepsHistory = true
     script.screen.activeTextField = "Dear Sam, tomorrow"
@@ -30,19 +30,32 @@ struct LocalCleanupDictationTests {
     #expect(harness.chat.requestBodies.isEmpty)
     let prompt = try #require(engine.answered.first)
     #expect(engine.answered.count == 1)
-    #expect(prompt.conversation.contains("<INSTRUCTIONS>\nClean the transcript.\n</INSTRUCTIONS>"))
-    #expect(prompt.conversation.contains("<APP>Replay Notes</APP>"))
-    #expect(prompt.conversation.contains(">Dear Sam,</ALREADY_IN_FIELD>"))
-    #expect(prompt.conversation.contains("<DICTATION>\nhello world\n</DICTATION>"))
     // Loaded and read ahead when the recording began, once.
     #expect(engine.starts.count == 1)
     let start = try #require(engine.starts.first)
-    #expect(prompt.conversation.hasPrefix(start.dropLast("<DICTATION>\n".count)))
+    #expect(prompt.conversation.hasPrefix(start + "hello world"))
+
+    // The same dictation with another model.
+    script.localCleanup = nil
+    let other = try await Harness.make(script)
+    defer { other.cleanUp() }
+    await other.dictate()
+    let body = try #require(other.chat.requestBodies.first)
+    struct Body: Decodable {
+      struct Message: Decodable { let role: String, content: String }
+      let messages: [Message]
+    }
+    let sent = try JSONDecoder().decode(Body.self, from: body).messages
+    #expect(sent.map(\.role) == ["system", "user"])
+    #expect(sent.last?.content.contains("Dear Sam,<CURSOR/> tomorrow") == true)
+    #expect(prompt.conversation == LocalCleanupChatTemplate.conversation(
+      sent.map { .init(role: $0.role, text: $0.content, attachment: nil) }))
 
     // History shows what this model was really sent.
     let entry = try #require(await harness.newestHistoryEntry())
     #expect(entry.llmModel == LocalCleanupModel.gemma.settingID)
-    #expect(entry.llmSystemMessage == LocalCleanupPrompt.system)
+    #expect(entry.llmSystemMessage == sent.first?.content)
+    #expect(entry.llmUserMessage == sent.last?.content)
     #expect(entry.output == "Hello, world. ")
     #expect(PromptDetailsSummary(entry: entry).facts.last?.title == "Gemma 4 E4B on this Mac")
 
@@ -240,10 +253,33 @@ struct LocalCleanupDictationTests {
     #expect(vm.commandLLMSettings.model == CommandLLMSettings.defaultModel)
     #expect(!vm.commandLLMSettings.followsDictation)
 
-    let dictation = vm.prompts.prompt(withID: SimplePromptKind.dictation.promptID)
-    let sent = vm.makeConfiguration(using: dictation).llmSettings
-    #expect(sent.model == LocalCleanupModel.gemma.settingID)
-    #expect(sent.systemPrompt == LocalCleanupInstructions.text(for: vm.simpleDictation))
+  }
+
+  /// What the user edits in Settings is what the model gets, as with a model of LM Studio.
+  @Test @MainActor func theHeaderAndFooterOfSettingsAreSentAsTheyAre() throws {
+    let key = SimpleDefaultsKey.dictationSettings
+    let saved = AppConfig.defaults.object(forKey: key)
+    defer { AppConfig.defaults.set(saved, forKey: key) }
+    func systemPrompt(of model: String, _ settings: SimplePromptSettings) throws -> String {
+      AppConfig.defaults.set(try JSONEncoder().encode(settings), forKey: key)
+      let vm = CommandLLMSettingsTests.viewModel(dictationModel: model)
+      let dictation = vm.prompts.prompt(withID: SimplePromptKind.dictation.promptID)
+      let sent = vm.makeConfiguration(
+        using: dictation, systemPromptOverride: dictation?.systemPrompt
+      ).llmSettings
+      #expect(sent.model == model)
+      return try #require(sent.systemPrompt)
+    }
+    let model = LocalCleanupModel.gemma.settingID
+    var edited = SimpleModeDefaults.settings(for: .dictation)
+    let unedited = try systemPrompt(of: model, edited)
+    #expect(unedited == LocalCleanupFixture.systemPrompt(rules: DefaultInstructions.text()))
+    #expect(try systemPrompt(of: "local:gemma-4-e2b", edited) == unedited)
+    edited.header = "You tidy up what Sam says."
+    edited.rules = "Lower case only."
+    edited.footer = "Never write “delve”."
+    #expect(try systemPrompt(of: model, edited)
+      == "You tidy up what Sam says.\n\nLower case only.\n\nNever write “delve”.")
   }
 
   /// Commands that followed dictation's own server must not end up in the cloud.
