@@ -96,7 +96,7 @@ extension DictationViewModel {
     )
   }
 
-  private var commandPreferences: CommandPreferences {
+  var commandPreferences: CommandPreferences {
     CommandPreferences(
       customRules: CommandRules.instructions(in: simpleCommand.rules),
       vocabulary: vocabCustom,

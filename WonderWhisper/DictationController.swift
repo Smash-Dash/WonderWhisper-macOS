@@ -24,6 +24,8 @@ struct DictationConfiguration {
     /// The recording is for private clean-up, now or once Beeper has the transcript: it may go to
     /// no cloud engine when the on-device one fails.
     var keepsRecordingOnMac = false
+    /// What the built-in model reads while a command is spoken; nil for a dictation.
+    var localCommandStart: String?
 }
 
 /// What a dictation reads from the app it is dictated into. `ScreenContextService` is the live
@@ -140,6 +142,7 @@ actor DictationController {
 
     private var llmEnabled: Bool = true
     private var keepsRecordingOnMac = false
+    private var localCommandStart: String?
     private var screenContextEnabled: Bool = true
     private var clipboardContextEnabled: Bool = false
     private var selectedTextEnabled: Bool = true
@@ -1119,7 +1122,7 @@ actor DictationController {
     /// waiting. Each host is opened at most once in a while, so calling this twice costs nothing.
     private func prewarmConnections(cleanup: Bool) {
         if cleanup, cleansUpOnDevice {
-            let start = LocalCleanupRequest.start(
+            let start = localCommandStart ?? LocalCleanupRequest.start(
                 instructions: llmSettings.systemPrompt, appName: contextTarget?.appName,
                 vocabulary: AppConfig.defaults.string(forKey: "vocab.custom")
             )
@@ -1172,6 +1175,7 @@ actor DictationController {
         llmSettings = configuration.llmSettings
         llmEnabled = configuration.llmEnabled
         keepsRecordingOnMac = configuration.keepsRecordingOnMac
+        localCommandStart = configuration.localCommandStart
         screenContextEnabled = configuration.screenContextEnabled
         screenContextCaptureMode = configuration.screenContextCaptureMode
         updateClipboardContextEnabled(configuration.clipboardContextEnabled)
@@ -1752,6 +1756,12 @@ actor DictationController {
                         // This is the first text of a recording that had none: keep it.
                         cleanupFailure = error
                     }
+                } else if cleansUpOnDevice {
+                    let prompt = CommandLocalPrompt([
+                        .init(role: .system, text: llmSettings.systemPrompt ?? ""),
+                        .init(role: .user, text: userMsg)
+                    ])
+                    output = try await localCleanup.answer(prompt.text, timeout: llmSettings.timeout).text
                 } else {
                     output = try await llm.process(
                         text: userMsg,
@@ -2129,14 +2139,15 @@ extension DictationController {
 
     /// The built-in model has a prompt of its own; `llmSettings` then holds the user's instructions.
     private var systemPromptSent: String? {
-        cleansUpOnDevice ? LocalCleanupPrompt.system : llmSettings.systemPrompt
+        cleansUpOnDevice && localCommandStart == nil
+            ? LocalCleanupPrompt.system : llmSettings.systemPrompt
     }
 
     private func onDeviceRequest(
         transcript: String, appName: String?, screenTerms: String?,
         field: String?, cursor: Int? = nil
     ) -> LocalCleanupRequest? {
-        guard cleansUpOnDevice else { return nil }
+        guard cleansUpOnDevice, localCommandStart == nil else { return nil }
         return LocalCleanupRequest(
             transcript: transcript, instructions: llmSettings.systemPrompt, appName: appName,
             vocabulary: AppConfig.defaults.string(forKey: "vocab.custom"), screenTerms: screenTerms,

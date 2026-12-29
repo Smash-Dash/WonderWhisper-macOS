@@ -22,11 +22,11 @@ struct CommandLocalPrompt {
       return
     }
     let asked = messages[index].text
-    let spoken = Self.blocks("TURN", in: asked)
+    let spoken = Self.blocks("TURN", in: asked).map(CommandPrompt.tags.unescaping)
     let cue = CommandSpokenCue(turns: spoken)
     let draft = Self.draft(in: asked)
     let locks = Self.blocks("LOCKED_PHRASES", in: asked).last?
-      .split(separator: "\n").map(String.init) ?? []
+      .split(separator: "\n").map { CommandPrompt.tags.unescaping(String($0)) } ?? []
     answer = CommandLocalAnswer(
       draft: draft, spoken: spoken.last ?? "", locks: locks, allowsChange: cue.allowsChange)
 

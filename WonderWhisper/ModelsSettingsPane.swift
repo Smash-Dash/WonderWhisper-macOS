@@ -278,21 +278,21 @@ struct ModelsSettingsPane: View {
   }
 
   @ViewBuilder private func commandRequestOptions(_ resolved: CommandLLMSettings) -> some View {
-      routingPicker(
-        Binding(
-          get: { vm.commandLLMPreferences.routing ?? "auto" },
-          set: { vm.commandLLMPreferences.routing = $0 }
-        ),
-        subtitle: "Auto favours speed for each command."
-      )
-      .hitTestAnchor(ControlID.commandRouting)
-      reasoningPicker(
-        Binding(get: { resolved.reasoning }, set: { vm.commandLLMPreferences.reasoning = $0 }),
-        levels: CommandLLMSettings.reasoningLevels(for: resolved.model),
-        info: "How much reasoning the model uses. For GPT-6.2 Sol and Kimi K3.2 Flash, choose Low "
-          + "or Medium."
-      )
-      .hitTestAnchor(ControlID.commandReasoning)
+    routingPicker(
+      Binding(
+        get: { vm.commandLLMPreferences.routing ?? "auto" },
+        set: { vm.commandLLMPreferences.routing = $0 }
+      ),
+      subtitle: "Auto favours speed for each command."
+    )
+    .hitTestAnchor(ControlID.commandRouting)
+    reasoningPicker(
+      Binding(get: { resolved.reasoning }, set: { vm.commandLLMPreferences.reasoning = $0 }),
+      levels: CommandLLMSettings.reasoningLevels(for: resolved.model),
+      info: "How much reasoning the model uses. For GPT-6.2 Sol and Kimi K3.2 Flash, choose Low "
+        + "or Medium."
+    )
+    .hitTestAnchor(ControlID.commandReasoning)
   }
 
   /// What "nothing chosen" means now: the default, or dictation's model when that is not on

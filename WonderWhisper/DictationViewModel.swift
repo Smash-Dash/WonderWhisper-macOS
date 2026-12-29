@@ -1213,9 +1213,9 @@ final class DictationViewModel {
         simpleLLMEnabled && LocalCleanupModel.isBuiltIn(simpleSelectedModel)
     }
 
-    /// Releases the clean-up model as soon as dictation no longer uses it.
+    /// Releases the clean-up model as soon as neither dictation nor Command Mode uses it.
     private func refreshLocalCleanupResidency() {
-        guard !usesLocalCleanup else { return }
+        guard !usesLocalCleanup, commandLLMSettings.gateway != .thisMac else { return }
         Task { await LocalCleanupRuntime.shared.unload() }
     }
 
@@ -2660,7 +2660,8 @@ final class DictationViewModel {
             )
         }
 
-        let renderedSystem = LocalCleanupModel.isBuiltIn(canonicalModelForActivePrompt)
+        let usesBuiltInModel = LocalCleanupModel.isBuiltIn(canonicalModelForActivePrompt)
+        let renderedSystem = usesBuiltInModel && !isCommand(prompt)
             ? LocalCleanupInstructions.text(for: simpleDictationSettings)
             : systemPromptOverride ?? systemPrompt
         // The configured timeout no longer caps a live dictation's whole answer. That request
@@ -2698,7 +2699,11 @@ final class DictationViewModel {
             selectedTextEnabled: resolvedSelectedText(for: prompt),
             activeTextFieldEnabled: resolvedActiveTextField(for: prompt),
             autoMuteEnabled: autoMuteEnabled,
-            keepsRecordingOnMac: llmEnabled && LocalCleanupModel.isBuiltIn(canonicalModelForActivePrompt)
+            keepsRecordingOnMac: usesBuiltInModel && (llmEnabled || isCommand(prompt)),
+            localCommandStart: usesBuiltInModel && isCommand(prompt)
+                ? CommandLocalPrompt.start(
+                    customRules: commandPreferences.customRules,
+                    americanSpelling: commandPreferences.usesAmericanSpelling) : nil
         )
     }
 
