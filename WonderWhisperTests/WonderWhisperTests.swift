@@ -34,10 +34,10 @@ struct WonderWhisperTests {
         """
         let data = try #require(InsertionService.htmlForPaste(from: text))
         let html = try #require(String(data: data, encoding: .utf8))
-        #expect(html.contains("<p>Tomorrow I need to:</p>"))
-        #expect(html.contains("<ul><li>go to the <strong>shops</strong></li><li>comb my hair</li></ul>"))
-        #expect(html.contains("<ol><li>first</li><li>second</li></ol>"))
-        #expect(html.contains("<p>a &lt; b &amp; c</p>"))
+        #expect(html.contains(#"<p style="margin:0">Tomorrow I need to:</p>"#))
+        #expect(html.contains(#"<ul style="margin:0"><li>go to the <strong>shops</strong></li><li>comb my hair</li></ul>"#))
+        #expect(html.contains(#"<ol style="margin:0"><li>first</li><li>second</li></ol>"#))
+        #expect(html.contains(#"<p style="margin:0">a &lt; b &amp; c</p>"#))
         // Bare asterisks in prose (arithmetic) must survive, not become <em>.
         let math = try #require(InsertionService.htmlForPaste(from: "5 * 3 and 2 * 4 items"))
         #expect(String(data: math, encoding: .utf8)?.contains("5 * 3 and 2 * 4 items") == true)

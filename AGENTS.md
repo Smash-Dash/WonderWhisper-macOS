@@ -841,6 +841,10 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-29 (#252) "Paste as rich text" keeps the blank lines between paragraphs. Text without
+  lists, bold, italic or code is pasted as plain text only, exactly like Copy
+  (`InsertionService.hasFormatting`). In the HTML of the rest a blank line is an empty paragraph,
+  and blocks have an inline `margin:0`: a style sheet makes Chrome paste a font size as well.
 - 2026-12-28 (#241) Dictation with Cohere Nano is transcribed while the user talks, cut at pauses,
   and the last part and the cleanup start during the release tail. They are used only when the
   finished recording and request prove them right; any doubt transcribes the whole file as before.
