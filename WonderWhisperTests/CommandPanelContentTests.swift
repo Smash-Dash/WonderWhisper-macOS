@@ -157,6 +157,24 @@ struct CommandPanelContentTests {
     #expect(content.notices == [.init(title: CommandPanelCopy.restWouldChange, tone: .attention)])
   }
 
+  /// An answer can be right in form and still do nothing, which a long draft does not show.
+  @Test(arguments: [
+    ("Hi Ann.", [], true), ("Hello Ann.", [], false), ("Hi Ann.", ["Ann"], false)
+  ])
+  func anAnswerThatChangesNothingSaysSo(draft: String, locks: [String], says: Bool) throws {
+    var session = CommandSession()
+    session.setSelection("Hi Ann.")
+    let ticket = try need(session.receiveTranscript(
+      "make that word blue and keep Ann", turn: session.currentTurn))
+    var answer = CommandAnswer(draft: draft, form: .edits([], scope: .nothing))
+    answer.locks = locks
+    session.receiveAnswer(answer, ticket: ticket)
+    #expect(Self.content(session).notices
+      == (says ? [.init(title: CommandPanelCopy.nothingChanged, tone: .attention)] : []))
+    session.undo()
+    #expect(Self.content(session).notices.isEmpty)
+  }
+
   @Test func longKeptWordsAreShortened() {
     let title = CommandPanelCopy.kept(String(repeating: "word ", count: 40) + "\nlast words")
     #expect(title.count < 60 && title.contains("…") && !title.contains("\n"))

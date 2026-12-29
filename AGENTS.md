@@ -257,9 +257,16 @@ Everything is in `WonderWhisper/LocalCleanup/` (issue #250; behaviour in `docs/s
   doubt. A missed one is harmless, a wrong one changes what was said ("five to ten volunteers").
 - Command Mode with this model goes `CommandWriter` → `CommandLocalPrompt` (its own short rules, plus
   hints the words of the turn call for) → `LocalCleanupRuntime` → `CommandLocalAnswer` (repairs the
-  form, never the words) → the same `CommandAnswerResolver` as every model. A change of any wording
-  there needs the sessions of `CommandLocalEvalTests` run again. The start of the prompt has to stay
-  the same for a session (`CommandLocalPrompt.start`): it is read while the user talks.
+  form where that is certain, never the words) → the same `CommandAnswerResolver` as every model. A
+  change of any wording there needs the sessions of `CommandLocalEvalTests` run again. The start of
+  the prompt has to stay the same for a session (`CommandLocalPrompt.start`): it is read while the user talks.
+- A Command session that had a turn with this model is private for good (`Run.isPrivate`, kept in
+  `CommandStoredSession`). Everything `CommandModeController` sends takes its settings from
+  `writerSettings`, never from `services.writerSettings()`: Settings can have changed since the key
+  went down. `CommandPrivateSessionTests` counts the requests. A Beeper message carries the same in
+  `TranscriptionOnlyResult.isPrivate`; a dictation has its settings from the start.
+- `CommandLocalAnswer` leaves an answer alone in any doubt. A repair that could drop, join or
+  renumber a line nobody asked to change is worse than the slip.
 - `LocalCleanupGuard` blocks answers that look wrong. Every rule costs good answers too, so a new one
   needs a count of both. It hears numbers in English only.
 - `LocalCleanupRuntime.shared` loads at recording start, answers one dictation at a time and unloads
@@ -873,7 +880,8 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
 
 ## Changelog
 - 2026-12-29 (#250) Command Mode can use the model inside the app, chosen by itself in Settings →
-  Models. Nothing of a turn leaves the Mac, and facts are not looked up on the web.
+  Models. Nothing of a turn leaves the Mac, and facts are not looked up on the web. A session that
+  was started with it stays with it when another model is chosen, and so does a Beeper message.
 - 2026-12-29 (#250) Private clean-up: a model that is downloaded in Settings → Models cleans
   dictations up inside the app and follows the user's instructions. No clean-up request leaves the
   Mac, and any failure pastes the transcript. Its recordings never go to Groq, Beeper's included

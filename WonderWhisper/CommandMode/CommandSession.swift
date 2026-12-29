@@ -534,6 +534,16 @@ struct CommandSession: Equatable, Sendable {
     return last.reading != .content && !changesNoText(last)
   }
 
+  /// Whether the answer behind the draft on screen did nothing at all: no text is different, and
+  /// nothing was kept, let go or saved. The user has to be told, or a long draft looks edited.
+  var changedNothing: Bool {
+    guard state == .ready, let version = currentVersion, let turn = version.turn,
+          changesNoText(version), let answer = exchanges.last(where: {
+            $0.answer != nil && $0.spoken.last?.id == turn
+          })?.answer else { return false }
+    return answer.locks.isEmpty && answer.releases.isEmpty && answer.remembers == nil
+  }
+
   private func changesNoText(_ version: CommandVersion) -> Bool {
     version.base.map { versions[$0].text.utf8.elementsEqual(version.text.utf8) } == true
   }

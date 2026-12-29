@@ -178,12 +178,123 @@ struct CommandLocalWriterTests {
     #expect(text == nil || text == "Milk\nRye bread\nEGGS\nEggs", "\(text ?? "")")
   }
 
+  /// The draft after a turn: repaired and resolved. `isLookedThrough`: and not asked for again,
+  /// which a line that is there twice always is, once.
+  private static func draft(
+    after raw: String, _ turn: String, _ selection: String, isLookedThrough: Bool = false
+  ) throws -> String {
+    var session = CommandSession()
+    session.setSelection(selection)
+    _ = try need(session.receiveTranscript(turn, turn: session.currentTurn))
+    let exchange = try need(session.exchanges.last)
+    let messages = CommandPrompt.messages(
+      context: CommandContext(), customRules: nil, exchanges: session.exchanges)
+    let answer = try CommandAnswerResolver(exchange).answer(
+      in: try need(CommandLocalPrompt(messages).answer).repaired(raw))
+    if isLookedThrough { try CommandAnswerCheck(exchange, messages: messages).check(answer) }
+    return answer.draft
+  }
+
+  /// Answers that are right as they are. A repair may only do what is certain.
+  @Test(arguments: [
+    // The new line differs from the next one in its number only.
+    ("Header\n100. Test\nPostscript", "change Header to Option and add a line 200. Test",
+     "<SCOPE>b1</SCOPE>\n<EDIT block=\"b1\">Option\n200. Test</EDIT>",
+     "Option\n200. Test\n100. Test\nPostscript"),
+    ("Header\n1. Test\nPostscript", "change Header to Option and add a line 2. Test",
+     "<SCOPE>b1</SCOPE>\n<EDIT block=\"b1\">Option\n2. Test</EDIT>",
+     "Option\n2. Test\n1. Test\nPostscript"),
+    // The user wants the line twice.
+    ("Opening\nStay here\nEnding",
+     "replace the first line with Start now and a new line Stay here. Keep the existing Stay here as well.",
+     "<SCOPE>b1</SCOPE>\n<EDIT block=\"b1\">Start now\nStay here</EDIT>",
+     "Start now\nStay here\nStay here\nEnding"),
+    ("Opening\nStay here\nEnding", "make the first line Start now and duplicate the second line",
+     "<SCOPE>b1</SCOPE>\n<EDIT block=\"b1\">Start now\nStay here</EDIT>",
+     "Start now\nStay here\nStay here\nEnding"),
+    // Lists the edit is not about.
+    ("Intro\n1. Trial\n  continued\n1. More\nEnd", "change only Intro to Results",
+     "<SCOPE>b1</SCOPE>\n<EDIT block=\"b1\">Results</EDIT>",
+     "Results\n1. Trial\n  continued\n1. More\nEnd"),
+    ("Intro\n1. One\n3. Three", "change Intro to Results",
+     "<SCOPE>b1</SCOPE>\n<EDIT block=\"b1\">Results</EDIT>", "Results\n1. One\n3. Three"),
+    // One that has numbers of its own.
+    ("4. Four\n5. Five\n6. Six", "remove five", "<SCOPE>b2</SCOPE>\n<EDIT block=\"b2\"></EDIT>",
+     "4. Four\n6. Six"),
+    // The number is the user's.
+    ("1. One\n2. Two", "add 9. Nine at the end", "<SCOPE>b2+</SCOPE>\n<EDIT after=\"b2\">9. Nine</EDIT>",
+     "1. One\n2. Two\n9. Nine"),
+    // A line that comes back a little different is no repeat.
+    ("Milk\nBread\nEggs", "make it rye bread",
+     "<SCOPE>b2</SCOPE>\n<EDIT block=\"b2\">Rye bread\n  Eggs</EDIT>", "Milk\nRye bread\n  Eggs\nEggs"),
+    // The rest stays, its numbers too.
+    ("1. Plants\n2. Bank\n3. Letters", "remove the bank and leave the rest alone",
+     "<SCOPE>b2</SCOPE>\n<EDIT block=\"b2\"></EDIT>", "1. Plants\n3. Letters")
+  ])
+  func aRightAnswerStaysAsItIs(draft: String, turn: String, raw: String, wanted: String) throws {
+    let raw = "<READING>instruction</READING>\n" + raw
+    #expect(Self.repaired(raw, turn, draft: draft) == raw)
+    #expect(try Self.draft(after: raw, turn, draft) == wanted)
+  }
+
+  /// What the model does get wrong, with nothing else about the draft different.
+  @Test(arguments: [
+    ("Milk\nBread\nEggs\nTea", "make it rye bread",
+     "<SCOPE>b2</SCOPE>\n<EDIT block=\"b2\">Milk\nRye bread\nEggs\nTea</EDIT>",
+     "Milk\nRye bread\nEggs\nTea"),
+    ("To do:\n1. Plants\n2. Bank\n\nBye", "add a step after the first, feed the cat",
+     "<SCOPE>b2+</SCOPE>\n<EDIT after=\"b2\">2. Feed the cat\n3. Bank</EDIT>",
+     "To do:\n1. Plants\n2. Feed the cat\n3. Bank\n\nBye"),
+    ("1. Plants\n   - ferns\n2. Bank\n3. Letters", "remove the bank",
+     "<SCOPE>b3</SCOPE>\n<EDIT block=\"b3\"></EDIT>", "1. Plants\n   - ferns\n2. Letters")
+  ])
+  func aCertainSlipIsPutRight(draft: String, turn: String, raw: String, wanted: String) throws {
+    #expect(try Self.draft(after: raw, turn, draft, isLookedThrough: true) == wanted)
+  }
+
+  // MARK: - The language
+
+  @Test(arguments: [
+    ("écris à Marie que je serai en retard demain matin", "Do not translate it: write the text in French."),
+    ("明日の会議は三時からに変更してください", "write the text in Japanese."),
+    ("écris à Tom en anglais que je serai en retard demain", "in the language the turn asks for"),
+    ("明日の会議は三時からだと英語で書いてください", "in the language the turn asks for")
+  ])
+  func aFirstDraftIsInTheLanguageThatIsSpoken(turn: String, line: String) throws {
+    // Next to the instructions every new user has.
+    let asked = CommandLocalPrompt(try Self.messages(
+      turn, customRules: DefaultInstructions.text(americanSpelling: false))).messages.last?.text ?? ""
+    #expect(asked.contains(line), "\(asked)")
+    #expect(!asked.contains("British spelling"))
+  }
+
+  /// "Always write in English" decides.
+  @Test func instructionsThatNameALanguageDecide() throws {
+    let asked = CommandLocalPrompt(try Self.messages(
+      "sag Tom dass die Besprechung morgen um drei ist", customRules: "Always write in English."
+    )).messages.last?.text ?? ""
+    #expect(!asked.contains("The turn is in"))
+  }
+
+  @Test(arguments: ["tell Lou I am late", "translate this to French: I am late"])
+  func anEnglishTurnHasNoLineAboutIt(turn: String) throws {
+    let asked = CommandLocalPrompt(try Self.messages(turn)).messages.last?.text ?? ""
+    #expect(!asked.contains("The turn is in") && asked.contains("British spelling"))
+  }
+
   @Test func onlyWordsOfTheTurnAreRemembered() {
     let answer = Self.repaired(
       "<DRAFT>\nHi.\n</DRAFT>\n<REMEMBER>The user wants to always sign off with Sam</REMEMBER>",
       "say hi and always sign off with Sam")
     #expect(answer.contains("<REMEMBER>always sign off with Sam</REMEMBER>"))
     #expect(answer.hasPrefix("<READING>mixed</READING>"))
+  }
+
+  /// The whole answer was refused for this, and with it the change.
+  @Test(arguments: ["all", "b2", "b1, b3-b4, b4+"])
+  func aBracketMissingInTheScopeIsPutBack(scope: String) {
+    #expect(Self.repaired("<SCOPE \(scope)</SCOPE>\n<DRAFT>\nHi\n</DRAFT>", "hi", draft: "Ho")
+      .contains("<SCOPE>\(scope)</SCOPE>"))
   }
 
   @Test func aStrayEndTagIsDropped() {

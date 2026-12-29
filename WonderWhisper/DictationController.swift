@@ -92,6 +92,8 @@ actor DictationController {
         var clipboardText: String? = nil
         /// Nothing was said into the microphone.
         var isSilent = false
+        /// It was recorded for the model inside the app, so its text goes to no other one.
+        var isPrivate = false
     }
     private(set) var state: State = .idle {
         didSet {
@@ -1386,6 +1388,8 @@ actor DictationController {
         markStopRequested(trigger)
         stopInProgress = true
         defer { stopInProgress = false }
+        // Settings changed meanwhile are applied before the result is made.
+        let isPrivate = keepsRecordingOnMac
         prewarmConnections(cleanup: false)
         // Never from parts, also when the start did not know that only the text is wanted.
         discardSegments()
@@ -1460,7 +1464,8 @@ actor DictationController {
                 transcriptionSeconds: transcribeDT,
                 totalSeconds: Date().timeIntervalSince(overallStart),
                 clipboardText: clipboardSnapshotForSession,
-                isSilent: isSilent
+                isSilent: isSilent,
+                isPrivate: isPrivate
             )
         } catch {
             AppLog.dictation.error("Transcription-only pipeline error: \(SpeechEngineLog.describe(error), privacy: .public)")

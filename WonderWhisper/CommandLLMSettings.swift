@@ -49,6 +49,14 @@ struct CommandLLMSettings: Equatable, Sendable {
 
   var gateway: Gateway { Gateway(model: model) }
 
+  /// The same with the model inside the app, for what must not leave this Mac.
+  var onThisMac: CommandLLMSettings {
+    CommandLLMSettings(
+      model: LocalCleanupModel.gemma.settingID, reasoning: reasoning, routing: routing,
+      timeout: timeout, followsDictation: false
+    )
+  }
+
   /// A chosen value always wins. Without a chosen model it is `defaultModel`, unless dictation
   /// runs on Vercel or a local server: then the model is dictation's, saved OpenRouter key or
   /// not, so commands never move to another provider unasked. An unchosen timeout is then

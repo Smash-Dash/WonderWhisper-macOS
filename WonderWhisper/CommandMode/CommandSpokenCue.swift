@@ -141,6 +141,11 @@ struct CommandSpokenCue: Sendable {
     words.range(of: Self.otherLines, options: .regularExpression) != nil
   }
 
+  /// Whether the turn may want a line of the draft a second time.
+  var asksForRepeat: Bool {
+    Self.matches(words, " (?:again|twice|double|same|another|cop(?:y|ies)|repeat\\w*|duplicat\\w*) ")
+  }
+
   /// Whether the turn has a common word of English that other languages do not write the same way.
   /// Without one, nobody can tell here what was asked for.
   var isEnglish: Bool { Self.english.contains(where: words.contains) }

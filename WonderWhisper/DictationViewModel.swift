@@ -1001,7 +1001,10 @@ final class DictationViewModel {
             }
         }
         let prompt = prompts.prompt(withID: promptID)
-        var configuration = makeConfiguration(using: prompt)
+        // A later turn of a private session stays private, whatever is chosen by now.
+        var configuration = makeConfiguration(
+            using: prompt, commandModel: isCommandTurn ? commandMode.writerSettings.model : nil
+        )
         if let commandTurn {
             configuration = configuration.forCommandTurn(
                 commandTurn, mayReadContext: commandMode.mayReadContext
@@ -1216,6 +1219,8 @@ final class DictationViewModel {
     /// Releases the clean-up model as soon as neither dictation nor Command Mode uses it.
     private func refreshLocalCleanupResidency() {
         guard !usesLocalCleanup, commandLLMSettings.gateway != .thisMac else { return }
+        // A session that was started with it goes on with it.
+        if commandMode.isPresented, commandMode.writerSettings.gateway == .thisMac { return }
         Task { await LocalCleanupRuntime.shared.unload() }
     }
 
@@ -2312,6 +2317,8 @@ final class DictationViewModel {
 
     private func beginBeeperRecording(promptID: UUID, trigger: DictationTriggerTimes? = nil) async {
         guard beeper.isEnabled else { return }
+        // Settled at the key-down: Settings can change before the message is cleaned up.
+        let isPrivate = beeperConfiguration(using: prompts.prompt(withID: promptID)).keepsRecordingOnMac
         isCommandTurn = false
         beeper.prepareRecording(promptID: promptID)
         await MainActor.run {
@@ -2335,8 +2342,10 @@ final class DictationViewModel {
         let activePrompt = prompts.first(where: { $0.id == promptID })
         // A reprocess may have claimed the controller while Beeper was preparing.
         // Apply recording-only overrides in the same guarded step as the start.
+        var configuration = beeperConfiguration(using: activePrompt)
+        if isPrivate { configuration.keepsRecordingOnMac = true }
         await controller.toggle(userPrompt: "", activePrompt: activePrompt, trigger: trigger,
-                                configuration: beeperConfiguration(using: activePrompt))
+                                configuration: configuration)
         let state = await controller.currentState()
         await MainActor.run {
             self.endOptimisticRecordingStartup()
@@ -2396,6 +2405,14 @@ final class DictationViewModel {
         }
     }
 
+    /// The model a voice message is cleaned up by. One recorded for the model inside the app goes
+    /// to no other one, whatever was chosen since.
+    func beeperModel(for turn: DictationController.TranscriptionOnlyResult) -> String {
+        if turn.isPrivate { return LocalCleanupModel.gemma.settingID }
+        return resolvedLLMModel(for: prompts.prompt(withID: SimplePromptKind.dictation.promptID))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     func postProcessBeeperTranscriptIfNeeded(
         _ rawTranscript: String,
         turn: DictationController.TranscriptionOnlyResult
@@ -2422,7 +2439,7 @@ final class DictationViewModel {
         )
 
         do {
-            let model = resolvedLLMModel(for: prompt).trimmingCharacters(in: .whitespacesAndNewlines)
+            let model = beeperModel(for: turn)
             let provider = OpenRouterLLMProvider(
                 client: OpenRouterHTTPClient(apiKeyProvider: {
                     KeychainService().getSecret(forKey: AppConfig.llmRoute(for: model).keyAlias)
@@ -2570,10 +2587,12 @@ final class DictationViewModel {
     }
 
     /// Resolves everything a dictation with `prompt` needs, synchronously, so a hotkey start can
-    /// hand it to the controller before any async work.
+    /// hand it to the controller before any async work. `commandModel` is the model of the Command
+    /// session the recording is for.
     func makeConfiguration(
         using prompt: PromptConfiguration?,
-        systemPromptOverride: String? = nil
+        systemPromptOverride: String? = nil,
+        commandModel: String? = nil
     ) -> DictationConfiguration {
         // Update settings using the configured system prompt, rendered with current vocabulary/spelling placeholders
         let session = sessionVoiceModel(for: prompt)
@@ -2591,7 +2610,7 @@ final class DictationViewModel {
             language: voiceLanguage,
             vocabularyTerms: voiceVocabularyTerms
         )
-        let modelForActivePrompt = resolvedLLMModel(for: prompt)
+        let modelForActivePrompt = commandModel ?? resolvedLLMModel(for: prompt)
         let canonicalModelForActivePrompt = modelForActivePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
 
         // Get cached transcription provider

@@ -134,6 +134,10 @@ struct LocalCleanupNotes: View {
           : "Download it under Dictation first. Until then, Command Mode cannot write.")
     }
     if use == .command {
+      StatusBadge(
+        .info,
+        "Good for short messages and simple edits, but slower than a cloud model: check detailed "
+          + "edits.")
       StatusBadge(.info, "This model cannot look up facts on the web. It leaves a gap for them.")
     }
     if let cloudSpeechModel {

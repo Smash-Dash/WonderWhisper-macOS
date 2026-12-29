@@ -57,6 +57,9 @@ final class CommandModeController {
     var stored: CommandStoredSession?
     /// Opened from the list: its app and window are not there, only what was kept.
     var isFromEarlier = false
+    /// A turn of it was started with the model inside the app. From then on nothing of it goes to
+    /// another model, whatever is chosen in Settings.
+    var isPrivate = false
   }
 
   /// A web lookup under way.
@@ -149,6 +152,7 @@ final class CommandModeController {
       dropContextOfExcludedApp()
       guard var open = session else { return nil }
       guard open.beginTurn() else { return nil }
+      keepPrivateIfChosen()
       run.writing?.cancel()
       session = open
       liveText = ""
@@ -166,6 +170,7 @@ final class CommandModeController {
     run.record.target = target
     run.place = exposedPlace(of: target, during: run.exposure, wakeLimit: wakeLimit)
     self.run = run
+    keepPrivateIfChosen()
     recent.close()
     memory?.beginSession()
     session = CommandSession()
@@ -174,6 +179,20 @@ final class CommandModeController {
     liveText = ""
     present()
     return .first
+  }
+
+  /// Settles at the key-down, and again before a request, that the session stays on this Mac.
+  private func keepPrivateIfChosen() {
+    if services.writerSettings().gateway == .thisMac { run.isPrivate = true }
+  }
+
+  /// What every request of the session goes out with. Nothing else here may read the choice in
+  /// Settings: it can have changed since the words were spoken.
+  var writerSettings: CommandLLMSettings { writerSettings(for: run) }
+
+  private func writerSettings(for run: Run) -> CommandLLMSettings {
+    let chosen = services.writerSettings()
+    return run.isPrivate ? chosen.onThisMac : chosen
   }
 
   /// The place in `target` now. An app that tells nothing of it is asked to, and gets a moment.
@@ -370,7 +389,9 @@ final class CommandModeController {
           CommandSpokenCue(transcript).asksForEarlierDraft, let sessions = services.sessions else {
       return nil
     }
-    return await sessions.earlierDraft(for: transcript, preferences: services.preferences())
+    return await sessions.earlierDraft(
+      for: transcript, preferences: services.preferences(), includesPrivate: turn.run.isPrivate
+    )
   }
 
   // MARK: - Writing
@@ -394,7 +415,8 @@ final class CommandModeController {
     guard let open = session, let exchange = open.exchanges.last else { return }
     let run = run
     let preferences = services.preferences()
-    let settings = services.writerSettings()
+    keepPrivateIfChosen()
+    let settings = writerSettings
     func messages(
       _ references: [CommandReference], _ memories: [String]
     ) -> [CommandPrompt.Message] {
@@ -581,13 +603,13 @@ final class CommandModeController {
   /// Whether lookups are on and the writer's gateway has a search.
   var canSearch: Bool {
     services.preferences().looksUpFacts
-      && CommandLookupClient.isAvailable(for: services.writerSettings())
+      && CommandLookupClient.isAvailable(for: writerSettings)
   }
 
   private func search(for lookup: CommandLookup) {
     let run = run
     let lookUp = services.lookUp
-    let settings = services.writerSettings()
+    let settings = writerSettings
     let started = DictationClock.now()
     run.search = Search(lookup: lookup.id)
     run.search?.task = Task {
@@ -753,6 +775,7 @@ final class CommandModeController {
     close()
     let run = Run()
     run.isFromEarlier = true
+    run.isPrivate = stored.isPrivate == true
     run.sessionID = stored.id
     run.pasted = stored.pasted
     run.learntVersions = stored.learntVersions
@@ -1028,7 +1051,7 @@ final class CommandModeController {
       // Where it was started; `pasted` says where its text went.
       id: run.sessionID, date: Date(), appName: run.target?.appName,
       bundleID: run.target?.bundleID, session: kept, pasted: run.pasted,
-      learntVersions: run.learntVersions
+      learntVersions: run.learntVersions, isPrivate: run.isPrivate ? true : nil
     )
   }
 
@@ -1050,11 +1073,13 @@ final class CommandModeController {
   }
 
   /// The learning step gets the changes of a pasted session, once each. Nothing waits for it. An
-  /// app the user excluded is left out of it, before the paste and after.
+  /// app the user excluded is left out of it, before the paste and after. So is a private session:
+  /// what is learnt goes with later requests, also with those to a cloud model.
   private func learnFromPaste() {
     guard let session, let memory, let pasted = run.pasted, let app = pasted.bundleID else { return }
     let preferences = services.preferences()
-    if !run.isExcluded, !preferences.excludes(app), !preferences.excludes(run.target?.bundleID) {
+    let settings = writerSettings
+    if settings.gateway != .thisMac, !run.isExcluded, !preferences.excludes(app), !preferences.excludes(run.target?.bundleID) {
       memory.learn(
         from: CommandMemoryLearner.Paste(
           sessionID: run.sessionID, bundleID: app, date: pasted.date,
@@ -1063,7 +1088,7 @@ final class CommandModeController {
             learntVersions: run.learntVersions
           )
         ),
-        settings: services.writerSettings()
+        settings: settings
       )
     }
     run.learntVersions = session.versions.count

@@ -146,6 +146,7 @@ enum CommandPanelCopy {
       ? "Your draft hasn’t changed. That would have changed “\(short(words[0]))”."
       : "Your draft hasn’t changed. That would have changed kept words."
   }
+  static let nothingChanged = "Your draft hasn’t changed. Try saying it another way."
   static let restWouldChange = "Your draft hasn’t changed. That would have changed other parts."
   static let stopped = "Stopped. Try again when you’re ready."
   static func transcriptionFailed(isInHistory: Bool) -> String {

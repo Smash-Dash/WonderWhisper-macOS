@@ -28,14 +28,23 @@ struct CommandLocalPrompt {
     let locks = Self.blocks("LOCKED_PHRASES", in: asked).last?
       .split(separator: "\n").map { CommandPrompt.tags.unescaping(String($0)) } ?? []
     answer = CommandLocalAnswer(
-      draft: draft, spoken: spoken.last ?? "", locks: locks, allowsChange: cue.allowsChange)
+      draft: draft, spoken: spoken.joined(separator: "\n"), locks: locks,
+      allowsChange: cue.allowsChange)
 
     let custom = String(system.text.dropFirst(rules.count))
+    var language = ""
     var hints = draft.map { Self.named(spoken.last ?? "", in: $0) } ?? []
+    if draft == nil {
+      let first = messages.dropFirst().first?.text ?? ""
+      language = LocalCleanupLanguage.line(
+        forTurn: spoken.joined(separator: " "),
+        instructions: ([custom] + Self.blocks("MEMORIES", in: first)).joined(separator: "\n"))
+    }
     hints += Self.hints(
       cue, hasDraft: draft != nil, spoken: CommandSpokenCue.plain(spoken.joined(separator: " ")),
       hasLocks: !locks.isEmpty, custom: custom, first: messages.dropFirst().first?.text ?? "",
-      isAmerican: isAmerican)
+      isAmerican: isAmerican, isEnglish: language.isEmpty)
+    if !language.isEmpty { hints.append(language) }
     var sent = messages
     sent[0] = .init(role: .system, text: Self.rules + custom)
     sent[index] = .init(
@@ -71,13 +80,15 @@ struct CommandLocalPrompt {
 
   private static func hints(
     _ cue: CommandSpokenCue, hasDraft: Bool, spoken: String, hasLocks: Bool, custom: String,
-    first: String, isAmerican: Bool
+    first: String, isAmerican: Bool, isEnglish: Bool
   ) -> [String] {
     let memories = blocks("MEMORIES", in: first).joined()
     var hints: [String] = hasDraft ? [draft] : []
     if !hasDraft, !custom.isEmpty || !memories.isEmpty { hints.append(rulesFirst) }
     let isSpellingSaved = memories.range(of: "spelling", options: .caseInsensitive) != nil
-    if !isSpellingSaved {
+    if !isEnglish {
+      // Its spelling is no matter of British or American.
+    } else if !isSpellingSaved {
       hints.append(isAmerican ? american : british)
     } else if memories.contains("American spelling") {
       hints.append(american)

@@ -16,6 +16,8 @@ struct CommandLocalAnswer {
     for tag in ["DRAFT", "EDIT"] where !answer.contains("<\(tag)") {
       answer = answer.replacingOccurrences(of: "</\(tag)>", with: "")
     }
+    // "<SCOPE all</SCOPE>"
+    answer = answer.replacing(#/<SCOPE ?(all|none|b\d[b\d, +-]*)</SCOPE>/#) { "<SCOPE>\($0.output.1)</SCOPE>" }
     answer = withOwnWords(rememberIn: withSearchableGaps(answer))
     answer = withEditsThatFit(answer)
     let cue = CommandSpokenCue(turns: [spoken])
@@ -67,126 +69,220 @@ struct CommandLocalAnswer {
 
   // MARK: - Edits
 
-  /// Edits that name a missing block or one outside their scope stay as they are, for the resolver
-  /// to refuse.
+  /// Edits whose form is certain to be wrong, put right: a line next to the edit that was written
+  /// again, and the numbers of a list that got longer or shorter. In any doubt, and for edits the
+  /// resolver would refuse, the answer stays the model's own.
   private func withEditsThatFit(_ answer: String) -> String {
     let parts = CommandAnswerParser.parts(of: answer)
     guard let draft, let scope = parts.scope, !parts.edits.isEmpty, !parts.isMalformed,
           !parts.isLastEditOpen, !parts.hasUnreadableScope, !parts.hasUnreadableLock else { return answer }
     let blocks = CommandDraftBlocks(draft)
     guard (try? blocks.applying(parts.edits, within: scope)) != nil else { return answer }
-    let edits = parts.edits.map { edit in
+    let lists = CommandDraftLists(blocks.blocks.map(\.text))
+    let cue = CommandSpokenCue(turns: [spoken])
+    let written = parts.edits.map { edit in
       let labelled: ClosedRange<Int>
       switch edit.place {
       case .replacing(let range): labelled = range
       case .after(let block): labelled = block...(block + 1)
       }
-      let text = blocks.withoutLabels(edit.text, startingIn: labelled)
-      return Self.takingIn(CommandEdit(place: edit.place, text: text), blocks: blocks.blocks.map(\.text))
+      return CommandEdit(
+        place: edit.place, text: blocks.withoutLabels(edit.text, startingIn: labelled))
     }
-    guard let changed = try? blocks.applying(edits, within: .all).text else { return answer }
-    let text = Self.renumbered(changed, asIn: blocks)
-    guard let fitting = try? blocks.edits(toward: CommandDraftBlocks(text), within: .all),
-          !fitting.isEmpty, fitting.allSatisfy({ Self.keeps(blocks, outside: scope, after: $0) })
-    else { return answer }
-    let places = fitting.map { edit in
-      switch edit.place {
-      case .replacing(let range): (CommandScope.text(range), "block=\"\(CommandScope.text(range))\"")
-      case .after(let block): (CommandScope.label(block) + "+", "after=\"\(CommandScope.label(block))\"")
+    // Whether a repeat is asked for can only be told in English.
+    let once = LocalCleanupLanguage.detected(in: spoken) == nil && !cue.asksForRepeat
+      ? written.map { withoutNeighbours($0, blocks: blocks, lists: lists, cue: cue) } : written
+    let (edits, others) = numbered(once, blocks: blocks, lists: lists, cue: cue)
+    guard edits != written || !others.isEmpty else { return answer }
+
+    var allowed = scope
+    if case .blocks(let ranges, let after) = scope {
+      allowed = .blocks(ranges + others.keys.sorted().map { $0...$0 }, after: after)
+    }
+    let body = (edits + others.sorted { $0.key < $1.key }.map {
+      CommandEdit(place: .replacing($0.key...$0.key), text: $0.value)
+    }).map { edit in
+      let place = switch edit.place {
+      case .replacing(let range): "block=\"\(CommandScope.text(range))\""
+      case .after(let block): "after=\"\(CommandScope.label(block))\""
       }
+      return "<EDIT \(place)>\(CommandPrompt.tags.escaping(edit.text))</EDIT>"
     }
-    let body = zip(fitting, places).map {
-      "<EDIT \($1.1)>\(CommandPrompt.tags.escaping($0.text))</EDIT>"
+    func own(_ tags: Regex<(Substring, Substring)>) -> [String] {
+      answer.matches(of: tags).map { String($0.output.0) }
     }
-    let rest = answer.matches(of: #/<(LOCK|UNLOCK|REMEMBER)\b[^>]*>[^<]*</\1>/#).map { String($0.output.0) }
     let number = parts.draftNumber.map { " draft=\"\($0)\"" } ?? ""
-    return (["<SCOPE\(number)>\(places.map(\.0).joined(separator: ", "))</SCOPE>"] + body + rest)
-      .joined(separator: "\n")
+    return (own(#/<(READING)>[^<]*</READING>/#)
+      + ["<SCOPE\(number)>\(allowed.text)</SCOPE>"] + body
+      + own(#/<(LOCK|UNLOCK|REMEMBER)\b[^>]*>[^<]*</\1>/#)).joined(separator: "\n")
   }
 
-  /// Whether all that `edit` changes outside `scope` is the number of a list item.
-  private static func keeps(
-    _ blocks: CommandDraftBlocks, outside scope: CommandScope, after edit: CommandEdit
-  ) -> Bool {
-    guard case .replacing(let range) = edit.place else { return true }
-    let lines = CommandDraftBlocks(edit.text).blocks.map { unnumbered($0.text) }
-    return range.allSatisfy {
-      scope.allows(block: $0) || lines.contains(unnumbered(blocks.blocks[$0 - 1].text))
-    }
-  }
-
-  /// An edit that also repeats the lines next to its own takes those lines in, so that they are
-  /// not there twice.
-  private static func takingIn(_ edit: CommandEdit, blocks: [String]) -> CommandEdit {
-    let lines = CommandDraftBlocks(edit.text).blocks.map { bare($0.text) }
-    guard lines.count > 1 else { return edit }
-    var first: Int, last: Int
+  /// `edit` without the lines at its ends that are those next to it in the draft. They stay there,
+  /// so no line is lost. Not when the user said them: then they may be wanted twice.
+  private func withoutNeighbours(
+    _ edit: CommandEdit, blocks: CommandDraftBlocks, lists: CommandDraftLists, cue: CommandSpokenCue
+  ) -> CommandEdit {
+    let old = blocks.blocks.map(\.text), new = CommandDraftBlocks(edit.text)
+    let lines = new.blocks.map(\.text)
+    let before: Int, after: Int
     switch edit.place {
-    case .replacing(let range): (first, last) = (range.lowerBound, range.upperBound)
-    case .after(let block): (first, last) = (block + 1, block)
+    case .replacing(let range): (before, after) = (range.lowerBound - 1, range.upperBound)
+    case .after(let block): (before, after) = (block, block)
     }
-    var line = 0
-    while last < blocks.count,
-          let next = lines[line...].firstIndex(of: bare(blocks[last])) {
-      last += 1
-      line = next + 1
-      if line == lines.count { break }
+    let list = lists.list(at: edit.place)
+    func isAgain(_ line: Int, _ block: Int) -> Bool {
+      guard CommandSpokenCue.plain(old[block]) != " ",
+            !cue.names(CommandDraftLists.unnumbered(old[block])) else { return false }
+      if lines[line] == old[block] { return true }
+      // The same item with the number it is about to get.
+      return list != nil && list == lists.member(of: block) && lists.countsUp(list)
+        && CommandDraftLists.isSameItem(lines[line], old[block])
     }
-    if case .after = edit.place, first > 1, lines[0] == bare(blocks[first - 2]) { first -= 1 }
-    guard first <= last else { return edit }
-    return CommandEdit(place: .replacing(first...last), text: edit.text)
+    var kept = lines.indices
+    let most = min(lines.count - 1, old.count - after)
+    if most > 0, let count = (1...most).last(where: { count in
+      (0..<count).allSatisfy { isAgain(lines.count - count + $0, after + $0) }
+    }) { kept = kept.dropLast(count) }
+    let left = min(kept.count - 1, before)
+    if left > 0, let count = (1...left).last(where: { count in
+      (0..<count).allSatisfy { isAgain($0, before - count + $0) }
+    }) { kept = kept.dropFirst(count) }
+    guard kept.count < lines.count,
+          let text = new.text(of: (kept.lowerBound + 1)...kept.upperBound) else { return edit }
+    return CommandEdit(place: edit.place, text: text)
   }
 
-  private static func unnumbered(_ line: String) -> String {
-    line.trimmingCharacters(in: .whitespaces).replacing(#/^\d{1,3}[.)]\s+/#, with: "")
-  }
-
-  /// A line as it is found again.
-  private static func bare(_ line: String) -> String { unnumbered(line).lowercased() }
-
-  // MARK: - List numbers
-
-  private struct Item {
-    let indent: Substring
-    let number: Int
-    let rest: Substring
-
-    init?(_ line: String) {
-      guard let match = line.wholeMatch(of: #/(\s*)(\d{1,3})([.)]\s.*)/#),
-            let number = Int(match.output.2) else { return nil }
-      (indent, self.number, rest) = (match.output.1, number, match.output.3)
+  /// The edits with the numbers of the lists they add to or take from in a row again, and the
+  /// items of those lists that get another number without an edit of their own, by block.
+  private func numbered(
+    _ edits: [CommandEdit], blocks: CommandDraftBlocks, lists: CommandDraftLists,
+    cue: CommandSpokenCue
+  ) -> (edits: [CommandEdit], others: [Int: String]) {
+    struct Line {
+      let text: String
+      /// The block it is, or the edit it is from and its place there.
+      let block: Int?
+      var edit: (index: Int, line: Int) = (0, 0)
     }
-  }
-
-  /// The numbers of each list in `text` in a row again, when they were in the draft before.
-  private static func renumbered(_ text: String, asIn before: CommandDraftBlocks) -> String {
-    let old = before.blocks.map { Item($0.text) }
-    guard old.contains(where: { $0 != nil }), counts(old) else { return text }
-    var next: [Substring: Int] = [:]
-    return CommandDraftBlocks(text).mappingBlocks { line in
-      guard let item = Item(line) else {
-        let indent = line.prefix { $0.isWhitespace }
-        next = next.filter { $0.key.count < indent.count }
-        return line
+    var starts: [Int: Int] = [:], added: [Int: [Int]] = [:], taken: Set<Int> = []
+    for (index, edit) in edits.enumerated() {
+      switch edit.place {
+      case .replacing(let range):
+        starts[range.lowerBound] = index
+        taken.formUnion(range)
+      case .after(let block): added[block, default: []].append(index)
       }
-      next = next.filter { $0.key.count <= item.indent.count }
-      let number = next[item.indent] ?? 1
-      next[item.indent] = number + 1
-      return "\(item.indent)\(number)\(item.rest)"
     }
-  }
+    var texts = edits.map { CommandDraftBlocks($0.text).blocks.map(\.text) }
+    var lines: [Line] = []
+    func add(_ edit: Int) {
+      lines += texts[edit].enumerated().map { Line(text: $1, block: nil, edit: (edit, $0)) }
+    }
+    for number in 0...blocks.blocks.count {
+      if let edit = starts[number] { add(edit) }
+      if number > 0, !taken.contains(number) {
+        lines.append(Line(text: blocks.blocks[number - 1].text, block: number))
+      }
+      added[number]?.forEach(add)
+    }
 
-  /// Whether every list counts 1, 2, 3.
-  private static func counts(_ items: [Item?]) -> Bool {
-    var last: [Substring: Int] = [:]
-    for item in items {
-      guard let item else {
-        last = [:]
+    let now = CommandDraftLists(lines.map(\.text))
+    var others: [Int: String] = [:]
+    for list in 0..<now.count {
+      let items = lines.indices.filter { now.member(of: $0) == list }
+      let own = items.compactMap { lines[$0].block }
+      let new = items.filter { lines[$0].block == nil }
+      let before = Set(own.compactMap { lists.member(of: $0 - 1) })
+      guard before.count == 1, let old = before.first, lists.countsUp(old),
+            // Not a list that has come apart, one nothing was done to, or lines from elsewhere.
+            own.count == lists.blocks(of: old).filter({ !taken.contains($0) }).count,
+            !new.isEmpty || own.count < lists.blocks(of: old).count,
+            new.allSatisfy({ lists.list(at: edits[lines[$0].edit.index].place) == old }),
+            // A number that was said with its line stays.
+            !new.contains(where: { cue.names(lines[$0].text) }) else { continue }
+      let numbers = items.enumerated().map { place, line in
+        (line, CommandDraftLists.numbering(lines[line].text, place + 1))
+      }.filter { $1 != lines[$0].text }
+      let changed = numbers.compactMap { line, text in lines[line].block.map { ($0, text) } }
+      guard changed.isEmpty || !cue.protectsTheRest,
+            !changed.contains(where: { block, text in
+              locks.contains { blocks.blocks[block - 1].text.contains($0) && !text.contains($0) }
+            }) else { continue }
+      for (line, text) in numbers where lines[line].block == nil {
+        texts[lines[line].edit.index][lines[line].edit.line] = text
+      }
+      others.merge(changed) { $1 }
+    }
+    let result = edits.enumerated().map { index, edit in
+      var rest = texts[index][...]
+      let text = CommandDraftBlocks(edit.text).mappingBlocks { _ in rest.removeFirst() }
+      return CommandEdit(place: edit.place, text: text)
+    }
+    return (result, others)
+  }
+}
+
+/// The numbered lists in the lines of a draft. A list goes on over lines that are indented further
+/// than its items, and ends at any other line.
+struct CommandDraftLists {
+  private var lists: [Int?] = []
+  private var numbers: [[Int]] = []
+
+  init(_ lines: [String]) {
+    var open: [(indent: Int, list: Int)] = []
+    for line in lines {
+      let indent = line.prefix(while: \.isWhitespace).count
+      guard let number = Self.item(line)?.number else {
+        open.removeAll { $0.indent >= indent }
+        lists.append(nil)
         continue
       }
-      guard item.number == (last[item.indent] ?? 0) + 1 else { return false }
-      last[item.indent] = item.number
+      open.removeAll { $0.indent > indent }
+      if open.last?.indent != indent {
+        open.append((indent, numbers.count))
+        numbers.append([])
+      }
+      let list = open[open.count - 1].list
+      numbers[list].append(number)
+      lists.append(list)
     }
-    return true
+  }
+
+  var count: Int { numbers.count }
+  /// The list that the line at `index` is an item of.
+  func member(of index: Int) -> Int? { lists.indices.contains(index) ? lists[index] : nil }
+  /// Its lines, counted from 1 like blocks.
+  func blocks(of list: Int) -> [Int] { lists.indices.filter { lists[$0] == list }.map { $0 + 1 } }
+  /// Whether it is numbered 1, 2, 3.
+  func countsUp(_ list: Int?) -> Bool {
+    list.map { numbers[$0] == Array(1...numbers[$0].count) } == true
+  }
+
+  /// The list an edit there adds to, changes or takes from.
+  func list(at place: CommandEdit.Place) -> Int? {
+    switch place {
+    case .replacing(let range): return range.lazy.compactMap { member(of: $0 - 1) }.first
+    case .after(let block): return member(of: block - 1) ?? member(of: block)
+    }
+  }
+
+  static func unnumbered(_ line: String) -> String {
+    item(line).map { String($0.rest.dropFirst()) } ?? line
+  }
+
+  /// Whether two items differ in their number only.
+  static func isSameItem(_ one: String, _ other: String) -> Bool {
+    guard let one = item(one), let other = item(other) else { return false }
+    return one.indent == other.indent && one.rest == other.rest
+  }
+
+  static func numbering(_ line: String, _ number: Int) -> String {
+    item(line).map { "\($0.indent)\(number)\($0.rest)" } ?? line
+  }
+
+  private static func item(_ line: String) -> (indent: Substring, number: Int, rest: Substring)? {
+    guard let match = line.wholeMatch(of: #/(\s*)(\d{1,3})([.)]\s.*)/#),
+          let number = Int(match.output.2) else { return nil }
+    return (match.output.1, number, match.output.3)
   }
 }
