@@ -135,17 +135,15 @@ final class MCPServerController: ObservableObject {
 
   var localURL: String { "http://127.0.0.1:\(port)\(MCPProtocolHandler.endpointPath)" }
 
-  var normalizedTailscaleHostname: String? {
-    MCPHostPolicy.normalizedHostname(tailscaleHostname)
-  }
+  private var tailscaleAddress: MCPTailscaleAddress? { MCPTailscaleAddress(tailscaleHostname) }
 
   var remoteURL: String? {
-    normalizedTailscaleHostname.map { "https://\($0)\(MCPProtocolHandler.endpointPath)" }
+    tailscaleAddress.map { "https://\($0.authority)\(MCPProtocolHandler.endpointPath)" }
   }
 
   var tailscaleHostnameIsInvalid: Bool {
     !tailscaleHostname.trimmingCharacters(in: .whitespaces).isEmpty
-      && normalizedTailscaleHostname == nil
+      && tailscaleAddress == nil
   }
 
   // MARK: - Actions
@@ -479,7 +477,8 @@ final class MCPServerController: ObservableObject {
         self.funnelEnded(session)
       }
     }
-    setTailscaleHostname(session.hostname)
+    // The same name with a port is the private address, which keeps working beside Funnel.
+    if tailscaleAddress?.hostname != session.hostname { setTailscaleHostname(session.hostname) }
     allowPublicRequests(true)
     publicAccess = .on(hostname: session.hostname)
   }

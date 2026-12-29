@@ -26,6 +26,13 @@ protocol MCPProcessRunning: Sendable {
 struct MCPSystemProcessRunner: MCPProcessRunning {
   static let maximumOutputBytes = 256 * 1024
 
+  /// The app's environment, plus what makes the binary inside Tailscale's Mac app act as the
+  /// command line. Started from an app without it, that binary opens as the GUI instead and
+  /// answers no command. Other `tailscale` builds ignore it.
+  static var environment: [String: String] {
+    ProcessInfo.processInfo.environment.merging(["TAILSCALE_BE_CLI": "1"]) { $1 }
+  }
+
   func launch(_ executable: URL, _ arguments: [String]) -> (any MCPRunningProcess)? {
     MCPWatchedProcess(executable: executable, arguments: arguments)
   }
@@ -45,6 +52,7 @@ struct MCPSystemProcessRunner: MCPProcessRunning {
     let process = Process()
     process.executableURL = executable
     process.arguments = arguments
+    process.environment = environment
     process.standardInput = FileHandle.nullDevice
     let pipe = Pipe()
     process.standardOutput = pipe
@@ -94,6 +102,7 @@ struct MCPSystemProcessRunner: MCPProcessRunning {
 /// Where Funnel stands for this Mac and the MCP port.
 enum MCPFunnelState: Equatable, Sendable {
   /// The `tailscale` command isn't installed, Tailscale isn't running or not signed in.
+  /// Also when its answer can't be read, which says nothing about any route.
   case unavailable(String)
   /// Funnel does not serve the MCP server. `hostname` is this Mac's tailnet name when known.
   case off(hostname: String?)
@@ -101,8 +110,7 @@ enum MCPFunnelState: Equatable, Sendable {
   /// never makes these and never trusts one: it outlives the app, so after a quit or crash
   /// another program could take the port and receive what agents send.
   case on(hostname: String)
-  /// Port 443 on this Mac's tailnet name already serves something else, which the app leaves
-  /// alone.
+  /// Port 443 on this Mac is already in use in Tailscale, by a route the app leaves alone.
   case conflict(hostname: String)
   /// A public Funnel route the app can't remove forwards to the MCP port: one shared with other
   /// services (removing it would remove those too), or another process's foreground Funnel
@@ -203,7 +211,9 @@ struct MCPTailscaleFunnel: Sendable {
   /// `--yes` skips Tailscale's prompt when several handlers are removed; the app only removes
   /// a route whose handlers all point at the MCP port.
   static let disableArguments = ["funnel", "--https=\(httpsPort)", "--yes", "off"]
-  static let statusArguments = ["status", "--json"]
+  /// This Mac only: with every device of a large tailnet the answer would pass
+  /// `MCPSystemProcessRunner.maximumOutputBytes`.
+  static let statusArguments = ["status", "--json", "--peers=false"]
   static let serveStatusArguments = ["funnel", "status", "--json"]
 
   // MARK: - Commands
@@ -328,6 +338,19 @@ struct MCPTailscaleFunnel: Sendable {
 
   static let notInstalled = "Tailscale isn't installed. Install it from tailscale.com and "
     + "sign in."
+  static let notConnected = "Tailscale isn't connected. Open Tailscale and sign in."
+
+  /// For an answer that isn't the JSON asked for. It starts with the command's own words, if any.
+  static func unexpectedAnswer(_ output: String) -> String {
+    let lowered = output.lowercased()
+    if lowered.contains("failed to connect to local tailscale")
+        || lowered.contains("is tailscale running") {
+      return notConnected
+    }
+    let message = "The tailscale command gave an unexpected answer"
+    let line = output.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+    return line.isEmpty || line.hasPrefix("{") ? message + "." : "\(message): \(line.prefix(160))"
+  }
 
   private func readState(port: Int) async -> Result<MCPFunnelState, MCPFunnelError> {
     guard let executable else { return .success(.unavailable(Self.notInstalled)) }
@@ -335,10 +358,10 @@ struct MCPTailscaleFunnel: Sendable {
     guard !status.launchFailed, !status.timedOut else {
       return .success(.unavailable("Couldn't run the tailscale command."))
     }
-    let node = Self.parseNode(status.output)
-    guard let node, node.running else {
-      return .success(.unavailable("Tailscale isn't connected. Open Tailscale and sign in."))
+    guard let node = Self.parseNode(status.output) else {
+      return .success(.unavailable(Self.unexpectedAnswer(status.output)))
     }
+    guard node.running else { return .success(.unavailable(Self.notConnected)) }
     guard let hostname = node.hostname else {
       return .success(.unavailable("Tailscale didn't report this Mac's tailnet name. Turn "
         + "on MagicDNS in the Tailscale admin console."))
@@ -350,22 +373,24 @@ struct MCPTailscaleFunnel: Sendable {
   }
 
   /// The parts of `tailscale status --json` the app needs: whether Tailscale is running and
-  /// this Mac's tailnet name without the trailing dot.
+  /// this Mac's tailnet name without the trailing dot. Nil when the output isn't that.
   static func parseNode(_ output: String) -> (running: Bool, hostname: String?)? {
-    guard let object = jsonObject(output) else { return nil }
-    let running = object["BackendState"] as? String == "Running"
+    guard let object = jsonObject(output),
+          let backendState = object["BackendState"] as? String else { return nil }
+    let running = backendState == "Running"
     let dnsName = (object["Self"] as? [String: Any])?["DNSName"] as? String
     return (running, dnsName.flatMap(MCPHostPolicy.normalizedHostname))
   }
 
   /// Funnel's state for `hostname:443` from `tailscale funnel status --json`: on when Funnel is
-  /// allowed there and `/` proxies to the MCP server, a conflict when that address serves
-  /// anything else, off otherwise.
+  /// allowed there and `/` proxies to the MCP server, a conflict when anything else uses port
+  /// 443, off otherwise. Output that can't be read is never taken for "off".
   static func state(serveConfig output: String, hostname: String, port: Int) -> MCPFunnelState {
     let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
-    // An empty serve config prints `{}` or nothing.
-    guard !trimmed.isEmpty, let config = jsonObject(trimmed) else {
-      return .off(hostname: hostname)
+    // An empty serve config prints `{}`, `null` or nothing.
+    if trimmed.isEmpty || trimmed == "null" { return .off(hostname: hostname) }
+    guard let config = jsonObject(trimmed) else {
+      return .unavailable(unexpectedAnswer(trimmed))
     }
     let key = "\(hostname):\(httpsPort)"
     let web = (config["Web"] as? [String: Any]).flatMap { entry(in: $0, key: key) }
@@ -394,10 +419,12 @@ struct MCPTailscaleFunnel: Sendable {
     if ours {
       return funnelAllowed ? .on(hostname: hostname) : .off(hostname: hostname)
     }
-    if !handlers.isEmpty || tcp?["TCPForward"] != nil {
-      return .conflict(hostname: hostname)
+    // Port 443 can also be taken under a name this Mac had before, or by another program's
+    // foreground `tailscale serve`.
+    let inUse = !handlers.isEmpty || ([config] + foreground).contains {
+      ($0["TCP"] as? [String: Any])?[String(httpsPort)] != nil
     }
-    return .off(hostname: hostname)
+    return inUse ? .conflict(hostname: hostname) : .off(hostname: hostname)
   }
 
   /// Whether any Funnel-enabled entry, on any host and port, forwards to the MCP port: a web

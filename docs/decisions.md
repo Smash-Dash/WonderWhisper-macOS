@@ -3,6 +3,15 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-29: MCP over private Tailscale Serve on any one port (issue #258)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| The port is typed with the hostname, and only that port is accepted | Accept the name on every port; read the port from Serve's settings | One place to fill in, and the check stays exact. A port read from Serve could change without the user knowing. |
+| Set `TAILSCALE_BE_CLI=1` for every `tailscale` command | Prefer a Homebrew install, or talk to Tailscale's local API | It is how the Mac app's own binary is told to be the command line, and most people have only that one. |
+| An answer that can't be read is "unexpected", and nothing is concluded from it | "Not connected", or "no public route" | The first sent users to the wrong place; the second could let go of a port that a public route still reaches. |
+| Public access stays on port 443, and isn't offered while that is in use | Offer Funnel's other ports | Cloud agents accept only 443. The app never replaces a route it didn't make. |
+
 ## 2026-12-29: Private clean-up with a model inside the app (issue #250)
 
 This takes back the decision of 2026-12-08 (issue #94) not to include a model.

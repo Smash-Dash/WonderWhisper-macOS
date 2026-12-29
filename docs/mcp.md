@@ -88,7 +88,8 @@ Unknown versions get 400 with `-32022` and the supported list. GET and DELETE ge
   token and the old one cannot be confirmed removed, no token works, even after a restart,
   until Regenerate succeeds.
 - **Host and Origin.** `Host` must be `127.0.0.1`, `localhost` or `[::1]` on the server's port,
-  or the Tailscale hostname you entered. A request with an `Origin` header is refused (403)
+  or the Tailscale hostname you entered, on exactly the port you entered with it (443 when you
+  entered none). A request with an `Origin` header is refused (403)
   unless it is the server's own origin, so web pages cannot reach it through the browser or DNS
   rebinding.
 - **Limits.** Headers up to 16 KB, bodies up to 64 KB, 16 connections at once, 10 s to send the
@@ -124,8 +125,23 @@ reach the server from other devices on your tailnet:
    server then accepts that `Host`, and the section shows the **Remote URL**
    (`https://my-mac.tail1234.ts.net/mcp`) to give your agents.
 
-Serve keeps the server on your tailnet. To stop remote access, turn Serve off
-(`tailscale serve reset` or the equivalent) or clear the hostname. For agents that run in the
+### When another app already uses port 443
+
+Give Serve another HTTPS port. Routes on other ports stay as they are:
+
+1. Run `tailscale serve status` to see which ports are in use, then pick a free one, for example
+   `tailscale serve --bg --https=9443 http://127.0.0.1:7373`.
+2. Enter the hostname with that port, `my-mac.tail1234.ts.net:9443`. You can also paste the whole
+   address, `https://my-mac.tail1234.ts.net:9443/mcp`.
+3. Copy the **Remote URL**, which now has the port: `https://my-mac.tail1234.ts.net:9443/mcp`.
+
+The server accepts the name on that port only. On 443, without a port or on any other port it
+answers 403 "Host not allowed". Settings then shows Tailscale Funnel as "Off. Port 443 is already
+in use.", which is right: this route is private, and public access needs port 443.
+
+Serve keeps the server on your tailnet. To stop remote access, clear the hostname or turn off
+the port you gave Serve, for example `tailscale serve --https=9443 off`. `tailscale serve reset`
+removes every Serve route on this Mac, other apps' included. For agents that run in the
 cloud, use public access below instead.
 
 ## Public access with Tailscale Funnel
@@ -157,7 +173,7 @@ How it works:
   `tailscale funnel --https=443 off`. Until that removal is confirmed, the app keeps the
   port bound (refusing public requests) even when the server is turned off or its port
   changes, and tries again. Only Tailscale confirming the route is gone counts; when Tailscale
-  can't be read, the app keeps the port. A quit waits for the removal within its 10-second
+  can't be read, or gives an answer the app doesn't understand, the app keeps the port. A quit waits for the removal within its 10-second
   limit; if the route is still there, the quit stops and an alert explains why (Keep Running,
   or Quit Anyway). A public route that forwards to the MCP port next to other services (for
   example `--set-path=/mcp` beside another app) is never removed by the app, since `off` would
@@ -166,9 +182,13 @@ How it works:
   every request (a raw TCP forward carries no Funnel header, so its requests would look
   local), and stops a quit the same way. A port kept only for a route being removed also
   refuses every request. A quit that can't finish checking for such routes in
-  time also asks first. Status checks run `tailscale status --json` and
-  `tailscale funnel status --json`, with no shell. If port 443 on your tailnet name serves
-  something else, the app says so and changes nothing.
+  time also asks first. Status checks run `tailscale status --json --peers=false` and
+  `tailscale funnel status --json`, with no shell. If port 443 is already in use in Tailscale,
+  the app says so, doesn't offer public access and changes nothing.
+- Every `tailscale` command gets `TAILSCALE_BE_CLI=1`. Without it the binary inside Tailscale's
+  Mac app opens as the GUI when another app starts it, and answers nothing.
+- A private address with its own port keeps working while public access is on. Only requests that
+  Funnel marks are then also accepted on 443.
 - Tailscale marks every request that comes through Funnel with `Tailscale-Funnel-Request` (and
   removes any copy a client sent). The server treats those requests as public:
   - they get 403 unless public access is on in Settings, so a Funnel set up by hand outside the
@@ -214,7 +234,7 @@ so expect unauthenticated requests from strangers in the access log.
 |---|---|---|
 | `mcp.server.enabled` | `false` | |
 | `mcp.server.port` | `7373` | 1024 to 65535; anything else falls back to the default |
-| `mcp.server.tailscaleHostname` | `""` | |
+| `mcp.server.tailscaleHostname` | `""` | A hostname, or `hostname:port` when Serve uses a port other than 443 |
 | `mcp.server.retiredTokenPending` | absent | Set only when Regenerate could not save a new token or confirm the old one was removed; while set, no stored token is used. Not a secret |
 
 These stay on this Mac (not synced). The token is the Keychain item `MCP_SERVER_TOKEN`. Public
