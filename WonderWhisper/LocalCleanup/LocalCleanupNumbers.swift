@@ -1,7 +1,6 @@
 import Foundation
 
-/// Numbers, times and currencies as they are said in English, for what code does before and after
-/// the model.
+/// Numbers, times and currencies as they are said in English, for the checks of an answer.
 enum LocalCleanupNumbers {
   private static let units = words(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
@@ -33,8 +32,8 @@ enum LocalCleanupNumbers {
     #"\b(at|by|until|till|from|before|after|around|about|to|is|it's) "#
       + #"(twenty[ -]five|twenty|ten|five) (past) (\#(hourWords))\b(?! (?:\#(countedThings))\b)"#)
   /// "Ten to three" is mostly a time, "five to ten" just as often a range, and either can be a
-  /// score. Only what nothing speaks against is written as a time; the model reads the rest as it
-  /// was said. The last group is a word that only follows a time.
+  /// score. Only what nothing speaks against is written as a time. The last group is a word that
+  /// only follows a time.
   private static let minutesTo = LocalCleanupPattern(
     #"\b(?<!from )(at|by|until|till|before|after) "#
       + #"(twenty[ -]five|twenty|ten|five) (to) (\#(hourWords))\b"#
@@ -56,7 +55,7 @@ enum LocalCleanupNumbers {
     return from < to
   }
 
-  /// "quarter to six" as "5:45": a small model gets the sum wrong too often.
+  /// "quarter to six" as "5:45".
   static func writingTimesAsDigits(_ text: String) -> String {
     let quarters = quarterOrHalf.replacing(in: text) {
       let minutes = $0[1].isEmpty ? $0[3] : $0[1]

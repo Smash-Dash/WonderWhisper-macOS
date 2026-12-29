@@ -80,7 +80,7 @@ actor LocalCleanupRuntime {
         let words = "one two three four five six seven eight"
         _ = try? engine.generate(
           LocalCleanupPromptText(
-            conversation: start + words + "\n</DICTATION><turn|>\n<|turn>model\n",
+            conversation: start + words + LocalCleanupChatTemplate.answerStart,
             dictation: words, maxTokens: 6),
           shouldStop: { _ in false })
       }

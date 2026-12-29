@@ -250,32 +250,33 @@ Everything is in `WonderWhisper/LocalCleanup/` (issue #250; behaviour in `docs/s
   and `AppConfig.llmRoute` gives it a file URL, so other code that is handed it can send nothing.
   Keep it that way: `LocalCleanupDictationTests` checks that every failure pastes the transcript with
   no request made, and that no recording goes to Groq.
-- `LocalCleanupPrompt` was tested as it is. A change of the wording, the examples, the short default
-  in `LocalCleanupInstructions` or the model needs the quality texts run again
-  (`--cleanup-self-test`, which goes the way of a real dictation).
-- `LocalCleanupNumbers` writes a time or a currency sign only where the words around it leave no
-  doubt. A missed one is harmless, a wrong one changes what was said ("five to ten volunteers").
-- Command Mode with this model goes `CommandWriter` → `CommandLocalPrompt` (its own short rules, plus
-  hints the words of the turn call for) → `LocalCleanupRuntime` → `CommandLocalAnswer` (the form
-  of the tags only) → the same `CommandAnswerResolver` as every model. A
-  change of any wording there needs the sessions of `CommandLocalEvalTests` run again. The start of
-  the prompt has to stay the same for a session (`CommandLocalPrompt.start`): it is read while the user talks.
+- It has no prompt of its own and gets none (owner's decision). `OpenRouterLLMProvider.messages`
+  makes the messages of every model, this one included, and `LocalCleanupChatTemplate` only puts
+  them in the model's own turn format. To change what it is told, change the prompt for all.
+- `LocalCleanupNumbers` writes a currency sign only where the words around it leave no doubt. A
+  missed one is harmless, a wrong one changes what was said.
+- Command Mode with this model sends the messages of `CommandPrompt` like every other model:
+  `CommandWriter` → `LocalCleanupChatTemplate` → `LocalCleanupRuntime` → `CommandLocalAnswer` (the
+  form of the tags only) → `CommandAnswerResolver`. The rules of a session are read while the user
+  talks (`LocalCleanupChatTemplate.start`). `CommandLocalEvalTests` runs the scripted sessions.
 - A Command session that had a turn with this model is private for good (`Run.isPrivate`, kept in
   `CommandStoredSession`). Everything `CommandModeController` sends takes its settings from
   `writerSettings`, never from `services.writerSettings()`: Settings can have changed since the key
   went down. `CommandPrivateSessionTests` counts the requests. A Beeper message carries the same in
   `TranscriptionOnlyResult.isPrivate`; a dictation has its settings from the start.
 - `CommandLocalAnswer` may never add, drop, move, renumber or reword anything. Code that put doubled
-  lines and list numbers "right" lost and changed text in two rounds of QA and was taken out. Improve
-  the prompt instead, or let the resolver refuse the answer.
+  lines and list numbers "right" lost and changed text in two rounds of QA and was taken out. Let
+  the resolver refuse the answer instead.
 - `LocalCleanupGuard` blocks answers that look wrong. Every rule costs good answers too, so a new one
-  needs a count of both. It hears numbers in English only.
+  needs a count of both. It hears numbers in English only. `ownInstructions(in:)` leaves the standard
+  prompt text out of what it reads as asked for: that text names translations, summaries and "£".
 - `LocalCleanupRuntime.shared` loads at recording start, answers one dictation at a time and unloads
   when idle, under memory pressure or when the model is no longer chosen. All MLX work, Qwen speech
   included, runs on `QwenInferenceQueue.mlx`. MLX's memory cap is set for each call and put back.
 - `LocalCleanupMLXEngine` keeps what the model has read and goes back to where the next request parts
-  from it. The fixed part has to stay first in the prompt. Guessed words (`LocalCleanupCopyGuide`)
-  are kept only when the model would have written them itself, so they change speed, never text.
+  from it: the system prompt is read while the user talks, the context after the transcript is not.
+  Guessed words (`LocalCleanupCopyGuide`) are kept only when the model would have written them
+  itself, so they change speed, never text.
 - The model's files, sizes and hashes are in `LocalCleanupModel.gemma`, for one commit. They are kept
   in `CleanupModels/` in the app's support folder, and used only after `LocalCleanupStore.verify`.
 - Run `--cleanup-self-test <model dir> <requests> <answers>` on a notarized build before it is
@@ -898,6 +899,9 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
 - 2026-12-29 (#250) Command Mode can use the model inside the app, chosen by itself in Settings →
   Models. Nothing of a turn leaves the Mac, and facts are not looked up on the web. A session that
   was started with it stays with it when another model is chosen, and so does a Beeper message.
+- 2026-12-29 (#250) Private clean-up has no prompt of its own any more. The model inside the app gets
+  the same Header, Rules, Footer and message as every other model (`OpenRouterLLMProvider.messages`),
+  also in Reprocess and Beeper, and its answer is read the same way. The checks of the answer stay.
 - 2026-12-29 (#259) Test, headless and self-test runs no longer hear the user's keys, open a
   microphone or insert text (`LiveSystemAccess`), and tests run under their own bundle ID with an ad
   hoc signature (`Scripts/test-host.xcconfig`). Before, a test host reacted to the user's dictation

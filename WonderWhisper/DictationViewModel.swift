@@ -2456,9 +2456,8 @@ final class DictationViewModel {
             )
             var cleaned = if LocalCleanupModel.isBuiltIn(model) {
                 try await LocalCleanupRequest(
-                    transcript: trimmed,
-                    instructions: LocalCleanupInstructions.text(for: simpleDictationSettings),
-                    appName: "Beeper", vocabulary: vocabCustom, timeout: settings.timeout
+                    transcript: trimmed, text: userMessage, userPrompt: prompt?.userPrompt ?? "",
+                    settings: settings
                 ).answer()
             } else {
                 try await provider.process(
@@ -2688,9 +2687,7 @@ final class DictationViewModel {
         }
 
         let usesBuiltInModel = LocalCleanupModel.isBuiltIn(canonicalModelForActivePrompt)
-        let renderedSystem = usesBuiltInModel && !isCommand(prompt)
-            ? LocalCleanupInstructions.text(for: simpleDictationSettings)
-            : systemPromptOverride ?? systemPrompt
+        let renderedSystem = systemPromptOverride ?? systemPrompt
         // The configured timeout no longer caps a live dictation's whole answer. That request
         // is streamed, and the timeout is the longest it may stay silent: before the first
         // token and between chunks (`OpenRouterLLMProvider.streamDeadlines`). Requests that
@@ -2728,9 +2725,9 @@ final class DictationViewModel {
             autoMuteEnabled: autoMuteEnabled,
             keepsRecordingOnMac: usesBuiltInModel && (llmEnabled || isCommand(prompt)),
             localCommandStart: usesBuiltInModel && isCommand(prompt)
-                ? CommandLocalPrompt.start(
+                ? LocalCleanupChatTemplate.start(system: CommandPrompt.system(
                     customRules: commandPreferences.customRules,
-                    americanSpelling: commandPreferences.usesAmericanSpelling) : nil
+                    americanSpelling: commandPreferences.usesAmericanSpelling)) : nil
         )
     }
 

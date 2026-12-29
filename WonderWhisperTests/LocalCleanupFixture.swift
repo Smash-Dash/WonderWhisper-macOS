@@ -91,6 +91,32 @@ enum LocalCleanupFixture {
       directory: { isDownloaded ? weights : nil }, idleSeconds: { idleSeconds })
   }
 
+  /// The system prompt of Dictation with these rules between the standard header and footer.
+  static func systemPrompt(rules: String) -> String {
+    var settings = SimpleModeDefaults.settings(for: .dictation)
+    settings.rules = rules
+    return SimplePromptComposer.systemPrompt(
+      settings: SimpleModeDefaults.effectiveSettings(settings, for: .dictation))
+  }
+
+  static func settings(
+    systemPrompt: String, model: String = LocalCleanupModel.gemma.settingID
+  ) -> LLMSettings {
+    LLMSettings(
+      endpoint: URL(fileURLWithPath: "/dev/null"), model: model, systemPrompt: systemPrompt)
+  }
+
+  static func request(
+    _ transcript: String, rules: String, app: String? = "Mail", userPrompt: String = ""
+  ) -> LocalCleanupRequest {
+    let text = PromptBuilder.buildUserMessage(
+      transcription: transcript, selectedText: nil, activeTextField: nil, appName: app,
+      screenContents: nil, customVocabulary: nil)
+    return LocalCleanupRequest(
+      transcript: transcript, text: text, userPrompt: userPrompt,
+      settings: settings(systemPrompt: systemPrompt(rules: rules)))
+  }
+
   static func runtime(_ engine: FakeCleanupEngine) -> LocalCleanupRuntime {
     runtime(FakeCleanupLoader(engine))
   }

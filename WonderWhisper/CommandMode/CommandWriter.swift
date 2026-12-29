@@ -7,6 +7,8 @@ import Foundation
 struct CommandWriter {
   let client: @Sendable (_ keyAlias: String) -> OpenRouterHTTPClient
   var runtime = LocalCleanupRuntime.shared
+  /// The longest answer of the model inside the app, which could go on without an end.
+  static let localMaxTokens = 2_000
 
   /// The raw answer once the model has finished it. `onText` gets everything received so far,
   /// each time more arrives. A partial answer is never returned.
@@ -14,10 +16,15 @@ struct CommandWriter {
     _ messages: [CommandPrompt.Message], settings: CommandLLMSettings, endpoint: URL? = nil,
     onText: @escaping @Sendable (String) -> Void
   ) async throws -> String {
+    let sent = messages.map {
+      OpenRouterHTTPClient.ChatRequest.Message(role: $0.role.rawValue, text: $0.text, attachment: nil)
+    }
     if settings.gateway == .thisMac {
-      let prompt = CommandLocalPrompt(messages)
-      let raw = try await runtime.answer(prompt.text, timeout: settings.timeout).text
-      let answer = prompt.answer?.repaired(raw) ?? raw
+      let prompt = LocalCleanupPromptText(
+        conversation: LocalCleanupChatTemplate.conversation(sent),
+        dictation: messages.last { $0.role == .user }?.text ?? "", maxTokens: Self.localMaxTokens)
+      let answer = CommandLocalAnswer.repaired(
+        try await runtime.answer(prompt, timeout: settings.timeout).text)
       onText(answer)
       return answer
     }
@@ -30,7 +37,7 @@ struct CommandWriter {
     )
     let body = OpenRouterHTTPClient.ChatRequest(
       model: route.requestModel,
-      messages: messages.map { .init(role: $0.role.rawValue, text: $0.text, attachment: nil) },
+      messages: sent,
       temperature: 0.2, provider: options.provider, reasoning: options.reasoning
     )
     let client = client(route.keyAlias)

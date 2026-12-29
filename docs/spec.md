@@ -152,18 +152,18 @@ engine menu). Issue #23.
   dictations go to their own iCloud like all others: the transcript and the result, the prompt sent
   to the model, and the selected, field and screen text read with them, but no audio or screenshot.
   Settings says so beside the model.
-- The user's own instructions are sent in full, in the same single request that cleans the text up.
-  Unedited default instructions are replaced by a shorter version for this model; cleared ones stay
-  cleared. Lines the user added to the header or footer are sent too. The model also gets the
-  vocabulary, the screen terms, the app's name and up to 300 characters before the cursor, and not
-  the selected or copied text.
-- A dictation in another language stays in it, unless the user's instructions ask for another one.
-- Code writes spoken times as digits before the model where the words around them leave no doubt: "at
-  ten to three", not "five to ten volunteers" or odds of "ten to one". It puts back the currency
-  that was said, or takes the sign off an amount said without one, and writes no sign on a weight.
-  A number that was said twice is left alone. It refuses an answer that, for example, drops the
-  currency of an amount, or has a number nobody said, mostly new words, or much less text than the
-  dictation. These checks catch some wrong answers, not all.
+- The model is told exactly what a cloud, Ollama or LM Studio model is told: the same Header, Rules
+  and Footer as the system prompt, word for word, and the same message with the transcript and its
+  context, in one request. It has no prompt, examples or default rules of its own. Unedited and
+  cleared parts fall back to the same defaults. Prompt Details shows what was sent.
+- The answer is read as any model's is (`<OUTPUT>` tags), then code checks it. Where the words around
+  it leave no doubt, it puts back the currency that was said, takes the sign off an amount said
+  without one, and writes no sign on a weight. A number that was said twice is left alone. It refuses
+  an answer that, for example, drops the currency of an amount, or has a number nobody said, mostly
+  new words, or much less text than the dictation. These checks catch some wrong answers, not all.
+- It always takes the likeliest word, so the temperature setting does not apply, and it does not
+  think first. The length of an answer is limited to about twice that of the dictation, with room for
+  a greeting and a signature.
 - The cleanup timeout limits the wait for the first word, loading included.
 - The model loads when a recording starts, about 4 GB, and leaves memory after the "Keep model in
   memory" time, when macOS runs short, or when another model is chosen.
@@ -195,10 +195,9 @@ engine menu). Issue #23.
     a session with another model ("like the one I sent yesterday").
   - It cannot search the web: a fact that was asked for stays a gap in the draft. Routing and
     reasoning do not apply and are not shown.
-  - It has shorter rules of its own. The app never corrects its words, lines or list numbers: an
-    answer is used as the model gave it or refused, like that of any other model. The user's
-    instructions, locked words and memories apply as with any other model.
-  - A first draft is in the language that was spoken, unless the user asks for another one.
+  - It gets the same rules and the same messages as every other model. The app never corrects its
+    words, lines or list numbers: an answer is used as the model gave it or refused, like that of
+    any other model.
   - Settings says what it is good for: short messages and simple edits.
 - GPT-6.2 Sol and Kimi K3.2 Flash always reason, so Low and Medium are the only levels offered for
   them.
