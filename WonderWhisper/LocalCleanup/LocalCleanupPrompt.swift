@@ -135,7 +135,11 @@ enum LocalCleanupPrompt {
 
   /// Text from outside the prompt can close no tag and start no turn.
   private static func escaped(_ text: String) -> String {
-    turnMarker.replacing(in: escaper.escaping(text)) { _ in "" }
+    withoutTurnMarkers(escaper.escaping(text))
+  }
+
+  static func withoutTurnMarkers(_ text: String) -> String {
+    turnMarker.replacing(in: text) { _ in "" }
   }
 
   /// An answer that repeats a piece of the prompt's own frame.

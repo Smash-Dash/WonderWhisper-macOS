@@ -250,24 +250,11 @@ struct ModelsSettingsPane: View {
           set: { vm.commandLLMPreferences.model = $0.isEmpty ? nil : $0 }
         ),
         favoriteModels: vm.favoriteOpenRouterModels,
-        automaticTitle: automaticCommandTitle
+        automaticTitle: automaticCommandTitle,
+        builtInModel: vm.localCleanup.isOffered ? vm.localCleanup.model : nil
       )
       .hitTestAnchor(ControlID.commandModel)
-      routingPicker(
-        Binding(
-          get: { vm.commandLLMPreferences.routing ?? "auto" },
-          set: { vm.commandLLMPreferences.routing = $0 }
-        ),
-        subtitle: "Auto favours speed for each command."
-      )
-      .hitTestAnchor(ControlID.commandRouting)
-      reasoningPicker(
-        Binding(get: { resolved.reasoning }, set: { vm.commandLLMPreferences.reasoning = $0 }),
-        levels: CommandLLMSettings.reasoningLevels(for: resolved.model),
-        info: "How much reasoning the model uses. For GPT-6.2 Sol and Kimi K3.2 Flash, choose Low "
-          + "or Medium."
-      )
-      .hitTestAnchor(ControlID.commandReasoning)
+      if resolved.gateway != .thisMac { commandRequestOptions(resolved) }
       NumberStepperRow(
         title: "Timeout",
         subtitle: "How long to wait for the response to start or continue.",
@@ -286,6 +273,24 @@ struct ModelsSettingsPane: View {
           + "and reasoning apply to OpenRouter models only."
       )
     }
+  }
+
+  @ViewBuilder private func commandRequestOptions(_ resolved: CommandLLMSettings) -> some View {
+      routingPicker(
+        Binding(
+          get: { vm.commandLLMPreferences.routing ?? "auto" },
+          set: { vm.commandLLMPreferences.routing = $0 }
+        ),
+        subtitle: "Auto favours speed for each command."
+      )
+      .hitTestAnchor(ControlID.commandRouting)
+      reasoningPicker(
+        Binding(get: { resolved.reasoning }, set: { vm.commandLLMPreferences.reasoning = $0 }),
+        levels: CommandLLMSettings.reasoningLevels(for: resolved.model),
+        info: "How much reasoning the model uses. For GPT-6.2 Sol and Kimi K3.2 Flash, choose Low "
+          + "or Medium."
+      )
+      .hitTestAnchor(ControlID.commandReasoning)
   }
 
   /// What "nothing chosen" means now: the default, or dictation's model when that is not on

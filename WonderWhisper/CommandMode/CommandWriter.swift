@@ -6,6 +6,7 @@ import Foundation
 /// as long as it keeps arriving.
 struct CommandWriter {
   let client: @Sendable (_ keyAlias: String) -> OpenRouterHTTPClient
+  var runtime = LocalCleanupRuntime.shared
 
   /// The raw answer once the model has finished it. `onText` gets everything received so far,
   /// each time more arrives. A partial answer is never returned.
@@ -13,6 +14,13 @@ struct CommandWriter {
     _ messages: [CommandPrompt.Message], settings: CommandLLMSettings, endpoint: URL? = nil,
     onText: @escaping @Sendable (String) -> Void
   ) async throws -> String {
+    if settings.gateway == .thisMac {
+      let prompt = CommandLocalPrompt(messages)
+      let raw = try await runtime.answer(prompt.text, timeout: settings.timeout).text
+      let answer = prompt.answer?.repaired(raw) ?? raw
+      onText(answer)
+      return answer
+    }
     let route = AppConfig.llmRoute(for: settings.model)
     let url = endpoint ?? route.endpoint
     let isLocal = settings.model.hasPrefix(LocalLLMServer.modelPrefix)

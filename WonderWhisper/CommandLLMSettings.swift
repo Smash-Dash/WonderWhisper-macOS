@@ -14,9 +14,13 @@ struct CommandLLMSettings: Equatable, Sendable {
     case openRouter
     case vercel
     case localServer
+    /// The model inside the app. Nothing of the request leaves it.
+    case thisMac
 
     init(model: String) {
-      if model.hasPrefix(LocalLLMServer.modelPrefix) {
+      if LocalCleanupModel.isBuiltIn(model) {
+        self = .thisMac
+      } else if model.hasPrefix(LocalLLMServer.modelPrefix) {
         self = .localServer
       } else if model.hasPrefix(AppConfig.vercelModelPrefix) {
         self = .vercel
