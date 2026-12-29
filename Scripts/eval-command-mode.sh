@@ -130,6 +130,7 @@ xcodebuild \
   -scheme "WonderWhisper" \
   -destination 'platform=macOS' \
   -skipPackagePluginValidation \
+  -xcconfig Scripts/test-host.xcconfig \
   -resultBundlePath "$BUNDLE" \
   -collect-test-diagnostics never \
   ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} \

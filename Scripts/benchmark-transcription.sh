@@ -63,6 +63,7 @@ xcodebuild \
   -scheme "WonderWhisper" \
   -destination 'platform=macOS' \
   -skipPackagePluginValidation \
+  -xcconfig Scripts/test-host.xcconfig \
   test \
   -only-testing:WonderWhisperTests/TranscriptionBackendBenchmarkTests
 
