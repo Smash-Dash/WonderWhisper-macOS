@@ -187,9 +187,8 @@ struct ModelsSettingsPane: View {
         builtInModel: vm.localCleanup.isOffered ? vm.localCleanup.model : nil
       )
       .hitTestAnchor(ControlID.dictationModel)
-      LocalCleanupStatusRow(
-        center: vm.localCleanup, isChosen: usesBuiltInModel, cloudSpeechModel: cloudSpeechModel,
-        syncsHistory: syncsHistory)
+      LocalCleanupStatusRow(center: vm.localCleanup)
+      if usesBuiltInModel { notes(for: .dictation) }
       if usesOpenRouterForDictation {
         ProviderPickerRow(
           model: vm.simpleSelectedModel,
@@ -207,6 +206,12 @@ struct ModelsSettingsPane: View {
           + "OpenRouter models only."
       )
     }
+  }
+
+  private func notes(for use: LocalCleanupNotes.Use) -> some View {
+    LocalCleanupNotes(
+      center: vm.localCleanup, use: use, cloudSpeechModel: cloudSpeechModel,
+      syncsHistory: syncsHistory)
   }
 
   private var usesBuiltInModel: Bool { LocalCleanupModel.isBuiltIn(vm.simpleSelectedModel) }
@@ -256,7 +261,11 @@ struct ModelsSettingsPane: View {
         builtInModel: vm.localCleanup.isOffered ? vm.localCleanup.model : nil
       )
       .hitTestAnchor(ControlID.commandModel)
-      if resolved.gateway != .thisMac { commandRequestOptions(resolved) }
+      if resolved.gateway == .thisMac {
+        notes(for: .command)
+      } else {
+        commandRequestOptions(resolved)
+      }
       NumberStepperRow(
         title: "Timeout",
         subtitle: "How long to wait for the response to start or continue.",

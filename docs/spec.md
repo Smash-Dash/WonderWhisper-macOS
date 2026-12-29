@@ -166,8 +166,8 @@ engine menu). Issue #23.
 - The model loads when a recording starts, about 4 GB, and leaves memory after the "Keep model in
   memory" time, when macOS runs short, or when another model is chosen.
 - It needs Apple silicon and 16 GB of memory. Other Macs see one line that says so.
-- It is for dictation (Reprocess and Beeper cleanup included). Compare Models does not offer it, and
-  choosing it changes nothing for Command Mode.
+- Here it is for dictation (Reprocess and Beeper cleanup included). Compare Models does not offer it,
+  and choosing it for dictation changes nothing for Command Mode, which can have it as well (below).
 
 ### Command Mode model
 
@@ -179,6 +179,16 @@ engine menu). Issue #23.
   user chooses a Command model, even with an OpenRouter key saved. The picker then says "Same as
   Dictation". The model built into the app is never taken over: Command Mode then keeps its own
   default, which the picker names, or the Vercel or local model it was using.
+- The model built into the app ("Private (Gemma 4 E4B)") can be chosen for Command Mode by itself,
+  whatever dictation uses, on the Macs that can run it. It is downloaded in the Dictation section.
+  - Turns, drafts and what was read for them stay on the Mac, and a failure asks no other model. The
+    recording is not sent to Groq either. With a cloud speech model, Settings says that the audio
+    still leaves the Mac, and with History sync on, what is copied to iCloud.
+  - It cannot search the web: a fact that was asked for stays a gap in the draft. Routing and
+    reasoning do not apply and are not shown.
+  - It has shorter rules of its own, and code puts the form of its answers right (list numbers, lines
+    that were written twice). The user's instructions, locked words and memories apply as with any
+    other model.
 - GPT-6.2 Sol and Kimi K3.2 Flash always reason, so Low and Medium are the only levels offered for
   them.
 - Reprocess and Compare Models run a command with the Command settings and a dictation with the

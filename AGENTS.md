@@ -255,6 +255,11 @@ Everything is in `WonderWhisper/LocalCleanup/` (issue #250; behaviour in `docs/s
   (`--cleanup-self-test`, which goes the way of a real dictation).
 - `LocalCleanupNumbers` writes a time or a currency sign only where the words around it leave no
   doubt. A missed one is harmless, a wrong one changes what was said ("five to ten volunteers").
+- Command Mode with this model goes `CommandWriter` → `CommandLocalPrompt` (its own short rules, plus
+  hints the words of the turn call for) → `LocalCleanupRuntime` → `CommandLocalAnswer` (repairs the
+  form, never the words) → the same `CommandAnswerResolver` as every model. A change of any wording
+  there needs the sessions of `CommandLocalEvalTests` run again. The start of the prompt has to stay
+  the same for a session (`CommandLocalPrompt.start`): it is read while the user talks.
 - `LocalCleanupGuard` blocks answers that look wrong. Every rule costs good answers too, so a new one
   needs a count of both. It hears numbers in English only.
 - `LocalCleanupRuntime.shared` loads at recording start, answers one dictation at a time and unloads
@@ -867,6 +872,8 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-29 (#250) Command Mode can use the model inside the app, chosen by itself in Settings →
+  Models. Nothing of a turn leaves the Mac, and facts are not looked up on the web.
 - 2026-12-29 (#250) Private clean-up: a model that is downloaded in Settings → Models cleans
   dictations up inside the app and follows the user's instructions. No clean-up request leaves the
   Mac, and any failure pastes the transcript. Its recordings never go to Groq, Beeper's included

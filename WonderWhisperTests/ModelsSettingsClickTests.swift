@@ -86,7 +86,7 @@ struct ModelsSettingsClickTests {
   }
 
   /// The model inside the app: chosen from the menu, and its download, stop and delete.
-  @Test func theBuiltInModelIsChosenAndDownloadedForDictationOnly() async throws {
+  @Test func theBuiltInModelIsChosenForDictationAndDownloaded() async throws {
     let vm = CommandLLMSettingsTests.viewModel()
     let original = vm.simpleSelectedModel
     let command = vm.commandLLMSettings
@@ -112,7 +112,6 @@ struct ModelsSettingsClickTests {
     #expect(!stage.has(ProviderPickerRow.pickerID))
     #expect(!stage.has(ID.dictationRouting) && !stage.has(ID.dictationReasoning))
     #expect(stage.has(ID.commandRouting))
-    #expect(try await !stage.choices(ID.commandModel).contains("Private (Gemma 4 E4B)"))
     #expect(vm.commandLLMSettings == command)
 
     typealias Row = LocalCleanupStatusRow.ControlID
@@ -132,6 +131,30 @@ struct ModelsSettingsClickTests {
     #expect(!stage.window.isKeyWindow && !NSApp.isActive)
   }
 
+  /// Command Mode takes the model inside the app, a favourite or its default, whatever dictation has.
+  @Test func theBuiltInModelIsChosenForCommandAlone() async throws {
+    defer { CommandLLMPreferences.Key.all.forEach { AppConfig.defaults.removeObject(forKey: $0) } }
+    let vm = CommandLLMSettingsTests.viewModel()
+    vm.localCleanup = LocalCleanupCenter(
+      runtime: LocalCleanupFixture.runtime(FakeCleanupEngine()), support: .supported)
+    let dictation = DictationChoices(vm)
+    let stage = Stage(ModelsSettingsPane(vm: vm))
+    defer { stage.close() }
+    await stage.settle()
+
+    try await stage.choose("Private (Gemma 4 E4B)", in: ID.commandModel)
+    #expect(vm.commandLLMSettings.gateway == .thisMac)
+    #expect(try await stage.selected(ID.commandModel) == "Private (Gemma 4 E4B)")
+    #expect(!stage.has(ID.commandRouting) && !stage.has(ID.commandReasoning))
+    #expect(stage.has(ID.commandTimeout) && stage.has(ID.dictationRouting))
+    #expect(DictationChoices(vm) == dictation && !vm.usesLocalCleanup)
+
+    try await stage.choose("Default (GPT-6.2 Sol)", in: ID.commandModel)
+    #expect(vm.commandLLMSettings.gateway == .openRouter)
+    #expect(stage.has(ID.commandRouting) && stage.has(ID.commandReasoning))
+    #expect(!stage.window.isKeyWindow && !NSApp.isActive)
+  }
+
   /// A Mac with too little memory is told so and offered neither the model nor a download.
   @Test func aSmallMacIsNotOfferedTheBuiltInModel() async throws {
     let vm = CommandLLMSettingsTests.viewModel()
@@ -140,6 +163,7 @@ struct ModelsSettingsClickTests {
     defer { stage.close() }
     await stage.settle()
     #expect(try await !stage.choices(ID.dictationModel).contains("Private (Gemma 4 E4B)"))
+    #expect(try await !stage.choices(ID.commandModel).contains("Private (Gemma 4 E4B)"))
     #expect(!stage.has(LocalCleanupStatusRow.ControlID.download))
   }
 
