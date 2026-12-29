@@ -215,6 +215,8 @@ enum LocalCleanupNumbers {
     }
   }
 
+  /// Nil for what is no number, and for one too large to be meant: a speech model that loops can
+  /// write "hundred" any number of times.
   private static func value(of phrase: String) -> Int? {
     var total = 0
     var current = 0
@@ -226,8 +228,11 @@ enum LocalCleanupNumbers {
         total += max(current, 1) * 1_000
         current = 0
       case "and": continue
-      default: current += units[word] ?? tens[word] ?? 0
+      default:
+        guard let number = units[word] ?? tens[word] else { return nil }
+        current += number
       }
+      guard current < 1_000_000_000, total < 1_000_000_000 else { return nil }
     }
     return total + current
   }
