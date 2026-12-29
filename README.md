@@ -182,6 +182,7 @@ xcodebuild \
   -scheme WonderWhisper \
   -destination 'platform=macOS' \
   -skipPackagePluginValidation \
+  -xcconfig Scripts/test-host.xcconfig \
   test
 ```
 

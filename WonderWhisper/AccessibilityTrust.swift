@@ -40,10 +40,10 @@ enum AccessibilityTrust {
     return AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
   }
 
-  /// Whether synthetic key events may be posted: never without `GlobalInput`, otherwise always
+  /// Whether synthetic key events may be posted: never without `LiveSystemAccess`, otherwise always
   /// when prompting is allowed, and in no-prompt mode only when already trusted, since posting can
   /// raise the same dialog.
   static func canPostSyntheticEvents() -> Bool {
-    GlobalInput.isAllowed && (mayPrompt || AXIsProcessTrusted())
+    LiveSystemAccess.isAllowed && (mayPrompt || AXIsProcessTrusted())
   }
 }

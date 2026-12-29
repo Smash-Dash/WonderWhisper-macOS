@@ -17,10 +17,10 @@ Scripts/check-deadcode.sh
 xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -configuration Debug -skipPackagePluginValidation build
 
 # Run tests
-xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -destination 'platform=macOS' -skipPackagePluginValidation test
+xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -destination 'platform=macOS' -skipPackagePluginValidation -xcconfig Scripts/test-host.xcconfig test
 
 # Run single test
-xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -destination 'platform=macOS' -skipPackagePluginValidation test -only-testing:WonderWhisperTests/TestClass/testName
+xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -destination 'platform=macOS' -skipPackagePluginValidation -xcconfig Scripts/test-host.xcconfig test -only-testing:WonderWhisperTests/TestClass/testName
 
 # Launch script-built app
 open build/Build/Products/Debug/WonderWhisper.app

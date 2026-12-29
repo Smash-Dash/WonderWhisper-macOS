@@ -85,7 +85,7 @@ final class PromptHotkeyManager {
     // MARK: - Public API
     func register(shortcut: HotkeyManager.Shortcut, for promptID: UUID) {
         unregister(promptID: promptID)
-        guard GlobalInput.isAllowed else { return }
+        guard LiveSystemAccess.isAllowed else { return }
         ensureShortcutHandler()
 
         let hotKeyID = EventHotKeyID(signature: OSType(0x57575054), id: nextIdentifier) // 'WWPT'
@@ -198,7 +198,7 @@ final class PromptHotkeyManager {
 
     // MARK: - Selection monitoring
     private func ensureSelectionTap() {
-        guard selectionTap == nil, GlobalInput.isAllowed else { return }
+        guard selectionTap == nil, LiveSystemAccess.isAllowed else { return }
         guard AccessibilityTrust.requestIfNeeded() else {
             AppLog.hotkeys.error("Prompt selection event tap blocked: Accessibility trust is not granted")
             return

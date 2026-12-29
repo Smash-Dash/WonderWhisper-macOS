@@ -71,7 +71,7 @@ enum DictationPasteMethod: String, Sendable {
   /// The Command-V fallback was skipped because Accessibility is not trusted.
   case notTrusted
   /// A QA build refused to paste outside its designated target app, or this is a test, headless
-  /// or self-test run, which never pastes (`GlobalInput`).
+  /// or self-test run, which never pastes (`LiveSystemAccess`).
   case qaGuard
   /// The app that was frontmost when recording started had quit, refused activation or lost
   /// focus before the paste, so nothing was pasted anywhere else. The text stays in History.

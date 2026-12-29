@@ -46,7 +46,7 @@ final class CommandKeyHold: @unchecked Sendable {
 
   /// Holds from now on, until the keys are handed over.
   @MainActor static func begin() -> CommandKeysHeld {
-    guard GlobalInput.isAllowed, AXIsProcessTrusted() else { return .none }
+    guard LiveSystemAccess.isAllowed, AXIsProcessTrusted() else { return .none }
     let hold = CommandKeyHold()
     guard let thread = hold.install() else { return .none }
     // From here on new events wait in the tap. The ones WonderWhisper had already been given are

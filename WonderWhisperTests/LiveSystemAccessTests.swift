@@ -2,21 +2,21 @@ import Foundation
 import Testing
 @testable import WonderWhisper
 
-struct GlobalInputTests {
-  @Test func onlyAnOrdinaryLaunchMayUseGlobalInput() {
+struct LiveSystemAccessTests {
+  @Test func onlyAnOrdinaryLaunchMayUseLiveSystemAccess() {
     let app = ["/Applications/WonderWhisper.app/Contents/MacOS/WonderWhisper"]
-    #expect(GlobalInput.isAllowed(runsHeadless: false, arguments: app))
-    #expect(GlobalInput.isAllowed(
+    #expect(LiveSystemAccess.isAllowed(runsHeadless: false, arguments: app))
+    #expect(LiveSystemAccess.isAllowed(
       runsHeadless: false, arguments: app + [AccessibilityTrust.noPromptArgument]
     ))
-    #expect(!GlobalInput.isAllowed(runsHeadless: true, arguments: app))
+    #expect(!LiveSystemAccess.isAllowed(runsHeadless: true, arguments: app))
     for argument in ["--qwen-self-test", "--cleanup-self-test"] {
-      #expect(!GlobalInput.isAllowed(runsHeadless: false, arguments: app + [argument, "x"]))
+      #expect(!LiveSystemAccess.isAllowed(runsHeadless: false, arguments: app + [argument, "x"]))
     }
   }
 
   @Test func theTestHostMayNotSendOrListen() {
-    #expect(!GlobalInput.isAllowed)
+    #expect(!LiveSystemAccess.isAllowed)
     #expect(!AccessibilityTrust.canPostSyntheticEvents())
   }
 
@@ -26,10 +26,11 @@ struct GlobalInputTests {
   }
 
   /// A new call to one of these must come with the check.
-  @Test func everyFileThatUsesGlobalInputAsksFirst() throws {
+  @Test func everyFileThatUsesLiveSystemAccessAsksFirst() throws {
     let calls = [
       "CGEvent.tapCreate(", "RegisterEventHotKey(", "addGlobalMonitorForEvents(", ".post(tap:",
-      "postToPid(", "kAXPressAction", ".executeAndReturnError("
+      "postToPid(", "kAXPressAction", ".executeAndReturnError(", "AVAudioEngine()",
+      "AVAudioRecorder(url:"
     ]
     let sources = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()
@@ -42,7 +43,7 @@ struct GlobalInputTests {
       guard calls.contains(where: text.contains) else { continue }
       users += 1
       #expect(
-        text.contains("GlobalInput.isAllowed") || text.contains("canPostSyntheticEvents()"),
+        text.contains("LiveSystemAccess.") || text.contains("canPostSyntheticEvents()"),
         "\(file.lastPathComponent)"
       )
     }

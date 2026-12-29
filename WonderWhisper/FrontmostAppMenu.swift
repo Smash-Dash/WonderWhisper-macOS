@@ -14,7 +14,7 @@ enum FrontmostAppMenu {
   static func findPress(
     in processIdentifier: pid_t, where isMatch: (AXUIElement) -> Bool
   ) -> (() -> Bool)? {
-    guard GlobalInput.isAllowed, let menubar = menuBar(of: processIdentifier),
+    guard LiveSystemAccess.isAllowed, let menubar = menuBar(of: processIdentifier),
           let item = findItem(in: menubar, where: isMatch) else { return nil }
     return { AXUIElementPerformAction(item, kAXPressAction as CFString) == .success }
   }
@@ -28,7 +28,7 @@ enum FrontmostAppMenu {
   static func pressEditMenuItem(
     in processIdentifier: pid_t? = nil, where isMatch: (AXUIElement) -> Bool
   ) -> Bool {
-    guard GlobalInput.isAllowed else { return false }
+    guard LiveSystemAccess.isAllowed else { return false }
     let owner = menuBarOwner(
       target: processIdentifier,
       frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier
