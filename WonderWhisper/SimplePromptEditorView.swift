@@ -47,18 +47,7 @@ struct SimplePromptEditorView: View {
       }
     }
     .sheet(item: $templateDraft) { draft in
-      PromptTemplateEditorSheet(draft: draft) { saved in
-        switch saved.mode {
-        case .save:
-          vm.addDictationPromptTemplate(
-            name: saved.name, header: saved.header, rules: saved.rules, footer: saved.footer
-          )
-        case .edit(let id):
-          vm.updateDictationPromptTemplate(
-            id: id, name: saved.name, header: saved.header, rules: saved.rules, footer: saved.footer
-          )
-        }
-      }
+      PromptTemplateEditorSheet(draft: draft) { vm.saveDictationPromptTemplate($0, opened: draft) }
     }
     .confirmationDialog(
       "Delete template?",

@@ -337,6 +337,38 @@ struct SettingsSyncTests {
       == SettingsSyncValue.read(SimpleDefaultsKey.dictationPromptTemplateHeaders, from: defaults))
   }
 
+  /// The header of a template reaches Mac B before the template does. A template saved on B in
+  /// between must not delete it, on B or on the other Macs.
+  @Test func aHeaderThatArrivesBeforeItsTemplateOutlivesAnEdit() async throws {
+    let harness = try Harness()
+    let (defaultsA, defaultsB) = (try harness.makeDefaults(), try harness.makeDefaults())
+    let template = SimplePromptTemplate(name: "From A", header: "Survive", rules: "- A", footer: "")
+    SimplePromptTemplateStore.save([template], to: defaultsA)
+    let macA = harness.makeService(defaultsA, name: "Mac A")
+    await macA.setEnabled(true)
+
+    var document = try harness.readDocument()
+    let list = document.entries.removeValue(forKey: SimpleDefaultsKey.dictationPromptTemplates)
+    try document.encoded().write(to: harness.fileURL, options: .atomic)
+    let macB = harness.makeService(defaultsB, name: "Mac B")
+    await macB.setEnabled(true)
+    await macB.resolveFirstEnable(.useCloud)
+    let own = SimplePromptTemplate(name: "Renamed on B", header: "B's own", rules: "- B", footer: "")
+    SimplePromptTemplateStore.save([own], to: defaultsB)
+    macB.noteLocalChanges()
+    await macB.syncNow()
+
+    document = try harness.readDocument()
+    document.entries[SimpleDefaultsKey.dictationPromptTemplates] = .init(
+      value: try #require(list).value, counter: 50, deviceID: "OLD"
+    )
+    try document.encoded().write(to: harness.fileURL, options: .atomic)
+    await macB.syncNow()
+    await macA.syncNow()
+    #expect(SimplePromptTemplateStore.load(from: defaultsB) == [template])
+    #expect(SimplePromptTemplateStore.load(from: defaultsA) == [template])
+  }
+
   /// Headers that arrive alone reach the templates that are already open.
   @Test func receivedTemplateHeadersReachTheOpenTemplates() throws {
     let defaults = AppConfig.defaults

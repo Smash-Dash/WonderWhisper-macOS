@@ -1836,14 +1836,29 @@ final class DictationViewModel {
     func applyDictationPromptTemplate(id: UUID) {
         guard let template = dictationPromptTemplates.first(where: { $0.id == id }) else { return }
         selectedDictationPromptTemplateID = id
-        useDictationPrompt(of: template, withHeader: true)
-    }
-
-    private func useDictationPrompt(of template: SimplePromptTemplate, withHeader: Bool) {
         editSimple(for: .dictation) {
-            if withHeader, let header = template.header { $0.header = header }
+            if let header = template.header { $0.header = header }
             $0.rules = SimpleModeDefaults.rules(chosenFrom: template)
             $0.footer = template.footer
+        }
+    }
+
+    /// Of an edited template only what was changed since the sheet was opened is saved. The rest can
+    /// have been changed by sync, or in the prompt on the page, and stays.
+    func saveDictationPromptTemplate(_ draft: PromptTemplateDraft, opened: PromptTemplateDraft) {
+        switch draft.mode {
+        case .save:
+            addDictationPromptTemplate(
+                name: draft.name, header: draft.header, rules: draft.rules, footer: draft.footer
+            )
+        case .edit(let id):
+            updateDictationPromptTemplate(
+                id: id,
+                name: draft.name == opened.name ? nil : draft.name,
+                header: draft.header == opened.header ? nil : draft.header,
+                rules: draft.rules == opened.rules ? nil : draft.rules,
+                footer: draft.footer == opened.footer ? nil : draft.footer
+            )
         }
     }
 
@@ -1861,23 +1876,26 @@ final class DictationViewModel {
         applyDictationPromptTemplate(id: template.id)
     }
 
+    /// Changes the parts that are given, in the template and, when it is in use, in the prompt.
     func updateDictationPromptTemplate(
-        id: UUID, name: String, header: String?, rules: String, footer: String
+        id: UUID, name: String? = nil, header: String? = nil, rules: String? = nil, footer: String? = nil
     ) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let index = customDictationPromptTemplates.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = customDictationPromptTemplates.firstIndex(where: { $0.id == id }) else { return }
         var template = customDictationPromptTemplates[index]
-        // Another edit leaves a header alone that was changed on the page since.
-        let headerChanged = template.header != header
-        if template.name != trimmed { template.name = freeTemplateName(trimmed, for: id) }
-        template.header = header
-        template.rules = rules
-        template.footer = footer
+        if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
+           name != template.name {
+            template.name = freeTemplateName(name, for: id)
+        }
+        if let header { template.header = header }
+        if let rules { template.rules = rules }
+        if let footer { template.footer = footer }
         customDictationPromptTemplates[index] = template
 
-        if selectedDictationPromptTemplateID == id {
-            useDictationPrompt(of: template, withHeader: headerChanged)
+        guard selectedDictationPromptTemplateID == id else { return }
+        editSimple(for: .dictation) {
+            if let header { $0.header = header }
+            if rules != nil { $0.rules = SimpleModeDefaults.rules(chosenFrom: template) }
+            if let footer { $0.footer = footer }
         }
     }
 
@@ -1896,6 +1914,7 @@ final class DictationViewModel {
     func deleteDictationPromptTemplate(id: UUID) {
         guard customDictationPromptTemplates.contains(where: { $0.id == id }) else { return }
         customDictationPromptTemplates.removeAll { $0.id == id }
+        SimplePromptTemplateStore.removeHeader(of: id, from: AppConfig.defaults)
         if selectedDictationPromptTemplateID == id {
             selectedDictationPromptTemplateID = nil
         }

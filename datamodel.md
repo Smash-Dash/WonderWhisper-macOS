@@ -788,7 +788,7 @@ Qwen3-ASR 0.6B weights are not stored under Application Support. `Packages/QwenS
 | `simple.dictation.settings` | Data | Dictation prompt settings. On load, rules that exactly match an earlier default are upgraded once to the current default and saved; any other rules text is left as is |
 | `simple.command.settings` | Data | Command prompt settings |
 | `simple.dictation.promptTemplates` | Data | Custom dictation prompt templates, without their headers |
-| `simple.dictation.promptTemplateHeaders` | Data | JSON object: the header of each custom template that holds one, by template id. Synced. Apart from the templates because an earlier version rewrites that list without fields it does not know. Absent when no template holds a header |
+| `simple.dictation.promptTemplateHeaders` | Data | JSON object: the header of each custom template that holds one, by template id. Synced. Apart from the templates because an earlier version rewrites that list without fields it does not know. An entry is removed only when the user deletes its template; one without a template here stays, because sync can bring the template later |
 | `simple.sidebar.selection` | String | Selected sidebar item. Defaults to `history` (the All Timeline); `dictations`, `commands` and `meetings` are the other Timeline filters. An older version reads `memory` (#227) as `history` |
 | `qa.meetings.forceFullRecovery` | Bool | Debug QA builds only (compiled out of Release): rebuild the whole meeting transcript from retained audio at Stop |
 | `qa.insertion.targetBundle` | String | Debug QA builds only (compiled out of Release): the only bundle id a QA build may paste into |

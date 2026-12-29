@@ -910,6 +910,7 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   `simple.dictation.promptTemplateHeaders` (`SimplePromptTemplateStore`), so that a Mac on an
   earlier version, which rewrites the template list without it, cannot delete it through sync. A
   template without a header leaves the one in use. A new field of a template needs the same care.
+  Only deleting a template removes its header, and the edit sheet saves only what was changed in it.
   The Save Template sheet saves what is typed in it.
 - 2026-12-29 (#269) Templates with the same name are all read, and one without a name is "Untitled".
   Before, only the first was, and the next edit deleted the others. A taken name gets a number when it

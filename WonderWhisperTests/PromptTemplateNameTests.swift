@@ -74,7 +74,7 @@ struct PromptTemplateNameTests {
     // Its own name is not taken, and only a rename is numbered.
     func rename(_ index: Int, to name: String) {
       let id = vm.customDictationPromptTemplates[index].id
-      vm.updateDictationPromptTemplate(id: id, name: name, header: nil, rules: "- New", footer: "")
+      vm.updateDictationPromptTemplate(id: id, name: name)
     }
     rename(0, to: "LETTERS")
     #expect(names()[0] == "LETTERS")
