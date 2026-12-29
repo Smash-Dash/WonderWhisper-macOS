@@ -866,8 +866,10 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
 
 ## Changelog
 - 2026-12-29 (#250) Private clean-up: a model that is downloaded in Settings → Models cleans
-  dictations up inside the app and follows the user's instructions. Nothing is sent anywhere, and
-  any failure pastes the transcript. Command Mode keeps its own model.
+  dictations up inside the app and follows the user's instructions. No clean-up request leaves the
+  Mac, and any failure pastes the transcript. Its recordings never go to Groq, Beeper's included
+  (`DictationConfiguration.keepsRecordingOnMac`). With History sync on, Settings says that the text
+  is copied to iCloud. Command Mode keeps its own model.
 - 2026-12-29 (#254) With "Paste as rich text", numbered items keep the numbers they were given. When
   a numbered list in the text is broken up or does not count up from 1, its numbered items are pasted
   as ordinary lines (`InsertionService.hasBrokenUpNumbering`): editors number each list from 1, and

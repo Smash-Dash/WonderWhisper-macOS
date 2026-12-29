@@ -2300,6 +2300,16 @@ final class DictationViewModel {
         }
     }
 
+    /// Beeper only records and transcribes here. Clean-up follows once the transcript is known.
+    func beeperConfiguration(using prompt: PromptConfiguration?) -> DictationConfiguration {
+        var configuration = makeConfiguration(using: prompt)
+        configuration.llmEnabled = false
+        configuration.screenContextEnabled = false
+        configuration.clipboardContextEnabled = false
+        configuration.isTranscriptionOnly = true
+        return configuration
+    }
+
     private func beginBeeperRecording(promptID: UUID, trigger: DictationTriggerTimes? = nil) async {
         guard beeper.isEnabled else { return }
         isCommandTurn = false
@@ -2325,13 +2335,8 @@ final class DictationViewModel {
         let activePrompt = prompts.first(where: { $0.id == promptID })
         // A reprocess may have claimed the controller while Beeper was preparing.
         // Apply recording-only overrides in the same guarded step as the start.
-        var configuration = makeConfiguration(using: activePrompt)
-        configuration.llmEnabled = false
-        configuration.screenContextEnabled = false
-        configuration.clipboardContextEnabled = false
-        configuration.isTranscriptionOnly = true
         await controller.toggle(userPrompt: "", activePrompt: activePrompt, trigger: trigger,
-                                configuration: configuration)
+                                configuration: beeperConfiguration(using: activePrompt))
         let state = await controller.currentState()
         await MainActor.run {
             self.endOptimisticRecordingStartup()
@@ -2692,7 +2697,8 @@ final class DictationViewModel {
             clipboardContextEnabled: resolvedClipboardContext(for: prompt),
             selectedTextEnabled: resolvedSelectedText(for: prompt),
             activeTextFieldEnabled: resolvedActiveTextField(for: prompt),
-            autoMuteEnabled: autoMuteEnabled
+            autoMuteEnabled: autoMuteEnabled,
+            keepsRecordingOnMac: llmEnabled && LocalCleanupModel.isBuiltIn(canonicalModelForActivePrompt)
         )
     }
 

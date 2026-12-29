@@ -127,8 +127,12 @@ struct LocalCleanupDictationTests {
   /// Qwen fails in a language no Parakeet model has. Its last resort is a cloud engine, which
   /// private clean-up rules out for the recording as well.
   /// With clean-up switched off nothing is private, whichever model is still selected.
-  @Test(arguments: [(true, true), (true, false), (false, false)])
-  func aRecordingGoesToNoCloudEngineEither(isChosen: Bool, isCleanupOn: Bool) async throws {
+  /// Beeper records with clean-up off and cleans up later: its recordings are private too.
+  @Test(arguments: [(true, true), (true, false), (false, false)], [false, true])
+  func aRecordingGoesToNoCloudEngineEither(
+    settings: (isChosen: Bool, isCleanupOn: Bool), isBeeper: Bool
+  ) async throws {
+    let (isChosen, isCleanupOn) = settings
     let isPrivate = isChosen && isCleanupOn
     struct FailingQwen: TranscriptionProvider {
       func transcribe(fileURL: URL, settings: TranscriptionSettings) async throws -> String {
@@ -151,7 +155,21 @@ struct LocalCleanupDictationTests {
       localCleanup: LocalCleanupFixture.runtime(FakeCleanupEngine()), releaseTail: 0)
     await controller.updateLLMEnabled(isCleanupOn)
     await controller.updateScreenContextEnabled(false)
-    await controller.toggle(userPrompt: "")
+    var beeper: DictationConfiguration?
+    if isBeeper {
+      let vm = await CommandLLMSettingsTests.viewModel(
+        dictationModel: isChosen ? LocalCleanupModel.gemma.settingID : AppConfig.defaultLLMModel)
+      let made = await MainActor.run {
+        vm.llmEnabled = isCleanupOn
+        return vm.beeperConfiguration(using: nil)
+      }
+      #expect(!made.llmEnabled && made.isTranscriptionOnly)
+      beeper = made
+      beeper?.transcriber = FailingQwen()
+      beeper?.transcriberSettings = TranscriptionSettings(
+        endpoint: endpoint, model: "qwen-local", language: "ja")
+    }
+    await controller.toggle(userPrompt: "", configuration: beeper)
     await controller.finish(userPrompt: "")
     #expect(await cloud.requests.count == (isPrivate ? 0 : 1))
     if isPrivate {

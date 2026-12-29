@@ -143,7 +143,11 @@ engine menu). Issue #23.
   transcript when it had none.
 - With an on-device speech model the audio stays on the Mac as well: when Qwen fails and no
   downloaded Parakeet model has the language, the recording is kept in History and is not sent to
-  Groq. With a cloud speech model, Settings says that the audio still leaves the Mac.
+  Groq. That holds for Beeper recordings too. With a cloud speech model, Settings says that the
+  audio still leaves the Mac.
+- "Sync history and meetings" is off by default. When the user has turned it on, the text of
+  private dictations goes to their own iCloud like that of all others, and Settings says so beside
+  the model.
 - The user's own instructions are sent in full, in the same single request that cleans the text up.
   Unedited default instructions are replaced by a shorter version for this model; cleared ones stay
   cleared. Lines the user added to the header or footer are sent too. The model also gets the

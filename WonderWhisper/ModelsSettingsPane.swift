@@ -6,6 +6,7 @@ struct ModelsSettingsPane: View {
   @Bindable var vm: DictationViewModel
   /// Where the providers of the dictation model come from. Tests and renders pass their own.
   var loadProviders: OpenRouterProviderCatalog.Loader = OpenRouterProviderCatalog.live
+  @AppStorage(RecordSyncService.enabledKey, store: AppConfig.defaults) private var syncsHistory = false
   @State private var showModelBrowser = false
   @State private var localURL = AppConfig.defaults.string(forKey: LocalLLMServer.baseURLKey)
     ?? LocalLLMServer.defaultBaseURL
@@ -187,7 +188,8 @@ struct ModelsSettingsPane: View {
       )
       .hitTestAnchor(ControlID.dictationModel)
       LocalCleanupStatusRow(
-        center: vm.localCleanup, isChosen: usesBuiltInModel, cloudSpeechModel: cloudSpeechModel)
+        center: vm.localCleanup, isChosen: usesBuiltInModel, cloudSpeechModel: cloudSpeechModel,
+        syncsHistory: syncsHistory)
       if usesOpenRouterForDictation {
         ProviderPickerRow(
           model: vm.simpleSelectedModel,

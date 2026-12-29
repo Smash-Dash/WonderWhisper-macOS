@@ -21,6 +21,9 @@ struct DictationConfiguration {
     var autoMuteEnabled: Bool
     /// Only the transcript is wanted (Command Mode, Beeper): the recording is transcribed whole.
     var isTranscriptionOnly = false
+    /// The recording is for private clean-up, now or once Beeper has the transcript: it may go to
+    /// no cloud engine when the on-device one fails.
+    var keepsRecordingOnMac = false
 }
 
 /// What a dictation reads from the app it is dictated into. `ScreenContextService` is the live
@@ -136,6 +139,7 @@ actor DictationController {
     private let formattingDefaults: UserDefaults
 
     private var llmEnabled: Bool = true
+    private var keepsRecordingOnMac = false
     private var screenContextEnabled: Bool = true
     private var clipboardContextEnabled: Bool = false
     private var selectedTextEnabled: Bool = true
@@ -635,7 +639,7 @@ actor DictationController {
         let recovered: String
         do {
             // The recording was made for on-device speech, so it goes to no cloud engine either.
-            if cleansUpOnDevice, choice == .groq { throw QwenFallbackError.keptOnThisMac }
+            if keepsRecordingOnMac || cleansUpOnDevice, choice == .groq { throw QwenFallbackError.keptOnThisMac }
             recovered = try await QwenASRFallback.transcribe(
                 fileURL: fileURL,
                 choice: choice,
@@ -1167,6 +1171,7 @@ actor DictationController {
         llm = configuration.llm
         llmSettings = configuration.llmSettings
         llmEnabled = configuration.llmEnabled
+        keepsRecordingOnMac = configuration.keepsRecordingOnMac
         screenContextEnabled = configuration.screenContextEnabled
         screenContextCaptureMode = configuration.screenContextCaptureMode
         updateClipboardContextEnabled(configuration.clipboardContextEnabled)
