@@ -510,8 +510,8 @@ legacy service (`KeychainIsolationTests`). Render and snapshot tests make no net
 model browser and the OpenRouter voice model list skip their fetch under the test runner.
 
 For a test host that must have a separate bundle ID, build the ordinary app from the same
-revision without launching it, set `TEST_RUNNER_WW_TEST_SHIPPING_APP` to that .app path and build the tests with
-`Scripts/test-host.xcconfig`, as `Scripts/check.sh` does.
+revision without launching it, set `TEST_RUNNER_WW_TEST_SHIPPING_APP` to that .app path and build
+the tests with `Scripts/test-host.xcconfig`, as `Scripts/check.sh` does.
 `StorageIdentityPinTests` checks both products. Normal runs still pin the host directly.
 
 The test host is the whole app on a Mac someone may be using, so two things keep it apart:

@@ -1,6 +1,6 @@
+import Foundation
 import Carbon.HIToolbox
 import CoreGraphics
-import Foundation
 import Testing
 @testable import WonderWhisper
 
