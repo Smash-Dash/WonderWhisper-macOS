@@ -200,6 +200,19 @@ engine menu). Issue #23.
 - Dictation's earlier default is still the built-in template "Medium cleanup". Who
   picks it keeps it.
 
+### Dictation templates
+
+- A template holds the whole prompt: Header, rules and Footer. All three can be edited when it is
+  saved or edited, and what is typed there is saved. A template that is saved is in use.
+- Choosing a template replaces all three. The built-in templates and those saved before templates had
+  a Header hold none: they leave the one in use as it is. The sheet says so and offers "Use Current
+  Header".
+- Editing a template saves only what was changed in the sheet. What sync brought meanwhile, or what was
+  changed in the prompt on the page, stays.
+- No template is left out because of its name. One that is saved or renamed to a name that is taken
+  gets a number ("Letters 2").
+- A Header that was emptied in a template stays empty, and the default one is sent.
+
 ### Spoken formatting commands
 
 - Applied by the default dictation footer whenever LLM cleanup runs, whatever the

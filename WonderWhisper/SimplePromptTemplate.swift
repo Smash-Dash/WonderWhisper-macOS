@@ -6,19 +6,29 @@ struct SimplePromptTemplate: Identifiable, Codable, Equatable {
     case custom
   }
 
+  /// The header is stored apart from the rest, see `SimplePromptTemplateStore`.
+  private enum CodingKeys: String, CodingKey {
+    case id, name, rules, footer, source
+  }
+
   let id: UUID
   var name: String
+  /// Nil when the template holds no header: the one in use then stays as it is. An empty header
+  /// is a header, which uses the default like an emptied one on the page.
+  var header: String?
   var rules: String
   var footer: String
   var source: Source
 
   init(id: UUID = UUID(),
        name: String,
+       header: String? = nil,
        rules: String,
        footer: String,
        source: Source = .custom) {
     self.id = id
     self.name = name
+    self.header = header
     self.rules = rules
     self.footer = footer
     self.source = source
