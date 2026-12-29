@@ -13,13 +13,31 @@ struct AXSelectedTextTests {
       .init(pid: 42, isSettable: { $0 as String == kAXSelectedTextAttribute }, write: { key, text in
         #expect(key as String == kAXSelectedTextAttribute)
         draft = (draft as NSString).replacingCharacters(in: range, with: text)
-        return true
+        return .sent
       })
     }
     service.useAXInsertion = true
     let method = service.insertExternally("🎙️", target: 42, isOnTarget: { true }) { .cgEvent }
     #expect(method == .axValue)
     #expect(draft == "🌍 before 🎙️ after")
+  }
+
+  /// The editor took the text but did not answer in time.
+  @Test func aWriteWithoutAnAnswerIsNotFollowedByAPaste() {
+    var draft = ""
+    let service = InsertionService {
+      .init(pid: 42, isSettable: { _ in true }, write: { _, text in
+        draft += text
+        return .unconfirmed
+      })
+    }
+    service.useAXInsertion = true
+    let method = service.insertExternally("text", target: 42, isOnTarget: { true }) {
+      draft += "text"
+      return .cgEvent
+    }
+    #expect(draft == "text")
+    #expect(method == .unconfirmed)
   }
 
   @Test(arguments: ["disabled", "unsupported", "failed", "wrongPID", "lostFocus"])
@@ -35,7 +53,7 @@ struct AXSelectedTextTests {
         return scenario != "unsupported"
       }, write: { key, _ in
         writes.append(key as String)
-        return false
+        return .notSent
       })
     }
     service.useAXInsertion = scenario != "disabled"

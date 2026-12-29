@@ -245,7 +245,7 @@ final class CommandModeFixture {
     /// Like Command-V: the text goes to whatever has the focus when it arrives.
     func insert(_ text: String) -> DictationPasteMethod? {
       let method = method
-      guard let method, method.issuedPaste else { return method }
+      guard let method, method.issuedPaste || method == .unconfirmed else { return method }
       let act = duringInsertion
       duringInsertion = nil
       act?()
@@ -1196,6 +1196,22 @@ struct CommandModeControllerTests {
     fixture.controller.paste()
     #expect(fixture.world.inserted == ["Hi team."])
     #expect(fixture.controller.isPresented)
+  }
+
+  /// The app did not answer. The draft may be in the field, so it is looked for there and never
+  /// offered for another Return.
+  @Test(arguments: [true, false])
+  func pasteWithoutAnAnswerIsLookedForAndNotSentAgain(_ lands: Bool) async {
+    let fixture = CommandModeFixture()
+    fixture.world.method = .unconfirmed
+    fixture.world.landsInField = lands
+    fixture.world.answer("Hi team.")
+    await fixture.say("hi team")
+    await fixture.reach(.ready)
+    fixture.controller.paste()
+    await fixture.reach(.pasted(confirmed: lands))
+    fixture.controller.paste()
+    #expect(fixture.world.inserted == ["Hi team."])
   }
 
   @Test func pasteThatWasNotIssuedKeepsTheDraftAndSaysWhy() async {

@@ -129,7 +129,7 @@ struct DictationStageTimingsTests {
     }
     let notSent: [(DictationPasteMethod, String)] = [
       (.qaGuard, "pasteBlocked"), (.notTrusted, "pasteUntrusted"), (.none, "pasteSkipped"),
-      (.targetUnavailable, "pasteTargetUnavailable")
+      (.targetUnavailable, "pasteTargetUnavailable"), (.unconfirmed, "pasteUnconfirmed")
     ]
     for (method, outcome) in notSent {
       #expect(!method.issuedPaste, "\(method)")

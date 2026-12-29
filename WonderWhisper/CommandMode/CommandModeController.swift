@@ -878,7 +878,8 @@ final class CommandModeController {
     guard let method = await services.insert(text, target.pasteProcessIdentifier) else {
       return .notSent(CommandPanelCopy.busy)
     }
-    guard method.issuedPaste else {
+    // One that is not confirmed may be in the field: it is looked for there like any other.
+    guard method.issuedPaste || method == .unconfirmed else {
       if method == .targetUnavailable { return .refused(.otherApp) }
       return .notSent(
         method == .notTrusted ? CommandPanelCopy.notTrusted : CommandPanelCopy.notSent

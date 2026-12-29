@@ -7,11 +7,13 @@ import Foundation
 /// `isOnTarget` is asked before the clipboard is read, again before it is changed, and before
 /// every paste method. When it answers false the paste stops with `.targetUnavailable`: nothing
 /// is sent anywhere, and a clipboard already changed is put back at once.
+///
+/// At most one paste is sent: the next method runs only when the one before certainly sent nothing.
 struct PasteSequence {
   struct Step {
     var method: DictationPasteMethod
-    /// Sends the paste; false when this method could not, so the next one is tried.
-    var run: () -> Bool
+    /// Sends the paste.
+    var run: () -> PasteAttempt
   }
 
   /// Whether the paste's target is still frontmost; always true without a target.
@@ -37,7 +39,11 @@ struct PasteSequence {
     writeClipboard()
     for step in steps {
       guard isOnTarget() else { return abandoned() }
-      if step.run() { return (step.method, true) }
+      switch step.run() {
+      case .sent: return (step.method, true)
+      case .unconfirmed: return (.unconfirmed, true)
+      case .notSent: continue
+      }
     }
     guard isOnTarget() else { return abandoned() }
     return (commandV() ? .cgEvent : .notTrusted, true)

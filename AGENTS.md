@@ -97,6 +97,13 @@ release tail records `releaseTailMs` itself before it logs `outcome=cancelled`; 
 interrupted writes its tail only while its own session is still the current one
 (`sessionEpoch`), never into a newer session.
 
+A dictation is inserted at most once. Each way of inserting returns a `PasteAttempt`, and the next
+way runs only after `notSent`: the app certainly got nothing. A time-out or an unclear error is
+`unconfirmed`, because a slow app still pastes. Then nothing more is sent (`outcome=pasteUnconfirmed`),
+the bar shows a notice, Paste Last has the text, and Command Mode looks for its draft in the field.
+Never turn an unclear answer into another paste. Each insertion logs one `[Insertion]` line without
+anything about the text: its number, method, time since the last one and the running copies of the app.
+
 Each chat request (`OpenRouterHTTPClient.postChat` and `streamChat`) also logs one `[LLMNet]` line
 (`OpenRouterRequestMetrics`, from `URLSessionTaskMetrics` through a per-task delegate that only
 reads timings): `queuedMs` (start of the exchange to sending the request: waiting for a
@@ -876,6 +883,8 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-29 (#261) A dictation is no longer pasted again another way when the app did not answer in
+  time (`PasteAttempt`): it may have pasted already. The bar says the paste is not confirmed.
 - 2026-12-29 (#259) Test, headless and self-test runs no longer hear the user's keys, open a
   microphone or insert text (`LiveSystemAccess`), and tests run under their own bundle ID with an ad
   hoc signature (`Scripts/test-host.xcconfig`). Before, a test host reacted to the user's dictation

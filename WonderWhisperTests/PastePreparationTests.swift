@@ -47,13 +47,13 @@ struct PastePreparationTests {
     let paste = Self.paste(script)
     #expect(!paste.isAutomationDenied)
 
-    #expect(!paste.paste())
+    #expect(paste.paste() == .notSent)
     #expect(paste.isAutomationDenied)
     #expect(script.runs == 1)
 
     // Every later paste skips the script, so the next paste method is tried at once.
-    #expect(!paste.paste())
-    #expect(!paste.paste())
+    #expect(paste.paste() == .notSent)
+    #expect(paste.paste() == .notSent)
     #expect(script.runs == 1)
   }
 
@@ -61,28 +61,38 @@ struct PastePreparationTests {
     // -1712 is a timeout, 0 an error without a number: both may succeed next time.
     let script = Script([-1_712, 0, nil])
     let paste = Self.paste(script)
-    #expect(!paste.paste())
+    #expect(paste.paste() == .unconfirmed)
     #expect(!paste.isAutomationDenied)
-    #expect(!paste.paste())
+    #expect(paste.paste() == .unconfirmed)
     #expect(!paste.isAutomationDenied)
-    #expect(paste.paste())
+    #expect(paste.paste() == .sent)
     #expect(script.runs == 3)
+  }
+
+  /// A time-out, a lost connection or an unknown error can come after the keystroke.
+  @Test func onlyErrorsFromBeforeTheKeystrokeCountAsNotSent() {
+    for error in [PasteAppleScript.automationDeniedError, -600, -1_719, -25_211, 1_002, -2_741] {
+      #expect(Self.paste(Script([error])).paste() == .notSent, "\(error)")
+    }
+    for error in [-1_712, -609, 0, -10_000] {
+      #expect(Self.paste(Script([error])).paste() == .unconfirmed, "\(error)")
+    }
   }
 
   @Test func aDenialIsRetriedAfterItsLifetime() {
     let clock = Clock()
     let script = Script([PasteAppleScript.automationDeniedError, nil])
     let paste = Self.paste(script, clock: clock)
-    #expect(!paste.paste())
+    #expect(paste.paste() == .notSent)
     clock.advance(299)
     #expect(paste.isAutomationDenied)
-    #expect(!paste.paste())
+    #expect(paste.paste() == .notSent)
     #expect(script.runs == 1)
 
     // The user may have granted it in System Settings since.
     clock.advance(1)
     #expect(!paste.isAutomationDenied)
-    #expect(paste.paste())
+    #expect(paste.paste() == .sent)
     #expect(script.runs == 2)
   }
 
@@ -99,23 +109,23 @@ struct PastePreparationTests {
     paste.prepare(permission: .denied)
     #expect(script.compiles == 0)
     #expect(paste.isAutomationDenied)
-    #expect(!paste.paste())
+    #expect(paste.paste() == .notSent)
 
     paste.prepare(permission: .granted)
     #expect(script.compiles == 1)
     #expect(!paste.isAutomationDenied)
     #expect(script.runs == 0)
-    #expect(paste.paste())
+    #expect(paste.paste() == .sent)
     #expect(script.runs == 1)
   }
 
   @Test func aGrantSeenWhilePreparingClearsARememberedDenial() {
     let script = Script([PasteAppleScript.automationDeniedError, nil])
     let paste = Self.paste(script)
-    #expect(!paste.paste())
+    #expect(paste.paste() == .notSent)
     #expect(paste.isAutomationDenied)
     paste.prepare(permission: .granted)
-    #expect(paste.paste())
+    #expect(paste.paste() == .sent)
     #expect(script.runs == 2)
   }
 

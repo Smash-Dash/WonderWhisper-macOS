@@ -1,3 +1,4 @@
+import ApplicationServices
 import Foundation
 import Testing
 @testable import WonderWhisper
@@ -33,7 +34,7 @@ struct PasteSequenceTests {
           onStep(index)
           note("step \(index)")
           if succeeds { paste() }
-          return succeeds
+          return succeeds ? .sent : .notSent
         }
       }
       return PasteSequence(
@@ -125,6 +126,36 @@ struct PasteSequenceTests {
     #expect(untrusted.method == .notTrusted && untrusted.clipboardWritten)
     #expect(desktop.pastedInto == [Self.target, Self.target, Self.target])
     #expect(!desktop.log.contains("restore"))
+  }
+
+  /// The app pasted but did not say so. Any further method would paste the text a second time.
+  @Test(arguments: [0, 1])
+  func aPasteWithoutAnAnswerIsNeverFollowedByAnother(_ silent: Int) {
+    let desktop = Desktop()
+    var sequence = desktop.sequence()
+    sequence.steps[silent].run = {
+      desktop.paste()
+      return .unconfirmed
+    }
+    let result = sequence.run()
+    #expect(desktop.pastedInto == [Self.target])
+    #expect(result.method == .unconfirmed && result.clipboardWritten)
+    #expect(!desktop.log.contains("commandV"))
+    #expect(!desktop.log.contains("step \(silent + 1)"))
+  }
+
+  /// Only an error that rules the paste out lets the next method run, so no text is lost either.
+  @Test func onlyACertainFailureCountsAsNotSent() {
+    #expect(PasteAttempt(.success) == .sent)
+    for error in [AXError.cannotComplete, .failure] {
+      #expect(PasteAttempt(error) == .unconfirmed, "\(error.rawValue)")
+    }
+    for error in [
+      AXError.illegalArgument, .invalidUIElement, .attributeUnsupported, .actionUnsupported,
+      .notImplemented, .apiDisabled, .noValue
+    ] {
+      #expect(PasteAttempt(error) == .notSent, "\(error.rawValue)")
+    }
   }
 
   /// Without a target (Paste Last) the paste follows focus, as before.
