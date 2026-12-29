@@ -22,8 +22,6 @@ struct LocalCleanupDictationTests {
     script.keepsHistory = true
     script.screen.activeTextField = "Dear Sam, tomorrow"
     script.screen.activeTextFieldCursor = 9
-    script.screen.selectedText = "tomorrow"
-    script.screen.selectedTextEnabled = true
     let harness = try await Harness.make(script)
     defer { harness.cleanUp() }
     let run = await harness.dictate()
@@ -262,17 +260,9 @@ struct LocalCleanupDictationTests {
     let key = SimpleDefaultsKey.dictationSettings
     let saved = AppConfig.defaults.object(forKey: key)
     defer { AppConfig.defaults.set(saved, forKey: key) }
-    func systemPrompt(of model: String, editing: Bool) throws -> String {
+    func systemPrompt(of model: String, _ settings: SimplePromptSettings) throws -> String {
+      AppConfig.defaults.set(try JSONEncoder().encode(settings), forKey: key)
       let vm = CommandLLMSettingsTests.viewModel(dictationModel: model)
-      if editing {
-        vm.updateDictationHeader("You tidy up what Sam says.")
-        vm.updateSimpleRules(kind: .dictation, text: "Lower case only.")
-        vm.updateDictationFooter("Never write “delve”.")
-      } else {
-        vm.restoreDictationHeader()
-        vm.updateSimpleRules(kind: .dictation, text: DefaultInstructions.text())
-        vm.restoreDictationFooter()
-      }
       let dictation = vm.prompts.prompt(withID: SimplePromptKind.dictation.promptID)
       let sent = vm.makeConfiguration(
         using: dictation, systemPromptOverride: dictation?.systemPrompt
@@ -281,11 +271,15 @@ struct LocalCleanupDictationTests {
       return try #require(sent.systemPrompt)
     }
     let model = LocalCleanupModel.gemma.settingID
-    #expect(try systemPrompt(of: model, editing: true)
-      == "You tidy up what Sam says.\n\nLower case only.\n\nNever write “delve”.")
-    let unedited = try systemPrompt(of: model, editing: false)
-    #expect(try systemPrompt(of: "local:gemma-4-e2b", editing: false) == unedited)
+    var edited = SimpleModeDefaults.settings(for: .dictation)
+    let unedited = try systemPrompt(of: model, edited)
     #expect(unedited == LocalCleanupFixture.systemPrompt(rules: DefaultInstructions.text()))
+    #expect(try systemPrompt(of: "local:gemma-4-e2b", edited) == unedited)
+    edited.header = "You tidy up what Sam says."
+    edited.rules = "Lower case only."
+    edited.footer = "Never write “delve”."
+    #expect(try systemPrompt(of: model, edited)
+      == "You tidy up what Sam says.\n\nLower case only.\n\nNever write “delve”.")
   }
 
   /// Commands that followed dictation's own server must not end up in the cloud.
