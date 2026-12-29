@@ -13,8 +13,10 @@ schemes:
 
 # Test targets stay indexed so code used by tests is not reported, but only app code is checked:
 # test-target helpers are reported by the test suite itself when they break.
+# Packages/QwenSpeech is a third-party package kept as it was published, unused parts included.
 report_exclude:
   - WonderWhisperTests/**
+  - Packages/QwenSpeech/**
 
 # Explicit @objc / @objcMembers declarations are reached through selectors (#selector targets,
 # menu and status item actions, NotificationCenter observers, KVO), which the index cannot see.

@@ -215,3 +215,5 @@ WonderWhisper is available under the [MIT License](LICENSE).
 ### Model credits
 
 The Bark Clean dictation model is built on [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), post-trained by Conway Research as [Underdog Bark 3.0 Clean](https://huggingface.co/ConwayResearch/Underdog-Bark-3.0-Clean), and converted to Core ML by [FluidInference](https://huggingface.co/FluidInference/bark-3.0-coreml). It is used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and downloaded from Hugging Face on first use; WonderWhisper does not redistribute it. On-device Core ML speech recognition runs through [FluidAudio](https://github.com/FluidInference/FluidAudio).
+
+On-device Qwen3-ASR speech recognition uses part of [speech-swift](https://github.com/soniqo/speech-swift), copyright 2025 Ivan Digital, under [Apache 2.0](Packages/QwenSpeech/LICENSE). The copy and its changes are in [`Packages/QwenSpeech`](Packages/QwenSpeech/README.md).
