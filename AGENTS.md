@@ -97,6 +97,10 @@ release tail records `releaseTailMs` itself before it logs `outcome=cancelled`; 
 interrupted writes its tail only while its own session is still the current one
 (`sessionEpoch`), never into a newer session.
 
+Each insertion logs one `[Insertion]` line (`InsertionTrace`, issue #261): its number, the result, every
+way that was tried in order with its ending and time, the time since the last insertion and the
+running copies of the app. `InsertionTrace` takes no strings: never add text, titles or app names.
+
 Each chat request (`OpenRouterHTTPClient.postChat` and `streamChat`) also logs one `[LLMNet]` line
 (`OpenRouterRequestMetrics`, from `URLSessionTaskMetrics` through a per-task delegate that only
 reads timings): `queuedMs` (start of the exchange to sending the request: waiting for a
@@ -884,6 +888,8 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-29 (#261) One `[Insertion]` log line per insertion shows which ways of pasting were tried and
+  how each ended, so a double paste can be traced. How the app pastes has not changed.
 - 2026-12-29 (#250) Private clean-up has no prompt of its own any more. The model inside the app gets
   the same Header, Rules, Footer and message as every other model (`OpenRouterLLMProvider.messages`),
   also in Reprocess and Beeper, and its answer is read the same way. The checks of the answer stay.

@@ -28,6 +28,9 @@ final class InsertionService: DictationTextInserting {
     private let pasteKeyCache = PasteKeyCodeCache()
     private let pasteScript = PasteAppleScript.shared
     private let targetGate: InsertionTargetGate
+    private(set) var trace = InsertionTrace()
+    private var insertionCount = 0
+    private var lastInsertion: TimeInterval?
 
     struct FocusedEditor {
         let pid: pid_t
@@ -61,6 +64,34 @@ final class InsertionService: DictationTextInserting {
     @discardableResult
     func insert(_ text: String, targetProcessIdentifier: pid_t? = nil) -> DictationPasteMethod {
         guard LiveSystemAccess.isAllowed else { return .qaGuard }
+        trace = InsertionTrace()
+        let method = insertText(text, targetProcessIdentifier: targetProcessIdentifier)
+        logTrace(result: method)
+        return method
+    }
+
+    private func logTrace(result: DictationPasteMethod) {
+        let now = DictationClock.now()
+        insertionCount += 1
+        let copies = Bundle.main.bundleIdentifier.map {
+            NSRunningApplication.runningApplications(withBundleIdentifier: $0).count
+        } ?? 0
+        let line = trace.line(
+            number: insertionCount, result: result, sinceLast: lastInsertion.map { now - $0 }, copies: copies
+        )
+        lastInsertion = now
+        AppLog.insertion.log("\(line, privacy: .public)")
+    }
+
+    /// Notes a way of inserting for the log line; whether it worked is all the caller gets.
+    private func tried(_ method: DictationPasteMethod, _ attempt: () -> InsertionTrace.Ending) -> Bool {
+        let start = DictationClock.now()
+        let ending = attempt()
+        trace.add(method, ending, seconds: DictationClock.now() - start)
+        return ending == .ok
+    }
+
+    private func insertText(_ text: String, targetProcessIdentifier: pid_t?) -> DictationPasteMethod {
         let initialFront = NSWorkspace.shared.frontmostApplication
         AppLog.insertion.log("Insertion start targetPid=\(targetProcessIdentifier ?? -1, privacy: .public) frontmost=\(initialFront?.bundleIdentifier ?? "?", privacy: .public) textChars=\(text.count, privacy: .public)")
         // With a target, paste only while that exact app is frontmost (before and after any
@@ -90,7 +121,7 @@ final class InsertionService: DictationTextInserting {
         if targetProcessIdentifier == nil,
            let bundleID = Bundle.main.bundleIdentifier,
            NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID,
-           insertIntoFirstResponder(text) {
+           tried(.firstResponder, { insertIntoFirstResponder(text) ? .ok : .failed }) {
             AppLog.dictation.log("Insertion: inserted into WonderWhisper first responder")
             return .firstResponder
         }
@@ -118,7 +149,8 @@ final class InsertionService: DictationTextInserting {
         guard let editor = focusedEditor(), target == nil || target == editor.pid,
               editor.isSettable(attribute) else { return fallback() }
         guard isOnTarget() else { return .targetUnavailable }
-        return editor.write(attribute, text) ? .axValue : fallback()
+        let written = tried(.axValue) { editor.write(attribute, text) ? .ok : .failed }
+        return written ? .axValue : fallback()
     }
 
     private func paste(_ text: String, targetProcessIdentifier: pid_t?, isOnTarget: @escaping () -> Bool) -> DictationPasteMethod {
@@ -135,13 +167,14 @@ final class InsertionService: DictationTextInserting {
         let preferAppleScript = prefersAppleScript(for: frontBundle)
         // Each step logs its own success, as the primary (first-tried) or fallback method.
         let appleScriptStep = PasteSequence.Step(method: .appleScript) { [self] in
-            guard pasteUsingAppleScript() else { return false }
+            guard tried(.appleScript, pasteUsingAppleScript) else { return false }
             AppLog.dictation.log("\(preferAppleScript ? "Insertion: AppleScript paste succeeded" : "Insertion: AppleScript paste succeeded after AX failed", privacy: .public)")
             return true
         }
         // With a target, the Paste menu item is looked up in that app, not whatever is in front.
         let axStep = PasteSequence.Step(method: .axMenu) { [self] in
-            guard axPressPasteInApp(processIdentifier: targetProcessIdentifier) else { return false }
+            let pressed = tried(.axMenu) { axPressPasteInApp(processIdentifier: targetProcessIdentifier) }
+            guard pressed else { return false }
             AppLog.dictation.log("\(preferAppleScript ? "Insertion: AX menu paste succeeded after AppleScript failed" : "Insertion: AX menu paste succeeded", privacy: .public)")
             return true
         }
@@ -168,7 +201,7 @@ final class InsertionService: DictationTextInserting {
             },
             steps: preferAppleScript ? [appleScriptStep, axStep] : [axStep, appleScriptStep],
             commandV: { [self] in
-                let sent = synthesizeCmdV()
+                let sent = tried(.cgEvent) { synthesizeCmdV() ? .ok : .notTrusted }
                 let allFailedLog = preferAppleScript
                     ? "Insertion: AppleScript and AX paste failed; synthesized Cmd+V"
                     : "Insertion: AX and AppleScript paste failed; synthesized Cmd+V"
@@ -233,15 +266,16 @@ final class InsertionService: DictationTextInserting {
         return bundleID.lowercased().contains("electron")
     }
 
-    private func pasteUsingAppleScript() -> Bool {
+    private func pasteUsingAppleScript() -> InsertionTrace.Ending {
         // A declined Automation permission fails every time, so the next method runs at once.
         guard !pasteScript.isAutomationDenied else {
             AppLog.insertion.log("AppleScript paste skipped: Automation for System Events was declined")
-            return false
+            return .declined
         }
         suppressSyntheticPasteHotkeys()
         // Requires Automation (Apple Events) permission to control System Events
-        return pasteScript.paste()
+        var error = 0
+        return pasteScript.paste { error = $0 } ? .ok : .error(error)
     }
 
     private func insertIntoFirstResponder(_ text: String) -> Bool {
@@ -281,7 +315,11 @@ final class InsertionService: DictationTextInserting {
             var settable = DarwinBoolean(false)
             return AXUIElementIsAttributeSettable(axElement, attribute, &settable) == .success && settable.boolValue
         }, write: { attribute, text in
-            AXUIElementSetAttributeValue(axElement, attribute, text as CFString) == .success
+            let error = AXUIElementSetAttributeValue(axElement, attribute, text as CFString)
+            if error != .success {
+                AppLog.insertion.error("Accessibility write failed error=\(error.rawValue, privacy: .public)")
+            }
+            return error == .success
         })
     }
 
@@ -401,7 +439,7 @@ final class InsertionService: DictationTextInserting {
     }
 
     /// Presses Paste in the menu bar of `processIdentifier`, or of the frontmost app when nil.
-    private func axPressPasteInApp(processIdentifier: pid_t?) -> Bool {
+    private func axPressPasteInApp(processIdentifier: pid_t?) -> InsertionTrace.Ending {
         // Requires Accessibility permission; works under sandbox
         FrontmostAppMenu.pressEditMenuItem(in: processIdentifier) { item in
             // Looks like Paste: by title or by its Cmd+V shortcut
