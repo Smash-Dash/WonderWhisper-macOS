@@ -14,6 +14,7 @@ enum LocalCleanupSelfTest {
   private struct Request: Decodable {
     let id: String
     let text: String
+    /// The rules between the standard header and footer; the default ones when left out.
     var instructions: String?
     var app: String?
     var vocabulary: String?
@@ -22,6 +23,7 @@ enum LocalCleanupSelfTest {
 
   private struct Answer: Encodable {
     let id: String
+    /// Everything the model read.
     let message: String
     /// The answer as the model wrote it, and why it would not be pasted.
     var raw = ""
@@ -75,13 +77,21 @@ enum LocalCleanupSelfTest {
   }
 
   private static func answer(_ request: Request, from runtime: LocalCleanupRuntime) async -> Answer {
+    var prompt = SimpleModeDefaults.settings(for: .dictation)
+    if let instructions = request.instructions { prompt.rules = instructions }
+    let settings = LLMSettings(
+      endpoint: URL(fileURLWithPath: "/dev/null"), model: LocalCleanupModel.gemma.settingID,
+      systemPrompt: SimplePromptComposer.systemPrompt(
+        settings: SimpleModeDefaults.effectiveSettings(prompt, for: .dictation)))
+    let message = PromptBuilder.buildUserMessage(
+      transcription: request.text, selectedText: nil, activeTextField: request.field,
+      activeTextFieldCursor: request.field?.utf16.count, appName: request.app, screenContents: nil,
+      customVocabulary: request.vocabulary)
     let cleanup = LocalCleanupRequest(
-      transcript: request.text, instructions: request.instructions, appName: request.app,
-      vocabulary: request.vocabulary, field: request.field, timeout: 60)
-    var answer = Answer(id: request.id, message: cleanup.message)
+      transcript: request.text, text: message, userPrompt: "", settings: settings)
+    var answer = Answer(id: request.id, message: cleanup.prompt.conversation)
     do {
-      try await runtime.warmUp(reading: LocalCleanupRequest.start(
-        instructions: request.instructions, appName: request.app, vocabulary: request.vocabulary))
+      try await runtime.warmUp(reading: LocalCleanupRequest.start(settings: settings))
       let started = ContinuousClock.now
       let output = try await runtime.answer(cleanup.prompt, timeout: cleanup.timeout)
       answer.ms = Double((ContinuousClock.now - started) / .microseconds(1)) / 1_000
