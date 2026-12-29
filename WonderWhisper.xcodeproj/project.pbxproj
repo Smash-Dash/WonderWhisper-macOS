@@ -172,7 +172,7 @@
 			packageReferences = (
 				0AE740422E69E14A007001CC /* XCRemoteSwiftPackageReference "FluidAudio" */,
 				0AE740522E69E14A007001CC /* XCRemoteSwiftPackageReference "Sparkle" */,
-				0AE740622E69E14A007001CC /* XCRemoteSwiftPackageReference "speech-swift" */,
+				0AE740622E69E14A007001CC /* XCLocalSwiftPackageReference "QwenSpeech" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 0AE73FAA2E6954E0007001CC /* Products */;
@@ -483,6 +483,13 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		0AE740622E69E14A007001CC /* XCLocalSwiftPackageReference "QwenSpeech" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/QwenSpeech;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		0AE740422E69E14A007001CC /* XCRemoteSwiftPackageReference "FluidAudio" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -504,14 +511,6 @@
 				minimumVersion = 2.9.4;
 			};
 		};
-		0AE740622E69E14A007001CC /* XCRemoteSwiftPackageReference "speech-swift" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/soniqo/speech-swift";
-			requirement = {
-				kind = exactVersion;
-				version = 0.0.26;
-			};
-		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -527,12 +526,12 @@
 		};
 		0AE7406A2E69E7B2007001CC /* Qwen3ASR */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 0AE740622E69E14A007001CC /* XCRemoteSwiftPackageReference "speech-swift" */;
+			package = 0AE740622E69E14A007001CC /* XCLocalSwiftPackageReference "QwenSpeech" */;
 			productName = Qwen3ASR;
 		};
 		0AE7407A2E69E7B2007001CC /* AudioCommon */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 0AE740622E69E14A007001CC /* XCRemoteSwiftPackageReference "speech-swift" */;
+			package = 0AE740622E69E14A007001CC /* XCLocalSwiftPackageReference "QwenSpeech" */;
 			productName = AudioCommon;
 		};
 /* End XCSwiftPackageProductDependency section */

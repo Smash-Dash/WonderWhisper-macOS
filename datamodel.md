@@ -724,7 +724,7 @@ preserves the earlier audio but needs a valid checkpoint restored from backup. D
 whole-meeting deletion, not a repair for that condition. Provider cleanup may still stall; the
 durable pending request allows retry after relaunch, rather than promising bounded shutdown.
 
-Qwen3-ASR 0.6B weights are not stored under Application Support. speech-swift caches them at
+Qwen3-ASR 0.6B weights are not stored under Application Support. `Packages/QwenSpeech` caches them at
 `~/Library/Caches/qwen3-speech/` (`aufklarer/Qwen3-ASR-0.6B-MLX-4bit`, about 1 GB). A CLI
 `speech transcribe` download is reused.
 
