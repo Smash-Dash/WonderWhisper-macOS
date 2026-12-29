@@ -103,6 +103,22 @@ final class OpenRouterLLMProvider {
         var endpoint: URL { destination.endpoint }
     }
 
+    /// What a model is told, the same for every one of them: in the cloud, on a server on this Mac
+    /// and inside the app (`LocalCleanupRequest`).
+    static func messages(
+        text: String, userPrompt: String, settings: LLMSettings, imageAttachment: LLMImageAttachment? = nil
+    ) -> [OpenRouterHTTPClient.ChatRequest.Message] {
+        var messages: [OpenRouterHTTPClient.ChatRequest.Message] = []
+        if let system = settings.systemPrompt, !system.isEmpty {
+            messages.append(.init(role: "system", text: system, attachment: nil))
+        }
+        messages.append(.init(role: "user", text: text, attachment: imageAttachment))
+        if !userPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            messages.append(.init(role: "user", text: userPrompt, attachment: nil))
+        }
+        return messages
+    }
+
     /// `stripsThinkBlocks`: dictation cleanup, whose answer loses a reasoning model's leaked
     /// leading `<think>` blocks. `dictation`: a live dictation's cleanup, whose transcript
     /// length decides the routing (`dictationRouting`).
@@ -122,15 +138,6 @@ final class OpenRouterLLMProvider {
         let isLocal = settings.model.hasPrefix(LocalLLMServer.modelPrefix)
         let destination = destination(for: settings)
         let endpoint = destination.endpoint
-        var typed: [OpenRouterHTTPClient.ChatRequest.Message] = []
-        if let system = settings.systemPrompt, !system.isEmpty {
-            typed.append(.init(role: "system", text: system, attachment: nil))
-        }
-        typed.append(.init(role: "user", text: text, attachment: imageAttachment))
-        if !userPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            typed.append(.init(role: "user", text: userPrompt, attachment: nil))
-        }
-
         let preference = destination.routing
         let routing = dictation.map {
             Self.dictationRouting(preference: preference, transcriptWords: $0.transcriptWords)
@@ -144,7 +151,9 @@ final class OpenRouterLLMProvider {
 
         let req = OpenRouterHTTPClient.ChatRequest(
             model: route.requestModel,
-            messages: typed,
+            messages: Self.messages(
+                text: text, userPrompt: userPrompt, settings: settings, imageAttachment: imageAttachment
+            ),
             temperature: settings.temperature,
             provider: provider,
             reasoning: reasoning

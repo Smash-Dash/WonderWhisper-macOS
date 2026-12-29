@@ -250,19 +250,21 @@ Everything is in `WonderWhisper/LocalCleanup/` (issue #250; behaviour in `docs/s
   and `AppConfig.llmRoute` gives it a file URL, so other code that is handed it can send nothing.
   Keep it that way: `LocalCleanupDictationTests` checks that every failure pastes the transcript with
   no request made, and that no recording goes to Groq.
-- `LocalCleanupPrompt` was tested as it is. A change of the wording, the examples, the short default
-  in `LocalCleanupInstructions` or the model needs the quality texts run again
-  (`--cleanup-self-test`, which goes the way of a real dictation).
-- `LocalCleanupNumbers` writes a time or a currency sign only where the words around it leave no
-  doubt. A missed one is harmless, a wrong one changes what was said ("five to ten volunteers").
+- It has no prompt of its own and gets none (owner's decision). `OpenRouterLLMProvider.messages`
+  makes the messages of every model, this one included, and `LocalCleanupChatTemplate` only puts
+  them in the model's own turn format. To change what it is told, change the prompt for all.
+- `LocalCleanupNumbers` writes a currency sign only where the words around it leave no doubt. A
+  missed one is harmless, a wrong one changes what was said.
 - `LocalCleanupGuard` blocks answers that look wrong. Every rule costs good answers too, so a new one
-  needs a count of both. It hears numbers in English only.
+  needs a count of both. It hears numbers in English only. `ownInstructions(in:)` leaves the standard
+  prompt text out of what it reads as asked for: that text names translations, summaries and "£".
 - `LocalCleanupRuntime.shared` loads at recording start, answers one dictation at a time and unloads
   when idle, under memory pressure or when the model is no longer chosen. All MLX work, Qwen speech
   included, runs on `QwenInferenceQueue.mlx`. MLX's memory cap is set for each call and put back.
 - `LocalCleanupMLXEngine` keeps what the model has read and goes back to where the next request parts
-  from it. The fixed part has to stay first in the prompt. Guessed words (`LocalCleanupCopyGuide`)
-  are kept only when the model would have written them itself, so they change speed, never text.
+  from it: the system prompt is read while the user talks, the context after the transcript is not.
+  Guessed words (`LocalCleanupCopyGuide`) are kept only when the model would have written them
+  itself, so they change speed, never text.
 - The model's files, sizes and hashes are in `LocalCleanupModel.gemma`, for one commit. They are kept
   in `CleanupModels/` in the app's support folder, and used only after `LocalCleanupStore.verify`.
 - Run `--cleanup-self-test <model dir> <requests> <answers>` on a notarized build before it is

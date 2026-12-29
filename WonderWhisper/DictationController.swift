@@ -884,7 +884,7 @@ actor DictationController {
             var screenTermsForHistory: String? = nil
             var screenMethod: String? = nil
             var userMsgForHistory: String? = nil
-            let systemForHistory = llmEnabled ? systemPromptSent : nil
+            let systemForHistory = llmEnabled ? llmSettings.systemPrompt : nil
             if llmEnabled {
                 state = .processing
                 let promptStart = now()
@@ -1031,7 +1031,7 @@ actor DictationController {
                 screenImage: imageForHistory,
                 selectedText: textContextForHistory.selectedText,
                 activeTextField: activeTextFieldForHistory ?? textContextForHistory.activeTextField?.text,
-                llmSystemMessage: llmEnabled ? systemPromptSent : nil,
+                llmSystemMessage: llmEnabled ? llmSettings.systemPrompt : nil,
                 llmUserMessage: nil,
                 transcriptionModel: transcriberSettings.model,
                 llmModel: llmEnabled ? llmSettings.model : nil,
@@ -1119,10 +1119,7 @@ actor DictationController {
     /// waiting. Each host is opened at most once in a while, so calling this twice costs nothing.
     private func prewarmConnections(cleanup: Bool) {
         if cleanup, cleansUpOnDevice {
-            let start = LocalCleanupRequest.start(
-                instructions: llmSettings.systemPrompt, appName: contextTarget?.appName,
-                vocabulary: AppConfig.defaults.string(forKey: "vocab.custom")
-            )
+            let start = LocalCleanupRequest.start(settings: llmSettings)
             Task { [localCleanup] in try? await localCleanup.warmUp(reading: start) }
         } else if cleanup {
             llm.prewarmConnection(settings: llmSettings)
@@ -1696,7 +1693,7 @@ actor DictationController {
             var cleanupFailure: Error?
             var llmDT: TimeInterval = 0
             var userMsgForHistory: String? = nil
-            let systemForHistory = llmEnabled ? systemPromptSent : nil
+            let systemForHistory = llmEnabled ? llmSettings.systemPrompt : nil
 
             // Use original context from history entry instead of fetching new context
             let selected = entry.selectedText
@@ -1732,11 +1729,7 @@ actor DictationController {
 
             if llmEnabled {
                 state = .processing
-                let onDevice = onDeviceRequest(
-                    transcript: transcript, appName: appNameForPrompt, screenTerms: screenTerms,
-                    field: entry.activeTextField
-                )
-                let userMsg = onDevice?.message ?? PromptBuilder.buildUserMessage(
+                let userMsg = PromptBuilder.buildUserMessage(
                     transcription: transcript,
                     selectedText: selected,
                     activeTextField: entry.activeTextField,
@@ -1748,7 +1741,9 @@ actor DictationController {
                 // Capture full user message for history
                 userMsgForHistory = userMsg
                 let llmStart = now()
-                if let onDevice {
+                if let onDevice = onDeviceRequest(
+                    transcript: transcript, text: userMsg, userPrompt: userPrompt
+                ) {
                     do {
                         output = try await onDevice.answer(from: localCleanup)
                     } catch where !(error is CancellationError) && Self.hadNoTranscript(entry) {
@@ -2123,27 +2118,23 @@ extension DictationController {
             llm: llm, text: prompt.userMessage, userPrompt: userPrompt, settings: llmSettings,
             dictation: Self.isDictationCleanup(currentPrompt)
                 ? DictationCleanupRequest(transcript: transcript) : nil,
-            sessionEpoch: sessionEpoch, onDevice: prompt.onDevice, runtime: localCleanup
+            sessionEpoch: sessionEpoch,
+            onDevice: onDeviceRequest(
+                transcript: transcript, text: prompt.userMessage, userPrompt: userPrompt
+            ),
+            runtime: localCleanup
         )
     }
 
     /// Dictation text stays on this Mac: the built-in model does the clean-up.
     private var cleansUpOnDevice: Bool { llmEnabled && LocalCleanupModel.isBuiltIn(llmSettings.model) }
 
-    /// The built-in model has a prompt of its own; `llmSettings` then holds the user's instructions.
-    private var systemPromptSent: String? {
-        cleansUpOnDevice ? LocalCleanupPrompt.system : llmSettings.systemPrompt
-    }
-
     private func onDeviceRequest(
-        transcript: String, appName: String?, screenTerms: String?,
-        field: String?, cursor: Int? = nil
+        transcript: String, text: String, userPrompt: String
     ) -> LocalCleanupRequest? {
         guard cleansUpOnDevice else { return nil }
         return LocalCleanupRequest(
-            transcript: transcript, instructions: llmSettings.systemPrompt, appName: appName,
-            vocabulary: AppConfig.defaults.string(forKey: "vocab.custom"), screenTerms: screenTerms,
-            field: field, cursor: cursor, timeout: llmSettings.timeout
+            transcript: transcript, text: text, userPrompt: userPrompt, settings: llmSettings
         )
     }
 
@@ -2152,7 +2143,6 @@ extension DictationController {
         var screenTerms: String?
         var screenTermsForHistory: String?
         var screenMethod: String?
-        var onDevice: LocalCleanupRequest?
     }
 
     /// The cleanup's user message from the transcript and the context in place now.
@@ -2166,15 +2156,6 @@ extension DictationController {
             prompt.screenTerms = terms.joined(separator: ", ")
             prompt.screenTermsForHistory = screen.historyText(sent: terms)
             prompt.screenMethod = screen.method.rawValue
-        }
-        if let onDevice = onDeviceRequest(
-            transcript: transcript, appName: contextTarget?.appName, screenTerms: prompt.screenTerms,
-            field: textContext.activeTextField?.text,
-            cursor: textContext.activeTextField?.cursorLocation
-        ) {
-            prompt.onDevice = onDevice
-            prompt.userMessage = onDevice.message
-            return prompt
         }
         prompt.userMessage = PromptBuilder.buildUserMessage(
             transcription: transcript,
