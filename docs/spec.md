@@ -195,11 +195,9 @@ engine menu). Issue #23.
     a session with another model ("like the one I sent yesterday").
   - It cannot search the web: a fact that was asked for stays a gap in the draft. Routing and
     reasoning do not apply and are not shown.
-  - It has shorter rules of its own. Code puts two slips in the form of its answers right, and only
-    when they are certain: a line next to the edit that was written once more, unless the user said
-    it or asked for a repeat, and the numbers of a list numbered 1, 2, 3 that the edit made longer or
-    shorter. In any other case the answer stays as the model gave it. The user's instructions, locked
-    words and memories apply as with any other model.
+  - It has shorter rules of its own. The app never corrects its words, lines or list numbers: an
+    answer is used as the model gave it or refused, like that of any other model. The user's
+    instructions, locked words and memories apply as with any other model.
   - A first draft is in the language that was spoken, unless the user asks for another one.
   - Settings says what it is good for: short messages and simple edits.
 - GPT-6.2 Sol and Kimi K3.2 Flash always reason, so Low and Medium are the only levels offered for
@@ -323,7 +321,8 @@ started, only when the user says so.
   stay, the panel says why, and Try again sends one more request. It is held to the lines the
   refused answers named, as long as nothing more is said.
 - An answer that is used but changes no text, keeps or lets go of no words and saves no memory is
-  told as well: "Your draft hasn’t changed. Try saying it another way."
+  told as well: "Your draft hasn’t changed. Try saying it another way." So is one that only keeps
+  words when the user asked to leave the rest alone and named no words to keep.
 - The user may change kept words by hand. A lock holds in every draft that has the words, and
   Reopen keeps it, with two exceptions: a turn that only locked words, or only let them go, holds
   from its own draft on, and words that are used as text lock nothing. × lets go in all

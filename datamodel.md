@@ -649,8 +649,11 @@ in memory only. Neither History nor the user's own Markdown exports are affected
 `History/command-sessions/<session>_<entry>.json` holds one `CommandStoredSession`: `version` 1,
 `id`, `date` (of the last paste or close), `appName`, `bundleID`, `session`
 (`CommandSession.Kept`), `pasted` (text, date and app of the last paste; absent when there was
-none), `learntVersions` (how many drafts the learning step has seen) and `entries` (the History
-entries the session made). Dates use Foundation reference seconds. The second UUID in the name is the
+none), `learntVersions` (how many drafts the learning step has seen), `isPrivate` (optional Bool) and
+`entries` (the History entries the session made). `isPrivate` is true for a session that had a turn
+with the model inside the app; absent means no, as in every file from before v1.44. It is never taken
+back: such a session is written on with that model only, also after it was opened again, nothing is
+learnt from it, and its drafts go in no request to another model. Dates use Foundation reference seconds. The second UUID in the name is the
 session's newest entry. Window text, messages, notes, clipboard, field text and memories are never
 in it.
 
@@ -1055,6 +1058,9 @@ struct AppConfig {
 
 ### Changelog
 
+- **v1.44 (December 29, 2026)**: Added the optional `isPrivate` to `CommandStoredSession`; the file
+  stays `version` 1. `command.llm.model` can be the model inside the app
+  (`local:wonderwhisper-builtin/gemma-4-e4b`).
 - **v1.43 (December 28, 2026)**: Added `llm.dictation.providers` (per Mac, not synced; absent until
   the user chooses a provider).
 - **v1.42 (December 27, 2026)**: Added `History/command-sessions/` (Command Mode sessions with all

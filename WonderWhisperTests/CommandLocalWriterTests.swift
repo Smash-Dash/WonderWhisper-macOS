@@ -22,12 +22,8 @@ struct CommandLocalWriterTests {
       context: context, customRules: customRules, exchanges: session.exchanges)
   }
 
-  private static func repaired(
-    _ raw: String, _ turn: String, draft: String? = nil, locks: [String] = [],
-    allowsChange: Bool = false
-  ) -> String {
-    CommandLocalAnswer(draft: draft, spoken: turn, locks: locks, allowsChange: allowsChange)
-      .repaired(raw)
+  private static func repaired(_ raw: String, draft: String? = nil) -> String {
+    CommandLocalAnswer(hasDraft: draft != nil).repaired(raw)
   }
 
   // MARK: - Where it goes
@@ -135,25 +131,6 @@ struct CommandLocalWriterTests {
 
   // MARK: - The answer
 
-  @Test func listNumbersCountAgainAfterAnEdit() throws {
-    let list = "To do:\n1. Plants\n2. Bank\n3. Letters"
-    let answer = Self.repaired(
-      "<SCOPE>b3</SCOPE>\n<EDIT block=\"b3\"></EDIT>", "remove the bank", draft: list)
-    let parts = CommandAnswerParser.parts(of: answer)
-    #expect(!parts.isMalformed)
-    #expect(try CommandDraftBlocks(list).applying(parts.edits, within: .all).text
-      == "To do:\n1. Plants\n2. Letters")
-  }
-
-  @Test func aLineWrittenAgainBesideAnEditIsNotThereTwice() throws {
-    let list = "Milk\nBread\nEggs"
-    let answer = Self.repaired(
-      "<SCOPE>b2</SCOPE>\n<EDIT block=\"b2\">Rye bread\nEggs</EDIT>", "rye bread", draft: list)
-    let parts = CommandAnswerParser.parts(of: answer)
-    #expect(try CommandDraftBlocks(list).applying(parts.edits, within: .all).text
-      == "Milk\nRye bread\nEggs")
-  }
-
   /// What an answer may not do, it may not do after the repair either.
   @Test(arguments: [
     // A block that is not there, with more than one line.
@@ -173,29 +150,24 @@ struct CommandLocalWriterTests {
     let turn = "only change the second line to rye bread, leave the rest alone"
     _ = try need(session.receiveTranscript(turn, turn: session.currentTurn))
     let exchange = try #require(session.exchanges.last)
-    let answer = Self.repaired(raw, turn, draft: "Milk\nBread\nEggs")
+    let answer = Self.repaired(raw, draft: "Milk\nBread\nEggs")
     let text = try? CommandAnswerResolver(exchange).answer(in: answer).draft
     #expect(text == nil || text == "Milk\nRye bread\nEGGS\nEggs", "\(text ?? "")")
   }
 
-  /// The draft after a turn: repaired and resolved. `isLookedThrough`: and not asked for again,
-  /// which a line that is there twice always is, once.
-  private static func draft(
-    after raw: String, _ turn: String, _ selection: String, isLookedThrough: Bool = false
-  ) throws -> String {
+  /// The draft after a turn, resolved as in the app.
+  private static func draft(after raw: String, _ turn: String, _ selection: String) throws -> String {
     var session = CommandSession()
     session.setSelection(selection)
     _ = try need(session.receiveTranscript(turn, turn: session.currentTurn))
     let exchange = try need(session.exchanges.last)
     let messages = CommandPrompt.messages(
       context: CommandContext(), customRules: nil, exchanges: session.exchanges)
-    let answer = try CommandAnswerResolver(exchange).answer(
-      in: try need(CommandLocalPrompt(messages).answer).repaired(raw))
-    if isLookedThrough { try CommandAnswerCheck(exchange, messages: messages).check(answer) }
-    return answer.draft
+    return try CommandAnswerResolver(exchange).answer(
+      in: try need(CommandLocalPrompt(messages).answer).repaired(raw)).draft
   }
 
-  /// Answers that are right as they are. A repair may only do what is certain.
+  /// Lines and numbers are the model's alone: code that put them "right" lost and changed text.
   @Test(arguments: [
     // The new line differs from the next one in its number only.
     ("Header\n100. Test\nPostscript", "change Header to Option and add a line 200. Test",
@@ -227,29 +199,46 @@ struct CommandLocalWriterTests {
     // A line that comes back a little different is no repeat.
     ("Milk\nBread\nEggs", "make it rye bread",
      "<SCOPE>b2</SCOPE>\n<EDIT block=\"b2\">Rye bread\n  Eggs</EDIT>", "Milk\nRye bread\n  Eggs\nEggs"),
+    // The line next to the first edit is not there any more after the second.
+    ("To do\nCall Ana\nBook hall\nBudget €80",
+     "Swap the two tasks and add a heading Schedule above them. Leave the rest alone.",
+     "<SCOPE>b2,b3</SCOPE>\n<EDIT block=\"b2\">Schedule\nBook hall</EDIT>\n<EDIT block=\"b3\">Call Ana</EDIT>",
+     "To do\nSchedule\nBook hall\nCall Ana\nBudget €80"),
+    // Numbers the user asked for, also in a list that gets longer.
+    ("1. London\n2. Paris\n3. Rome",
+     "Change the second number to 9 and the third to 10, leave the rest alone",
+     "<SCOPE>b2-b3</SCOPE>\n<EDIT block=\"b2-b3\">9. Paris\n10. Rome</EDIT>",
+     "1. London\n9. Paris\n10. Rome"),
+    ("1. London\n2. Paris\n3. Rome", "make Paris 9 and add Oslo after it as 10",
+     "<SCOPE>b2</SCOPE>\n<EDIT block=\"b2\">9. Paris\n10. Oslo</EDIT>",
+     "1. London\n9. Paris\n10. Oslo\n3. Rome"),
+    ("1. London\n2. Paris\n3. Rome", "remove Paris but keep the numbers",
+     "<SCOPE>b2</SCOPE>\n<EDIT block=\"b2\"></EDIT>", "1. London\n3. Rome"),
+    ("1. Londres\n2. Paris\n3. Rome", "supprime la ligne de Paris mais garde les numéros des autres villes",
+     "<SCOPE>b2</SCOPE>\n<EDIT block=\"b2\"></EDIT>", "1. Londres\n3. Rome"),
+    // Slips stay as well: which line was meant to go, or which number, is not for code to guess.
+    ("Milk\nBread\nEggs", "make it rye bread",
+     "<SCOPE>b2</SCOPE>\n<EDIT block=\"b2\">Rye bread\nEggs</EDIT>", "Milk\nRye bread\nEggs\nEggs"),
     // The rest stays, its numbers too.
     ("1. Plants\n2. Bank\n3. Letters", "remove the bank and leave the rest alone",
      "<SCOPE>b2</SCOPE>\n<EDIT block=\"b2\"></EDIT>", "1. Plants\n3. Letters")
   ])
-  func aRightAnswerStaysAsItIs(draft: String, turn: String, raw: String, wanted: String) throws {
+  func linesAndNumbersStayAsTheModelWroteThem(draft: String, turn: String, raw: String, wanted: String) throws {
     let raw = "<READING>instruction</READING>\n" + raw
-    #expect(Self.repaired(raw, turn, draft: draft) == raw)
+    #expect(Self.repaired(raw, draft: draft) == raw)
     #expect(try Self.draft(after: raw, turn, draft) == wanted)
   }
 
-  /// What the model does get wrong, with nothing else about the draft different.
+  /// The model copied the labels of the lines into the text, with one missing or counted twice.
   @Test(arguments: [
-    ("Milk\nBread\nEggs\nTea", "make it rye bread",
-     "<SCOPE>b2</SCOPE>\n<EDIT block=\"b2\">Milk\nRye bread\nEggs\nTea</EDIT>",
-     "Milk\nRye bread\nEggs\nTea"),
-    ("To do:\n1. Plants\n2. Bank\n\nBye", "add a step after the first, feed the cat",
-     "<SCOPE>b2+</SCOPE>\n<EDIT after=\"b2\">2. Feed the cat\n3. Bank</EDIT>",
-     "To do:\n1. Plants\n2. Feed the cat\n3. Bank\n\nBye"),
-    ("1. Plants\n   - ferns\n2. Bank\n3. Letters", "remove the bank",
-     "<SCOPE>b3</SCOPE>\n<EDIT block=\"b3\"></EDIT>", "1. Plants\n   - ferns\n2. Letters")
+    "[b1] Milk\n[b2] Rye bread\nEggs", "[b1] Milk\n[b2] Rye bread\n[b2] Eggs"
   ])
-  func aCertainSlipIsPutRight(draft: String, turn: String, raw: String, wanted: String) throws {
-    #expect(try Self.draft(after: raw, turn, draft, isLookedThrough: true) == wanted)
+  func labelsNeverGetIntoTheDraft(text: String) {
+    #expect(throws: CommandAnswerResolver.Refusal.unusable) {
+      try Self.draft(
+        after: "<SCOPE>all</SCOPE>\n<DRAFT>\n\(text)\n</DRAFT>", "make it rye bread",
+        "Milk\nBread\nEggs")
+    }
   }
 
   // MARK: - The language
@@ -282,31 +271,53 @@ struct CommandLocalWriterTests {
     #expect(!asked.contains("The turn is in") && asked.contains("British spelling"))
   }
 
-  @Test func onlyWordsOfTheTurnAreRemembered() {
-    let answer = Self.repaired(
-      "<DRAFT>\nHi.\n</DRAFT>\n<REMEMBER>The user wants to always sign off with Sam</REMEMBER>",
-      "say hi and always sign off with Sam")
-    #expect(answer.contains("<REMEMBER>always sign off with Sam</REMEMBER>"))
-    #expect(answer.hasPrefix("<READING>mixed</READING>"))
+  @Test func onlyWordsOfTheTurnAreRemembered() throws {
+    let turn = "say hi and always sign off with Sam"
+    var session = CommandSession()
+    _ = try need(session.receiveTranscript(turn, turn: session.currentTurn))
+    let raw = "<DRAFT>\nHi.\n</DRAFT>\n<REMEMBER>The user likes to end with Sam</REMEMBER>"
+    let answer = try CommandAnswerResolver(try need(session.exchanges.last)).answer(
+      in: Self.repaired(raw))
+    #expect(answer.draft == "Hi.")
+    #expect(answer.reading == .mixed)
+    #expect(answer.remembers.map { $0.instructions.map(\.words) } ?? [] == [])
   }
 
   /// The whole answer was refused for this, and with it the change.
   @Test(arguments: ["all", "b2", "b1, b3-b4, b4+"])
   func aBracketMissingInTheScopeIsPutBack(scope: String) {
-    #expect(Self.repaired("<SCOPE \(scope)</SCOPE>\n<DRAFT>\nHi\n</DRAFT>", "hi", draft: "Ho")
+    #expect(Self.repaired("<SCOPE \(scope)</SCOPE>\n<DRAFT>\nHi\n</DRAFT>", draft: "Ho")
       .contains("<SCOPE>\(scope)</SCOPE>"))
   }
 
   @Test func aStrayEndTagIsDropped() {
-    #expect(!Self.repaired("Hi Lou.\n</DRAFT>", "tell lou hi").contains("</DRAFT>"))
+    #expect(!Self.repaired("Hi Lou.\n</DRAFT>").contains("</DRAFT>"))
   }
 
-  @Test func wordsTheUserLetsGoOfAreUnlocked() {
-    let answer = Self.repaired(
-      "<SCOPE>b1</SCOPE>\n<EDIT block=\"b1\">Bring a cup.</EDIT>",
-      "you may change bring your own mug now", draft: "Bring your own mug.",
-      locks: ["Bring your own mug", "See you"], allowsChange: true)
-    #expect(answer.contains("<UNLOCK>Bring your own mug</UNLOCK>"))
-    #expect(!answer.contains("See you"))
+  /// The model has to say so itself: code that did it for it would guess.
+  @Test func theModelIsToldWhichWordsTheUserLetsGoOf() throws {
+    var session = CommandSession()
+    session.setSelection("Bring your own mug. See you.")
+    let lock = try need(session.receiveTranscript(
+      "don't change bring your own mug and see you", turn: session.currentTurn))
+    var answer = CommandAnswer(draft: "Bring your own mug. See you.", form: .edits([], scope: .nothing))
+    answer.locks = ["Bring your own mug", "See you"]
+    session.receiveAnswer(answer, ticket: lock)
+    check(session.beginTurn())
+    _ = try need(session.receiveTranscript(
+      "you may change bring your own mug to bring a cup", turn: session.currentTurn))
+    let exchange = try need(session.exchanges.last)
+    let prompt = CommandLocalPrompt(CommandPrompt.messages(
+      context: CommandContext(), customRules: nil, exchanges: session.exchanges))
+    let asked = prompt.messages.last?.text ?? ""
+    #expect(asked.contains("<UNLOCK>Bring your own mug</UNLOCK>"), "\(asked)")
+    #expect(!asked.contains("<UNLOCK>See you</UNLOCK>"))
+    let raw = "<SCOPE>b1</SCOPE>\n<EDIT block=\"b1\">Bring a cup. See you.</EDIT>"
+    #expect(throws: (any Error).self) {
+      try CommandAnswerResolver(exchange).answer(in: try need(prompt.answer).repaired(raw))
+    }
+    #expect(try CommandAnswerResolver(exchange).answer(
+      in: try need(prompt.answer).repaired(raw + "\n<UNLOCK>Bring your own mug</UNLOCK>")).draft
+      == "Bring a cup. See you.")
   }
 }

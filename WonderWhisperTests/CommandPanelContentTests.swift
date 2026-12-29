@@ -159,13 +159,19 @@ struct CommandPanelContentTests {
 
   /// An answer can be right in form and still do nothing, which a long draft does not show.
   @Test(arguments: [
-    ("Hi Ann.", [], true), ("Hello Ann.", [], false), ("Hi Ann.", ["Ann"], false)
+    ("make that word blue and keep Ann", "Hi Ann.", [], true),
+    ("make that word blue and keep Ann", "Hello Ann.", [], false),
+    ("make that word blue and keep Ann", "Hi Ann.", ["Ann"], false),
+    // The model locked the word the user wanted changed.
+    ("change Ann to Bea, leave everything else unchanged", "Hi Ann.", ["Ann"], true),
+    ("keep Ann and leave the rest alone", "Hi Ann.", ["Ann"], false)
   ])
-  func anAnswerThatChangesNothingSaysSo(draft: String, locks: [String], says: Bool) throws {
+  func anAnswerThatChangesNothingSaysSo(
+    turn: String, draft: String, locks: [String], says: Bool
+  ) throws {
     var session = CommandSession()
     session.setSelection("Hi Ann.")
-    let ticket = try need(session.receiveTranscript(
-      "make that word blue and keep Ann", turn: session.currentTurn))
+    let ticket = try need(session.receiveTranscript(turn, turn: session.currentTurn))
     var answer = CommandAnswer(draft: draft, form: .edits([], scope: .nothing))
     answer.locks = locks
     session.receiveAnswer(answer, ticket: ticket)

@@ -9,8 +9,8 @@ import Foundation
 struct CommandLocalPrompt {
   /// The messages with the rules and hints of this model.
   let messages: [CommandPrompt.Message]
-  /// What answers to them are checked against; nil for a request that is not a turn, such as the
-  /// one that learns from a session.
+  /// Reads the answers to them; nil for a request that is not a turn, such as the one that learns
+  /// from a session.
   let answer: CommandLocalAnswer?
 
   init(_ messages: [CommandPrompt.Message]) {
@@ -27,13 +27,13 @@ struct CommandLocalPrompt {
     let draft = Self.draft(in: asked)
     let locks = Self.blocks("LOCKED_PHRASES", in: asked).last?
       .split(separator: "\n").map { CommandPrompt.tags.unescaping(String($0)) } ?? []
-    answer = CommandLocalAnswer(
-      draft: draft, spoken: spoken.joined(separator: "\n"), locks: locks,
-      allowsChange: cue.allowsChange)
+    answer = CommandLocalAnswer(hasDraft: draft != nil)
 
     let custom = String(system.text.dropFirst(rules.count))
     var language = ""
-    var hints = draft.map { Self.named(spoken.last ?? "", in: $0) } ?? []
+    var hints = draft.map {
+      Self.named(spoken.last ?? "", in: $0) + Self.numbering(cue, spoken.last ?? "", in: $0)
+    } ?? []
     if draft == nil {
       let first = messages.dropFirst().first?.text ?? ""
       language = LocalCleanupLanguage.line(
@@ -41,10 +41,13 @@ struct CommandLocalPrompt {
         instructions: ([custom] + Self.blocks("MEMORIES", in: first)).joined(separator: "\n"))
     }
     hints += Self.hints(
-      cue, hasDraft: draft != nil, spoken: CommandSpokenCue.plain(spoken.joined(separator: " ")),
+      cue, draft: draft, spoken: spoken.joined(separator: " "),
       hasLocks: !locks.isEmpty, custom: custom, first: messages.dropFirst().first?.text ?? "",
       isAmerican: isAmerican, isEnglish: language.isEmpty)
     if !language.isEmpty { hints.append(language) }
+    if cue.allowsChange {
+      hints += locks.filter(cue.names).map { Self.release(CommandPrompt.tags.escaping($0)) }
+    }
     var sent = messages
     sent[0] = .init(role: .system, text: Self.rules + custom)
     sent[index] = .init(
@@ -52,6 +55,10 @@ struct CommandLocalPrompt {
       // Words the user lets go of are not asked for again.
       text: ([cue.allowsChange ? Self.without("LOCKED_PHRASES", in: asked) : asked] + hints)
         .joined(separator: "\n"))
+    // The answer to this turn was refused, and a whole text is asked for.
+    if index < messages.count - 1, draft != nil, let last = sent.last, last.text.contains("<DRAFT>") {
+      sent[sent.count - 1] = .init(role: last.role, text: last.text + "\n" + Self.noLabels)
+    }
     self.messages = sent
   }
 
@@ -79,12 +86,13 @@ struct CommandLocalPrompt {
   // MARK: - Hints
 
   private static func hints(
-    _ cue: CommandSpokenCue, hasDraft: Bool, spoken: String, hasLocks: Bool, custom: String,
+    _ cue: CommandSpokenCue, draft text: String?, spoken: String, hasLocks: Bool, custom: String,
     first: String, isAmerican: Bool, isEnglish: Bool
   ) -> [String] {
     let memories = blocks("MEMORIES", in: first).joined()
-    var hints: [String] = hasDraft ? [draft] : []
-    if !hasDraft, !custom.isEmpty || !memories.isEmpty { hints.append(rulesFirst) }
+    let plain = CommandSpokenCue.plain(spoken)
+    var hints: [String] = text != nil ? [draft] : []
+    if text == nil, !custom.isEmpty || !memories.isEmpty { hints.append(rulesFirst) }
     let isSpellingSaved = memories.range(of: "spelling", options: .caseInsensitive) != nil
     if !isEnglish {
       // Its spelling is no matter of British or American.
@@ -95,15 +103,51 @@ struct CommandLocalPrompt {
     }
     if cue.asksForLookup {
       hints.append(lookUp)
-      if [" my ", " our "].contains(where: spoken.contains) { hints.append(ownDetail) }
+      if [" my ", " our "].contains(where: plain.contains) { hints.append(ownDetail) }
     } else {
-      if spoken.contains(" gap ") { hints.append(gap) }
-      if ["always", "never", "remember", "from now on"].contains(where: cue.names) {
-        hints.append(remember)
+      if plain.contains(" gap ") { hints.append(gap) }
+      let requests = standing(in: spoken)
+      if !requests.isEmpty {
+        hints.append(remember + "\nIn this turn it can only be: " + requests.map {
+          "\"\(CommandPrompt.tags.escaping($0))\""
+        }.joined(separator: " or ") + ".")
       }
     }
-    if hasDraft, cue.mayAskToKeep, !(hasLocks && cue.allowsChange) { hints.append(keep) }
+    if let text, cue.mayAskToKeep, !(hasLocks && cue.allowsChange) {
+      hints.append(cue.protectsTheRest && cue.namedToStay(in: text).isEmpty ? restStays : keep)
+    }
     return hints
+  }
+
+  /// The parts of a turn that could be meant for every later text, in the words that were said.
+  private static func standing(in turn: String) -> [String] {
+    let start = #/\b(?:always|never|remember|from now on)\b/#.ignoresCase()
+    return turn.split(whereSeparator: ".!?\n".contains).flatMap { sentence in
+      let starts = sentence.matches(of: start).map(\.range.lowerBound)
+      return zip(starts, starts.dropFirst() + [sentence.endIndex]).map { from, to in
+        String(sentence[from..<to].replacing(#/[\s,;]+(?:(?:and|but|also)\s*)*$/#, with: ""))
+      }
+    }
+  }
+
+  /// Which block has which number, when lines may come or go in a numbered list.
+  private static func numbering(
+    _ cue: CommandSpokenCue, _ turn: String, in draft: String
+  ) -> [String] {
+    let items = CommandDraftBlocks(draft).blocks.enumerated().compactMap { index, block in
+      block.text.firstMatch(of: #/^\s*(\d+[.)])\s/#).map {
+        "\(CommandScope.label(index + 1)) is \"\($0.output.1)\""
+      }
+    }
+    guard items.count > 1, !cue.protectsTheRest,
+          CommandSpokenCue.plain(turn).range(
+            of: " (?:add|insert|put|remove|delete|drop|take|scrap) ", options: .regularExpression) != nil
+    else { return [] }
+    return ["""
+      In the numbered list, \(items.joined(separator: ", ")). Write one <SCOPE> and then, once each: \
+      one <EDIT after="..."> with only the new line, or one empty <EDIT> for the removed line, and \
+      an <EDIT> for each later line of the list with its new number. Then stop, without a <DRAFT>.
+      """]
   }
 
   private static let ordinals: [(count: String, order: String)] = [
@@ -212,6 +256,23 @@ struct CommandLocalPrompt {
     the draft into <LOCK>...</LOCK> after your answer. If they ask for nothing else, answer \
     <SCOPE>none</SCOPE> and the <LOCK>. "Leave the rest alone" is no lock.
     """
+
+  private static let noLabels = """
+    Leave the labels, such as [b1], out of the <DRAFT>: they are not part of the text.
+    """
+
+  private static let restStays = """
+    Answer with an <EDIT> for each line the turn changes, and with nothing else. All other lines \
+    stay by themselves, without a <LOCK>.
+    """
+
+  private static func release(_ words: String) -> String {
+    """
+    This turn frees the locked words "\(words)". Your answer has two parts: first the change that \
+    the turn asks for, then this line, which is always needed:
+    <UNLOCK>\(words)</UNLOCK>
+    """
+  }
 
   private static let rules = """
     You are the writing partner inside a dictation app. Together with the user you make ONE \

@@ -105,6 +105,7 @@ enum CommandSessionEval {
         turn.draft = session.draft ?? ""
         turn.failedChecks = checks
           .filter { !$0.passes(before, turn.draft, session) }.map(\.name)
+        if turn.draft.contains(#/\[b\d+\] /#) { turn.failedChecks.append("has no block labels") }
         results.append(turn)
       }
     }

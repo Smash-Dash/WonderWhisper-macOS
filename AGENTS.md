@@ -256,8 +256,8 @@ Everything is in `WonderWhisper/LocalCleanup/` (issue #250; behaviour in `docs/s
 - `LocalCleanupNumbers` writes a time or a currency sign only where the words around it leave no
   doubt. A missed one is harmless, a wrong one changes what was said ("five to ten volunteers").
 - Command Mode with this model goes `CommandWriter` → `CommandLocalPrompt` (its own short rules, plus
-  hints the words of the turn call for) → `LocalCleanupRuntime` → `CommandLocalAnswer` (repairs the
-  form where that is certain, never the words) → the same `CommandAnswerResolver` as every model. A
+  hints the words of the turn call for) → `LocalCleanupRuntime` → `CommandLocalAnswer` (the form
+  of the tags only) → the same `CommandAnswerResolver` as every model. A
   change of any wording there needs the sessions of `CommandLocalEvalTests` run again. The start of
   the prompt has to stay the same for a session (`CommandLocalPrompt.start`): it is read while the user talks.
 - A Command session that had a turn with this model is private for good (`Run.isPrivate`, kept in
@@ -265,8 +265,9 @@ Everything is in `WonderWhisper/LocalCleanup/` (issue #250; behaviour in `docs/s
   `writerSettings`, never from `services.writerSettings()`: Settings can have changed since the key
   went down. `CommandPrivateSessionTests` counts the requests. A Beeper message carries the same in
   `TranscriptionOnlyResult.isPrivate`; a dictation has its settings from the start.
-- `CommandLocalAnswer` leaves an answer alone in any doubt. A repair that could drop, join or
-  renumber a line nobody asked to change is worse than the slip.
+- `CommandLocalAnswer` may never add, drop, move, renumber or reword anything. Code that put doubled
+  lines and list numbers "right" lost and changed text in two rounds of QA and was taken out. Improve
+  the prompt instead, or let the resolver refuse the answer.
 - `LocalCleanupGuard` blocks answers that look wrong. Every rule costs good answers too, so a new one
   needs a count of both. It hears numbers in English only.
 - `LocalCleanupRuntime.shared` loads at recording start, answers one dictation at a time and unloads
