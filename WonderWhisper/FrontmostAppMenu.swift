@@ -46,9 +46,8 @@ enum FrontmostAppMenu {
     let error = AXUIElementPerformAction(item, kAXPressAction as CFString)
     guard error != .success else { return .sent }
     let attempt = error == .failure && isDisabled(item) ? .notSent : PasteAttempt(error)
-    AppLog.insertion.error(
-      "Menu item press failed error=\(error.rawValue, privacy: .public) attempt=\(String(describing: attempt), privacy: .public)"
-    )
+    let line = "Menu item press failed error=\(error.rawValue) attempt=\(attempt)"
+    AppLog.insertion.error("\(line, privacy: .public)")
     return attempt
   }
 

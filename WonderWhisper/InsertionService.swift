@@ -78,7 +78,9 @@ final class InsertionService: DictationTextInserting {
         let copies = Bundle.main.bundleIdentifier.map {
             NSRunningApplication.runningApplications(withBundleIdentifier: $0).count
         } ?? 0
-        AppLog.insertion.log("[Insertion] number=\(self.insertionCount, privacy: .public) method=\(method.rawValue, privacy: .public) sinceLastMs=\(sinceLast, privacy: .public) runningCopies=\(copies, privacy: .public)")
+        let line = "[Insertion] number=\(insertionCount) method=\(method.rawValue) "
+            + "sinceLastMs=\(sinceLast) runningCopies=\(copies)"
+        AppLog.insertion.log("\(line, privacy: .public)")
     }
 
     private func insertOnce(_ text: String, targetProcessIdentifier: pid_t?) -> DictationPasteMethod {
