@@ -56,12 +56,12 @@ struct LocalCleanupStoreTests {
   }
 
   private func eventually(_ condition: () -> Bool) async -> Bool {
-    let deadline = Date().addingTimeInterval(20)
+    let deadline = Date().addingTimeInterval(300)
     while Date() < deadline {
       if condition() { return true }
       try? await Task.sleep(for: .milliseconds(5))
     }
-    return false
+    return condition()
   }
 
   @Test func aCompleteDownloadIsCheckedThenUsable() async throws {

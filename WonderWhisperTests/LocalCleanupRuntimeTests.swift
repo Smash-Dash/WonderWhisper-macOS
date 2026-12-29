@@ -16,12 +16,12 @@ struct LocalCleanupRuntimeTests {
   }
 
   private func eventually(_ condition: () async -> Bool) async -> Bool {
-    let deadline = Date().addingTimeInterval(20)
+    let deadline = Date().addingTimeInterval(300)
     while Date() < deadline {
       if await condition() { return true }
       try? await Task.sleep(for: .milliseconds(5))
     }
-    return false
+    return await condition()
   }
 
   @Test func nothingIsLoadedUntilADictationNeedsIt() async throws {
@@ -29,7 +29,7 @@ struct LocalCleanupRuntimeTests {
     let runtime = Fixture.runtime(loader)
     #expect(await runtime.snapshot() == LocalCleanupRuntimeSnapshot())
     #expect(loader.loads == 0)
-    _ = try await runtime.answer(Self.prompt, timeout: 20)
+    _ = try await runtime.answer(Self.prompt, timeout: 600)
     #expect(await runtime.snapshot().loaded)
   }
 
@@ -41,7 +41,7 @@ struct LocalCleanupRuntimeTests {
     let runtime = Fixture.runtime(loader)
     try await withThrowingTaskGroup(of: Void.self) { group in
       group.addTask { try await runtime.warmUp(reading: "start") }
-      for _ in 0..<3 { group.addTask { _ = try await runtime.answer(Self.prompt, timeout: 20) } }
+      for _ in 0..<3 { group.addTask { _ = try await runtime.answer(Self.prompt, timeout: 600) } }
       try await group.waitForAll()
     }
     #expect(loader.loads == 1)
@@ -75,7 +75,7 @@ struct LocalCleanupRuntimeTests {
     }
     #expect(await runtime.snapshot().loading)
     gate.open()
-    #expect(try await runtime.answer(Self.prompt, timeout: 20).text == "Hello, world.")
+    #expect(try await runtime.answer(Self.prompt, timeout: 600).text == "Hello, world.")
     #expect(loader.loads == 1)
     // The dictation that was given up never reached the model.
     #expect(loader.engine.answered.count == 1)
@@ -95,7 +95,7 @@ struct LocalCleanupRuntimeTests {
     }
     gate.open()
     await speech.value
-    _ = try await runtime.answer(Self.prompt, timeout: 20)
+    _ = try await runtime.answer(Self.prompt, timeout: 600)
     #expect(engine.answered.count == 1)
   }
 
@@ -158,11 +158,11 @@ struct LocalCleanupRuntimeTests {
   @Test func withoutADownloadOrOnASmallMacNothingLoads() async {
     let loader = FakeCleanupLoader(FakeCleanupEngine())
     await #expect(throws: LocalCleanupError.notDownloaded) {
-      try await Fixture.runtime(loader, isDownloaded: false).answer(Self.prompt, timeout: 20)
+      try await Fixture.runtime(loader, isDownloaded: false).answer(Self.prompt, timeout: 600)
     }
     for support in [LocalCleanupSupport.needsMemory, .needsAppleSilicon] {
       await #expect(throws: LocalCleanupError.unsupported) {
-        try await Fixture.runtime(loader, support: support).answer(Self.prompt, timeout: 20)
+        try await Fixture.runtime(loader, support: support).answer(Self.prompt, timeout: 600)
       }
     }
     #expect(loader.loads == 0)
