@@ -71,6 +71,36 @@ struct LocalCleanupDictationTests {
     #expect(harness.chat.requestBodies.isEmpty)
   }
 
+  /// Reprocess of a recording that had no text yet keeps the transcript when the clean-up fails.
+  /// An entry that has a text keeps that one.
+  @Test(arguments: [true, false])
+  func aFailedReprocessLosesNoText(hadNoText: Bool) async throws {
+    let isBroken = OSAllocatedUnfairLock(initialState: false)
+    let engine = FakeCleanupEngine { _, _ in
+      if isBroken.withLock({ $0 }) { throw LocalCleanupError.unfinished }
+      return "Hello, world."
+    }
+    var script = script(LocalCleanupFixture.runtime(engine))
+    script.keepsHistory = true
+    let harness = try await Harness.make(script)
+    defer { harness.cleanUp() }
+    await harness.dictate()
+    var entry = try #require(await harness.newestHistoryEntry())
+    if hadNoText {
+      entry.captureOutcome = .transcriptionFailed
+      (entry.transcript, entry.output) = ("", "")
+    }
+    isBroken.withLock { $0 = true }
+    await harness.controller.reprocess(entry: entry, userPrompt: "")
+    let kept = try #require(await harness.newestHistoryEntry())
+    #expect(kept.transcript == "hello world")
+    #expect(kept.output == (hadNoText ? "hello world " : "Hello, world. "))
+    #expect(kept.captureOutcome == nil)
+    #expect(await harness.controller.currentState()
+      == .error(LocalCleanupError.unfinished.localizedDescription))
+    #expect(harness.chat.requestBodies.isEmpty)
+  }
+
   /// The early answer of the release tail is used here too, and is still the only one.
   @Test func theWorkDuringTheReleaseTailIsUsed() async throws {
     let engine = FakeCleanupEngine()
@@ -96,8 +126,10 @@ struct LocalCleanupDictationTests {
 
   /// Qwen fails in a language no Parakeet model has. Its last resort is a cloud engine, which
   /// private clean-up rules out for the recording as well.
-  @Test(arguments: [true, false])
-  func aRecordingGoesToNoCloudEngineEither(isPrivate: Bool) async throws {
+  /// With clean-up switched off nothing is private, whichever model is still selected.
+  @Test(arguments: [(true, true), (true, false), (false, false)])
+  func aRecordingGoesToNoCloudEngineEither(isChosen: Bool, isCleanupOn: Bool) async throws {
+    let isPrivate = isChosen && isCleanupOn
     struct FailingQwen: TranscriptionProvider {
       func transcribe(fileURL: URL, settings: TranscriptionSettings) async throws -> String {
         throw QwenASRError.unhealthy("test")
@@ -114,10 +146,10 @@ struct LocalCleanupDictationTests {
       llm: OpenRouterLLMProvider(client: OpenRouterHTTPClient(apiKeyProvider: { nil })),
       llmSettings: LLMSettings(
         endpoint: AppConfig.openrouterChatCompletions,
-        model: isPrivate ? LocalCleanupModel.gemma.settingID : "test"),
+        model: isChosen ? LocalCleanupModel.gemma.settingID : "test"),
       inserter: inserter, fileFallbackTranscriber: cloud,
       localCleanup: LocalCleanupFixture.runtime(FakeCleanupEngine()), releaseTail: 0)
-    await controller.updateLLMEnabled(isPrivate)
+    await controller.updateLLMEnabled(isCleanupOn)
     await controller.updateScreenContextEnabled(false)
     await controller.toggle(userPrompt: "")
     await controller.finish(userPrompt: "")
@@ -162,6 +194,25 @@ struct LocalCleanupDictationTests {
     let sent = vm.makeConfiguration(using: dictation).llmSettings
     #expect(sent.model == LocalCleanupModel.gemma.settingID)
     #expect(sent.systemPrompt == LocalCleanupInstructions.text(for: vm.simpleDictation))
+  }
+
+  /// Commands that followed dictation's own server must not end up in the cloud.
+  @Test @MainActor func commandsThatFollowedAServerStayOnIt() {
+    let model = "local:qwen3.5:4b"
+    let vm = CommandLLMSettingsTests.viewModel(dictationModel: model, timeout: 25)
+    let before = vm.commandLLMSettings
+    #expect(before.followsDictation && before.model == model)
+    vm.simpleSelectedModel = LocalCleanupModel.gemma.settingID
+    #expect(vm.commandLLMSettings.model == model && vm.commandLLMSettings.timeout == before.timeout)
+    #expect(!vm.commandLLMSettings.followsDictation)
+
+    // Nothing is written down for commands that did not follow it.
+    let settingID = LocalCleanupModel.gemma.settingID
+    let unset = CommandLLMPreferences()
+    #expect(unset.keepingModel(whenDictationMovesFrom: "openai/gpt-5.5", to: settingID, timeout: 25) == unset)
+    #expect(unset.keepingModel(whenDictationMovesFrom: model, to: "openai/gpt-5.5", timeout: 25) == unset)
+    let own = CommandLLMPreferences(model: "openai/gpt-5.5")
+    #expect(own.keepingModel(whenDictationMovesFrom: model, to: settingID, timeout: 25) == own)
   }
 
   /// Used to fall back to the cloud default as soon as the favourites were empty.

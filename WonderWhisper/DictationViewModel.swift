@@ -176,6 +176,9 @@ final class DictationViewModel {
     }
     var simpleSelectedModel: String = DictationViewModel.loadSimpleSelectedModel() {
         didSet {
+            commandLLMPreferences = commandLLMPreferences.keepingModel(
+                whenDictationMovesFrom: oldValue, to: simpleSelectedModel,
+                timeout: transcriptionTimeoutSeconds)
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.simpleModelDidChange(oldValue: oldValue)

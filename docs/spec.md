@@ -139,7 +139,8 @@ engine menu). Issue #23.
   is checked against its published checksum before it is used.
 - The dictation text is cleaned up on the Mac and is never sent to a cloud service or a local
   server, not even when something fails. When the model is missing, fails, is too slow to start or
-  gives an answer that looks wrong, the transcript is pasted as spoken.
+  gives an answer that looks wrong, the transcript is pasted as spoken. A failed Reprocess keeps the text the entry had, or the new
+  transcript when it had none.
 - With an on-device speech model the audio stays on the Mac as well: when Qwen fails and no
   downloaded Parakeet model has the language, the recording is kept in History and is not sent to
   Groq. With a cloud speech model, Settings says that the audio still leaves the Mac.
@@ -169,7 +170,7 @@ engine menu). Issue #23.
 - When dictation runs on a Vercel or local model, it uses dictation's model and timeout until the
   user chooses a Command model, even with an OpenRouter key saved. The picker then says "Same as
   Dictation". The model built into the app is never taken over: Command Mode then keeps its own
-  default, which the picker names.
+  default, which the picker names, or the Vercel or local model it was using.
 - GPT-6.2 Sol and Kimi K3.2 Flash always reason, so Low and Medium are the only levels offered for
   them.
 - Reprocess and Compare Models run a command with the Command settings and a dictation with the

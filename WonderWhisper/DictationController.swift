@@ -1685,6 +1685,7 @@ actor DictationController {
             }
 
             var output = transcript
+            var cleanupFailure: Error?
             var llmDT: TimeInterval = 0
             var userMsgForHistory: String? = nil
             let systemForHistory = llmEnabled ? systemPromptSent : nil
@@ -1740,7 +1741,12 @@ actor DictationController {
                 userMsgForHistory = userMsg
                 let llmStart = now()
                 if let onDevice {
-                    output = try await onDevice.answer(from: localCleanup)
+                    do {
+                        output = try await onDevice.answer(from: localCleanup)
+                    } catch where !(error is CancellationError) && Self.hadNoTranscript(entry) {
+                        // This is the first text of a recording that had none: keep it.
+                        cleanupFailure = error
+                    }
                 } else {
                     output = try await llm.process(
                         text: userMsg,
@@ -1778,11 +1784,18 @@ actor DictationController {
             guard ownsReprocess(id) else { return }
             let result = await history.replace(id: entry.id, with: updated)
             guard ownsReprocess(id) else { return }
-            if let message = result.message { terminal = .error(message) }
+            if let message = result.message ?? cleanupFailure?.localizedDescription {
+                terminal = .error(message)
+            }
         } catch {
             guard ownsReprocess(id), !(error is CancellationError) else { return }
             terminal = .error(error.localizedDescription)
         }
+    }
+
+    /// The recording could not be transcribed so far.
+    private static func hadNoTranscript(_ entry: HistoryEntry) -> Bool {
+        entry.captureOutcome == .transcriptionFailed || isBlank(entry.transcript)
     }
 
     static func shouldReprocessSavedTranscriptOnly(entry: HistoryEntry,
@@ -2106,8 +2119,8 @@ extension DictationController {
         )
     }
 
-    /// Dictation text stays on this Mac: the built-in model is chosen for the clean-up.
-    private var cleansUpOnDevice: Bool { LocalCleanupModel.isBuiltIn(llmSettings.model) }
+    /// Dictation text stays on this Mac: the built-in model does the clean-up.
+    private var cleansUpOnDevice: Bool { llmEnabled && LocalCleanupModel.isBuiltIn(llmSettings.model) }
 
     /// The built-in model has a prompt of its own; `llmSettings` then holds the user's instructions.
     private var systemPromptSent: String? {

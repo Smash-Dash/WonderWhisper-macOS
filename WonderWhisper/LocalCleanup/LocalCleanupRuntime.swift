@@ -155,7 +155,8 @@ actor LocalCleanupRuntime {
       loading = nil
       failure = nil
       engine = loaded
-      log.log("[LocalCleanup] loaded in \(((ContinuousClock.now - started) / .milliseconds(1)), format: .fixed(precision: 0)) ms")
+      let milliseconds = (ContinuousClock.now - started) / .milliseconds(1)
+      log.log("[LocalCleanup] loaded in \(milliseconds, format: .fixed(precision: 0)) ms")
       return loaded
     } catch {
       if current == generation {
