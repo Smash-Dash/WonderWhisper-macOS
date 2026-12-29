@@ -128,9 +128,9 @@ struct CommandLocalWriterTests {
     _ = try await writer.write(messages, settings: Self.settings) { _ in }
 
     #expect(server.requests.count == 1)
+    let request = try #require(server.requests.first)
     let body = try #require(
-      try JSONSerialization.jsonObject(with: try #require(server.requests.first).body)
-        as? [String: Any])
+      try JSONSerialization.jsonObject(with: request.body) as? [String: Any])
     let sent = try #require(body["messages"] as? [[String: String]])
     #expect(sent.map { $0["role"] } == ["system", "user", "assistant", "user"])
     let turns = sent.map { message in
