@@ -868,6 +868,10 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
 - 2026-12-29 (#250) Private clean-up: a model that is downloaded in Settings → Models cleans
   dictations up inside the app and follows the user's instructions. Nothing is sent anywhere, and
   any failure pastes the transcript. Command Mode keeps its own model.
+- 2026-12-29 (#254) With "Paste as rich text", numbered items keep the numbers they were given. When
+  a numbered list in the text is broken up or does not count up from 1, its numbered items are pasted
+  as ordinary lines (`InsertionService.hasBrokenUpNumbering`): editors number each list from 1, and
+  Quill ignores a `start`. Lists numbered from 1 without gaps stay real lists.
 - 2026-12-29 (#250) MLX moved from 0.31.6 to 0.33.1 (plus mlx-swift#537), which checks several
   guessed words in one step much faster. speech-swift asks for exactly mlx-swift-lm 3.31.4, so the
   part of it that runs Qwen3-ASR now lives in `Packages/QwenSpeech`, with its source commit, licence

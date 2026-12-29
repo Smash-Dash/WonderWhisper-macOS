@@ -69,6 +69,37 @@ struct PasteLineBreakTests {
     #expect(formatted == plain)
   }
 
+  @Test(arguments: [
+    "Steps:\n\n1. open it\n\n2. close it\n\n3. lock it\n\nDone now.",
+    "3. third\n4. fourth",
+    "1. open it\nWith a note.\n2. close it",
+    "1. one\n2. two\n4. four",
+    "1. one\r\n\r\n2. two"
+  ])
+  func brokenUpNumberedItemsPasteExactlyLikeCopy(_ text: String) {
+    #expect(InsertionService.pasteboardItem(for: text, formatted: true).data(forType: .html) == nil)
+    #expect(Self.pasted(text, into: "") == text)
+  }
+
+  @Test func brokenUpNumberedItemsKeepTheirNumbersBesideOtherFormatting() {
+    let text = Self.pasted("1. **open** it\n\n2. close it\n- detail\n3. lock it", into: "")
+    #expect(text.hasPrefix("1. open it\n\n2. close it\n"))
+    #expect(text.contains("•\tdetail"))
+    #expect(text.contains("\n3. lock it"))
+  }
+
+  @Test(arguments: [
+    "1. one\n2. two\n3. three", "1. one\r\n2. two",
+    "Morning:\n\n1. wake\n2. eat\n\nEvening:\n\n1. read\n2. sleep"
+  ])
+  func numberedListsThatCountUpFromOneStayLists(_ text: String) throws {
+    let item = InsertionService.pasteboardItem(for: text, formatted: true)
+    let html = try #require(item.data(forType: .html).flatMap { String(data: $0, encoding: .utf8) })
+    let items = text.components(separatedBy: .newlines).filter { $0.first?.isNumber == true }.count
+    #expect(html.components(separatedBy: "<li>").count - 1 == items)
+    #expect(html.contains("<ol"))
+  }
+
   private static func textView(
     _ text: String, formatted: Bool, existing: String = "", replacing: String? = nil
   ) -> NSTextView {
