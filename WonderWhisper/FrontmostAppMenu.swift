@@ -27,13 +27,13 @@ enum FrontmostAppMenu {
   /// `processIdentifier` names the app whose menu bar is used; nil means the frontmost app.
   static func pressEditMenuItem(
     in processIdentifier: pid_t? = nil, where isMatch: (AXUIElement) -> Bool
-  ) -> PasteAttempt {
-    guard LiveSystemAccess.isAllowed else { return .notSent }
+  ) -> InsertionTrace.Ending {
+    guard LiveSystemAccess.isAllowed else { return .failed }
     let owner = menuBarOwner(
       target: processIdentifier,
       frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier
     )
-    guard let owner, let menubar = menuBar(of: owner) else { return .notSent }
+    guard let owner, let menubar = menuBar(of: owner) else { return .notFound }
     let menus = children(of: menubar)
     let item: AXUIElement?
     if let index = editMenuIndex(inTitles: menus.map { title(of: $0) }),
@@ -42,13 +42,9 @@ enum FrontmostAppMenu {
     } else {
       item = findItem(in: menubar, where: isMatch)
     }
-    guard let item else { return .notSent }
+    guard let item else { return .notFound }
     let error = AXUIElementPerformAction(item, kAXPressAction as CFString)
-    guard error != .success else { return .sent }
-    let attempt = error == .failure && isDisabled(item) ? .notSent : PasteAttempt(error)
-    let line = "Menu item press failed error=\(error.rawValue) attempt=\(attempt)"
-    AppLog.insertion.error("\(line, privacy: .public)")
-    return attempt
+    return error == .success ? .ok : .error(Int(error.rawValue))
   }
 
   /// Which top-level menu is Edit, given the menu bar's titles in order.
@@ -78,14 +74,6 @@ enum FrontmostAppMenu {
     guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenObj) == .success
     else { return [] }
     return childrenObj as? [AXUIElement] ?? []
-  }
-
-  /// A disabled item does nothing when it is pressed.
-  private static func isDisabled(_ item: AXUIElement) -> Bool {
-    var enabled: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(item, kAXEnabledAttribute as CFString, &enabled) == .success
-    else { return false }
-    return (enabled as? Bool) == false
   }
 
   private static func title(of element: AXUIElement) -> String? {

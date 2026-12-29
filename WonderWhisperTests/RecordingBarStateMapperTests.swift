@@ -159,7 +159,7 @@ struct RecordingBarStateMapperTests {
   @Test func onlyAnIssuedPasteTicksDone() {
     let methods: [DictationPasteMethod] = [
       .firstResponder, .axValue, .axMenu, .appleScript, .cgEvent,
-      .none, .notTrusted, .qaGuard, .targetUnavailable, .unconfirmed
+      .none, .notTrusted, .qaGuard, .targetUnavailable
     ]
     for method in methods {
       // What the view model forwards for this method, as the controller reports it.
@@ -177,8 +177,6 @@ struct RecordingBarStateMapperTests {
         #expect(state == .error(message: "Target unavailable. Use Paste Last."), "\(method)")
       case .notTrusted:
         #expect(state == .error(message: "Allow Accessibility, then Paste Last."), "\(method)")
-      case .unconfirmed:
-        #expect(state == .error(message: "Not confirmed. If missing, use Paste Last."), "\(method)")
       case .none, .qaGuard:
         #expect(state == .hidden, "\(method)")
       }

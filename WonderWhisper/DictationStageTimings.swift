@@ -76,14 +76,12 @@ enum DictationPasteMethod: String, Sendable {
   /// The app that was frontmost when recording started had quit, refused activation or lost
   /// focus before the paste, so nothing was pasted anywhere else. The text stays in History.
   case targetUnavailable
-  /// The app was asked to paste and it is not known whether it did, so nothing else was tried.
-  case unconfirmed
 
-  /// Whether a paste was certainly sent to the target app. Only then does the dictation have a
+  /// Whether a paste was sent to the target app. Only then does the dictation have a
   /// paste-issued time.
   var issuedPaste: Bool {
     switch self {
-    case .none, .notTrusted, .qaGuard, .targetUnavailable, .unconfirmed: return false
+    case .none, .notTrusted, .qaGuard, .targetUnavailable: return false
     case .firstResponder, .axValue, .axMenu, .appleScript, .cgEvent: return true
     }
   }
@@ -95,7 +93,6 @@ enum DictationPasteMethod: String, Sendable {
     case .notTrusted: return "pasteUntrusted"
     case .qaGuard: return "pasteBlocked"
     case .targetUnavailable: return "pasteTargetUnavailable"
-    case .unconfirmed: return "pasteUnconfirmed"
     case .firstResponder, .axValue, .axMenu, .appleScript, .cgEvent: return "pasteIssued"
     }
   }
@@ -106,7 +103,6 @@ enum DictationPasteMethod: String, Sendable {
     switch self {
     case .targetUnavailable: return "Target unavailable. Use Paste Last."
     case .notTrusted: return "Allow Accessibility, then Paste Last."
-    case .unconfirmed: return "Not confirmed. If missing, use Paste Last."
     case .none, .qaGuard, .firstResponder, .axValue, .axMenu, .appleScript, .cgEvent: return nil
     }
   }

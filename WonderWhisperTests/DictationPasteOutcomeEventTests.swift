@@ -43,7 +43,6 @@ struct DictationPasteOutcomeEventTests {
     (DictationPasteMethod.targetUnavailable, "Target unavailable. Use Paste Last.",
      "pasteTargetUnavailable"),
     (.notTrusted, "Allow Accessibility, then Paste Last.", "pasteUntrusted"),
-    (.unconfirmed, "Not confirmed. If missing, use Paste Last.", "pasteUnconfirmed"),
   ])
   func aPasteThatWasNotSentShowsItsNoticeInsteadOfDone(
     _ method: DictationPasteMethod, _ notice: String, _ outcome: String
@@ -54,21 +53,6 @@ struct DictationPasteOutcomeEventTests {
     #expect(timings?.outcome == outcome)
     #expect(timings?.pasteMethod == method)
     #expect(timings?.pasteIssued == nil)
-  }
-
-  /// Not pasted again by itself, and not lost: Paste Last still has it.
-  @Test func anUnconfirmedPasteIsInsertedOnceAndKeptForPasteLast() async throws {
-    var script = Harness.Script()
-    script.transcript = "meet at the harbour"
-    script.pasteMethod = .unconfirmed
-    let harness = try await Harness.make(script, pace: .scripted(Harness.ScriptedClock()))
-    defer { harness.cleanUp() }
-
-    await harness.dictate()
-    #expect(harness.inserter.inserted == ["meet at the harbour "])
-
-    #expect(await harness.controller.pasteLast(savedText: { "meet at the harbour " }))
-    #expect(harness.inserter.inserted == ["meet at the harbour ", "meet at the harbour "])
   }
 
   /// The QA guard and an insertion that sent nothing are quiet: no tick and no notice.

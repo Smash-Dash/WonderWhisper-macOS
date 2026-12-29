@@ -25,17 +25,17 @@ final class InsertionService: DictationTextInserting {
     var useAXInsertion: Bool = false
     private static let syntheticPasteSuppressionDuration: TimeInterval = 0.35
     private let preparedClipboard = PreparedPasteboardSnapshot()
-    private let borrowedClipboard = BorrowedClipboard()
     private let pasteKeyCache = PasteKeyCodeCache()
     private let pasteScript = PasteAppleScript.shared
     private let targetGate: InsertionTargetGate
+    private(set) var trace = InsertionTrace()
     private var insertionCount = 0
     private var lastInsertion: TimeInterval?
 
     struct FocusedEditor {
         let pid: pid_t
         let isSettable: (CFString) -> Bool
-        let write: (CFString, String) -> PasteAttempt
+        let write: (CFString, String) -> Bool
     }
     private let focusedEditor: () -> FocusedEditor?
 
@@ -64,27 +64,34 @@ final class InsertionService: DictationTextInserting {
     @discardableResult
     func insert(_ text: String, targetProcessIdentifier: pid_t? = nil) -> DictationPasteMethod {
         guard LiveSystemAccess.isAllowed else { return .qaGuard }
-        let method = insertOnce(text, targetProcessIdentifier: targetProcessIdentifier)
-        logInsertion(method)
+        trace = InsertionTrace()
+        let method = insertText(text, targetProcessIdentifier: targetProcessIdentifier)
+        logTrace(result: method)
         return method
     }
 
-    /// One line for each insertion, without anything about the text. A text that was inserted twice
-    /// shows as two of them close together, or as a second running copy of the app.
-    private func logInsertion(_ method: DictationPasteMethod) {
+    private func logTrace(result: DictationPasteMethod) {
         let now = DictationClock.now()
-        let sinceLast = lastInsertion.map { "\(Int((now - $0) * 1_000))" } ?? "-"
-        lastInsertion = now
         insertionCount += 1
         let copies = Bundle.main.bundleIdentifier.map {
             NSRunningApplication.runningApplications(withBundleIdentifier: $0).count
         } ?? 0
-        let line = "[Insertion] number=\(insertionCount) method=\(method.rawValue) "
-            + "sinceLastMs=\(sinceLast) runningCopies=\(copies)"
+        let line = trace.line(
+            number: insertionCount, result: result, sinceLast: lastInsertion.map { now - $0 }, copies: copies
+        )
+        lastInsertion = now
         AppLog.insertion.log("\(line, privacy: .public)")
     }
 
-    private func insertOnce(_ text: String, targetProcessIdentifier: pid_t?) -> DictationPasteMethod {
+    /// Notes a way of inserting for the log line; whether it worked is all the caller gets.
+    private func tried(_ method: DictationPasteMethod, _ attempt: () -> InsertionTrace.Ending) -> Bool {
+        let start = DictationClock.now()
+        let ending = attempt()
+        trace.add(method, ending, seconds: DictationClock.now() - start)
+        return ending == .ok
+    }
+
+    private func insertText(_ text: String, targetProcessIdentifier: pid_t?) -> DictationPasteMethod {
         let initialFront = NSWorkspace.shared.frontmostApplication
         AppLog.insertion.log("Insertion start targetPid=\(targetProcessIdentifier ?? -1, privacy: .public) frontmost=\(initialFront?.bundleIdentifier ?? "?", privacy: .public) textChars=\(text.count, privacy: .public)")
         // With a target, paste only while that exact app is frontmost (before and after any
@@ -114,7 +121,7 @@ final class InsertionService: DictationTextInserting {
         if targetProcessIdentifier == nil,
            let bundleID = Bundle.main.bundleIdentifier,
            NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID,
-           insertIntoFirstResponder(text) {
+           tried(.firstResponder, { insertIntoFirstResponder(text) ? .ok : .failed }) {
             AppLog.dictation.log("Insertion: inserted into WonderWhisper first responder")
             return .firstResponder
         }
@@ -142,68 +149,59 @@ final class InsertionService: DictationTextInserting {
         guard let editor = focusedEditor(), target == nil || target == editor.pid,
               editor.isSettable(attribute) else { return fallback() }
         guard isOnTarget() else { return .targetUnavailable }
-        switch editor.write(attribute, text) {
-        case .sent: return .axValue
-        case .unconfirmed: return .unconfirmed
-        case .notSent: return fallback()
-        }
+        let written = tried(.axValue) { editor.write(attribute, text) ? .ok : .failed }
+        return written ? .axValue : fallback()
     }
 
     private func paste(_ text: String, targetProcessIdentifier: pid_t?, isOnTarget: @escaping () -> Bool) -> DictationPasteMethod {
         // Fallback: write to pasteboard (optionally as rich text) + Command-V with clipboard restore
         let pb = NSPasteboard.general
         var snapshot: PasteboardSnapshot?
-        var borrowed: Int?
+        var ourChange = pb.changeCount
 
         // Paste strategy selection:
         // - Prefer AppleScript for known-problematic apps (Slack/Electron/Chromium/UpNote)
         // - Otherwise try AX menu Paste first
-        // - Fall back to synthesized Command+V when both certainly sent nothing
+        // - Always fall back to synthesized Command+V if the chosen method fails
         let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?"
         let preferAppleScript = prefersAppleScript(for: frontBundle)
         // Each step logs its own success, as the primary (first-tried) or fallback method.
         let appleScriptStep = PasteSequence.Step(method: .appleScript) { [self] in
-            let attempt = pasteUsingAppleScript()
-            guard attempt == .sent else { return attempt }
+            guard tried(.appleScript, pasteUsingAppleScript) else { return false }
             AppLog.dictation.log("\(preferAppleScript ? "Insertion: AppleScript paste succeeded" : "Insertion: AppleScript paste succeeded after AX failed", privacy: .public)")
-            return .sent
+            return true
         }
         // With a target, the Paste menu item is looked up in that app, not whatever is in front.
         let axStep = PasteSequence.Step(method: .axMenu) { [self] in
-            let attempt = axPressPasteInApp(processIdentifier: targetProcessIdentifier)
-            guard attempt == .sent else { return attempt }
+            let pressed = tried(.axMenu) { axPressPasteInApp(processIdentifier: targetProcessIdentifier) }
+            guard pressed else { return false }
             AppLog.dictation.log("\(preferAppleScript ? "Insertion: AX menu paste succeeded after AppleScript failed" : "Insertion: AX menu paste succeeded", privacy: .public)")
-            return .sent
+            return true
         }
         let sequence = PasteSequence(
             isOnTarget: isOnTarget,
-            snapshotClipboard: { [preparedClipboard, borrowedClipboard] in
-                if let original = borrowedClipboard.original(on: pb) {
-                    preparedClipboard.discard()
-                    snapshot = original
-                    AppLog.insertion.log("Insertion clipboard snapshot kept from the last paste")
-                    return
-                }
+            snapshotClipboard: { [preparedClipboard = self.preparedClipboard] in
                 // The complete clipboard, to put back afterwards: the one read while recording
                 // when the clipboard has not changed since, otherwise read now.
                 let (taken, wasPrepared) = preparedClipboard.take(for: pb)
                 snapshot = taken
                 AppLog.insertion.log("Insertion clipboard snapshot prepared=\(wasPrepared, privacy: .public)")
             },
-            writeClipboard: { [borrowedClipboard] in
+            writeClipboard: {
                 pb.clearContents()
                 pb.writeObjects([Self.pasteboardItem(
                     for: text, formatted: AppConfig.defaults.bool(forKey: "insertion.pasteFormatted")
                 )])
-                borrowed = snapshot.map { borrowedClipboard.borrow($0, for: text, on: pb) }
-                AppLog.insertion.log("Insertion pasteboard prepared changeCount=\(pb.changeCount, privacy: .public) frontBundle=\(frontBundle, privacy: .public)")
+                ourChange = pb.changeCount
+                AppLog.insertion.log("Insertion pasteboard prepared changeCount=\(ourChange, privacy: .public) frontBundle=\(frontBundle, privacy: .public)")
             },
-            restoreClipboard: { [borrowedClipboard] in
-                if let borrowed { borrowedClipboard.giveBack(borrowed, to: pb) }
+            restoreClipboard: { [weak self] in
+                guard let snapshot else { return }
+                self?.restorePasteboard(snapshot, ifChangeCountEquals: ourChange, orContentMatches: text)
             },
             steps: preferAppleScript ? [appleScriptStep, axStep] : [axStep, appleScriptStep],
             commandV: { [self] in
-                let sent = synthesizeCmdV()
+                let sent = tried(.cgEvent) { synthesizeCmdV() ? .ok : .notTrusted }
                 let allFailedLog = preferAppleScript
                     ? "Insertion: AppleScript and AX paste failed; synthesized Cmd+V"
                     : "Insertion: AX and AppleScript paste failed; synthesized Cmd+V"
@@ -212,12 +210,12 @@ final class InsertionService: DictationTextInserting {
             }
         )
         let (used, clipboardWritten) = sequence.run()
-        if clipboardWritten, let borrowed {
+        if clipboardWritten, let snapshot {
             let fast = AppConfig.defaults.bool(forKey: "insertion.fastMode")
-            // An app that did not answer in time may read the clipboard late.
-            let delay: TimeInterval = used == .unconfirmed ? 5 : fast ? 0.12 : 0.45
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [borrowedClipboard] in
-                borrowedClipboard.giveBack(borrowed, to: pb)
+            let delay: TimeInterval = fast ? 0.12 : 0.45
+            let change = ourChange
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.restorePasteboard(snapshot, ifChangeCountEquals: change, orContentMatches: text)
             }
         }
         return used
@@ -268,15 +266,16 @@ final class InsertionService: DictationTextInserting {
         return bundleID.lowercased().contains("electron")
     }
 
-    private func pasteUsingAppleScript() -> PasteAttempt {
+    private func pasteUsingAppleScript() -> InsertionTrace.Ending {
         // A declined Automation permission fails every time, so the next method runs at once.
         guard !pasteScript.isAutomationDenied else {
             AppLog.insertion.log("AppleScript paste skipped: Automation for System Events was declined")
-            return .notSent
+            return .declined
         }
         suppressSyntheticPasteHotkeys()
         // Requires Automation (Apple Events) permission to control System Events
-        return pasteScript.paste()
+        var error = 0
+        return pasteScript.paste { error = $0 } ? .ok : .error(error)
     }
 
     private func insertIntoFirstResponder(_ text: String) -> Bool {
@@ -317,8 +316,10 @@ final class InsertionService: DictationTextInserting {
             return AXUIElementIsAttributeSettable(axElement, attribute, &settable) == .success && settable.boolValue
         }, write: { attribute, text in
             let error = AXUIElementSetAttributeValue(axElement, attribute, text as CFString)
-            AppLog.insertion.log("Insertion: Accessibility write error=\(error.rawValue, privacy: .public)")
-            return PasteAttempt(error)
+            if error != .success {
+                AppLog.insertion.error("Accessibility write failed error=\(error.rawValue, privacy: .public)")
+            }
+            return error == .success
         })
     }
 
@@ -438,7 +439,7 @@ final class InsertionService: DictationTextInserting {
     }
 
     /// Presses Paste in the menu bar of `processIdentifier`, or of the frontmost app when nil.
-    private func axPressPasteInApp(processIdentifier: pid_t?) -> PasteAttempt {
+    private func axPressPasteInApp(processIdentifier: pid_t?) -> InsertionTrace.Ending {
         // Requires Accessibility permission; works under sandbox
         FrontmostAppMenu.pressEditMenuItem(in: processIdentifier) { item in
             // Looks like Paste: by title or by its Cmd+V shortcut
@@ -603,5 +604,20 @@ final class InsertionService: DictationTextInserting {
             )
         }
         return escaped
+    }
+
+    // MARK: - Clipboard restore
+    private func restorePasteboard(_ snapshot: PasteboardSnapshot, ifChangeCountEquals changeCount: Int, orContentMatches text: String) {
+        let pb = NSPasteboard.general
+        // Do not clobber user clipboard if they copied something else since
+        // If change count changed, check if the content is still effectively what we pasted.
+        // This handles cases where clipboard managers or system events bump the count without content change.
+        if pb.changeCount != changeCount {
+             let current = pb.string(forType: .string)
+             if current != text {
+                 return
+             }
+        }
+        snapshot.restore(to: pb)
     }
 }

@@ -97,14 +97,9 @@ release tail records `releaseTailMs` itself before it logs `outcome=cancelled`; 
 interrupted writes its tail only while its own session is still the current one
 (`sessionEpoch`), never into a newer session.
 
-A dictation is inserted at most once. Each way of inserting returns a `PasteAttempt`, and the next
-way runs only after `notSent`: the app certainly got nothing. A time-out or an unclear error is
-`unconfirmed`, because a slow app still pastes. Then nothing more is sent (`outcome=pasteUnconfirmed`),
-the bar shows a notice, Paste Last has the text, and Command Mode looks for its draft in the field.
-Never turn an unclear answer into another paste. `BorrowedClipboard` holds the user's
-clipboard until it is given back (0.45 s, 5 s after `unconfirmed`), so a second paste in that time
-never takes the first dictation for the user's own copy. Each insertion logs one `[Insertion]` line without
-anything about the text: its number, method, time since the last one and the running copies of the app.
+Each insertion logs one `[Insertion]` line (`InsertionTrace`, issue #261): its number, the result, every
+way that was tried in order with its ending and time, the time since the last insertion and the
+running copies of the app. `InsertionTrace` takes no strings: never add text, titles or app names.
 
 Each chat request (`OpenRouterHTTPClient.postChat` and `streamChat`) also logs one `[LLMNet]` line
 (`OpenRouterRequestMetrics`, from `URLSessionTaskMetrics` through a per-task delegate that only
@@ -893,8 +888,8 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
-- 2026-12-29 (#261) A dictation is no longer pasted again another way when the app did not answer in
-  time (`PasteAttempt`): it may have pasted already. The bar says the paste is not confirmed.
+- 2026-12-29 (#261) One `[Insertion]` log line per insertion shows which ways of pasting were tried and
+  how each ended, so a double paste can be traced. How the app pastes has not changed.
 - 2026-12-29 (#250) Private clean-up has no prompt of its own any more. The model inside the app gets
   the same Header, Rules, Footer and message as every other model (`OpenRouterLLMProvider.messages`),
   also in Reprocess and Beeper, and its answer is read the same way. The checks of the answer stay.

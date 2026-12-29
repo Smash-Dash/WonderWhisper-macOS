@@ -15,13 +15,6 @@ import CoreServices
 final class PasteAppleScript: @unchecked Sendable {
   /// `errAEEventNotPermitted`: Automation for the target app was declined.
   static let automationDeniedError = -1743
-  /// Errors that say the keystroke was never made: Automation or Accessibility is not allowed,
-  /// System Events is not running or did not take the event, or the script did not compile.
-  /// After any other, a time-out above all, the app may have got it.
-  private static let notSentErrors: Set<Int> = [
-    automationDeniedError, -1744, -600, -1708, -1719, -10810, -10827, -25211, 1002
-  ]
-  private static let scriptErrors = -2799 ... -2700
   /// How long a denial is trusted without a fresh answer from macOS.
   static let defaultDenialLifetime: TimeInterval = 300
   static let source = """
@@ -83,19 +76,19 @@ final class PasteAppleScript: @unchecked Sendable {
     }
   }
 
-  /// Sends Command-V through System Events, unless that was denied.
-  func paste() -> PasteAttempt {
-    guard !isAutomationDenied else { return .notSent }
+  /// Sends Command-V through System Events. False when it failed or was skipped as denied.
+  func paste(onError: (Int) -> Void = { _ in }) -> Bool {
+    guard !isAutomationDenied else { return false }
     guard let errorNumber = run() else {
       lock.withLock { deniedAt = nil }
-      return .sent
+      return true
     }
+    onError(errorNumber)
     if errorNumber == Self.automationDeniedError {
       let time = now()
       lock.withLock { deniedAt = time }
     }
-    return Self.notSentErrors.contains(errorNumber) || Self.scriptErrors.contains(errorNumber)
-      ? .notSent : .unconfirmed
+    return false
   }
 
   /// Gets ready for a paste while the user is still talking, sending nothing to System Events:
@@ -181,7 +174,7 @@ final class PasteAppleScript: @unchecked Sendable {
     }
 
     func run() -> Int? {
-      guard LiveSystemAccess.isAllowed else { return PasteAppleScript.automationDeniedError }
+      guard LiveSystemAccess.isAllowed else { return 0 }
       compileIfNeeded()
       // A script that would not compile is run from source, as before, to report its error.
       guard let script = script ?? NSAppleScript(source: PasteAppleScript.source) else { return 0 }
