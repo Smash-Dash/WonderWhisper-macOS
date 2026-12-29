@@ -432,6 +432,7 @@ final class HermesResponseWindowController: NSObject, NSWindowDelegate {
       guard let self, event.keyCode == HermesEscapeResolver.escapeKeyCode else { return event }
       return self.handleEscape() ? nil : event
     }
+    guard LiveSystemAccess.isAllowed else { return }
     let eventTap = HermesEscapeEventTap()
     eventTap.onEscape = { [weak self] in
       self?.handleEscape() ?? false
