@@ -1852,7 +1852,7 @@ final class DictationViewModel {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let template = SimplePromptTemplate(
-            name: trimmed,
+            name: freeTemplateName(trimmed),
             header: header,
             rules: rules,
             footer: footer
@@ -1870,7 +1870,7 @@ final class DictationViewModel {
         var template = customDictationPromptTemplates[index]
         // Another edit leaves a header alone that was changed on the page since.
         let headerChanged = template.header != header
-        template.name = trimmed
+        if template.name != trimmed { template.name = freeTemplateName(trimmed, for: id) }
         template.header = header
         template.rules = rules
         template.footer = footer
@@ -1879,6 +1879,18 @@ final class DictationViewModel {
         if selectedDictationPromptTemplateID == id {
             useDictationPrompt(of: template, withHeader: headerChanged)
         }
+    }
+
+    /// `name`, with a number when another template has it. An earlier version on another Mac keeps only
+    /// the first template of a name.
+    private func freeTemplateName(_ name: String, for id: UUID? = nil) -> String {
+        let taken = Set(dictationPromptTemplates.filter { $0.id != id }.map { $0.name.lowercased() })
+        var (candidate, number) = (name, 2)
+        while taken.contains(candidate.lowercased()) {
+            candidate = "\(name) \(number)"
+            number += 1
+        }
+        return candidate
     }
 
     func deleteDictationPromptTemplate(id: UUID) {

@@ -11,13 +11,11 @@ enum SimplePromptTemplateStore {
     }
     let headers = defaults.data(forKey: SimpleDefaultsKey.dictationPromptTemplateHeaders)
       .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
-    var seen: Set<String> = []
-    return decoded.compactMap { template in
+    // None is left out, whatever its name: the next save writes this list and would delete it.
+    return decoded.map { template in
       let trimmed = template.name.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted else { return nil }
-
       var sanitized = template
-      sanitized.name = trimmed
+      sanitized.name = trimmed.isEmpty ? "Untitled" : trimmed
       sanitized.header = headers[template.id.uuidString]
       sanitized.source = .custom
       return sanitized

@@ -900,6 +900,9 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   earlier version, which rewrites the template list without it, cannot delete it through sync. A
   template without a header leaves the one in use. A new field of a template needs the same care.
   The Save Template sheet saves what is typed in it.
+- 2026-12-29 (#269) Templates with the same name are all read, and one without a name is "Untitled".
+  Before, only the first was, and the next edit deleted the others. A taken name gets a number when it
+  is saved.
 - 2026-12-29 (#254) With "Paste as rich text", numbered items keep the numbers they were given. When
   a numbered list in the text is broken up or does not count up from 1, its numbered items are pasted
   as ordinary lines (`InsertionService.hasBrokenUpNumbering`): editors number each list from 1, and

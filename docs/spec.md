@@ -207,6 +207,8 @@ engine menu). Issue #23.
 - Choosing a template replaces all three. The built-in templates and those saved before templates had
   a Header hold none: they leave the one in use as it is. The sheet says so and offers "Use Current
   Header".
+- No template is left out because of its name. One that is saved or renamed to a name that is taken
+  gets a number ("Letters 2").
 - A Header that was emptied in a template stays empty, and the default one is sent.
 
 ### Spoken formatting commands
