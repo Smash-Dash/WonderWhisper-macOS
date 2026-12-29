@@ -20,6 +20,8 @@ Everything here is a file of that commit under its own path, with these changes:
 - **`AudioPreprocessing.swift`:** removed `MelFeatures`, `extractFeaturesRaw` and `processRaw`.
 - **`Qwen3ASR+Memory.swift`:** the class no longer names the `ModelMemoryManageable` protocol, whose
   file is left out.
+- **`HuggingFaceDownloader.swift` and `HuggingFaceRepoManifest.swift`:** two log lines no longer show
+  the model folder's path, which has the user's name in it.
 - **`Package.swift`:** written new. It pins MLX to the commit of
   [mlx-swift#537](https://github.com/ml-explore/mlx-swift/pull/537), two changes after 0.33.1.
   0.33.1 itself runs MLX's debug-only checks in Release builds, which made Qwen speech 30% slower.

@@ -269,7 +269,7 @@ extension HuggingFaceDownloader {
         do {
             try fm.removeItem(at: candidate)
             AudioLog.download.notice(
-                "Removed redundant \(consolidatedWeightsName, privacy: .public) from \(directory.path, privacy: .public): its tensors are all supplied by the indexed shards")
+                "Removed redundant \(consolidatedWeightsName, privacy: .public) from \(directory.path, privacy: .private): its tensors are all supplied by the indexed shards")
         } catch {
             AudioLog.download.debug("Could not remove \(candidate.path): \(error)")
         }

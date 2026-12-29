@@ -192,7 +192,7 @@ public enum HuggingFaceDownloader {
                   cachedBundleSatisfies(globs: globs, in: directory)
             else { throw error }
             AudioLog.download.warning(
-                "\(modelId, privacy: .public): Hub unreachable, using the complete cache in \(directory.path, privacy: .public)")
+                "\(modelId, privacy: .public): Hub unreachable, using the complete cache in \(directory.path, privacy: .private)")
             progressHandler?(1.0)
             return
         }
