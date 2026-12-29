@@ -55,8 +55,8 @@ struct LocalCleanupStatusRow: View {
     if isChosen, syncsHistory {
       StatusBadge(
         .warning,
-        "History sync is on: the text of your dictations is copied to your iCloud. Turn off \"Sync "
-          + "history and meetings\" in Settings → General to keep it on this Mac.")
+        "Sync history and meetings (Settings → General) copies your dictations, their prompts and any "
+          + "selected or other text read with them to your iCloud.")
     }
   }
 

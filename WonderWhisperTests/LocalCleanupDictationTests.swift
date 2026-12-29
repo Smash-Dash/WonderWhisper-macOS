@@ -124,6 +124,16 @@ struct LocalCleanupDictationTests {
     #expect(harness.chat.requestBodies.isEmpty)
   }
 
+  /// The view model must be let go of on the main actor too.
+  @MainActor private static func beeperConfiguration(
+    isPrivate: Bool, isCleanupOn: Bool = true
+  ) -> DictationConfiguration {
+    let vm = CommandLLMSettingsTests.viewModel(
+      dictationModel: isPrivate ? LocalCleanupModel.gemma.settingID : AppConfig.defaultLLMModel)
+    vm.llmEnabled = isCleanupOn
+    return vm.beeperConfiguration(using: nil)
+  }
+
   /// Qwen fails in a language no Parakeet model has. Its last resort is a cloud engine, which
   /// private clean-up rules out for the recording as well.
   /// With clean-up switched off nothing is private, whichever model is still selected.
@@ -157,12 +167,7 @@ struct LocalCleanupDictationTests {
     await controller.updateScreenContextEnabled(false)
     var beeper: DictationConfiguration?
     if isBeeper {
-      let vm = await CommandLLMSettingsTests.viewModel(
-        dictationModel: isChosen ? LocalCleanupModel.gemma.settingID : AppConfig.defaultLLMModel)
-      let made = await MainActor.run {
-        vm.llmEnabled = isCleanupOn
-        return vm.beeperConfiguration(using: nil)
-      }
+      let made = await Self.beeperConfiguration(isPrivate: isChosen, isCleanupOn: isCleanupOn)
       #expect(!made.llmEnabled && made.isTranscriptionOnly)
       beeper = made
       beeper?.transcriber = FailingQwen()
@@ -177,6 +182,33 @@ struct LocalCleanupDictationTests {
       #expect(await controller.currentState()
         == .error(QwenFallbackError.keptOnThisMac.localizedDescription))
     }
+  }
+
+  /// With no cloud engine to help, a private Beeper recording must not be lost with its transcript.
+  @Test(arguments: [true, false])
+  func aPrivateBeeperRecordingThatFailsIsInHistory(isPrivate: Bool) async throws {
+    var script = Harness.Script()
+    script.keepsHistory = true
+    let harness = try await Harness.make(script)
+    defer { harness.cleanUp() }
+    harness.transcriber.setReply(nil)
+    var beeper = await Self.beeperConfiguration(isPrivate: isPrivate)
+    beeper.transcriber = harness.transcriber
+    await harness.controller.toggle(userPrompt: "", configuration: beeper)
+    let error = await #expect(throws: (any Error).self) {
+      try await harness.controller.finishTranscriptionOnly()
+    }
+    guard isPrivate else {
+      #expect(!(error is UntranscribedRecordingError))
+      return
+    }
+    let untranscribed = try #require(error as? UntranscribedRecordingError)
+    let saved = try #require(untranscribed.historyEntry)
+    #expect(await harness.history?.hasRecording(ofSaved: saved) == true)
+    #expect(await harness.newestHistoryEntry()?.captureOutcome == .transcriptionFailed)
+    #expect(!untranscribed.reason.isEmpty)
+    #expect(untranscribed.beeperStatus(isInHistory: true).contains("Reprocess in History"))
+    #expect(!untranscribed.beeperStatus(isInHistory: false).contains("Reprocess"))
   }
 
   /// Anything else in the app that is handed this model has nowhere to send its text.
