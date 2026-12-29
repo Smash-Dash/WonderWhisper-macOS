@@ -159,6 +159,18 @@ struct LocalCleanupRequestTests {
     #expect(try request("it costs twenty dollars", instructions: "Prefer symbols (%, &, £).")
       .checked("It costs £20.") == "It costs $20.")
     #expect(try request("ten dollars or eight pounds").checked("$10 or £8.") == "$10 or £8.")
+    // None was said: the number stays, the sign goes, also at 200 words that are otherwise right.
+    #expect(try request("we have spent four thousand two hundred out of six thousand")
+      .checked("We have spent £4,200 out of £6,000.") == "We have spent 4,200 out of 6,000.")
+    #expect(try request("the rent is nine hundred a month", instructions: "Write prices in $.")
+      .checked("The rent is $900 a month.") == "The rent is $900 a month.")
+    // Other languages have their own words, and one we do not know is not dropped.
+    #expect(try request("la cena de anoche costó veinte dólares por persona")
+      .checked("La cena de anoche costó $20 por persona.") == "La cena de anoche costó $20 por persona.")
+    #expect(throws: LocalCleanupError.doubtful(.currency)) {
+      try request("la cena de anoche costó veinte pavos por persona")
+        .checked("La cena de anoche costó €20 por persona.")
+    }
   }
 
   // MARK: - Answers that are not pasted
@@ -166,7 +178,7 @@ struct LocalCleanupRequestTests {
   @Test(arguments: [
     ("meet me at quarter to six by the gate", "Meet me at 6:15 by the gate.", .time),
     ("we need forty chairs for the hall", "We need 14 chairs for the hall.", .number),
-    ("the rent is nine hundred a month", "The rent is $900 a month.", .currency),
+    ("de huur van de woning is negenhonderd per maand", "De huur van de woning is $900 per maand.", .currency),
     ("send the letter to the bank please", "Send the letter to [bank name], please.", .placeholder),
     ("where is the key to the shed", "The key is in the shed.", .question),
     ("the train was late so I walked home along the river", "Artificial intelligence transforms modern business.", .newWords),

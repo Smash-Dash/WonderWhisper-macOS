@@ -115,7 +115,16 @@ struct LocalCleanupE2ETests {
     for part in spoken.expected { #expect(text.lowercased().contains(part)) }
     for part in spoken.unwanted { #expect(!text.lowercased().contains(part)) }
     #expect(await cloud.requests.isEmpty)
+    let loaded = LocalCleanupSelfTest.memory().now
     await runtime.unload()
+    // macOS counts freed memory out a few seconds late.
+    var left = loaded
+    for _ in 0..<100 where left > loaded - 2_500 {
+      try await Task.sleep(for: .milliseconds(100))
+      left = LocalCleanupSelfTest.memory().now
+    }
+    print("CLEANUP_MEMORY loaded=\(loaded) MB, after unloading=\(left) MB")
+    #expect(left < loaded - 2_500)
     await qwen.resetForReload(reason: "speech E2E complete")
   }
 }

@@ -96,7 +96,8 @@ enum LocalCleanupSelfTest {
     return answer
   }
 
-  private static func memory() -> (now: Int, peak: Int) {
+  /// Megabytes of this process.
+  static func memory() -> (now: Int, peak: Int) {
     var info = rusage_info_v4()
     let result = withUnsafeMutablePointer(to: &info) {
       $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {

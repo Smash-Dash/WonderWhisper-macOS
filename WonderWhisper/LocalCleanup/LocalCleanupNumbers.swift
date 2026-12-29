@@ -233,18 +233,27 @@ enum LocalCleanupNumbers {
   static let currencies = [
     Currency(
       symbol: "$", singular: "dollar", plural: "dollars",
-      said: LocalCleanupPattern(#"\b(?:dollars?|cents?|bucks?)\b"#)),
+      said: LocalCleanupPattern(
+        #"\b(?:dollars?|cents?|bucks?|dollar[oi]|d[oó]lar(?:es)?)\b|美元|ドル|डॉलर"#)),
     Currency(
       symbol: "£", singular: "pound", plural: "pounds",
-      said: LocalCleanupPattern(#"\b(?:pounds?|quid|pence)\b"#)),
+      said: LocalCleanupPattern(
+        #"\b(?:pounds?|quid|pence|pfund|pond|sterling|sterlin[ae]|libras?)\b|英镑|ポンド|पाउंड"#)),
     Currency(
-      symbol: "€", singular: "euro", plural: "euros", said: LocalCleanupPattern(#"\beuros?\b"#))
+      symbol: "€", singular: "euro", plural: "euros", said: LocalCleanupPattern(#"\beuros?\b|欧元|ユーロ|यूरो"#))
   ]
 
-  /// Puts back the one currency that was said where the answer has another. Nothing changes when
-  /// the user's instructions ask for that other currency.
+  /// Puts back the one currency that was said where the answer has another, and takes the sign off
+  /// an amount when none was said in English, where every word for one is known. Nothing changes
+  /// when the user's instructions ask for the currency of the answer.
   static func keepingCurrency(of said: String, instructions: String, in answer: String) -> String {
     let spoken = currencies.filter { $0.isNamed(in: said) }
+    if spoken.isEmpty {
+      guard LocalCleanupLanguage.detected(in: said) == nil else { return answer }
+      return currencies.filter { !$0.isAsked(for: instructions) }.reduce(answer) { answer, currency in
+        LocalCleanupPattern("\\\(currency.symbol)(?=\\d)").replacing(in: answer) { _ in "" }
+      }
+    }
     guard let right = spoken.first, spoken.count == 1 else { return answer }
     return currencies.reduce(answer) { answer, wrong in
       guard wrong != right, wrong.isNamed(in: answer), !wrong.isAsked(for: instructions) else {

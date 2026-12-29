@@ -149,8 +149,8 @@ engine menu). Issue #23.
   vocabulary, the screen terms, the app's name and up to 300 characters before the cursor, and not
   the selected or copied text.
 - A dictation in another language stays in it, unless the user's instructions ask for another one.
-- Code writes spoken times as digits before the model, puts back the currency that was said, and
-  refuses an answer with, for example, a number nobody said, mostly new words, or much less text
+- Code writes spoken times as digits before the model, puts back the currency that was said (or
+  takes the sign off an amount said without one), and refuses an answer with, for example, a number nobody said, mostly new words, or much less text
   than the dictation. These checks catch some wrong answers, not all.
 - The cleanup timeout limits the wait for the first word, loading included.
 - The model loads when a recording starts, about 4 GB, and leaves memory after the "Keep model in
