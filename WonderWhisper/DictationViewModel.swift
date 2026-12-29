@@ -1836,8 +1836,12 @@ final class DictationViewModel {
     func applyDictationPromptTemplate(id: UUID) {
         guard let template = dictationPromptTemplates.first(where: { $0.id == id }) else { return }
         selectedDictationPromptTemplateID = id
+        useDictationPrompt(of: template, withHeader: true)
+    }
+
+    private func useDictationPrompt(of template: SimplePromptTemplate, withHeader: Bool) {
         editSimple(for: .dictation) {
-            if let header = template.header { $0.header = header }
+            if withHeader, let header = template.header { $0.header = header }
             $0.rules = SimpleModeDefaults.rules(chosenFrom: template)
             $0.footer = template.footer
         }
@@ -1864,6 +1868,8 @@ final class DictationViewModel {
         guard !trimmed.isEmpty,
               let index = customDictationPromptTemplates.firstIndex(where: { $0.id == id }) else { return }
         var template = customDictationPromptTemplates[index]
+        // Another edit leaves a header alone that was changed on the page since.
+        let headerChanged = template.header != header
         template.name = trimmed
         template.header = header
         template.rules = rules
@@ -1871,7 +1877,7 @@ final class DictationViewModel {
         customDictationPromptTemplates[index] = template
 
         if selectedDictationPromptTemplateID == id {
-            applyDictationPromptTemplate(id: id)
+            useDictationPrompt(of: template, withHeader: headerChanged)
         }
     }
 

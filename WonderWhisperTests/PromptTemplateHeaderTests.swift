@@ -176,6 +176,13 @@ struct PromptTemplateHeaderTests {
       )
       #expect(vm.customDictationPromptTemplates.first?.header == "One, edited")
       #expect(vm.simpleDictation.header == "One, edited")
+
+      // Renamed after the header was changed on the page.
+      vm.updateDictationHeader("Changed on the page")
+      vm.updateDictationPromptTemplate(
+        id: used.id, name: "Renamed", header: "One, edited", rules: "- One", footer: "End"
+      )
+      #expect(vm.simpleDictation.header == "Changed on the page")
     }
   }
 }
