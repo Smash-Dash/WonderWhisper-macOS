@@ -433,6 +433,12 @@ Tailscale Serve, set up by the user; public access is Tailscale Funnel, which th
 `Authorization: Bearer <token>` on every request (Keychain item `MCP_SERVER_TOKEN`, never in
 defaults or logs), checks `Host`/`Origin`, and reads meeting folders directly without writing. Never route it through `MeetingSessionStore.loadAll()`
 (it rewrites live meetings as interrupted). Authentication sits behind `MCPAuthenticating`.
+`MCPTailscaleAddress` is the hostname field with its optional port: the name is accepted on that
+port only, and on 443 besides only for a Funnel request while public access is on. Start every
+`tailscale` command with `MCPSystemProcessRunner.environment`: without `TAILSCALE_BE_CLI` the Mac
+app's binary opens as the GUI. Never read an answer that isn't understood as "not connected" or
+"no route" (`MCPFunnelState.unavailable`). Tests use `FakeTailscale` or `ScriptedTailscaleApp`; never
+run a `tailscale` command that changes anything.
 
 ### Microphone Selection
 The app includes persistent microphone priority ordering in **Settings → Audio**. Users can choose
@@ -867,6 +873,10 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-29 (#258) MCP: the Tailscale hostname can have a port (`my-mac.tail1234.ts.net:9443`), and
+  is accepted on exactly that port. The binary inside Tailscale's Mac app is run as the command line
+  (`TAILSCALE_BE_CLI=1`), so Tailscale is found. Answers that can't be read are called unexpected,
+  any use of port 443 is noticed, and public access isn't offered while 443 is taken.
 - 2026-12-29 (#250) Private clean-up: a model that is downloaded in Settings → Models cleans
   dictations up inside the app and follows the user's instructions. No clean-up request leaves the
   Mac, and any failure pastes the transcript. Its recordings never go to Groq, Beeper's included
