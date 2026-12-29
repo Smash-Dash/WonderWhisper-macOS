@@ -25,6 +25,7 @@ final class InsertionService: DictationTextInserting {
     var useAXInsertion: Bool = false
     private static let syntheticPasteSuppressionDuration: TimeInterval = 0.35
     private let preparedClipboard = PreparedPasteboardSnapshot()
+    private let borrowedClipboard = BorrowedClipboard()
     private let pasteKeyCache = PasteKeyCodeCache()
     private let pasteScript = PasteAppleScript.shared
     private let targetGate: InsertionTargetGate
@@ -152,7 +153,7 @@ final class InsertionService: DictationTextInserting {
         // Fallback: write to pasteboard (optionally as rich text) + Command-V with clipboard restore
         let pb = NSPasteboard.general
         var snapshot: PasteboardSnapshot?
-        var ourChange = pb.changeCount
+        var borrowed: Int?
 
         // Paste strategy selection:
         // - Prefer AppleScript for known-problematic apps (Slack/Electron/Chromium/UpNote)
@@ -176,24 +177,29 @@ final class InsertionService: DictationTextInserting {
         }
         let sequence = PasteSequence(
             isOnTarget: isOnTarget,
-            snapshotClipboard: { [preparedClipboard = self.preparedClipboard] in
+            snapshotClipboard: { [preparedClipboard, borrowedClipboard] in
+                if let original = borrowedClipboard.original(on: pb) {
+                    preparedClipboard.discard()
+                    snapshot = original
+                    AppLog.insertion.log("Insertion clipboard snapshot kept from the last paste")
+                    return
+                }
                 // The complete clipboard, to put back afterwards: the one read while recording
                 // when the clipboard has not changed since, otherwise read now.
                 let (taken, wasPrepared) = preparedClipboard.take(for: pb)
                 snapshot = taken
                 AppLog.insertion.log("Insertion clipboard snapshot prepared=\(wasPrepared, privacy: .public)")
             },
-            writeClipboard: {
+            writeClipboard: { [borrowedClipboard] in
                 pb.clearContents()
                 pb.writeObjects([Self.pasteboardItem(
                     for: text, formatted: AppConfig.defaults.bool(forKey: "insertion.pasteFormatted")
                 )])
-                ourChange = pb.changeCount
-                AppLog.insertion.log("Insertion pasteboard prepared changeCount=\(ourChange, privacy: .public) frontBundle=\(frontBundle, privacy: .public)")
+                borrowed = snapshot.map { borrowedClipboard.borrow($0, for: text, on: pb) }
+                AppLog.insertion.log("Insertion pasteboard prepared changeCount=\(pb.changeCount, privacy: .public) frontBundle=\(frontBundle, privacy: .public)")
             },
-            restoreClipboard: { [weak self] in
-                guard let snapshot else { return }
-                self?.restorePasteboard(snapshot, ifChangeCountEquals: ourChange, orContentMatches: text)
+            restoreClipboard: { [borrowedClipboard] in
+                if let borrowed { borrowedClipboard.giveBack(borrowed, to: pb) }
             },
             steps: preferAppleScript ? [appleScriptStep, axStep] : [axStep, appleScriptStep],
             commandV: { [self] in
@@ -206,13 +212,12 @@ final class InsertionService: DictationTextInserting {
             }
         )
         let (used, clipboardWritten) = sequence.run()
-        if clipboardWritten, let snapshot {
+        if clipboardWritten, let borrowed {
             let fast = AppConfig.defaults.bool(forKey: "insertion.fastMode")
             // An app that did not answer in time may read the clipboard late.
             let delay: TimeInterval = used == .unconfirmed ? 5 : fast ? 0.12 : 0.45
-            let change = ourChange
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                self?.restorePasteboard(snapshot, ifChangeCountEquals: change, orContentMatches: text)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [borrowedClipboard] in
+                borrowedClipboard.giveBack(borrowed, to: pb)
             }
         }
         return used
@@ -598,20 +603,5 @@ final class InsertionService: DictationTextInserting {
             )
         }
         return escaped
-    }
-
-    // MARK: - Clipboard restore
-    private func restorePasteboard(_ snapshot: PasteboardSnapshot, ifChangeCountEquals changeCount: Int, orContentMatches text: String) {
-        let pb = NSPasteboard.general
-        // Do not clobber user clipboard if they copied something else since
-        // If change count changed, check if the content is still effectively what we pasted.
-        // This handles cases where clipboard managers or system events bump the count without content change.
-        if pb.changeCount != changeCount {
-             let current = pb.string(forType: .string)
-             if current != text {
-                 return
-             }
-        }
-        snapshot.restore(to: pb)
     }
 }

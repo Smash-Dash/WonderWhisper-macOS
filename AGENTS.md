@@ -101,7 +101,9 @@ A dictation is inserted at most once. Each way of inserting returns a `PasteAtte
 way runs only after `notSent`: the app certainly got nothing. A time-out or an unclear error is
 `unconfirmed`, because a slow app still pastes. Then nothing more is sent (`outcome=pasteUnconfirmed`),
 the bar shows a notice, Paste Last has the text, and Command Mode looks for its draft in the field.
-Never turn an unclear answer into another paste. Each insertion logs one `[Insertion]` line without
+Never turn an unclear answer into another paste. `BorrowedClipboard` holds the user's
+clipboard until it is given back (0.45 s, 5 s after `unconfirmed`), so a second paste in that time
+never takes the first dictation for the user's own copy. Each insertion logs one `[Insertion]` line without
 anything about the text: its number, method, time since the last one and the running copies of the app.
 
 Each chat request (`OpenRouterHTTPClient.postChat` and `streamChat`) also logs one `[LLMNet]` line
