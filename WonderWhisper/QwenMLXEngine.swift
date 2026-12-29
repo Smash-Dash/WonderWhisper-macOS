@@ -34,10 +34,10 @@ final class MLXQwenASREngine: QwenASREngine {
   }
 }
 
-/// Loads speech-swift's Qwen3-ASR from a local directory and makes every
+/// Loads Qwen3-ASR (`Packages/QwenSpeech`) from a local directory and makes every
 /// weight resident before the first decode.
 ///
-/// speech-swift 0.0.26 loads weights lazily (`fromPretrained` never evaluates
+/// The package loads weights lazily (`fromPretrained` never evaluates
 /// them), so before this change the first real dictation was also the first
 /// disk read. Evaluating here moves that read to load time, inside
 /// `withError`, where the canary can check the result before any user audio

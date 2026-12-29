@@ -6,7 +6,7 @@ import AudioCommon
 
 /// On-device Qwen3-ASR-0.6B (MLX 4-bit). File-based / async only.
 ///
-/// Weights come from HuggingFace via speech-swift and land in the default
+/// Weights come from HuggingFace via `Packages/QwenSpeech` and land in the default
 /// `~/Library/Caches/qwen3-speech/` cache so a CLI `speech transcribe`
 /// download is reused. This is not a meeting engine.
 enum QwenASRManager {
@@ -43,7 +43,7 @@ enum QwenASRManager {
     return caches.appendingPathComponent(cacheDirectoryName, isDirectory: true)
   }
 
-  /// Directories speech-swift may use for this model (legacy flat + Hub layout).
+  /// Directories the Qwen speech package may use for this model (legacy flat + Hub layout).
   static var modelCacheCandidates: [URL] {
     let sanitized = modelId.replacingOccurrences(of: "/", with: "_")
     return [

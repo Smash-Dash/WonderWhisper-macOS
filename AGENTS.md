@@ -751,13 +751,14 @@ builds that lack them; use `isOnOrAfter` / `isOnOrBefore` (`DateOrdering.swift`)
 
 **Dead code:** `Scripts/check-deadcode.sh` scans the app with [Periphery](https://github.com/peripheryapp/periphery) (install with `brew install periphery`; CI pins 3.8.0) using `.periphery.yml`, and fails on unused declarations that are not in `.periphery-baseline.json`, naming each as `file:line: kind name`. `Scripts/check.sh` runs it after the tests with `--skip-build`, reusing their index store; standalone it builds for testing first (or pass `--index-store-path <DerivedData>/Index.noindex/DataStore`). Fix a failure by deleting the dead code; if a declaration is reached dynamically, add `// periphery:ignore - <reason>` above it (or a narrow retain rule in `.periphery.yml`); to defer it on purpose, run `Scripts/check-deadcode.sh --update-baseline` and commit the baseline. Baseline entries match on USR, so moving code does not break them; entries for code that is gone only warn until the next `--update-baseline`. The scan reports app code only: tests are indexed, so code used only by tests counts as used.
 
-Use `open "WonderWhisper.xcodeproj"` to launch Xcode. For a CLI build, run `xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -configuration Debug -skipPackagePluginValidation build`. Execute tests with `xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -destination 'platform=macOS' -skipPackagePluginValidation test`. To run a single test, use `xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -destination 'platform=macOS' -skipPackagePluginValidation test -only-testing:WonderWhisperTests/WonderWhisperTests/testName`. After a successful script build, `open build/Build/Products/Debug/WonderWhisper.app` launches the latest artifact. The project uses Swift Testing framework (not XCTest) with `@Test` annotations. The `-skipPackagePluginValidation` flag is required because speech-swift pulls mlx-swift, whose unused CUDA plugin is blocked by Xcode until trusted. In the Xcode UI, enable the mlx-swift `CudaBuild` plugin when prompted (it is not used on Mac). MLX also needs the Metal toolchain: `xcodebuild -downloadComponent MetalToolchain` once per machine.
+Use `open "WonderWhisper.xcodeproj"` to launch Xcode. For a CLI build, run `xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -configuration Debug -skipPackagePluginValidation build`. Execute tests with `xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -destination 'platform=macOS' -skipPackagePluginValidation test`. To run a single test, use `xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -destination 'platform=macOS' -skipPackagePluginValidation test -only-testing:WonderWhisperTests/WonderWhisperTests/testName`. After a successful script build, `open build/Build/Products/Debug/WonderWhisper.app` launches the latest artifact. The project uses Swift Testing framework (not XCTest) with `@Test` annotations. The `-skipPackagePluginValidation` flag is required because `Packages/QwenSpeech` pulls mlx-swift, whose unused CUDA plugin is blocked by Xcode until trusted. In the Xcode UI, enable the mlx-swift `CudaBuild` plugin when prompted (it is not used on Mac). MLX also needs the Metal toolchain: `xcodebuild -downloadComponent MetalToolchain` once per machine.
 
 ## Releases & Auto-Update
 `Scripts/release.sh [TAG]` archives, signs, notarizes, publishes the GitHub release, and updates
 the Sparkle appcast and the Homebrew cask. TAG must be `YYYY-MM-DD` with an optional `.N` same-day revision.
-Release archives are Apple Silicon only (`ARCHS=arm64 EXCLUDED_ARCHS=x86_64`). speech-swift/MLX
-cannot compile for x86_64, so never let the generic “Any Mac” destination build both slices.
+Release archives are Apple Silicon only (`ARCHS=arm64 EXCLUDED_ARCHS=x86_64`). MLX and
+`Packages/QwenSpeech` cannot compile for x86_64, so never let the generic “Any Mac” destination
+build both slices.
 The committed `WonderWhisper.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`
 records the reviewed dependency graph. The release archive uses
 `-onlyUsePackageVersionsFromResolvedFile`; copy the tested candidate's lockfile when integrating
@@ -845,6 +846,11 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   a numbered list in the text is broken up or does not count up from 1, its numbered items are pasted
   as ordinary lines (`InsertionService.hasBrokenUpNumbering`): editors number each list from 1, and
   Quill ignores a `start`. Lists numbered from 1 without gaps stay real lists.
+- 2026-12-29 (#250) MLX moved from 0.31.6 to 0.33.1 (plus mlx-swift#537), which checks several
+  guessed words in one step much faster. speech-swift asks for exactly mlx-swift-lm 3.31.4, so the
+  part of it that runs Qwen3-ASR now lives in `Packages/QwenSpeech`, with its source commit, licence
+  and changes in its README. The app resolves 12 outside packages instead of 41. Qwen speech keeps
+  its model, cache and settings.
 - 2026-12-29 (#252) "Paste as rich text" keeps the blank lines between paragraphs. Text without
   lists, bold, italic or code is pasted as plain text only, exactly like Copy
   (`InsertionService.hasFormatting`). In the HTML of the rest a blank line is an empty paragraph,
