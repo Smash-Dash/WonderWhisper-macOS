@@ -40,7 +40,7 @@ Focus any text field on your Mac, hold the Dictation hotkey (`Fn/Globe` on fresh
 - **Reliable capture pipeline:** Every streaming dictation writes a local 16 kHz backup WAV in parallel and falls back to it automatically if a stream fails or returns empty. An adaptive release tail avoids clipping final words, and a silence gate skips empty clips.
 - **Fast starts with Bluetooth & media:** Enable **Keep microphone warm** (**Settings > Audio**, 30 s, 2 min, or 5 min) to avoid Bluetooth headset call-mode delays between dictations; the hold releases automatically on sleep, screen lock, or meeting start. **Mute system audio while recording** runs asynchronously so capture starts immediately without waiting on speaker mute.
 - **Spoken formatting commands:** Say `new line`, `new paragraph`, or `scratch that` (plus punctuation commands when LLM cleanup is active). When LLM cleanup is off, turn on **Spoken commands without cleanup** in **Settings > General** to handle standalone `new line`, `new paragraph`, and `scratch that` offline.
-- **Flexible LLM cleanup:** Clean up dictation or run Command Mode through OpenRouter, Vercel AI Gateway, or a local OpenAI-compatible server (Ollama, LM Studio). Use **Compare Models** from the header menu or any Timeline entry to evaluate outputs side by side.
+- **Flexible LLM cleanup:** Clean up dictation or run Command Mode through OpenRouter, Vercel AI Gateway, or a local OpenAI-compatible server (Ollama, LM Studio). Or choose **Private clean-up** for dictation: a 3.2 GB model inside the app that follows your own instructions and never sends your text anywhere (Apple silicon, 16 GB of memory). Use **Compare Models** from the header menu or any Timeline entry to evaluate outputs side by side.
 
 ## Meeting notes
 

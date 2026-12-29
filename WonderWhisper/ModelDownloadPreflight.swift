@@ -28,15 +28,16 @@ enum ModelDownloadPreflight {
     }
   }
 
-  /// Throws `InsufficientSpace` when the volume has less than twice the download plus headroom.
-  /// An unreadable capacity never blocks a download.
+  /// Throws `InsufficientSpace` when the volume has less than the download plus `spare`: another
+  /// time the download and headroom unless given. An unreadable capacity never blocks a download.
   static func ensureSpace(
     forDownloadOf bytes: Int64 = modelBytes,
+    spare: Int64? = nil,
     into directory: URL,
     capacity: CapacityReader = volumeCapacity
   ) throws {
     guard let available = capacity(directory) else { return }
-    let required = bytes * 2 + headroomBytes
+    let required = bytes + (spare ?? bytes + headroomBytes)
     if available < required { throw InsufficientSpace(required: required, available: available) }
   }
 

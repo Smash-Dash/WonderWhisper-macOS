@@ -103,7 +103,9 @@ struct TranscriptionSettingsPane: View {
       }
 
       if let model = choice.localModel {
-        LocalModelStatusRow(model: model, status: vm.modelStatus, language: vm.transcriptionLanguage)
+        LocalModelStatusRow(
+          model: model, status: vm.modelStatus, language: vm.transcriptionLanguage,
+          keepsAudioOnMac: vm.usesLocalCleanup)
       }
 
       if choice.parakeetModel != nil || choice.localModel == .qwen

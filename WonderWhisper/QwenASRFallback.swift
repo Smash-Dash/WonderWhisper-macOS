@@ -137,6 +137,8 @@ extension ParakeetModelKind {
 /// Recovery errors reach finalize's caller before any insertion can run.
 enum QwenFallbackError: Error, LocalizedError, Equatable {
   case unavailable
+  /// Only a cloud engine could help, and with private clean-up the recording stays on the Mac.
+  case keptOnThisMac
   case failed(String)
 
   var errorDescription: String? {
@@ -145,6 +147,9 @@ enum QwenFallbackError: Error, LocalizedError, Equatable {
       return "Qwen failed. No downloaded Parakeet model supports this language. "
         + "Add a Groq API key in Settings → Transcription to recover this dictation. "
         + "Nothing was pasted."
+    case .keptOnThisMac:
+      return "Qwen failed. No downloaded Parakeet model supports this language, and private "
+        + "clean-up keeps the recording on this Mac. It is in History. Nothing was pasted."
     case .failed(let reason):
       return "Qwen failed and transcription recovery failed: \(reason). Nothing was pasted."
     }

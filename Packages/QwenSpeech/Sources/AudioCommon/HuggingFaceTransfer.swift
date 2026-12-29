@@ -19,6 +19,7 @@ extension HuggingFaceDownloader {
     static func downloadManifestFiles(
         _ files: [RepoFile],
         modelId: String,
+        revision: String = "main",
         to directory: URL,
         progressHandler: ((Double, Int64, Int64, String) -> Void)?
     ) async throws {
@@ -55,13 +56,14 @@ extension HuggingFaceDownloader {
                 try await downloadRanged(
                     file,
                     modelId: modelId,
+                    revision: revision,
                     to: localURL,
                     stagingRoot: directory,
                     completedBeforeFile: completedBytes,
                     totalBytes: totalBytes,
                     progressHandler: progressHandler)
             } else {
-                try await downloadWhole(file, modelId: modelId, to: localURL)
+                try await downloadWhole(file, modelId: modelId, revision: revision, to: localURL)
             }
 
             try verifyDownloaded(file, at: localURL, modelId: modelId)
@@ -122,8 +124,10 @@ extension HuggingFaceDownloader {
 
     /// Fetch a file in a single request, staged through a temp file so an
     /// interrupted transfer never leaves a short file at the real path.
-    static func downloadWhole(_ file: RepoFile, modelId: String, to destination: URL) async throws {
-        let url = try resolveURL(modelId: modelId, file: file.path)
+    static func downloadWhole(
+        _ file: RepoFile, modelId: String, revision: String, to destination: URL
+    ) async throws {
+        let url = try resolveURL(modelId: modelId, revision: revision, file: file.path)
         let request = makeHubRequest(url: url, timeout: 120)
         let (tempURL, response) = try await URLSession.shared.download(for: request)
         defer { try? FileManager.default.removeItem(at: tempURL) }
@@ -153,6 +157,7 @@ extension HuggingFaceDownloader {
     static func downloadRanged(
         _ file: RepoFile,
         modelId: String,
+        revision: String,
         to destination: URL,
         stagingRoot: URL,
         completedBeforeFile: Int64,
@@ -181,7 +186,7 @@ extension HuggingFaceDownloader {
 
         let pending = chunks.filter { !alreadyDone.contains($0.index) }
         if !pending.isEmpty {
-            let url = try resolveURL(modelId: modelId, file: file.path)
+            let url = try resolveURL(modelId: modelId, revision: revision, file: file.path)
             let concurrency = downloadRangeConcurrency
             let configuration = URLSessionConfiguration.default
             configuration.httpMaximumConnectionsPerHost = max(concurrency, 1)
@@ -332,11 +337,13 @@ extension HuggingFaceDownloader {
 
     // MARK: - Shared request helpers
 
-    static func resolveURL(modelId: String, file: String) throws -> URL {
+    static func resolveURL(
+        modelId: String, revision: String = "main", file: String
+    ) throws -> URL {
         let endpoint = (resolvedEndpoint() ?? "https://huggingface.co")
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let escaped = file.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file
-        guard let url = URL(string: "\(endpoint)/\(modelId)/resolve/main/\(escaped)") else {
+        guard let url = URL(string: "\(endpoint)/\(modelId)/resolve/\(revision)/\(escaped)") else {
             throw DownloadError.failedToDownload("\(modelId)/\(file): invalid URL")
         }
         return url

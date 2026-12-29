@@ -318,6 +318,7 @@ public enum HuggingFaceDownloader {
     ///   Kept so existing callers continue to compile.
     public static func downloadFilesByteWeighted(
         modelId: String,
+        revision: String = "main",
         to directory: URL,
         files: [String],
         expectedSizes: [String: Int64]? = nil,
@@ -348,11 +349,12 @@ public enum HuggingFaceDownloader {
         do {
             try await performDownload(
                 modelId: modelId,
+                revision: revision,
                 directory: directory,
                 retryDelaysSeconds: retryDelaysSeconds,
                 progressHandler: progressHandler
             ) {
-                let manifest = try await fetchManifest(modelId: modelId)
+                let manifest = try await fetchManifest(modelId: modelId, revision: revision)
                 return try safeFiles.map { path in
                     guard let file = manifest.file(at: path) else {
                         throw DownloadError.failedToDownload(
@@ -377,6 +379,7 @@ public enum HuggingFaceDownloader {
     /// Shared retry ladder + stall guard around one resolve-then-transfer pass.
     static func performDownload(
         modelId: String,
+        revision: String = "main",
         directory: URL,
         retryDelaysSeconds: [Int]?,
         progressHandler: ((Double, Int64, Int64, String) -> Void)?,
@@ -394,6 +397,7 @@ public enum HuggingFaceDownloader {
                     try await downloadManifestFiles(
                         files,
                         modelId: modelId,
+                        revision: revision,
                         to: directory
                     ) { fraction, completed, total, name in
                         tick(fraction)

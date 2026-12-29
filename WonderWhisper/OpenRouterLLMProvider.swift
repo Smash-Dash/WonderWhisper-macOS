@@ -217,6 +217,7 @@ final class OpenRouterLLMProvider {
         imageAttachment: LLMImageAttachment?,
         isDictationCleanup: Bool = false
     ) async throws -> String {
+        guard !LocalCleanupModel.isBuiltIn(settings.model) else { throw LocalCleanupError.dictationOnly }
         let startTime = Date()
         let request = prepare(
             text: text, userPrompt: userPrompt, settings: settings, imageAttachment: imageAttachment,
@@ -278,6 +279,9 @@ final class OpenRouterLLMProvider {
     func stream(
         _ request: PreparedRequest, isDictation: Bool, deadlines: ChatStreamDeadlines? = nil
     ) async -> StreamedCleanup {
+        guard !LocalCleanupModel.isBuiltIn(request.body.model) else {
+            return StreamedCleanup(result: .failure(LocalCleanupError.dictationOnly), report: nil)
+        }
         let startTime = Date()
         // Thrown away before it was sent: nothing leaves the Mac.
         guard !Task.isCancelled else {

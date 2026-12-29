@@ -243,6 +243,29 @@ prewarm from bringing it back. Key-down prewarms again after 2 idle minutes. Aud
 padded to `max(n, 24_000) + 6_400` samples at 16 kHz (`ParakeetInputPadding`); the saved recording
 is unchanged. Meeting recovery and Qwen fallbacks keep their own idle-unload instances.
 
+### Private Clean-up
+Everything is in `WonderWhisper/LocalCleanup/` (issue #250; behaviour in `docs/spec.md`).
+- `LocalCleanupRequest` is a dictation for the model inside the app. It holds no address, and
+  `DictationCleanupCall` prepares no web request beside it. `OpenRouterLLMProvider` refuses the model
+  and `AppConfig.llmRoute` gives it a file URL, so other code that is handed it can send nothing.
+  Keep it that way: `LocalCleanupDictationTests` checks that every failure pastes the transcript with
+  no request made, and that no recording goes to Groq.
+- `LocalCleanupPrompt` was tested as it is. A change of the wording, the examples, the short default
+  in `LocalCleanupInstructions` or the model needs the quality texts run again
+  (`--cleanup-self-test`, which goes the way of a real dictation).
+- `LocalCleanupGuard` blocks answers that look wrong. Every rule costs good answers too, so a new one
+  needs a count of both. It hears numbers in English only.
+- `LocalCleanupRuntime.shared` loads at recording start, answers one dictation at a time and unloads
+  when idle, under memory pressure or when the model is no longer chosen. All MLX work, Qwen speech
+  included, runs on `QwenInferenceQueue.mlx`. MLX's memory cap is set for each call and put back.
+- `LocalCleanupMLXEngine` keeps what the model has read and goes back to where the next request parts
+  from it. The fixed part has to stay first in the prompt. Guessed words (`LocalCleanupCopyGuide`)
+  are kept only when the model would have written them itself, so they change speed, never text.
+- The model's files, sizes and hashes are in `LocalCleanupModel.gemma`, for one commit. They are kept
+  in `CleanupModels/` in the app's support folder, and used only after `LocalCleanupStore.verify`.
+- Run `--cleanup-self-test <model dir> <requests> <answers>` on a notarized build before it is
+  published, beside `--qwen-self-test`.
+
 Debug builds launched under another bundle identifier (QA builds, e.g. `...hermeswhisper.qa`) keep
 their storage (`$WW_QA_ROOT` or `$TMPDIR/WonderWhisper-QA`) and Keychain items apart from the user's.
 A QA build also takes API keys from `WW_QA_KEY_<alias>` launch environment variables (for example
@@ -842,6 +865,9 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-29 (#250) Private clean-up: a model that is downloaded in Settings → Models cleans
+  dictations up inside the app and follows the user's instructions. Nothing is sent anywhere, and
+  any failure pastes the transcript. Command Mode keeps its own model.
 - 2026-12-29 (#250) MLX moved from 0.31.6 to 0.33.1 (plus mlx-swift#537), which checks several
   guessed words in one step much faster. speech-swift asks for exactly mlx-swift-lm 3.31.4, so the
   part of it that runs Qwen3-ASR now lives in `Packages/QwenSpeech`, with its source commit, licence

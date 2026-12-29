@@ -132,6 +132,33 @@ engine menu). Issue #23.
   lowest latency. Other requests on "Auto" send no preference.
 - No output-length cap is sent.
 
+### Private clean-up on this Mac
+
+- Settings → Models → Dictation offers a model that runs inside the app, "Private (Gemma 4 E4B)".
+  It is a 3.2 GB download, started by the user, that can be stopped, resumed and deleted. Every file
+  is checked against its published checksum before it is used.
+- The dictation text is cleaned up on the Mac and is never sent to a cloud service or a local
+  server, not even when something fails. When the model is missing, fails, is too slow to start or
+  gives an answer that looks wrong, the transcript is pasted as spoken.
+- With an on-device speech model the audio stays on the Mac as well: when Qwen fails and no
+  downloaded Parakeet model has the language, the recording is kept in History and is not sent to
+  Groq. With a cloud speech model, Settings says that the audio still leaves the Mac.
+- The user's own instructions are sent in full, in the same single request that cleans the text up.
+  Unedited default instructions are replaced by a shorter version for this model; cleared ones stay
+  cleared. Lines the user added to the header or footer are sent too. The model also gets the
+  vocabulary, the screen terms, the app's name and up to 300 characters before the cursor, and not
+  the selected or copied text.
+- A dictation in another language stays in it, unless the user's instructions ask for another one.
+- Code writes spoken times as digits before the model, puts back the currency that was said, and
+  refuses an answer with, for example, a number nobody said, mostly new words, or much less text
+  than the dictation. These checks catch some wrong answers, not all.
+- The cleanup timeout limits the wait for the first word, loading included.
+- The model loads when a recording starts, about 4 GB, and leaves memory after the "Keep model in
+  memory" time, when macOS runs short, or when another model is chosen.
+- It needs Apple silicon and 16 GB of memory. Other Macs see one line that says so.
+- It is for dictation (Reprocess and Beeper cleanup included). Compare Models does not offer it, and
+  choosing it changes nothing for Command Mode.
+
 ### Command Mode model
 
 - Command Mode has its own model, routing priority, reasoning and timeout, in the Command section
@@ -140,7 +167,8 @@ engine menu). Issue #23.
   routing on Auto and a 10 second timeout. Auto asks for the provider with the lowest latency.
 - When dictation runs on a Vercel or local model, it uses dictation's model and timeout until the
   user chooses a Command model, even with an OpenRouter key saved. The picker then says "Same as
-  Dictation".
+  Dictation". The model built into the app is never taken over: Command Mode then keeps its own
+  default, which the picker names.
 - GPT-6.2 Sol and Kimi K3.2 Flash always reason, so Low and Medium are the only levels offered for
   them.
 - Reprocess and Compare Models run a command with the Command settings and a dictation with the

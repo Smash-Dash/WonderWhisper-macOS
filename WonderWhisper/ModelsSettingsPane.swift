@@ -182,9 +182,12 @@ struct ModelsSettingsPane: View {
       ModelPickerRow(
         title: "Model",
         selection: $vm.simpleSelectedModel,
-        favoriteModels: vm.favoriteOpenRouterModels
+        favoriteModels: vm.favoriteOpenRouterModels,
+        builtInModel: vm.localCleanup.isOffered ? vm.localCleanup.model : nil
       )
       .hitTestAnchor(ControlID.dictationModel)
+      LocalCleanupStatusRow(
+        center: vm.localCleanup, isChosen: usesBuiltInModel, cloudSpeechModel: cloudSpeechModel)
       if usesOpenRouterForDictation {
         ProviderPickerRow(
           model: vm.simpleSelectedModel,
@@ -192,19 +195,9 @@ struct ModelsSettingsPane: View {
           load: loadProviders
         )
       }
-      routingPicker(
-        $vm.openrouterRouting,
-        subtitle: hasChosenProvider
-          ? "Set Provider to Automatic to use this setting."
-          : "Auto favours speed for each dictation."
-      )
-      .disabled(hasChosenProvider)
-      .hitTestAnchor(ControlID.dictationRouting)
-      reasoningPicker(
-        $vm.openrouterReasoning, levels: OpenRouterReasoningMode.allCases,
-        info: vm.openrouterReasoning.detail
-      )
-      .hitTestAnchor(ControlID.dictationReasoning)
+      if !usesBuiltInModel {
+        dictationRequestOptions
+      }
     } header: {
       SettingsSectionTitle(
         "Dictation",
@@ -212,6 +205,30 @@ struct ModelsSettingsPane: View {
           + "OpenRouter models only."
       )
     }
+  }
+
+  private var usesBuiltInModel: Bool { LocalCleanupModel.isBuiltIn(vm.simpleSelectedModel) }
+
+  /// The speech model's name when it is a cloud one: private clean-up keeps only the text here.
+  private var cloudSpeechModel: String? {
+    let choice = vm.transcriptionChoice
+    return choice.localModel == nil ? choice.displayName : nil
+  }
+
+  @ViewBuilder private var dictationRequestOptions: some View {
+    routingPicker(
+      $vm.openrouterRouting,
+      subtitle: hasChosenProvider
+        ? "Set Provider to Automatic to use this setting."
+        : "Auto favours speed for each dictation."
+    )
+    .disabled(hasChosenProvider)
+    .hitTestAnchor(ControlID.dictationRouting)
+    reasoningPicker(
+      $vm.openrouterReasoning, levels: OpenRouterReasoningMode.allCases,
+      info: vm.openrouterReasoning.detail
+    )
+    .hitTestAnchor(ControlID.dictationReasoning)
   }
 
   /// Only OpenRouter offers a choice of providers.

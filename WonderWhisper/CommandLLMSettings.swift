@@ -48,7 +48,8 @@ struct CommandLLMSettings: Equatable, Sendable {
   /// A chosen value always wins. Without a chosen model it is `defaultModel`, unless dictation
   /// runs on Vercel or a local server: then the model is dictation's, saved OpenRouter key or
   /// not, so commands never move to another provider unasked. An unchosen timeout is then
-  /// dictation's too (a local model can need longer to load).
+  /// dictation's too (a local model can need longer to load). The model built into the app is
+  /// chosen for dictation alone, so it is never followed.
   static func resolve(
     _ preferences: CommandLLMPreferences,
     dictationModel: String,
@@ -57,6 +58,7 @@ struct CommandLLMSettings: Equatable, Sendable {
     let chosen = trimmed(preferences.model)
     let dictation = trimmed(dictationModel)
     let follows = chosen.isEmpty && Gateway(model: dictation) != .openRouter
+      && !LocalCleanupModel.isBuiltIn(dictation)
     let model = follows ? dictation : (chosen.isEmpty ? defaultModel : chosen)
     let timeout = preferences.timeout ?? (follows ? dictationTimeout : defaultTimeout)
     return CommandLLMSettings(

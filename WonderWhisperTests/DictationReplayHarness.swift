@@ -230,6 +230,8 @@ struct DictationReplayHarness {
     /// When set, the engine can transcribe while recording and the recorder feeds it this audio,
     /// which is then also what the recorded file holds.
     var segments: SegmentScript?
+    /// When set, the model built into the app is chosen for the cleanup, and this answers for it.
+    var localCleanup: LocalCleanupRuntime?
   }
 
   /// The release tail of a recording for an engine that transcribes while it runs.
@@ -876,7 +878,9 @@ struct DictationReplayHarness {
       transcriberSettings: TranscriptionSettings(endpoint: chat.url, model: "replay-file-engine"),
       llm: OpenRouterLLMProvider(client: client, routingPrefProvider: { "auto" }),
       llmSettings: LLMSettings(
-        endpoint: chat.url, model: Self.cleanupModel, systemPrompt: "Clean the transcript."
+        endpoint: chat.url,
+        model: script.localCleanup == nil ? Self.cleanupModel : LocalCleanupModel.gemma.settingID,
+        systemPrompt: "Clean the transcript."
       ),
       inserter: inserter,
       screenContext: screen,
@@ -884,6 +888,7 @@ struct DictationReplayHarness {
         startsEnabled: false, read: { script.pasteboard?.read($0) }
       ),
       history: history,
+      localCleanup: script.localCleanup ?? .shared,
       releaseTail: script.releaseTail,
       clock: pace.clock,
       captureClock: captureClock,

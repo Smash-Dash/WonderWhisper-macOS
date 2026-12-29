@@ -9,15 +9,22 @@ struct ModelPickerRow: View {
   @Binding var selection: String
   let favoriteModels: [FavoriteOpenRouterModel]
   var automaticTitle: String?
+  /// The model inside the app, where it can be chosen.
+  var builtInModel: LocalCleanupModel?
 
   var body: some View {
     Picker(selection: $selection) {
       if let automaticTitle {
         Text(automaticTitle).tag("")
       }
-      if !selectionIsFavorite, automaticTitle == nil || !selection.isEmpty {
+      if !selectionIsFavorite, !selectionIsBuiltIn, automaticTitle == nil || !selection.isEmpty {
         Section("Current") {
           Text(selection).tag(selection)
+        }
+      }
+      if let builtInModel {
+        Section("On this Mac") {
+          Text("Private (\(builtInModel.name))").tag(builtInModel.settingID)
         }
       }
       if !favoriteModels.isEmpty {
@@ -35,6 +42,8 @@ struct ModelPickerRow: View {
     }
     .pickerStyle(.menu)
   }
+
+  private var selectionIsBuiltIn: Bool { builtInModel?.settingID == selection }
 
   private var selectionIsFavorite: Bool {
     favoriteModels.contains {

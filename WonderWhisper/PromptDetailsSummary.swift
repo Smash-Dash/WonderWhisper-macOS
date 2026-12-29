@@ -50,7 +50,8 @@ struct PromptDetailsSummary: Equatable {
       facts.append(Fact(title: model, systemImage: "waveform"))
     }
     if let model = Self.nonEmpty(entry.llmModel) {
-      facts.append(Fact(title: model, systemImage: "sparkles"))
+      let name = LocalCleanupModel.named(model).map { "\($0.name) on this Mac" }
+      facts.append(Fact(title: name ?? model, systemImage: "sparkles"))
     }
     self.facts = facts
 

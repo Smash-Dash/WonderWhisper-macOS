@@ -3,6 +3,26 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-29: Private clean-up with a model inside the app (issue #250)
+
+This takes back the decision of 2026-12-08 (issue #94) not to include a model.
+
+| Choice | Rejected | Why |
+|---|---|---|
+| One model, Gemma 4 E4B in a 3.2 GB build | Smaller models, or a choice of several | Smaller ones ignored custom instructions too often. 70 of 80 instruction texts were right and kept their meaning. |
+| One request that cleans up and follows the instructions | Clean up first, then apply the instructions | Two requests take twice as long. |
+| Downloaded by the user, pinned to one commit and checked file by file | In the app itself; the newest version | The app stays small, and what runs is what was tested. |
+| The transcript is pasted when anything fails | Fall back to a cloud model or local server | Who chooses this wants nothing to leave the Mac. |
+| No cloud engine for the recording either, once the speech model is on the Mac | Keep the Groq fallback of Qwen | The audio says as much as the text. |
+| Words guessed ahead from the dictation, six at a time | One word at a time | The text is the same, and 89 words took 0.8 s instead of 1.5 s (M4 Pro, synthetic text). |
+| The prompt is read when the recording starts, and what stays the same is kept for the next one | Read it all after the key is released | It is about 1,100 tokens, and only the last 30 to 150 are new. |
+| A cap of 512 MB on the memory MLX keeps for reuse | MLX's own limit | Without one the app grew to 9 GB. |
+| A short version of the default instructions, without example amounts | The same text as for the cloud | With the long text single sentences became headed documents, and examples such as "$20" were copied. |
+| Times, currency, language and checks in code | Ask the model | A small model gets sums wrong and answers other languages in English. |
+| Not for Macs under 16 GB | Offer it with a warning | It takes 4 GB beside the speech model and the user's apps. |
+| Command Mode keeps its own model | Follow dictation, as with a local server | It was tested for cleaning up, not for writing. Owner's decision. |
+| Stored as `local:wonderwhisper-builtin/…` | A prefix of its own | An earlier version of the app tries the server on this Mac with it, and never a cloud service. |
+
 ## 2026-12-28: One default text for Dictation and Command, one box for Command (issue #248)
 
 | Choice | Rejected | Why |

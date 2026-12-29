@@ -181,6 +181,11 @@ struct AppConfig {
     /// Endpoint, Keychain alias, and the on-the-wire model ID for one stored model string.
     static func llmRoute(for model: String)
         -> (endpoint: URL, keyAlias: String, requestModel: String) {
+        // The built-in model has no server. Whoever asks for one gets an address nothing can be
+        // sent to.
+        if LocalCleanupModel.isBuiltIn(model) {
+            return (URL(fileURLWithPath: "/dev/null"), LocalLLMServer.keyAlias, model)
+        }
         if model.hasPrefix(LocalLLMServer.modelPrefix) {
             return (LocalLLMServer.chatCompletions(),
                     LocalLLMServer.keyAlias,
