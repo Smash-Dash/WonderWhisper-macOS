@@ -384,32 +384,31 @@ struct PromptTemplateSheetClickTests {
     return stage
   }
 
-  @Test func whatIsTypedInTheHeaderIsSaved() async throws {
+  /// Emptied is not the same as having none. Save closes the sheet, so each has its own.
+  @Test(arguments: ["Typed header", ""])
+  func whatIsTypedInTheHeaderIsSaved(typed: String) async throws {
     let saved = Saved()
     let stage = await open(header: "Made-up header", saved)
     defer { stage.close() }
     #expect(!stage.has(ID.useCurrentHeader))
 
-    try await stage.replace("Made-up header", with: "Typed header")
+    try await stage.replace("Made-up header", with: typed)
     await stage.click(try stage.centre(of: ID.save))
-    #expect(saved.drafts.map(\.header) == ["Typed header"])
+    #expect(saved.drafts.map(\.header) == [typed])
     #expect(saved.drafts.first?.rules == "- Made-up rule")
     #expect(saved.drafts.first?.footer == "Made-up footer")
-
-    try await stage.replace("Typed header", with: "")
-    await stage.click(try stage.centre(of: ID.save))
-    #expect(saved.drafts.last?.header == "", "Emptied, which is not the same as having none")
     #expect(!stage.window.isKeyWindow && !NSApp.isActive)
   }
 
   @Test func aTemplateWithoutAHeaderGetsOneOnlyWhenAsked() async throws {
     let saved = Saved()
-    let stage = await open(header: nil, saved)
-    defer { stage.close() }
-
-    await stage.click(try stage.centre(of: ID.save))
+    let untouched = await open(header: nil, saved)
+    defer { untouched.close() }
+    await untouched.click(try untouched.centre(of: ID.save))
     #expect(saved.drafts.count == 1 && saved.drafts[0].header == nil)
 
+    let stage = await open(header: nil, saved)
+    defer { stage.close() }
     await stage.click(try stage.centre(of: ID.useCurrentHeader))
     #expect(stage.texts.contains("Header in use"))
     #expect(!stage.has(ID.useCurrentHeader))
