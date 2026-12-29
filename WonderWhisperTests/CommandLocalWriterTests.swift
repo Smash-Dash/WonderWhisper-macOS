@@ -6,8 +6,9 @@ import Testing
 /// Command Mode with the model inside the app: what it is sent, how its answers are put right, and
 /// that nothing goes out. How well it writes is in `CommandLocalEvalTests`.
 struct CommandLocalWriterTests {
+  /// A busy test machine can take over ten seconds to get to an answer.
   private static let settings = CommandLLMSettings.resolve(
-    CommandLLMPreferences(model: LocalCleanupModel.gemma.settingID), dictationModel: "",
+    CommandLLMPreferences(model: LocalCleanupModel.gemma.settingID, timeout: 120), dictationModel: "",
     dictationTimeout: 10)
 
   private static func messages(
