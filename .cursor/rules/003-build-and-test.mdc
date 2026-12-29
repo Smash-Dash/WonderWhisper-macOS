@@ -9,9 +9,9 @@ description: Build, Test, and Development commands for WonderWhisper
   - ```bash
     xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -configuration Debug build
     ```
-- **Test (macOS)**:
+- **Test (macOS)**: `Scripts/check.sh` for the whole suite, or one suite with
   - ```bash
-    xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -destination 'platform=macOS' -xcconfig Scripts/test-host.xcconfig test
+    xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -destination 'platform=macOS' -xcconfig Scripts/test-host.xcconfig test -only-testing:WonderWhisperTests/SuiteName
     ```
 - **Run locally**:
   - Use Xcode, or `./Scripts/build-and-run.sh` for a script-built Debug app.
