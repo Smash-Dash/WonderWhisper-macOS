@@ -168,6 +168,19 @@ struct LocalCleanupRequestTests {
     #expect(finding("about five to ten spare batteries", "About 9:55 spare batteries.") == .time)
   }
 
+  /// A speech model that loops must not crash the app.
+  @Test(arguments: [" hundred", " thousand", " nine", " hundred thousand", " and"])
+  func aNumberWithoutAnEndIsNoAmount(repeated: String) throws {
+    for count in [9, 60, 400] {
+      let said = "please send ten" + String(repeating: repeated, count: count) + " ten dollars"
+      _ = LocalCleanupNumbers.amountsSaid(in: said)
+      _ = try? request(said, instructions: "Clear.").checked("Please send $10.")
+      _ = try? request("please send ten dollars", instructions: "Clear.").checked(said)
+    }
+    let digits = "send " + String(repeating: "9", count: 40) + " dollars"
+    #expect(try request(digits, instructions: "Clear.").checked(digits) == digits)
+  }
+
   @Test func theMinutesOfATimeAreNoLostNumber() {
     let said = "the train leaves at twenty to six and gets in at quarter past eight"
     #expect(finding(said, "The train leaves at 5:40 and gets in at 8:15.") == nil)
