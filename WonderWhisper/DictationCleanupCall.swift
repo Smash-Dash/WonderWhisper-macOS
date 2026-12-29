@@ -9,11 +9,15 @@ struct DictationCleanupCall {
   let settings: LLMSettings
   let dictation: DictationCleanupRequest?
   let sessionEpoch: Int
-  private let request: OpenRouterLLMProvider.PreparedRequest
+  /// Set for the built-in model: it answers inside the app and no web request is ever made.
+  private let onDevice: LocalCleanupRequest?
+  private let runtime: LocalCleanupRuntime
+  private let request: OpenRouterLLMProvider.PreparedRequest?
 
   init(
     llm: OpenRouterLLMProvider, text: String, userPrompt: String, settings: LLMSettings,
-    dictation: DictationCleanupRequest?, sessionEpoch: Int
+    dictation: DictationCleanupRequest?, sessionEpoch: Int,
+    onDevice: LocalCleanupRequest? = nil, runtime: LocalCleanupRuntime = .shared
   ) {
     self.llm = llm
     self.text = text
@@ -21,7 +25,9 @@ struct DictationCleanupCall {
     self.settings = settings
     self.dictation = dictation
     self.sessionEpoch = sessionEpoch
-    request = llm.prepare(
+    self.onDevice = onDevice
+    self.runtime = runtime
+    request = onDevice != nil ? nil : llm.prepare(
       text: text, userPrompt: userPrompt, settings: settings, imageAttachment: nil,
       stripsThinkBlocks: dictation != nil, dictation: dictation
     )
@@ -29,7 +35,13 @@ struct DictationCleanupCall {
 
   /// The answer teaches nothing about its provider until `StreamedCleanup.learn` is called.
   func send() async -> StreamedCleanup {
-    await llm.stream(request, isDictation: dictation != nil)
+    if let request { return await llm.stream(request, isDictation: dictation != nil) }
+    do {
+      guard let onDevice else { throw LocalCleanupError.dictationOnly }
+      return StreamedCleanup(result: .success(try await onDevice.answer(from: runtime)), report: nil)
+    } catch {
+      return StreamedCleanup(result: .failure(error), report: nil)
+    }
   }
 
   /// Whether the user's text and settings make `other` the same request for the same dictation,
@@ -47,6 +59,7 @@ struct DictationCleanupCall {
       && settings.timeout == other.settings.timeout
       && settings.temperature == other.settings.temperature
       && settings.openRouterReasoning == other.settings.openRouterReasoning
-      && dictation == other.dictation && request.destination == other.request.destination
+      && dictation == other.dictation && request?.destination == other.request?.destination
+      && onDevice == other.onDevice
   }
 }

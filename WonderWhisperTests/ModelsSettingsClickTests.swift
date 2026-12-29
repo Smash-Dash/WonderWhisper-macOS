@@ -85,6 +85,64 @@ struct ModelsSettingsClickTests {
     await stage.settle()
   }
 
+  /// The model inside the app: chosen from the menu, and its download, stop and delete.
+  @Test func theBuiltInModelIsChosenAndDownloadedForDictationOnly() async throws {
+    let vm = CommandLLMSettingsTests.viewModel()
+    let original = vm.simpleSelectedModel
+    let command = vm.commandLLMSettings
+    let store = LocalCleanupStore(
+      model: .gemma,
+      root: FileManager.default.temporaryDirectory
+        .appendingPathComponent("ModelsSettingsClickTests-\(UUID().uuidString)", isDirectory: true),
+      fetch: { _, _, progress in
+        progress(0.25)
+        try await Task.sleep(for: .seconds(600))
+      }, capacity: { _ in nil })
+    defer { try? store.delete() }
+    vm.localCleanup = LocalCleanupCenter(
+      store: store, runtime: LocalCleanupFixture.runtime(FakeCleanupEngine()), support: .supported)
+    let stage = Stage(ModelsSettingsPane(vm: vm))
+    defer { stage.close() }
+    await stage.settle()
+
+    try await stage.choose("Private (Gemma 4 E4B)", in: ID.dictationModel)
+    #expect(vm.simpleSelectedModel == LocalCleanupModel.gemma.settingID)
+    #expect(try await stage.selected(ID.dictationModel) == "Private (Gemma 4 E4B)")
+    // It has no providers, routing or reasoning; Command Mode keeps its own.
+    #expect(!stage.has(ProviderPickerRow.pickerID))
+    #expect(!stage.has(ID.dictationRouting) && !stage.has(ID.dictationReasoning))
+    #expect(stage.has(ID.commandRouting))
+    #expect(try await !stage.choices(ID.commandModel).contains("Private (Gemma 4 E4B)"))
+    #expect(vm.commandLLMSettings == command)
+
+    typealias Row = LocalCleanupStatusRow.ControlID
+    #expect(!stage.has(Row.delete))
+    await stage.click(try stage.centre(of: Row.download))
+    await stage.settle()
+    #expect(vm.localCleanup.status == .downloading(progress: 0.25))
+    #expect(!stage.has(Row.download))
+    await stage.click(try stage.centre(of: Row.stop))
+    await stage.settle()
+    #expect(vm.localCleanup.status == .paused)
+    #expect(stage.has(Row.download) && stage.has(Row.delete), "resume or delete what is there")
+
+    vm.simpleSelectedModel = original
+    await stage.settle()
+    #expect(stage.has(ID.dictationRouting) && stage.has(ID.dictationReasoning))
+    #expect(!stage.window.isKeyWindow && !NSApp.isActive)
+  }
+
+  /// A Mac with too little memory is told so and offered neither the model nor a download.
+  @Test func aSmallMacIsNotOfferedTheBuiltInModel() async throws {
+    let vm = CommandLLMSettingsTests.viewModel()
+    vm.localCleanup = LocalCleanupCenter(support: .needsMemory)
+    let stage = Stage(ModelsSettingsPane(vm: vm))
+    defer { stage.close() }
+    await stage.settle()
+    #expect(try await !stage.choices(ID.dictationModel).contains("Private (Gemma 4 E4B)"))
+    #expect(!stage.has(LocalCleanupStatusRow.ControlID.download))
+  }
+
   /// The providers of the dictation model: chosen, given up, kept per model, and loaded again
   /// after a failure.
   @Test func theProviderRowChoosesWhereDictationsGo() async throws {

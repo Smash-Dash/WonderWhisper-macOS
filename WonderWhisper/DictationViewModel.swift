@@ -176,6 +176,9 @@ final class DictationViewModel {
     }
     var simpleSelectedModel: String = DictationViewModel.loadSimpleSelectedModel() {
         didSet {
+            commandLLMPreferences = commandLLMPreferences.keepingModel(
+                whenDictationMovesFrom: oldValue, to: simpleSelectedModel,
+                timeout: transcriptionTimeoutSeconds)
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.simpleModelDidChange(oldValue: oldValue)
@@ -449,6 +452,7 @@ final class DictationViewModel {
     @ObservationIgnored private var handledVoiceEngine: SimpleVoiceEngine?
     /// Download, load and readiness state for the on-device models (Settings → Transcription).
     let modelStatus = TranscriptionModelStatusCenter()
+    var localCleanup = LocalCleanupCenter()
     @ObservationIgnored private var parakeetResidencyTask: Task<Void, Never>?
     @ObservationIgnored private var memoryPressureSource: DispatchSourceMemoryPressure?
     @ObservationIgnored private var parakeetDefaultsObserver: NSObjectProtocol?
@@ -1201,6 +1205,18 @@ final class DictationViewModel {
         )
         Task { await QwenASRRuntime.shared.setBusyCheck(check) }
         Task { await CohereNanoTranscriptionProvider.shared.setBusyCheck(check) }
+        Task { await LocalCleanupRuntime.shared.setBusyCheck(check) }
+    }
+
+    /// Dictation text is cleaned up by the model built into the app.
+    var usesLocalCleanup: Bool {
+        simpleLLMEnabled && LocalCleanupModel.isBuiltIn(simpleSelectedModel)
+    }
+
+    /// Releases the clean-up model as soon as dictation no longer uses it.
+    private func refreshLocalCleanupResidency() {
+        guard !usesLocalCleanup else { return }
+        Task { await LocalCleanupRuntime.shared.unload() }
     }
 
     /// Releases Cohere Nano as soon as no dictation engine or prompt override uses it.
@@ -1239,6 +1255,7 @@ final class DictationViewModel {
     func keepModelInMemoryDidChange() {
         Task { await QwenASRRuntime.shared.keepInMemoryDidChange() }
         Task { await CohereNanoTranscriptionProvider.shared.scheduleIdleUnload() }
+        Task { await LocalCleanupRuntime.shared.scheduleIdleUnload() }
         guard let provider = dictationParakeet else { return }
         Task { await provider.scheduleIdleUnload() }
     }
@@ -1411,6 +1428,7 @@ final class DictationViewModel {
             Task { @MainActor in
                 self?.meetingCoordinator.trimTranscripts(memoryPressure: true)
                 await CohereNanoTranscriptionProvider.shared.unload(reason: "memory pressure")
+                await LocalCleanupRuntime.shared.handleMemoryPressure()
                 await Self.releaseSharedLocalModels(reason: "memory pressure")
                 guard let provider = self?.dictationParakeet else { return }
                 AppLog.dictation.log("Memory pressure warning; unloading Parakeet")
@@ -1865,7 +1883,7 @@ final class DictationViewModel {
         favoriteOpenRouterModels.removeAll { $0.id.lowercased() == id.lowercased() }
         if simpleSelectedModel.lowercased() == id.lowercased(), let first = favoriteOpenRouterModels.first {
             simpleSelectedModel = first.id
-        } else if favoriteOpenRouterModels.isEmpty {
+        } else if favoriteOpenRouterModels.isEmpty, !LocalCleanupModel.isBuiltIn(simpleSelectedModel) {
             simpleSelectedModel = SimpleModeDefaults.defaultModelID
         }
     }
@@ -2282,6 +2300,16 @@ final class DictationViewModel {
         }
     }
 
+    /// Beeper only records and transcribes here. Clean-up follows once the transcript is known.
+    func beeperConfiguration(using prompt: PromptConfiguration?) -> DictationConfiguration {
+        var configuration = makeConfiguration(using: prompt)
+        configuration.llmEnabled = false
+        configuration.screenContextEnabled = false
+        configuration.clipboardContextEnabled = false
+        configuration.isTranscriptionOnly = true
+        return configuration
+    }
+
     private func beginBeeperRecording(promptID: UUID, trigger: DictationTriggerTimes? = nil) async {
         guard beeper.isEnabled else { return }
         isCommandTurn = false
@@ -2307,13 +2335,8 @@ final class DictationViewModel {
         let activePrompt = prompts.first(where: { $0.id == promptID })
         // A reprocess may have claimed the controller while Beeper was preparing.
         // Apply recording-only overrides in the same guarded step as the start.
-        var configuration = makeConfiguration(using: activePrompt)
-        configuration.llmEnabled = false
-        configuration.screenContextEnabled = false
-        configuration.clipboardContextEnabled = false
-        configuration.isTranscriptionOnly = true
         await controller.toggle(userPrompt: "", activePrompt: activePrompt, trigger: trigger,
-                                configuration: configuration)
+                                configuration: beeperConfiguration(using: activePrompt))
         let state = await controller.currentState()
         await MainActor.run {
             self.endOptimisticRecordingStartup()
@@ -2356,9 +2379,17 @@ final class DictationViewModel {
             await beeper.submitBeeperTurn(result)
         } catch {
             AppLog.dictation.error("Beeper finish failed: \(error.localizedDescription, privacy: .public)")
+            var status = "Beeper send failed: \(error.localizedDescription)"
+            if let untranscribed = error as? UntranscribedRecordingError {
+                var isInHistory = false
+                if let entry = untranscribed.historyEntry {
+                    isInHistory = await history.hasRecording(ofSaved: entry)
+                }
+                status = untranscribed.beeperStatus(isInHistory: isInHistory)
+            }
             await MainActor.run {
                 self.beeper.clearActiveRecording(cancelContext: true)
-                self.beeper.connectionStatus = "Beeper send failed: \(error.localizedDescription)"
+                self.beeper.connectionStatus = status
                 self.beeper.connectionSucceeded = false
                 self.settingsNotice = self.beeper.connectionStatus
             }
@@ -2406,12 +2437,20 @@ final class DictationViewModel {
                 temperature: llmTemperature,
                 openRouterReasoning: openrouterReasoning.forDictationCleanup
             )
-            var cleaned = try await provider.process(
-                text: userMessage,
-                userPrompt: prompt?.userPrompt ?? "",
-                settings: settings,
-                isDictationCleanup: true
-            )
+            var cleaned = if LocalCleanupModel.isBuiltIn(model) {
+                try await LocalCleanupRequest(
+                    transcript: trimmed,
+                    instructions: LocalCleanupInstructions.text(for: simpleDictationSettings),
+                    appName: "Beeper", vocabulary: vocabCustom, timeout: settings.timeout
+                ).answer()
+            } else {
+                try await provider.process(
+                    text: userMessage,
+                    userPrompt: prompt?.userPrompt ?? "",
+                    settings: settings,
+                    isDictationCleanup: true
+                )
+            }
             let rules = vocabSpelling.trimmingCharacters(in: .whitespacesAndNewlines)
             if !rules.isEmpty {
                 cleaned = TextReplacement.apply(to: cleaned, withRules: rules)
@@ -2522,6 +2561,7 @@ final class DictationViewModel {
         let configuration = makeConfiguration(using: prompt)
         refreshParakeetResidency()
         refreshCohereNanoResidency()
+        refreshLocalCleanupResidency()
         return Task {
             // A superseded update never lands: applying is one controller step, all or nothing.
             guard !Task.isCancelled else { return }
@@ -2628,7 +2668,9 @@ final class DictationViewModel {
             )
         }
 
-        let renderedSystem = systemPromptOverride ?? systemPrompt
+        let renderedSystem = LocalCleanupModel.isBuiltIn(canonicalModelForActivePrompt)
+            ? LocalCleanupInstructions.text(for: simpleDictationSettings)
+            : systemPromptOverride ?? systemPrompt
         // The configured timeout no longer caps a live dictation's whole answer. That request
         // is streamed, and the timeout is the longest it may stay silent: before the first
         // token and between chunks (`OpenRouterLLMProvider.streamDeadlines`). Requests that
@@ -2663,7 +2705,8 @@ final class DictationViewModel {
             clipboardContextEnabled: resolvedClipboardContext(for: prompt),
             selectedTextEnabled: resolvedSelectedText(for: prompt),
             activeTextFieldEnabled: resolvedActiveTextField(for: prompt),
-            autoMuteEnabled: autoMuteEnabled
+            autoMuteEnabled: autoMuteEnabled,
+            keepsRecordingOnMac: llmEnabled && LocalCleanupModel.isBuiltIn(canonicalModelForActivePrompt)
         )
     }
 

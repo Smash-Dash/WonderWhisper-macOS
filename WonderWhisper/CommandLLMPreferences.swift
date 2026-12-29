@@ -32,6 +32,20 @@ struct CommandLLMPreferences: Equatable, Sendable {
     self.timeout = timeout
   }
 
+  /// Commands that ran on dictation's server stay there when dictation moves to the model inside
+  /// the app, which is for dictation alone. Without this they would go to the cloud default.
+  func keepingModel(
+    whenDictationMovesFrom old: String, to new: String, timeout dictationTimeout: TimeInterval
+  ) -> CommandLLMPreferences {
+    let before = CommandLLMSettings.resolve(
+      self, dictationModel: old, dictationTimeout: dictationTimeout)
+    guard LocalCleanupModel.isBuiltIn(new), before.followsDictation else { return self }
+    var kept = self
+    kept.model = before.model
+    if before.timeout != CommandLLMSettings.defaultTimeout { kept.timeout = before.timeout }
+    return kept
+  }
+
   init(defaults: UserDefaults) {
     self.init(
       model: defaults.string(forKey: Key.model),

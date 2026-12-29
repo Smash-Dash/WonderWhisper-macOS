@@ -41,7 +41,7 @@ struct QwenASRE2ETests {
   }
 
   /// Synthesizes a 16 kHz mono WAV into a fresh temp folder.
-  private static func makeSpeechFixture(_ sentence: String) throws -> URL {
+  static func makeSpeechFixture(_ sentence: String) throws -> URL {
     let folder = FileManager.default.temporaryDirectory
       .appendingPathComponent("QwenFixture-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

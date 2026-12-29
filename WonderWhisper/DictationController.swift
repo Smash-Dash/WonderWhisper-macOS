@@ -21,6 +21,9 @@ struct DictationConfiguration {
     var autoMuteEnabled: Bool
     /// Only the transcript is wanted (Command Mode, Beeper): the recording is transcribed whole.
     var isTranscriptionOnly = false
+    /// The recording is for private clean-up, now or once Beeper has the transcript: it may go to
+    /// no cloud engine when the on-device one fails.
+    var keepsRecordingOnMac = false
 }
 
 /// What a dictation reads from the app it is dictated into. `ScreenContextService` is the live
@@ -136,6 +139,7 @@ actor DictationController {
     private let formattingDefaults: UserDefaults
 
     private var llmEnabled: Bool = true
+    private var keepsRecordingOnMac = false
     private var screenContextEnabled: Bool = true
     private var clipboardContextEnabled: Bool = false
     private var selectedTextEnabled: Bool = true
@@ -192,6 +196,7 @@ actor DictationController {
     /// transcribe files, so without this an empty Soniox stream silently drops the whole
     /// utterance even though a backup recording exists. Typically a Groq provider.
     private let fileFallbackTranscriber: TranscriptionProvider?
+    private let localCleanup: LocalCleanupRuntime
 
     /// Surfaces a dictation failure to the UI. Without this, a dead stream plus a failed
     /// recovery is indistinguishable from silence: the preview overlay hides on stop and
@@ -240,6 +245,7 @@ actor DictationController {
          clipboardMonitor: ClipboardContextMonitor = ClipboardContextMonitor(startsEnabled: false),
          history: HistoryStore? = nil,
          fileFallbackTranscriber: TranscriptionProvider? = nil,
+         localCleanup: LocalCleanupRuntime = .shared,
          releaseTail: TimeInterval = DictationController.defaultReleaseTail,
          formattingDefaults: UserDefaults = AppConfig.defaults,
          sonioxSessionFacts: @escaping SonioxSessionFacts =
@@ -264,6 +270,7 @@ actor DictationController {
         self.clipboardMonitor = clipboardMonitor
         self.history = history
         self.fileFallbackTranscriber = fileFallbackTranscriber
+        self.localCleanup = localCleanup
         self.formattingDefaults = formattingDefaults
     }
 
@@ -631,6 +638,8 @@ actor DictationController {
         AppLog.dictation.error("Qwen unusable (\(SpeechEngineLog.describe(qwenError), privacy: .public)); falling back to \(choice.label, privacy: .public)")
         let recovered: String
         do {
+            // The recording was made for on-device speech, so it goes to no cloud engine either.
+            if keepsRecordingOnMac || cleansUpOnDevice, choice == .groq { throw QwenFallbackError.keptOnThisMac }
             recovered = try await QwenASRFallback.transcribe(
                 fileURL: fileURL,
                 choice: choice,
@@ -735,8 +744,9 @@ actor DictationController {
         stopInProgress = true
         defer { stopInProgress = false }
         // A long dictation can outlive the connections opened at its start; the release tail
-        // is long enough to open them again. Does nothing when they were opened recently.
-        prewarmConnections(cleanup: llmEnabled)
+        // is long enough to open them again. Does nothing when they were opened recently. The
+        // built-in model was already told to load.
+        prewarmConnections(cleanup: llmEnabled && !cleansUpOnDevice)
         // Shadow mode only: reads the streaming preview now and 150 ms from now, on the
         // engine's executor. Nothing here waits for it.
         var shadow = speculativeShadowAtStop()
@@ -874,7 +884,7 @@ actor DictationController {
             var screenTermsForHistory: String? = nil
             var screenMethod: String? = nil
             var userMsgForHistory: String? = nil
-            let systemForHistory = llmEnabled ? llmSettings.systemPrompt : nil
+            let systemForHistory = llmEnabled ? systemPromptSent : nil
             if llmEnabled {
                 state = .processing
                 let promptStart = now()
@@ -894,9 +904,7 @@ actor DictationController {
                 stageTimings?.contextGather = gatheredBeforePrompt + (llmStart - promptStart)
                 var earlySeconds: TimeInterval?
                 do {
-                    let call = cleanupCall(
-                        userMessage: userMsg, userPrompt: userPrompt, transcript: transcript
-                    )
+                    let call = cleanupCall(prompt, userPrompt: userPrompt, transcript: transcript)
                     let answer: StreamedCleanup
                     if let early = takeEarlyCleanup(matching: call) {
                         let result = await early.value
@@ -1023,7 +1031,7 @@ actor DictationController {
                 screenImage: imageForHistory,
                 selectedText: textContextForHistory.selectedText,
                 activeTextField: activeTextFieldForHistory ?? textContextForHistory.activeTextField?.text,
-                llmSystemMessage: llmEnabled ? llmSettings.systemPrompt : nil,
+                llmSystemMessage: llmEnabled ? systemPromptSent : nil,
                 llmUserMessage: nil,
                 transcriptionModel: transcriberSettings.model,
                 llmModel: llmEnabled ? llmSettings.model : nil,
@@ -1110,7 +1118,15 @@ actor DictationController {
     /// Opens the connections the stop path is about to use, in the background and without
     /// waiting. Each host is opened at most once in a while, so calling this twice costs nothing.
     private func prewarmConnections(cleanup: Bool) {
-        if cleanup { llm.prewarmConnection(settings: llmSettings) }
+        if cleanup, cleansUpOnDevice {
+            let start = LocalCleanupRequest.start(
+                instructions: llmSettings.systemPrompt, appName: contextTarget?.appName,
+                vocabulary: AppConfig.defaults.string(forKey: "vocab.custom")
+            )
+            Task { [localCleanup] in try? await localCleanup.warmUp(reading: start) }
+        } else if cleanup {
+            llm.prewarmConnection(settings: llmSettings)
+        }
         (transcriber as? TranscriptionConnectionPrewarming)?
             .prewarmConnection(settings: transcriberSettings)
     }
@@ -1155,6 +1171,7 @@ actor DictationController {
         llm = configuration.llm
         llmSettings = configuration.llmSettings
         llmEnabled = configuration.llmEnabled
+        keepsRecordingOnMac = configuration.keepsRecordingOnMac
         screenContextEnabled = configuration.screenContextEnabled
         screenContextCaptureMode = configuration.screenContextCaptureMode
         updateClipboardContextEnabled(configuration.clipboardContextEnabled)
@@ -1346,7 +1363,8 @@ actor DictationController {
     }
 
     /// `savesFailedRecording`: a recording that cannot be transcribed goes to History, where it
-    /// can be transcribed again, and the error is an `UntranscribedRecordingError`.
+    /// can be transcribed again, and the error is an `UntranscribedRecordingError`. One that no
+    /// cloud engine may help with is always kept.
     func finishTranscriptionOnly(
         activePrompt: PromptConfiguration? = nil,
         savesFailedRecording: Bool = false,
@@ -1438,6 +1456,7 @@ actor DictationController {
             AppLog.dictation.error("Transcription-only pipeline error: \(SpeechEngineLog.describe(error), privacy: .public)")
             stageTimings?.outcome = "error"
             var historyEntry: UUID?
+            let savesFailedRecording = savesFailedRecording || keepsRecordingOnMac
             if savesFailedRecording {
                 historyEntry = await history?.append(
                     fileURL: recordingFileURL,
@@ -1461,7 +1480,8 @@ actor DictationController {
             }
             await endSession(.error(error.localizedDescription))
             guard savesFailedRecording else { throw error }
-            throw UntranscribedRecordingError(historyEntry: historyEntry)
+            throw UntranscribedRecordingError(
+                historyEntry: historyEntry, reason: error.localizedDescription)
         }
     }
 
@@ -1673,9 +1693,10 @@ actor DictationController {
             }
 
             var output = transcript
+            var cleanupFailure: Error?
             var llmDT: TimeInterval = 0
             var userMsgForHistory: String? = nil
-            let systemForHistory = llmEnabled ? llmSettings.systemPrompt : nil
+            let systemForHistory = llmEnabled ? systemPromptSent : nil
 
             // Use original context from history entry instead of fetching new context
             let selected = entry.selectedText
@@ -1711,7 +1732,11 @@ actor DictationController {
 
             if llmEnabled {
                 state = .processing
-                let userMsg = PromptBuilder.buildUserMessage(
+                let onDevice = onDeviceRequest(
+                    transcript: transcript, appName: appNameForPrompt, screenTerms: screenTerms,
+                    field: entry.activeTextField
+                )
+                let userMsg = onDevice?.message ?? PromptBuilder.buildUserMessage(
                     transcription: transcript,
                     selectedText: selected,
                     activeTextField: entry.activeTextField,
@@ -1723,12 +1748,21 @@ actor DictationController {
                 // Capture full user message for history
                 userMsgForHistory = userMsg
                 let llmStart = now()
-                output = try await llm.process(
-                    text: userMsg,
-                    userPrompt: userPrompt,
-                    settings: llmSettings,
-                    imageAttachment: screenAttachment
-                )
+                if let onDevice {
+                    do {
+                        output = try await onDevice.answer(from: localCleanup)
+                    } catch where !(error is CancellationError) && Self.hadNoTranscript(entry) {
+                        // This is the first text of a recording that had none: keep it.
+                        cleanupFailure = error
+                    }
+                } else {
+                    output = try await llm.process(
+                        text: userMsg,
+                        userPrompt: userPrompt,
+                        settings: llmSettings,
+                        imageAttachment: screenAttachment
+                    )
+                }
                 guard ownsReprocess(id) else { return }
                 llmDT = now() - llmStart
             }
@@ -1758,11 +1792,18 @@ actor DictationController {
             guard ownsReprocess(id) else { return }
             let result = await history.replace(id: entry.id, with: updated)
             guard ownsReprocess(id) else { return }
-            if let message = result.message { terminal = .error(message) }
+            if let message = result.message ?? cleanupFailure?.localizedDescription {
+                terminal = .error(message)
+            }
         } catch {
             guard ownsReprocess(id), !(error is CancellationError) else { return }
             terminal = .error(error.localizedDescription)
         }
+    }
+
+    /// The recording could not be transcribed so far.
+    private static func hadNoTranscript(_ entry: HistoryEntry) -> Bool {
+        entry.captureOutcome == .transcriptionFailed || isBlank(entry.transcript)
     }
 
     static func shouldReprocessSavedTranscriptOnly(entry: HistoryEntry,
@@ -2000,9 +2041,7 @@ extension DictationController {
         let transcript = applyVocabularyCorrections(to: raw)
         guard !looksEmptyOrPunctuation(transcript) else { return }
         let prompt = cleanupPrompt(transcript: transcript, textContext: textContextSoFar())
-        let call = cleanupCall(
-            userMessage: prompt.userMessage, userPrompt: userPrompt, transcript: transcript
-        )
+        let call = cleanupCall(prompt, userPrompt: userPrompt, transcript: transcript)
         let clock = now
         releaseOverlap?.cleanup = .init(call: call, task: Task.detached(priority: .userInitiated) {
             let start = clock()
@@ -2078,13 +2117,33 @@ extension DictationController {
     }
 
     private func cleanupCall(
-        userMessage: String, userPrompt: String, transcript: String
+        _ prompt: CleanupPrompt, userPrompt: String, transcript: String
     ) -> DictationCleanupCall {
         DictationCleanupCall(
-            llm: llm, text: userMessage, userPrompt: userPrompt, settings: llmSettings,
+            llm: llm, text: prompt.userMessage, userPrompt: userPrompt, settings: llmSettings,
             dictation: Self.isDictationCleanup(currentPrompt)
                 ? DictationCleanupRequest(transcript: transcript) : nil,
-            sessionEpoch: sessionEpoch
+            sessionEpoch: sessionEpoch, onDevice: prompt.onDevice, runtime: localCleanup
+        )
+    }
+
+    /// Dictation text stays on this Mac: the built-in model does the clean-up.
+    private var cleansUpOnDevice: Bool { llmEnabled && LocalCleanupModel.isBuiltIn(llmSettings.model) }
+
+    /// The built-in model has a prompt of its own; `llmSettings` then holds the user's instructions.
+    private var systemPromptSent: String? {
+        cleansUpOnDevice ? LocalCleanupPrompt.system : llmSettings.systemPrompt
+    }
+
+    private func onDeviceRequest(
+        transcript: String, appName: String?, screenTerms: String?,
+        field: String?, cursor: Int? = nil
+    ) -> LocalCleanupRequest? {
+        guard cleansUpOnDevice else { return nil }
+        return LocalCleanupRequest(
+            transcript: transcript, instructions: llmSettings.systemPrompt, appName: appName,
+            vocabulary: AppConfig.defaults.string(forKey: "vocab.custom"), screenTerms: screenTerms,
+            field: field, cursor: cursor, timeout: llmSettings.timeout
         )
     }
 
@@ -2093,6 +2152,7 @@ extension DictationController {
         var screenTerms: String?
         var screenTermsForHistory: String?
         var screenMethod: String?
+        var onDevice: LocalCleanupRequest?
     }
 
     /// The cleanup's user message from the transcript and the context in place now.
@@ -2106,6 +2166,15 @@ extension DictationController {
             prompt.screenTerms = terms.joined(separator: ", ")
             prompt.screenTermsForHistory = screen.historyText(sent: terms)
             prompt.screenMethod = screen.method.rawValue
+        }
+        if let onDevice = onDeviceRequest(
+            transcript: transcript, appName: contextTarget?.appName, screenTerms: prompt.screenTerms,
+            field: textContext.activeTextField?.text,
+            cursor: textContext.activeTextField?.cursorLocation
+        ) {
+            prompt.onDevice = onDevice
+            prompt.userMessage = onDevice.message
+            return prompt
         }
         prompt.userMessage = PromptBuilder.buildUserMessage(
             transcription: transcript,

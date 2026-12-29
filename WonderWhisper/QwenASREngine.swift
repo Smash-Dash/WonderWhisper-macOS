@@ -43,6 +43,9 @@ extension QwenASREngineLoader {
 /// memory climbed past 10 GB. State lives on the `QwenASRRuntime` actor; GPU
 /// work stays here, matching the path that worked.
 final class QwenInferenceQueue: @unchecked Sendable {
+  /// The app's one MLX queue: the Qwen speech model and the clean-up model never overlap on it.
+  static let mlx = QwenInferenceQueue()
+
   private let queue: DispatchQueue
 
   init(label: String = "com.danekapoor.wonderwhisper.qwen-asr") {

@@ -26,7 +26,7 @@ enum QwenASRHealth: Equatable {
 /// decode is also checked for garbage; a hit retires the model and kicks off a
 /// verified reload for the next dictation.
 actor QwenASRRuntime {
-  static let shared = QwenASRRuntime()
+  static let shared = QwenASRRuntime(inference: .mlx)
 
   /// Engine plus the load generation that produced it.
   final class EngineBox: @unchecked Sendable {

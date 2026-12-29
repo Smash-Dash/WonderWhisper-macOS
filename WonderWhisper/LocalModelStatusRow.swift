@@ -9,6 +9,8 @@ struct LocalModelStatusRow: View {
   @ObservedObject var status: TranscriptionModelStatusCenter
   /// The dictation language, which decides Qwen's fallback.
   var language: String?
+  /// Private clean-up is chosen, so a recording is never handed to a cloud engine.
+  var keepsAudioOnMac = false
 
   var body: some View {
     let current = status.status(for: model)
@@ -43,7 +45,7 @@ struct LocalModelStatusRow: View {
       StatusBadge(.warning, "Dictation uses \(fallback.shortName) until \(kind.shortName) is downloaded.")
     }
     if model == .qwen, case .loadFailed = current {
-      StatusBadge(.warning, "Until Qwen loads, dictation falls back to \(qwenFallbackName).")
+      StatusBadge(.warning, qwenFallbackNote)
     }
   }
 
@@ -84,11 +86,14 @@ struct LocalModelStatusRow: View {
     }
   }
 
-  /// The engine Qwen's fallback runs for this language (`QwenASRFallback`).
-  private var qwenFallbackName: String {
+  /// What Qwen's fallback does for this language (`QwenASRFallback`).
+  private var qwenFallbackNote: String {
     switch QwenASRFallback.choice(language: language) {
-    case .parakeet(let kind): return kind.shortName
-    case .groq: return "Groq Whisper (cloud)"
+    case .parakeet(let kind): return "Until Qwen loads, dictation falls back to \(kind.shortName)."
+    case .groq where keepsAudioOnMac:
+      return "Until Qwen loads, dictations are only kept in History: private clean-up sends no "
+        + "recording to the cloud."
+    case .groq: return "Until Qwen loads, dictation falls back to Groq Whisper (cloud)."
     }
   }
 

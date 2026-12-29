@@ -667,6 +667,8 @@ QA Debug builds (see Overview) use the same layout under `$WW_QA_ROOT/Applicatio
 
 ```
 ~/Library/Application Support/HermesWhisper/
+├── CleanupModels/         # Private clean-up model, one folder per model; `.verified` holds the checked revision
+│   └── gemma-4-e4b/
 ├── CommandMemory/         # Local preferences, separate from History and sync
 │   └── memory.json        # CommandMemory schema 1
 ├── History/
@@ -745,7 +747,7 @@ Qwen3-ASR 0.6B weights are not stored under Application Support. `Packages/QwenS
 | `llm.userMessage` | String | Last-selected user prompt text |
 | `llm.openrouter.routing` | String | OpenRouter routing priority (auto/latency/throughput). `auto` sorts by speed for dictation cleanup and sends no preference otherwise |
 | `llm.dictation.providers` | Data (JSON) | The OpenRouter provider chosen for each dictation model (`DictationProviderChoices`: model ID to slug and shown name). Absent, or no entry for the model: automatic. Per Mac, not synced |
-| `command.llm.model` | String | Command Mode's model, `vercel:` or `local:` prefix included. Absent: `openai/gpt-6.2-sol`, or dictation's model when that is a Vercel or local model. Per Mac, not synced |
+| `command.llm.model` | String | Command Mode's model, `vercel:` or `local:` prefix included. Absent: `openai/gpt-6.2-sol`, or dictation's model when that is a Vercel or local server model. Per Mac, not synced |
 | `command.llm.reasoning` | String | Command Mode's reasoning level (an `OpenRouterReasoningMode`; absent: `low`). GPT-6.2 Sol and Kimi K3.2 Flash take `low` and `medium`; anything else is sent to them as `low` |
 | `command.llm.routing` | String | Command Mode's OpenRouter routing priority (auto/latency/throughput; absent: `auto`, which sends `latency`) |
 | `command.llm.timeout` | Double | Command Mode's LLM timeout in seconds, 5 to 120. Absent: 10, or dictation's while Command follows dictation's model |
@@ -778,7 +780,7 @@ Qwen3-ASR 0.6B weights are not stored under Application Support. `Packages/QwenS
 | `audio.voiceProcessing.enabled` | Bool | Voice processing enabled |
 | `history.maxEntries` | Int | Maximum history entries to keep |
 | `simple.llm.enabled` | Bool | LLM enabled in simple mode |
-| `simple.model.selected` | String | Selected OpenRouter model |
+| `simple.model.selected` | String | Dictation's model: an OpenRouter id, `vercel:…`, `local:…` for a server on this Mac, or `local:wonderwhisper-builtin/gemma-4-e4b` for the model inside the app. Per Mac, not synced |
 | `simple.model.custom` | Array<String> | Custom OpenRouter model IDs |
 | `simple.voice.engine` | String | Selected transcription engine (`parakeetLocal`, `qwenLocal`, `groqStreaming`, `openrouterTranscription`, `xaiSpeechToText`, `xaiStreamingSpeechToText`, `cohereTranscribe2`, `cohereTranscribe2Nano`, `cohereNanoLocal`, or `sonioxStreaming`) |
 | `transcription.openrouter.model` | String | Selected OpenRouter speech-to-text model ID |

@@ -56,6 +56,50 @@ struct UIRenderSnapshotTests {
     }
   }
 
+  /// Settings › Models with the built-in model in each state it can be in.
+  private func renderPrivateCleanup(_ vm: DictationViewModel, to directory: String) async throws {
+    let (model, center) = (vm.simpleSelectedModel, vm.localCleanup)
+    defer { (vm.simpleSelectedModel, vm.localCleanup) = (model, center) }
+    func store(_ fetch: @escaping LocalCleanupStore.Fetch) -> LocalCleanupStore {
+      LocalCleanupStore(
+        root: FileManager.default.temporaryDirectory
+          .appendingPathComponent("render-\(UUID().uuidString)", isDirectory: true),
+        fetch: fetch, capacity: { _ in nil })
+    }
+    let runs = store { _, _, progress in
+      progress(0.42)
+      try await Task.sleep(for: .seconds(60))
+    }
+    let fails = store { _, _, _ in throw URLError(.notConnectedToInternet) }
+    let states: [(name: String, store: LocalCleanupStore, support: LocalCleanupSupport, starts: Bool)] = [
+      ("not-downloaded", runs, .supported, false), ("downloading", runs, .supported, true),
+      ("failed", fails, .supported, true), ("small-mac", fails, .needsMemory, false)
+    ]
+    for state in states {
+      vm.simpleSelectedModel = state.support == .supported ? LocalCleanupModel.gemma.settingID : model
+      let shown = LocalCleanupCenter(store: state.store, support: state.support)
+      vm.localCleanup = shown
+      if state.starts { shown.startDownload() }
+      try await render(
+        AnyView(ModelsSettingsPane(vm: vm)),
+        size: CGSize(
+          width: DesignTokens.Width.settingsWindow - DesignTokens.Width.settingsSidebar, height: 900
+        ),
+        to: directory, name: "settings-3-models-private-\(state.name)")
+      await shown.delete()
+    }
+    AppConfig.defaults.set(true, forKey: RecordSyncService.enabledKey)
+    defer { AppConfig.defaults.removeObject(forKey: RecordSyncService.enabledKey) }
+    vm.simpleSelectedModel = LocalCleanupModel.gemma.settingID
+    vm.localCleanup = LocalCleanupCenter(store: fails, support: .supported)
+    try await render(
+      AnyView(ModelsSettingsPane(vm: vm)),
+      size: CGSize(
+        width: DesignTokens.Width.settingsWindow - DesignTokens.Width.settingsSidebar, height: 900
+      ),
+      to: directory, name: "settings-3-models-private-history-sync")
+  }
+
   @Test(.enabled(if: outputDirectory != nil))
   func renderScreens() async throws {
     let directory = try #require(Self.outputDirectory)
@@ -104,6 +148,7 @@ struct UIRenderSnapshotTests {
       try await render(view, size: settingsSize, to: directory, name: name)
     }
     try await renderDictationProvider(vm, to: directory)
+    try await renderPrivateCleanup(vm, to: directory)
     for integration in SettingsTab.Integration.allCases {
       try await render(
         AnyView(IntegrationsSettingsPane(vm: vm, selection: .constant(integration))),
