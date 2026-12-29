@@ -841,6 +841,10 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-29 (#254) With "Paste as rich text", numbered items keep the numbers they were given. When
+  a numbered list in the text is broken up or does not count up from 1, its numbered items are pasted
+  as ordinary lines (`InsertionService.hasBrokenUpNumbering`): editors number each list from 1, and
+  Quill ignores a `start`. Lists numbered from 1 without gaps stay real lists.
 - 2026-12-29 (#252) "Paste as rich text" keeps the blank lines between paragraphs. Text without
   lists, bold, italic or code is pasted as plain text only, exactly like Copy
   (`InsertionService.hasFormatting`). In the HTML of the rest a blank line is an empty paragraph,

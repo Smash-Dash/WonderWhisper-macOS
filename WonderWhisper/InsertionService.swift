@@ -431,30 +431,53 @@ final class InsertionService: DictationTextInserting {
 
     /// Whether `htmlForPaste` would turn any of `text` into a list, bold, italic or code.
     static func hasFormatting(_ text: String) -> Bool {
-        text.components(separatedBy: .newlines).contains { rawLine in
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            return listItemText(line, markers: bulletMarkers) != nil
-                || orderedItemText(line) != nil
+        let lines = pasteLines(text)
+        let numbersStayTyped = hasBrokenUpNumbering(lines)
+        return lines.contains { line in
+            listItemText(line, markers: bulletMarkers) != nil
+                || (!numbersStayTyped && orderedItem(line) != nil)
                 || inlineHTML(line).contains("</")
         }
     }
 
     private static let bulletMarkers = ["- ", "* ", "• "]
 
+    private static func pasteLines(_ text: String) -> [String] {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// Whether any run of numbered lines does not count up from 1, for example because blank
+    /// lines or notes split a list. Editors number every <ol> from 1 (some ignore `start`), so
+    /// the numbers of such a text are only right as typed text.
+    private static func hasBrokenUpNumbering(_ lines: [String]) -> Bool {
+        var next = 1
+        for line in lines {
+            guard let item = orderedItem(line) else {
+                next = 1
+                continue
+            }
+            guard item.number == next else { return true }
+            next += 1
+        }
+        return false
+    }
+
     /// Markdown-ish dictation output → paste-ready HTML. Line-oriented: `- ` / `* ` bullets
-    /// and `1. ` numbered items become real <ul>/<ol> lists (contiguous runs), everything
+    /// and `1. ` numbered items become real <ul>/<ol> lists (contiguous runs; see
+    /// `hasBrokenUpNumbering` for numbers that stay text), everything
     /// else becomes paragraphs. A blank line is written out as an empty paragraph, because many
     /// editors give paragraphs no spacing; the margins are off so that others do not add theirs
     /// to it (inline: a style sheet makes Chrome paste a font size too). Inline **bold**,
     /// *italic*, and `code` are converted; all other text is HTML-escaped. Static and pure
     /// for tests.
     static func htmlForPaste(from text: String) -> Data? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return nil }
-        let lines = trimmed
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-            .components(separatedBy: "\n")
+        let lines = pasteLines(text)
+        if lines == [""] { return nil }
+        let numbersStayTyped = hasBrokenUpNumbering(lines)
 
         let noMargin = #"style="margin:0""#
         var body = ""
@@ -478,8 +501,7 @@ final class InsertionService: DictationTextInserting {
             paragraph.removeAll()
         }
 
-        for rawLine in lines {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
+        for line in lines {
             if line.isEmpty {
                 flushLists()
                 flushParagraph()
@@ -492,10 +514,10 @@ final class InsertionService: DictationTextInserting {
                 bullets.append(inlineHTML(bullet))
                 continue
             }
-            if let item = orderedItemText(line) {
+            if !numbersStayTyped, let item = orderedItem(line) {
                 flushParagraph()
                 if !bullets.isEmpty { flushLists() }
-                numbered.append(inlineHTML(item))
+                numbered.append(inlineHTML(item.text))
                 continue
             }
             flushLists()
@@ -517,11 +539,12 @@ final class InsertionService: DictationTextInserting {
         return nil
     }
 
-    /// `1. text` / `2) text` → "text"; anything else nil.
-    private static func orderedItemText(_ line: String) -> String? {
+    /// `1. text` / `2) text` → its number and "text"; anything else nil.
+    private static func orderedItem(_ line: String) -> (number: Int, text: String)? {
         guard let range = line.range(of: #"^\d{1,3}[.)]\s+"#, options: .regularExpression)
         else { return nil }
-        return String(line[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+        guard let number = Int(line.prefix(while: \.isNumber)) else { return nil }
+        return (number, String(line[range.upperBound...]).trimmingCharacters(in: .whitespaces))
     }
 
     /// Escape HTML, then convert **bold**, *italic*/_italic_, and `code` spans.
