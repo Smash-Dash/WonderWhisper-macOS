@@ -92,6 +92,8 @@ struct SettingsSyncTests {
       return try encoder.encode([
         SimplePromptTemplate(name: "Synced", rules: "Be brief", footer: "")
       ])
+    case .promptTemplateHeaders:
+      return try encoder.encode([UUID().uuidString: "Synced header"])
     case .favoriteModels:
       return try encoder.encode([FavoriteOpenRouterModel(id: "x/y", name: "X · Y")])
     case .beeperChats:
@@ -298,6 +300,61 @@ struct SettingsSyncTests {
     let document = try harness.readDocument()
     #expect(document.entries["llm.model"]?.value == .string("from-older-build"))
     #expect(Set(document.entries.keys).intersection(selectionKeys) == ["llm.model"])
+  }
+
+  /// Issue #265: a Mac on an earlier version changes a template in its own way, without headers and
+  /// without knowing their key. The headers stay in the file and on the newer Mac.
+  @Test func templateHeadersOutliveAnEditOnAMacWithAnEarlierVersion() async throws {
+    let harness = try Harness()
+    let defaults = try harness.makeDefaults()
+    var template = SimplePromptTemplate(
+      name: "Made-up template", header: "Made-up header", rules: "Keep it short.", footer: "End"
+    )
+    SimplePromptTemplateStore.save([template], to: defaults)
+    let mac = harness.makeService(defaults, name: "Mac A")
+    await mac.setEnabled(true)
+
+    let key = SimpleDefaultsKey.dictationPromptTemplates
+    var document = try harness.readDocument()
+    guard case .data(let uploaded)? = document.entries[key]?.value else {
+      Issue.record("The templates are not in the file")
+      return
+    }
+    var earlier = try JSONDecoder().decode(
+      [PromptTemplateHeaderTests.EarlierTemplate].self, from: uploaded
+    )
+    earlier[0].rules = "Changed on the other Mac."
+    document.entries[key] = .init(
+      value: .data(try JSONEncoder().encode(earlier)), counter: 50, deviceID: "OLD"
+    )
+    try document.encoded().write(to: harness.fileURL, options: .atomic)
+    harness.tick()
+    await mac.syncNow()
+
+    template.rules = "Changed on the other Mac."
+    #expect(SimplePromptTemplateStore.load(from: defaults) == [template])
+    #expect(try harness.readDocument().entries[SimpleDefaultsKey.dictationPromptTemplateHeaders]?.value
+      == SettingsSyncValue.read(SimpleDefaultsKey.dictationPromptTemplateHeaders, from: defaults))
+  }
+
+  /// Headers that arrive alone reach the templates that are already open.
+  @Test func receivedTemplateHeadersReachTheOpenTemplates() throws {
+    let defaults = AppConfig.defaults
+    let keys = [
+      SimpleDefaultsKey.dictationPromptTemplates, SimpleDefaultsKey.dictationPromptTemplateHeaders
+    ]
+    defer { keys.forEach { defaults.removeObject(forKey: $0) } }
+    var template = SimplePromptTemplate(name: "Made-up template", rules: "- Rule", footer: "End")
+    SimplePromptTemplateStore.save([template], to: defaults)
+    let vm = DictationViewModel()
+    #expect(vm.customDictationPromptTemplates == [template])
+
+    template.header = "Received header"
+    defaults.set(
+      try JSONEncoder().encode([template.id.uuidString: "Received header"]), forKey: keys[1]
+    )
+    vm.applySyncedSettings(changedKeys: [keys[1]])
+    #expect(vm.customDictationPromptTemplates == [template])
   }
 
   /// Retired integrations' keys no longer sync: this Mac's stored values stay on disk unread,

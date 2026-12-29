@@ -6,19 +6,29 @@ struct SimplePromptTemplate: Identifiable, Codable, Equatable {
     case custom
   }
 
+  /// The header is stored apart from the rest, see `SimplePromptTemplateStore`.
+  private enum CodingKeys: String, CodingKey {
+    case id, name, rules, footer, source
+  }
+
   let id: UUID
   var name: String
+  /// Nil when the template holds no header: the one in use then stays as it is. An empty header
+  /// is a header, which uses the default like an emptied one on the page.
+  var header: String?
   var rules: String
   var footer: String
   var source: Source
 
   init(id: UUID = UUID(),
        name: String,
+       header: String? = nil,
        rules: String,
        footer: String,
        source: Source = .custom) {
     self.id = id
     self.name = name
+    self.header = header
     self.rules = rules
     self.footer = footer
     self.source = source
@@ -26,6 +36,43 @@ struct SimplePromptTemplate: Identifiable, Codable, Equatable {
 
   var isBuiltIn: Bool {
     source == .builtIn
+  }
+}
+
+/// The user's own templates in the preferences. Headers have a key of their own, by template id. An
+/// app version without them rewrites the whole template list at each edit, and with settings sync
+/// that would delete every header on all Macs. It leaves a key it does not know alone.
+enum SimplePromptTemplateStore {
+  static func load(from defaults: UserDefaults) -> [SimplePromptTemplate] {
+    guard let data = defaults.data(forKey: SimpleDefaultsKey.dictationPromptTemplates),
+          let decoded = try? JSONDecoder().decode([SimplePromptTemplate].self, from: data) else {
+      return []
+    }
+    let headers = defaults.data(forKey: SimpleDefaultsKey.dictationPromptTemplateHeaders)
+      .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+    var seen: Set<String> = []
+    return decoded.compactMap { template in
+      let trimmed = template.name.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted else { return nil }
+
+      var sanitized = template
+      sanitized.name = trimmed
+      sanitized.header = headers[template.id.uuidString]
+      sanitized.source = .custom
+      return sanitized
+    }
+  }
+
+  static func save(_ templates: [SimplePromptTemplate], to defaults: UserDefaults) {
+    let headers = templates.reduce(into: [String: String]()) { $0[$1.id.uuidString] = $1.header }
+    guard let data = try? JSONEncoder().encode(templates),
+          let headerData = try? JSONEncoder().encode(headers) else { return }
+    if headers.isEmpty {
+      defaults.removeObject(forKey: SimpleDefaultsKey.dictationPromptTemplateHeaders)
+    } else {
+      defaults.set(headerData, forKey: SimpleDefaultsKey.dictationPromptTemplateHeaders)
+    }
+    defaults.set(data, forKey: SimpleDefaultsKey.dictationPromptTemplates)
   }
 }
 

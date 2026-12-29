@@ -363,6 +363,62 @@ struct CommandInstructionsClickTests {
   }
 }
 
+/// The sheet that saves and edits a dictation template (issue #265).
+@MainActor
+@Suite(.serialized)
+struct PromptTemplateSheetClickTests {
+  private typealias ID = PromptTemplateEditorSheet.ControlID
+
+  @MainActor
+  private final class Saved {
+    var drafts: [PromptTemplateDraft] = []
+  }
+
+  private func open(header: String?, _ saved: Saved) async -> Stage {
+    let draft = PromptTemplateDraft(
+      mode: .edit(UUID()), currentHeader: "Header in use", name: "Letters", header: header,
+      rules: "- Made-up rule", footer: "Made-up footer"
+    )
+    let stage = Stage(PromptTemplateEditorSheet(draft: draft) { saved.drafts.append($0) })
+    await stage.settle()
+    return stage
+  }
+
+  @Test func whatIsTypedInTheHeaderIsSaved() async throws {
+    let saved = Saved()
+    let stage = await open(header: "Made-up header", saved)
+    defer { stage.close() }
+    #expect(!stage.has(ID.useCurrentHeader))
+
+    try await stage.replace("Made-up header", with: "Typed header")
+    await stage.click(try stage.centre(of: ID.save))
+    #expect(saved.drafts.map(\.header) == ["Typed header"])
+    #expect(saved.drafts.first?.rules == "- Made-up rule")
+    #expect(saved.drafts.first?.footer == "Made-up footer")
+
+    try await stage.replace("Typed header", with: "")
+    await stage.click(try stage.centre(of: ID.save))
+    #expect(saved.drafts.last?.header == "", "Emptied, which is not the same as having none")
+    #expect(!stage.window.isKeyWindow && !NSApp.isActive)
+  }
+
+  @Test func aTemplateWithoutAHeaderGetsOneOnlyWhenAsked() async throws {
+    let saved = Saved()
+    let stage = await open(header: nil, saved)
+    defer { stage.close() }
+
+    await stage.click(try stage.centre(of: ID.save))
+    #expect(saved.drafts.count == 1 && saved.drafts[0].header == nil)
+
+    await stage.click(try stage.centre(of: ID.useCurrentHeader))
+    #expect(stage.texts.contains("Header in use"))
+    #expect(!stage.has(ID.useCurrentHeader))
+    await stage.click(try stage.centre(of: ID.save))
+    #expect(saved.drafts.last?.header == "Header in use")
+    #expect(!stage.window.isKeyWindow && !NSApp.isActive)
+  }
+}
+
 /// In the local server suite because the server's address is a shared test default.
 extension LocalLLMServerTests {
   /// A saved entry run again while the other kind is selected gets its own kind's instructions
@@ -481,6 +537,13 @@ private final class Stage {
 
   /// What the text boxes hold.
   var texts: [String] { views(NSTextView.self).map(\.string) }
+
+  /// Types over everything in the text box that holds `text`.
+  func replace(_ text: String, with typed: String) async throws {
+    let box = try #require(views(NSTextView.self).first { $0.string == text }, "No box with \(text)")
+    box.insertText(typed, replacementRange: NSRange(location: 0, length: (text as NSString).length))
+    await settle()
+  }
 
   var segmentedControls: Int { views(NSSegmentedControl.self).count }
 

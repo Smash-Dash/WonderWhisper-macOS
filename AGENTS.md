@@ -867,6 +867,11 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-29 (#265) Dictation templates hold the Header too. It is stored by template id in
+  `simple.dictation.promptTemplateHeaders` (`SimplePromptTemplateStore`), so that a Mac on an
+  earlier version, which rewrites the template list without it, cannot delete it through sync. A
+  template without a header leaves the one in use. A new field of a template needs the same care.
+  The Save Template sheet saves what is typed in it.
 - 2026-12-29 (#250) Private clean-up: a model that is downloaded in Settings → Models cleans
   dictations up inside the app and follows the user's instructions. No clean-up request leaves the
   Mac, and any failure pastes the transcript. Its recordings never go to Groq, Beeper's included

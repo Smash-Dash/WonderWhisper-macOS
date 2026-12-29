@@ -357,12 +357,13 @@ erDiagram
     SimplePromptTemplate {
         UUID id PK
         String name
+        String header "optional"
         String rules
         String footer
         String source "builtIn or custom"
     }
     
-    SimplePromptTemplate ||--|| SimplePromptSettings : "applies rules/footer"
+    SimplePromptTemplate ||--|| SimplePromptSettings : "applies header/rules/footer"
 ```
 
 **SimplePromptSettings**: Simplified configuration for the two user-facing modes. Each mode can independently toggle OCR screen context, clipboard history, selected text, and the full active text field payload.
@@ -382,7 +383,7 @@ erDiagram
 
 A pasted session is one `HistoryEntry` with the Command `promptID`: `transcript` holds the turns, one per line, and `output` the pasted text.
 
-**SimplePromptTemplate**: Reusable dictation prompt template. Built-in templates live in code; custom templates persist as JSON data and store the prompt body (`rules`) plus footer.
+**SimplePromptTemplate**: Reusable dictation prompt template. Built-in templates live in code; custom templates persist as JSON data and store the header, the prompt body (`rules`) and the footer. `header` is nil for the built-in templates and for those saved before it existed: choosing one leaves the header in use as it is. An empty header is not nil; it empties the header box, and the default header is sent. Headers are stored under a key of their own (`SimplePromptTemplateStore`).
 
 **SimpleVoiceEngine**: User-facing toggle that selects the transcription backend.
 
@@ -786,7 +787,8 @@ Qwen3-ASR 0.6B weights are not stored under Application Support. `Packages/QwenS
 | `transcription.openrouter.model` | String | Selected OpenRouter speech-to-text model ID |
 | `simple.dictation.settings` | Data | Dictation prompt settings. On load, rules that exactly match an earlier default are upgraded once to the current default and saved; any other rules text is left as is |
 | `simple.command.settings` | Data | Command prompt settings |
-| `simple.dictation.promptTemplates` | Data | Custom dictation prompt templates |
+| `simple.dictation.promptTemplates` | Data | Custom dictation prompt templates, without their headers |
+| `simple.dictation.promptTemplateHeaders` | Data | JSON object: the header of each custom template that holds one, by template id. Synced. Apart from the templates because an earlier version rewrites that list without fields it does not know. Absent when no template holds a header |
 | `simple.sidebar.selection` | String | Selected sidebar item. Defaults to `history` (the All Timeline); `dictations`, `commands` and `meetings` are the other Timeline filters. An older version reads `memory` (#227) as `history` |
 | `qa.meetings.forceFullRecovery` | Bool | Debug QA builds only (compiled out of Release): rebuild the whole meeting transcript from retained audio at Stop |
 | `qa.insertion.targetBundle` | String | Debug QA builds only (compiled out of Release): the only bundle id a QA build may paste into |
@@ -1055,6 +1057,9 @@ struct AppConfig {
 
 ### Changelog
 
+- **v1.44 (December 29, 2026)**: Added `simple.dictation.promptTemplateHeaders`, synced: the header
+  of each custom dictation template. Templates without an entry hold no header; no migration, and an
+  earlier version ignores the key.
 - **v1.43 (December 28, 2026)**: Added `llm.dictation.providers` (per Mac, not synced; absent until
   the user chooses a provider).
 - **v1.42 (December 27, 2026)**: Added `History/command-sessions/` (Command Mode sessions with all

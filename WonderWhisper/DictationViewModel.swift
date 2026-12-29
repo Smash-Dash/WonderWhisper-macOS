@@ -192,10 +192,11 @@ final class DictationViewModel {
             }
         }
     }
-    var customDictationPromptTemplates: [SimplePromptTemplate] = DictationViewModel.loadCustomDictationPromptTemplates() {
+    var customDictationPromptTemplates: [SimplePromptTemplate] = SimplePromptTemplateStore.load(from: AppConfig.defaults) {
         didSet {
             Task { @MainActor [weak self] in
-                self?.persistCustomDictationPromptTemplates()
+                guard let self else { return }
+                SimplePromptTemplateStore.save(self.customDictationPromptTemplates, to: AppConfig.defaults)
             }
         }
     }
@@ -1789,8 +1790,9 @@ final class DictationViewModel {
         if keys.contains(SimpleDefaultsKey.commandSettings) {
             applySimpleSettings(Self.loadSimpleSettings(for: .command), for: .command)
         }
-        if keys.contains(SimpleDefaultsKey.dictationPromptTemplates) {
-            let templates = Self.loadCustomDictationPromptTemplates()
+        if keys.contains(SimpleDefaultsKey.dictationPromptTemplates)
+            || keys.contains(SimpleDefaultsKey.dictationPromptTemplateHeaders) {
+            let templates = SimplePromptTemplateStore.load(from: AppConfig.defaults)
             if customDictationPromptTemplates != templates { customDictationPromptTemplates = templates }
         }
         if keys.contains(Self.favoriteOpenRouterModelsKey) {
@@ -1835,30 +1837,38 @@ final class DictationViewModel {
         guard let template = dictationPromptTemplates.first(where: { $0.id == id }) else { return }
         selectedDictationPromptTemplateID = id
         editSimple(for: .dictation) {
+            if let header = template.header { $0.header = header }
             $0.rules = SimpleModeDefaults.rules(chosenFrom: template)
             $0.footer = template.footer
         }
     }
 
-    func saveCurrentDictationPromptTemplate(named name: String) {
+    /// Adds a template and puts it in use, so the prompt is what was saved.
+    func addDictationPromptTemplate(name: String, header: String?, rules: String, footer: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let template = SimplePromptTemplate(
             name: trimmed,
-            rules: simpleDictationSettings.rules,
-            footer: simpleDictationSettings.footer
+            header: header,
+            rules: rules,
+            footer: footer
         )
         customDictationPromptTemplates.append(template)
-        selectedDictationPromptTemplateID = template.id
+        applyDictationPromptTemplate(id: template.id)
     }
 
-    func updateDictationPromptTemplate(id: UUID, name: String, rules: String, footer: String) {
+    func updateDictationPromptTemplate(
+        id: UUID, name: String, header: String?, rules: String, footer: String
+    ) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               let index = customDictationPromptTemplates.firstIndex(where: { $0.id == id }) else { return }
-        customDictationPromptTemplates[index].name = trimmed
-        customDictationPromptTemplates[index].rules = rules
-        customDictationPromptTemplates[index].footer = footer
+        var template = customDictationPromptTemplates[index]
+        template.name = trimmed
+        template.header = header
+        template.rules = rules
+        template.footer = footer
+        customDictationPromptTemplates[index] = template
 
         if selectedDictationPromptTemplateID == id {
             applyDictationPromptTemplate(id: id)
@@ -2004,12 +2014,6 @@ final class DictationViewModel {
         }
         AppConfig.defaults.set(cleaned, forKey: SimpleDefaultsKey.customModels)
         applySimplePrompts()
-    }
-
-    private func persistCustomDictationPromptTemplates() {
-        if let data = try? JSONEncoder().encode(customDictationPromptTemplates) {
-            AppConfig.defaults.set(data, forKey: SimpleDefaultsKey.dictationPromptTemplates)
-        }
     }
 
     private func simpleVoiceEngineDidChange(oldValue: SimpleVoiceEngine) {
@@ -2850,6 +2854,7 @@ enum SimpleDefaultsKey {
     static let dictationSettings = "simple.dictation.settings"
     static let commandSettings = "simple.command.settings"
     static let dictationPromptTemplates = "simple.dictation.promptTemplates"
+    static let dictationPromptTemplateHeaders = "simple.dictation.promptTemplateHeaders"
     static let selectedModel = "simple.model.selected"
     static let customModels = "simple.model.custom"
     static let llmEnabled = "simple.llm.enabled"
@@ -2922,26 +2927,6 @@ private extension DictationViewModel {
 
     static func loadSimpleCustomModels() -> [String] {
         AppConfig.defaults.stringArray(forKey: SimpleDefaultsKey.customModels) ?? []
-    }
-
-    static func loadCustomDictationPromptTemplates() -> [SimplePromptTemplate] {
-        guard let data = AppConfig.defaults.data(forKey: SimpleDefaultsKey.dictationPromptTemplates),
-              let decoded = try? JSONDecoder().decode([SimplePromptTemplate].self, from: data) else {
-            return []
-        }
-        var seen: Set<String> = []
-        return decoded.compactMap { template in
-            let trimmed = template.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return nil }
-            let key = trimmed.lowercased()
-            guard !seen.contains(key) else { return nil }
-            seen.insert(key)
-
-            var sanitized = template
-            sanitized.name = trimmed
-            sanitized.source = .custom
-            return sanitized
-        }
     }
 
     static func loadSimpleLLMEnabled() -> Bool {

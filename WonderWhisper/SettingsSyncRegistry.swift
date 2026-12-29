@@ -23,6 +23,7 @@ enum SettingsSyncRegistry {
   enum JSONShape: Hashable, Sendable {
     case promptSettings
     case promptTemplates
+    case promptTemplateHeaders
     case favoriteModels
     case beeperChats
     case meetingTriggerRules
@@ -68,6 +69,7 @@ enum SettingsSyncRegistry {
     Setting("simple.dictation.settings", .prompts, .json(.promptSettings)),
     Setting("simple.command.settings", .prompts, .json(.promptSettings)),
     Setting("simple.dictation.promptTemplates", .prompts, .json(.promptTemplates)),
+    Setting(SimpleDefaultsKey.dictationPromptTemplateHeaders, .prompts, .json(.promptTemplateHeaders)),
     Setting(CommandContextPreferences.Key.looksUpFacts, .prompts, .bool),
     Setting(CommandContextPreferences.Key.excludedApps, .prompts, .strings),
 
@@ -261,6 +263,8 @@ enum SettingsSyncRegistry {
       return (try? decoder.decode(SimplePromptSettings.self, from: data)) != nil
     case .promptTemplates:
       return (try? decoder.decode([SimplePromptTemplate].self, from: data)) != nil
+    case .promptTemplateHeaders:
+      return (try? decoder.decode([String: String].self, from: data)) != nil
     case .favoriteModels:
       return (try? decoder.decode([FavoriteOpenRouterModel].self, from: data)) != nil
     case .beeperChats:
