@@ -9,18 +9,27 @@ in [spec.md](spec.md).
 |---|---|---|
 | The same Header, Rules, Footer and message as for a cloud, Ollama or LM Studio model, from the same code | A prompt of its own, with example turns, a short version of the default rules, a line about the language and spoken times written as digits | Owner's decision. What the user sees and edits in Settings is what the model is told. |
 
+## 2026-12-29: MCP over private Tailscale Serve on any one port (issue #258)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| The port is typed with the hostname, and only that port is accepted | Accept the name on every port; read the port from Serve's settings | One place to fill in, and the check stays exact. A port read from Serve could change without the user knowing. |
+| Set `TAILSCALE_BE_CLI=1` for every `tailscale` command | Prefer a Homebrew install, or talk to Tailscale's local API | It is how the Mac app's own binary is told to be the command line, and most people have only that one. |
+| An answer that can't be read is "unexpected", and nothing is concluded from it | "Not connected", or "no public route" | The first sent users to the wrong place; the second could let go of a port that a public route still reaches. |
+| Public access stays on port 443, and isn't offered while that is in use | Offer Funnel's other ports | Cloud agents accept only 443. The app never replaces a route it didn't make. |
+
 ## 2026-12-29: Private clean-up with a model inside the app (issue #250)
 
 This takes back the decision of 2026-12-08 (issue #94) not to include a model.
 
 | Choice | Rejected | Why |
 |---|---|---|
-| One model, Gemma 4 E4B in a 3.2 GB build | Smaller models, or a choice of several | Smaller ones ignored custom instructions too often. 70 of 80 instruction texts were right and kept their meaning. |
+| One model, Gemma 4 E4B in a 3.2 GB build | Smaller models, or a choice of several | Smaller ones ignored custom instructions too often. With the prompt it had then, 70 of 80 instruction texts were right and kept their meaning; with the shared one, 42. |
 | One request that cleans up and follows the instructions | Clean up first, then apply the instructions | Two requests take twice as long. |
 | Downloaded by the user, pinned to one commit and checked file by file | In the app itself; the newest version | The app stays small, and what runs is what was tested. |
 | The transcript is pasted when anything fails | Fall back to a cloud model or local server | Who chooses this wants nothing to leave the Mac. |
 | No cloud engine for the recording either, once the speech model is on the Mac | Keep the Groq fallback of Qwen | The audio says as much as the text. |
-| Words guessed ahead from the dictation, six at a time | One word at a time | The text is the same, and 89 words took 0.8 s instead of 1.5 s (M4 Pro, synthetic text). |
+| Words guessed ahead from the dictation, six at a time | One word at a time | The text is the same, and 89 words took 0.8 s instead of 1.5 s (M4 Pro, synthetic text, the prompt of then; 1.1 s with the shared one). |
 | The prompt is read when the recording starts, and what stays the same is kept for the next one | Read it all after the key is released | Most of it is the same from one dictation to the next. |
 | A cap of 512 MB on the memory MLX keeps for reuse | MLX's own limit | Without one the app grew to 9 GB. |
 | Currency and checks of the answer in code | Ask the model | A small model gets them wrong too often. |
