@@ -143,21 +143,25 @@ engine menu). Issue #23.
   transcript when it had none.
 - With an on-device speech model the audio stays on the Mac as well: when Qwen fails and no
   downloaded Parakeet model has the language, the recording is kept in History and is not sent to
-  Groq. That holds for Beeper recordings too. With a cloud speech model, Settings says that the
-  audio still leaves the Mac.
-- "Sync history and meetings" is off by default. When the user has turned it on, the text of
-  private dictations goes to their own iCloud like that of all others, and Settings says so beside
-  the model.
+  Groq. That holds for Beeper recordings too: one that cannot be transcribed is kept in History,
+  and Beeper's status says so. With a cloud speech model, Settings says that the audio still leaves
+  the Mac.
+- "Sync history and meetings" is off by default. When the user has turned it on, private
+  dictations go to their own iCloud like all others: the transcript and the result, the prompt sent
+  to the model, and the selected, field and screen text read with them, but no audio or screenshot.
+  Settings says so beside the model.
 - The user's own instructions are sent in full, in the same single request that cleans the text up.
   Unedited default instructions are replaced by a shorter version for this model; cleared ones stay
   cleared. Lines the user added to the header or footer are sent too. The model also gets the
   vocabulary, the screen terms, the app's name and up to 300 characters before the cursor, and not
   the selected or copied text.
 - A dictation in another language stays in it, unless the user's instructions ask for another one.
-- Code writes spoken times as digits before the model, puts back the currency that was said (or
-  takes the sign off an amount said without one), and refuses an answer with, for example, a number
-  nobody said, mostly new words, or much less text than the dictation. These checks catch some
-  wrong answers, not all.
+- Code writes spoken times as digits before the model where the words around them leave no doubt: "at
+  ten to three", not "five to ten volunteers" or odds of "ten to one". It puts back the currency
+  that was said, or takes the sign off an amount said without one, and writes no sign on a weight.
+  A number that was said twice is left alone. It refuses an answer that, for example, drops the
+  currency of an amount, or has a number nobody said, mostly new words, or much less text than the
+  dictation. These checks catch some wrong answers, not all.
 - The cleanup timeout limits the wait for the first word, loading included.
 - The model loads when a recording starts, about 4 GB, and leaves memory after the "Keep model in
   memory" time, when macOS runs short, or when another model is chosen.

@@ -45,6 +45,12 @@ enum LocalCleanupGuard {
       && !currency.isAsked(for: instructions) {
       return .currency
     }
+    if !mayTranslate, !mayShorten, !correction.matches(said),
+       LocalCleanupLanguage.detected(in: said) == nil,
+       !LocalCleanupNumbers.currencies.contains(where: { $0.isAsked(for: instructions) }),
+       LocalCleanupNumbers.misplacesCurrency(of: said, in: answer) {
+      return .currency
+    }
     let known = Set(saidWords + words(instructions))
     if bracketed.all(in: answer).contains(where: { !words($0[1]).allSatisfy(known.contains) }) {
       return .placeholder
@@ -100,7 +106,9 @@ enum LocalCleanupGuard {
     let kept = LocalCleanupNumbers.values(in: answer).union(
       digits.all(in: answer.replacingOccurrences(of: ",", with: "")).compactMap { Int($0.text) })
     let written = kept.map(String.init).joined(separator: " ")
-    return LocalCleanupNumbers.amountsSaid(in: said).contains { amount in
+    // The twenty of "twenty to six" is in the answer as 5:40.
+    let amounts = LocalCleanupNumbers.amountsSaid(in: LocalCleanupNumbers.writingTimesAsDigits(said))
+    return amounts.contains { amount in
       !kept.contains(amount) && !kept.contains(amount % 1_000)
         && !written.contains(String(amount % 100))
     }

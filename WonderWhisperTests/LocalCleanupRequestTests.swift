@@ -144,10 +144,72 @@ struct LocalCleanupRequestTests {
     ("quarter to six", "5:45"), ("a quarter past one", "1:15"), ("half past twelve", "12:30"),
     ("quarter to one", "12:45"), ("meet at ten to three", "meet at 2:50"),
     ("by twenty-five past 4", "by 4:25"), ("open from ten to three", "open from ten to three"),
-    ("about ten to twelve people", "about ten to twelve people"), ("nine to five", "nine to five")
+    ("about ten to twelve people", "about ten to twelve people"), ("nine to five", "nine to five"),
+    ("call before twenty to six", "call before 5:40"), ("see you at five to eleven on Friday", "see you at 10:55 on Friday")
   ])
   func spokenTimesBecomeDigits(said: String, written: String) {
     #expect(LocalCleanupNumbers.writingTimesAsDigits(said) == written)
+  }
+
+  /// Only what is certainly a time becomes one: these came out as "9:55 spare batteries".
+  @Test(arguments: [
+    "Please bring about five to ten spare batteries for the cameras.",
+    "The odds are about ten to one against us.", "The odds are at ten to one.",
+    "We expect about five to seven volunteers per shift, depending on the weather.",
+    "They won by ten to three.", "The vote was ten to four, and we lost by ten to four.",
+    "Raise the price by five to ten.", "Wait until five to ten guests are here.",
+    "Bake it after five to ten minutes of rest.", "Add a quarter to one cup of milk.",
+    "Buy a quarter to six people who ask.", "Keep it at five to ten degrees.",
+    "It takes around twenty to one hundred tries.", "Gear it down at ten to one.", "Mix it at ten to one with water."
+  ])
+  func whatMayBeARangeOrAScoreStaysAsItWasSaid(said: String) {
+    #expect(LocalCleanupNumbers.writingTimesAsDigits(said) == said)
+    // Nor may the model make a time of it.
+    #expect(finding("about five to ten spare batteries", "About 9:55 spare batteries.") == .time)
+  }
+
+  @Test func theMinutesOfATimeAreNoLostNumber() {
+    let said = "the train leaves at twenty to six and gets in at quarter past eight"
+    #expect(finding(said, "The train leaves at 5:40 and gets in at 8:15.") == nil)
+    #expect(finding("the train takes twenty minutes", "The train takes a few minutes.") == .lostNumber)
+  }
+
+  @Test(arguments: [
+    ("the parcel weighs twelve pounds and shipping costs fifteen dollars",
+     "The parcel weighs 12£, and shipping costs 15$.",
+     "The parcel weighs 12 pounds, and shipping costs $15."),
+    ("send twelve dollars and fifty cents to Rafi then nine dollars to Jia",
+     "Send 12.50 to Rafi, then 9 to Jia.", "Send $12.50 to Rafi, then $9 to Jia."),
+    ("the dog lost four pounds and the vet took sixty pounds",
+     "The dog lost £4, and the vet took £60.", "The dog lost 4 pounds, and the vet took £60."),
+    ("buy three pounds of rice for eight euros", "Buy £3 of rice for €8.",
+     "Buy 3 pounds of rice for €8."),
+    ("the bag weighs 30 pounds", "The bag weighs £30.", "The bag weighs 30 pounds."),
+    ("lunch is twelve dollars for twelve people", "Lunch is $12 for 12 people.",
+     "Lunch is $12 for 12 people."),
+    ("lunch is twelve dollars for twelve people", "Lunch is twelve dollars for 12 people.",
+     "Lunch is twelve dollars for 12 people."),
+    ("the ticket is nine dollars and gate nine is closed", "The ticket is $9, and gate 9 is closed.",
+     "The ticket is $9, and gate 9 is closed."),
+    ("three dollars for milk and one more thing", "1. Three dollars for milk\n2. Bread\n3. More",
+     "1. Three dollars for milk\n2. Bread\n3. More"),
+    ("it costs $40 on 5 May", "It costs $40 on 5 May.", "It costs $40 on 5 May."),
+    ("the fence is fifty pounds", "The fence is £50.", "The fence is £50."),
+    ("it costs twelve dollars", "It costs USD 12.", "It costs USD 12.")
+  ])
+  func aSignIsOnlyOnMoney(said: String, answer: String, pasted: String) throws {
+    #expect(try request(said, instructions: "Clear.").checked(answer) == pasted)
+  }
+
+  @Test(arguments: [
+    ("lunch is twelve dollars for twelve people", "Lunch is 12 for 12 people."),
+    ("send twelve dollars to Rafi", "Send it to Rafi please, a dozen."),
+    ("this one weighs twelve pounds and that one weighs twelve pounds", "They cost £12 and £12."),
+    ("the parcel weighs twelve pounds and shipping costs fifteen dollars",
+     "The parcel weighs 12 pounds, and shipping costs £15.")
+  ])
+  func anAmountWithoutItsCurrencyIsRefused(said: String, answer: String) {
+    #expect(finding(said, answer) != nil)
   }
 
   @Test func theCurrencyThatWasSaidIsPutBack() throws {

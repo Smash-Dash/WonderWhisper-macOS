@@ -2379,9 +2379,17 @@ final class DictationViewModel {
             await beeper.submitBeeperTurn(result)
         } catch {
             AppLog.dictation.error("Beeper finish failed: \(error.localizedDescription, privacy: .public)")
+            var status = "Beeper send failed: \(error.localizedDescription)"
+            if let untranscribed = error as? UntranscribedRecordingError {
+                var isInHistory = false
+                if let entry = untranscribed.historyEntry {
+                    isInHistory = await history.hasRecording(ofSaved: entry)
+                }
+                status = untranscribed.beeperStatus(isInHistory: isInHistory)
+            }
             await MainActor.run {
                 self.beeper.clearActiveRecording(cancelContext: true)
-                self.beeper.connectionStatus = "Beeper send failed: \(error.localizedDescription)"
+                self.beeper.connectionStatus = status
                 self.beeper.connectionSucceeded = false
                 self.settingsNotice = self.beeper.connectionStatus
             }
