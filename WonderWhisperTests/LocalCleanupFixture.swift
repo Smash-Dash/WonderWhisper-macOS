@@ -83,10 +83,11 @@ enum LocalCleanupFixture {
 
   static func runtime(
     _ loader: FakeCleanupLoader, isDownloaded: Bool = true, support: LocalCleanupSupport = .supported,
-    idleSeconds: TimeInterval? = nil
+    idleSeconds: TimeInterval? = nil,
+    queue: QwenInferenceQueue = QwenInferenceQueue(label: "local-cleanup-tests")
   ) -> LocalCleanupRuntime {
     LocalCleanupRuntime(
-      loader: loader, queue: QwenInferenceQueue(label: "local-cleanup-tests"), support: support,
+      loader: loader, queue: queue, support: support,
       directory: { isDownloaded ? weights : nil }, idleSeconds: { idleSeconds })
   }
 

@@ -162,6 +162,8 @@ struct LocalCleanupRequestTests {
     // None was said: the number stays, the sign goes, also at 200 words that are otherwise right.
     #expect(try request("we have spent four thousand two hundred out of six thousand")
       .checked("We have spent £4,200 out of £6,000.") == "We have spent 4,200 out of 6,000.")
+    #expect(finding("hello world", "Hello world, that is $500.") == .currency)
+    #expect(finding("the rent is nine hundred a month", "The rent is $950 a month.") != nil)
     #expect(try request("the rent is nine hundred a month", instructions: "Write prices in $.")
       .checked("The rent is $900 a month.") == "The rent is $900 a month.")
     // Other languages have their own words, and one we do not know is not dropped.

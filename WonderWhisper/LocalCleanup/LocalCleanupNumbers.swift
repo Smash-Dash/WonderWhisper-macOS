@@ -243,15 +243,22 @@ enum LocalCleanupNumbers {
       symbol: "€", singular: "euro", plural: "euros", said: LocalCleanupPattern(#"\beuros?\b|欧元|ユーロ|यूरो"#))
   ]
 
+  private static func isSaid(_ number: String, in said: String) -> Bool {
+    let written = number.replacingOccurrences(of: ",", with: "")
+    return Int(written).map(values(in: said).contains) == true || digitsSaid(in: said).contains(written)
+  }
+
   /// Puts back the one currency that was said where the answer has another, and takes the sign off
-  /// an amount when none was said in English, where every word for one is known. Nothing changes
-  /// when the user's instructions ask for the currency of the answer.
+  /// a number that was said when no currency was, in English, where every word for one is known.
+  /// Nothing changes when the user's instructions ask for the currency of the answer.
   static func keepingCurrency(of said: String, instructions: String, in answer: String) -> String {
     let spoken = currencies.filter { $0.isNamed(in: said) }
     if spoken.isEmpty {
       guard LocalCleanupLanguage.detected(in: said) == nil else { return answer }
       return currencies.filter { !$0.isAsked(for: instructions) }.reduce(answer) { answer, currency in
-        LocalCleanupPattern("\\\(currency.symbol)(?=\\d)").replacing(in: answer) { _ in "" }
+        LocalCleanupPattern("\\\(currency.symbol)(\\d[\\d,]*)(?![\\d.]*\\d)").replacing(in: answer) {
+          isSaid($0[1], in: said) ? $0[1] : $0.text
+        }
       }
     }
     guard let right = spoken.first, spoken.count == 1 else { return answer }

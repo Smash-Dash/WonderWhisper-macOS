@@ -88,33 +88,45 @@ actor LocalCleanupRuntime {
   }
 
   /// The model's answer, or an error: the caller then keeps the raw transcript. `timeout` limits
-  /// the wait for the first word, a load included. An answer that has begun may take its time, as
-  /// one from the cloud may: its length is limited by `maxTokens`.
+  /// the wait for the first word: a slow load and other work on the queue count, and neither is
+  /// waited for past it, nor after a cancel. The load goes on, for the next dictation. An answer
+  /// that has begun may take its time, as one from the cloud may: `maxTokens` limits its length.
   func answer(_ prompt: LocalCleanupPromptText, timeout: TimeInterval) async throws -> LocalCleanupOutput {
+    let wait = AnswerWait()
     begin()
-    defer { end() }
-    let stop = StopFlag(deadline: .now + .seconds(timeout))
-    return try await withTaskCancellationHandler {
-      let engine = try await ready()
-      do {
-        let output = try await queue.run {
-          guard !stop.isSet(written: 0) else { throw CancellationError() }
-          return try engine.generate(prompt, shouldStop: { stop.isSet(written: $0) })
-        }
-        let timings = output.timings
-        log.log("""
-          [LocalCleanup] prompt=\(timings.promptTokens) reused=\(timings.reusedTokens) \
-          output=\(timings.outputTokens) steps=\(timings.steps) \
-          guessed=\(timings.guessed) right=\(timings.accepted) \
-          firstMs=\(Int(timings.firstTokenMilliseconds)) totalMs=\(Int(timings.totalMilliseconds))
-          """)
-        return output
-      } catch is CancellationError where !stop.wasCancelled {
-        throw LocalCleanupError.timedOut
-      }
-    } onCancel: {
-      stop.cancel()
+    let work = Task {
+      defer { end() }
+      do { wait.finish(.success(try await write(prompt, for: wait))) } catch { wait.finish(.failure(error)) }
     }
+    let deadline = Task.detached {
+      try await Task.sleep(for: .seconds(timeout), tolerance: .zero)
+      wait.expire()
+    }
+    defer { deadline.cancel() }
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { wait.start($0) }
+    } onCancel: {
+      work.cancel()
+      wait.finish(.failure(CancellationError()))
+    }
+  }
+
+  private func write(
+    _ prompt: LocalCleanupPromptText, for wait: AnswerWait
+  ) async throws -> LocalCleanupOutput {
+    let engine = try await ready()
+    let output = try await queue.run {
+      guard !wait.isOver(written: 0) else { throw CancellationError() }
+      return try engine.generate(prompt, shouldStop: { wait.isOver(written: $0) })
+    }
+    let timings = output.timings
+    log.log("""
+      [LocalCleanup] prompt=\(timings.promptTokens) reused=\(timings.reusedTokens) \
+      output=\(timings.outputTokens) steps=\(timings.steps) \
+      guessed=\(timings.guessed) right=\(timings.accepted) \
+      firstMs=\(Int(timings.firstTokenMilliseconds)) totalMs=\(Int(timings.totalMilliseconds))
+      """)
+    return output
   }
 
   // MARK: - Loading
@@ -227,16 +239,47 @@ actor LocalCleanupRuntime {
     await unloadNow()
   }
 
-  private final class StopFlag: Sendable {
-    private let cancelled = OSAllocatedUnfairLock(initialState: false)
-    private let deadline: ContinuousClock.Instant
+  /// One caller waiting for an answer: it hears the first of the answer, an error, the deadline and
+  /// a cancel, and nothing after that. The model stops once nobody waits.
+  private final class AnswerWait: Sendable {
+    private struct State {
+      var continuation: CheckedContinuation<LocalCleanupOutput, Error>?
+      var result: Result<LocalCleanupOutput, Error>?
+      var hasBegun = false
+    }
 
-    init(deadline: ContinuousClock.Instant) { self.deadline = deadline }
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
-    func cancel() { cancelled.withLock { $0 = true } }
-    var wasCancelled: Bool { cancelled.withLock { $0 } }
-    func isSet(written: Int) -> Bool {
-      wasCancelled || (written == 0 && ContinuousClock.now > deadline)
+    func start(_ continuation: CheckedContinuation<LocalCleanupOutput, Error>) {
+      let result = state.withLock { state in
+        if state.result == nil { state.continuation = continuation }
+        return state.result
+      }
+      if let result { continuation.resume(with: result) }
+    }
+
+    func finish(_ result: Result<LocalCleanupOutput, Error>) { finish(result, unlessBegun: false) }
+
+    /// The deadline: only the wait for the first word has one.
+    func expire() { finish(.failure(LocalCleanupError.timedOut), unlessBegun: true) }
+
+    private func finish(_ result: Result<LocalCleanupOutput, Error>, unlessBegun: Bool) {
+      let waiting = state.withLock { state -> CheckedContinuation<LocalCleanupOutput, Error>? in
+        guard state.result == nil, !(unlessBegun && state.hasBegun) else { return nil }
+        state.result = result
+        defer { state.continuation = nil }
+        return state.continuation
+      }
+      waiting?.resume(with: result)
+    }
+
+    /// Asked by the model before each step, with the words it has written.
+    func isOver(written: Int) -> Bool {
+      state.withLock {
+        guard $0.result == nil else { return true }
+        if written > 0 { $0.hasBegun = true }
+        return false
+      }
     }
   }
 }

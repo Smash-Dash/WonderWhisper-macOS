@@ -57,6 +57,48 @@ struct LocalCleanupRuntimeTests {
     }
   }
 
+  /// A 3 GB load can take longer than the timeout. The dictation does not wait for it, and the
+  /// next one finds the model loaded.
+  @Test(arguments: [true, false])
+  func aSlowLoadIsNotWaitedForPastTheTimeoutOrACancel(isCancelled: Bool) async throws {
+    let gate = DictationReplayHarness.BlockingGate()
+    defer { gate.open() }
+    let loader = FakeCleanupLoader(FakeCleanupEngine(), gate: gate)
+    let runtime = Fixture.runtime(loader)
+    let late = Task { try await runtime.answer(Self.prompt, timeout: isCancelled ? 600 : 0.05).text }
+    #expect(await eventually { loader.loads == 1 })
+    if isCancelled {
+      late.cancel()
+      await #expect(throws: CancellationError.self) { try await late.value }
+    } else {
+      await #expect(throws: LocalCleanupError.timedOut) { try await late.value }
+    }
+    #expect(await runtime.snapshot().loading)
+    gate.open()
+    #expect(try await runtime.answer(Self.prompt, timeout: 20).text == "Hello, world.")
+    #expect(loader.loads == 1)
+    // The dictation that was given up never reached the model.
+    #expect(loader.engine.answered.count == 1)
+  }
+
+  /// The speech model shares the queue.
+  @Test func otherWorkOnTheQueueIsNotWaitedForEither() async throws {
+    let gate = DictationReplayHarness.BlockingGate()
+    defer { gate.open() }
+    let engine = FakeCleanupEngine()
+    let queue = QwenInferenceQueue(label: "local-cleanup-busy-tests")
+    let runtime = Fixture.runtime(FakeCleanupLoader(engine), queue: queue)
+    try await runtime.warmUp(reading: "")
+    let speech = Task { await queue.run { gate.wait() } }
+    await #expect(throws: LocalCleanupError.timedOut) {
+      try await runtime.answer(Self.prompt, timeout: 0.05)
+    }
+    gate.open()
+    await speech.value
+    _ = try await runtime.answer(Self.prompt, timeout: 20)
+    #expect(engine.answered.count == 1)
+  }
+
   @Test func aCancelledDictationStopsTheModel() async throws {
     let engine = FakeCleanupEngine(Self.untilStopped)
     let runtime = Fixture.runtime(engine)
