@@ -67,12 +67,14 @@ struct CommandLocalAnswer {
 
   // MARK: - Edits
 
+  /// Edits that name a missing block or one outside their scope stay as they are, for the resolver
+  /// to refuse.
   private func withEditsThatFit(_ answer: String) -> String {
     let parts = CommandAnswerParser.parts(of: answer)
-    guard let draft, !parts.edits.isEmpty, !parts.isMalformed, !parts.isLastEditOpen else {
-      return answer
-    }
+    guard let draft, let scope = parts.scope, !parts.edits.isEmpty, !parts.isMalformed,
+          !parts.isLastEditOpen, !parts.hasUnreadableScope, !parts.hasUnreadableLock else { return answer }
     let blocks = CommandDraftBlocks(draft)
+    guard (try? blocks.applying(parts.edits, within: scope)) != nil else { return answer }
     let edits = parts.edits.map { edit in
       let labelled: ClosedRange<Int>
       switch edit.place {
@@ -85,7 +87,8 @@ struct CommandLocalAnswer {
     guard let changed = try? blocks.applying(edits, within: .all).text else { return answer }
     let text = Self.renumbered(changed, asIn: blocks)
     guard let fitting = try? blocks.edits(toward: CommandDraftBlocks(text), within: .all),
-          !fitting.isEmpty else { return answer }
+          !fitting.isEmpty, fitting.allSatisfy({ Self.keeps(blocks, outside: scope, after: $0) })
+    else { return answer }
     let places = fitting.map { edit in
       switch edit.place {
       case .replacing(let range): (CommandScope.text(range), "block=\"\(CommandScope.text(range))\"")
@@ -96,8 +99,20 @@ struct CommandLocalAnswer {
       "<EDIT \($1.1)>\(CommandPrompt.tags.escaping($0.text))</EDIT>"
     }
     let rest = answer.matches(of: #/<(LOCK|UNLOCK|REMEMBER)\b[^>]*>[^<]*</\1>/#).map { String($0.output.0) }
-    return (["<SCOPE>\(places.map(\.0).joined(separator: ", "))</SCOPE>"] + body + rest)
+    let number = parts.draftNumber.map { " draft=\"\($0)\"" } ?? ""
+    return (["<SCOPE\(number)>\(places.map(\.0).joined(separator: ", "))</SCOPE>"] + body + rest)
       .joined(separator: "\n")
+  }
+
+  /// Whether all that `edit` changes outside `scope` is the number of a list item.
+  private static func keeps(
+    _ blocks: CommandDraftBlocks, outside scope: CommandScope, after edit: CommandEdit
+  ) -> Bool {
+    guard case .replacing(let range) = edit.place else { return true }
+    let lines = CommandDraftBlocks(edit.text).blocks.map { unnumbered($0.text) }
+    return range.allSatisfy {
+      scope.allows(block: $0) || lines.contains(unnumbered(blocks.blocks[$0 - 1].text))
+    }
   }
 
   /// An edit that also repeats the lines next to its own takes those lines in, so that they are
@@ -122,11 +137,12 @@ struct CommandLocalAnswer {
     return CommandEdit(place: .replacing(first...last), text: edit.text)
   }
 
-  /// A line without its number, for finding it again.
-  private static func bare(_ line: String) -> String {
-    line.trimmingCharacters(in: .whitespaces)
-      .replacing(#/^\d{1,3}[.)]\s+/#, with: "").lowercased()
+  private static func unnumbered(_ line: String) -> String {
+    line.trimmingCharacters(in: .whitespaces).replacing(#/^\d{1,3}[.)]\s+/#, with: "")
   }
+
+  /// A line as it is found again.
+  private static func bare(_ line: String) -> String { unnumbered(line).lowercased() }
 
   // MARK: - List numbers
 

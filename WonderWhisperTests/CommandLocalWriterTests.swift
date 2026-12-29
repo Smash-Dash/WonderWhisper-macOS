@@ -153,6 +153,30 @@ struct CommandLocalWriterTests {
       == "Milk\nRye bread\nEggs")
   }
 
+  /// What an answer may not do, it may not do after the repair either.
+  @Test(arguments: [
+    // A block that is not there, with more than one line.
+    "<SCOPE>b99+</SCOPE>\n<EDIT after=\"b99\">One\nTwo</EDIT>",
+    "<SCOPE>b9</SCOPE>\n<EDIT block=\"b9\">One\nTwo</EDIT>",
+    // Another block than the ones it names, and no scope at all.
+    "<SCOPE>b2</SCOPE>\n<EDIT block=\"b1\">Oat milk</EDIT>",
+    "<EDIT block=\"b1\">Oat milk</EDIT>",
+    // The numbers of an older draft.
+    "<SCOPE draft=\"7\">b2</SCOPE>\n<EDIT block=\"b2\">Rye bread</EDIT>",
+    // The next line comes back with other capitals, outside the scope.
+    "<SCOPE>b2</SCOPE>\n<EDIT block=\"b2\">Rye bread\nEGGS</EDIT>"
+  ])
+  func aRepairGivesNoPermission(raw: String) throws {
+    var session = CommandSession()
+    session.setSelection("Milk\nBread\nEggs")
+    let turn = "only change the second line to rye bread, leave the rest alone"
+    _ = try need(session.receiveTranscript(turn, turn: session.currentTurn))
+    let exchange = try #require(session.exchanges.last)
+    let answer = Self.repaired(raw, turn, draft: "Milk\nBread\nEggs")
+    let text = try? CommandAnswerResolver(exchange).answer(in: answer).draft
+    #expect(text == nil || text == "Milk\nRye bread\nEGGS\nEggs", "\(text ?? "")")
+  }
+
   @Test func onlyWordsOfTheTurnAreRemembered() {
     let answer = Self.repaired(
       "<DRAFT>\nHi.\n</DRAFT>\n<REMEMBER>The user wants to always sign off with Sam</REMEMBER>",
