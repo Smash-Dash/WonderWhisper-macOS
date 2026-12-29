@@ -842,6 +842,10 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-29 (#254) With "Paste as rich text", numbered items keep the numbers they were given. When
+  a numbered list in the text is broken up or does not count up from 1, its numbered items are pasted
+  as ordinary lines (`InsertionService.hasBrokenUpNumbering`): editors number each list from 1, and
+  Quill ignores a `start`. Lists numbered from 1 without gaps stay real lists.
 - 2026-12-29 (#250) MLX moved from 0.31.6 to 0.33.1 (plus mlx-swift#537), which checks several
   guessed words in one step much faster. speech-swift asks for exactly mlx-swift-lm 3.31.4, so the
   part of it that runs Qwen3-ASR now lives in `Packages/QwenSpeech`, with its source commit, licence
