@@ -478,7 +478,8 @@ struct UIRenderSnapshotTests {
         footer: "Return only the finished letter."
       )
       try await render(
-        AnyView(PromptTemplateEditorSheet(draft: draft) { _ in }),
+        AnyView(PromptTemplateEditorSheet(draft: draft) { _ in }
+          .background(Color(nsColor: .windowBackgroundColor))),
         size: PromptTemplateEditorSheet.size, to: directory, name: "sheet-template-\(name)"
       )
     }
