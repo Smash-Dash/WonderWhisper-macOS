@@ -77,12 +77,13 @@ final class PasteAppleScript: @unchecked Sendable {
   }
 
   /// Sends Command-V through System Events. False when it failed or was skipped as denied.
-  func paste() -> Bool {
+  func paste(onError: (Int) -> Void = { _ in }) -> Bool {
     guard !isAutomationDenied else { return false }
     guard let errorNumber = run() else {
       lock.withLock { deniedAt = nil }
       return true
     }
+    onError(errorNumber)
     if errorNumber == Self.automationDeniedError {
       let time = now()
       lock.withLock { deniedAt = time }

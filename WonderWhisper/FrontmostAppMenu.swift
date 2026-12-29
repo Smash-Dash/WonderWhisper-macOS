@@ -27,13 +27,13 @@ enum FrontmostAppMenu {
   /// `processIdentifier` names the app whose menu bar is used; nil means the frontmost app.
   static func pressEditMenuItem(
     in processIdentifier: pid_t? = nil, where isMatch: (AXUIElement) -> Bool
-  ) -> Bool {
-    guard LiveSystemAccess.isAllowed else { return false }
+  ) -> InsertionTrace.Ending {
+    guard LiveSystemAccess.isAllowed else { return .failed }
     let owner = menuBarOwner(
       target: processIdentifier,
       frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier
     )
-    guard let owner, let menubar = menuBar(of: owner) else { return false }
+    guard let owner, let menubar = menuBar(of: owner) else { return .notFound }
     let menus = children(of: menubar)
     let item: AXUIElement?
     if let index = editMenuIndex(inTitles: menus.map { title(of: $0) }),
@@ -42,8 +42,9 @@ enum FrontmostAppMenu {
     } else {
       item = findItem(in: menubar, where: isMatch)
     }
-    guard let item else { return false }
-    return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+    guard let item else { return .notFound }
+    let error = AXUIElementPerformAction(item, kAXPressAction as CFString)
+    return error == .success ? .ok : .error(Int(error.rawValue))
   }
 
   /// Which top-level menu is Edit, given the menu bar's titles in order.
