@@ -1,0 +1,11 @@
+// For every command that runs tests: xcodebuild ... -xcconfig Scripts/test-host.xcconfig test
+//
+// The test host is the app itself. Under the shipping bundle ID and team it inherits the
+// Accessibility and microphone permissions of the user's own copy. With an ID of its own and an
+// ad hoc signature it has none.
+PRODUCT_BUNDLE_IDENTIFIER = org.qa.$(inherited)
+CODE_SIGN_IDENTITY = -
+CODE_SIGN_IDENTITY[sdk=macosx*] = -
+CODE_SIGN_STYLE = Manual
+DEVELOPMENT_TEAM =
+ENABLE_HARDENED_RUNTIME = NO

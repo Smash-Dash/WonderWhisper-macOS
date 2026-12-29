@@ -9,6 +9,8 @@ import Foundation
 ///
 /// Exit codes: 0 ok, 1 a request without an answer from the model, 2 usage.
 enum LocalCleanupSelfTest {
+  static let argument = "--cleanup-self-test"
+
   private struct Request: Decodable {
     let id: String
     let text: String
@@ -36,7 +38,7 @@ enum LocalCleanupSelfTest {
 
   static func runIfRequested() {
     let args = CommandLine.arguments
-    guard let index = args.firstIndex(of: "--cleanup-self-test") else { return }
+    guard let index = args.firstIndex(of: argument) else { return }
     guard args.indices.contains(index + 3) else {
       fputs("usage: WonderWhisper --cleanup-self-test <model dir> <requests> <answers>\n", stderr)
       exit(2)

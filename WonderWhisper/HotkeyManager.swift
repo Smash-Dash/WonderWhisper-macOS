@@ -79,6 +79,8 @@ final class HotkeyManager {
   var onPaste: (() -> Void)?
   var pasteShortcut: Shortcut? { didSet { registerPasteHotkey() } }
 
+  var isPasteShortcutRegistered: Bool { pasteHotKeyRef != nil }
+
   private var pasteHotKeyRef: EventHotKeyRef?
   private var eventHandlerRef: EventHandlerRef?
   private var lastPasteTrigger: Date?
@@ -128,7 +130,7 @@ final class HotkeyManager {
 
   private func registerPasteHotkey() {
     unregisterPasteHotkey()
-    guard let shortcut = pasteShortcut else { return }
+    guard LiveSystemAccess.isAllowed, let shortcut = pasteShortcut else { return }
     ensureEventHandlerInstalled()
 
     let hotkeyID = EventHotKeyID(signature: OSType(0x57575056), id: 2)

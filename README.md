@@ -167,7 +167,7 @@ Build and run checks from the command line:
 Scripts/check.sh
 ```
 
-Or run `xcodebuild` directly:
+`Scripts/check.sh` is the way to run the whole suite: one test compares the test host with an ordinary build that the script keeps. For a build or a narrower test run, use `xcodebuild` directly:
 
 ```bash
 xcodebuild \
@@ -182,7 +182,8 @@ xcodebuild \
   -scheme WonderWhisper \
   -destination 'platform=macOS' \
   -skipPackagePluginValidation \
-  test
+  -xcconfig Scripts/test-host.xcconfig \
+  test -only-testing:WonderWhisperTests/PasteSequenceTests
 ```
 
 The test suite uses Swift Testing (`@Test` and `#expect`) with isolated scratch storage and an in-memory Keychain.

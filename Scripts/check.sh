@@ -7,7 +7,8 @@
 #   1. secrets  grep-based scan of tracked files for private keys and common API key shapes
 #   2. python   the appcast, Homebrew cask, eval and webhook-receiver script tests
 #   3. build    xcodebuild Debug build with the repo's standard flags
-#   4. test     the full Swift Testing suite
+#   4. test     the full Swift Testing suite, in a host with its own bundle ID and an ad hoc
+#               signature (Scripts/test-host.xcconfig)
 #   5. deadcode Periphery dead-code scan of the tests' index store against .periphery-baseline.json
 #               (Scripts/check-deadcode.sh --skip-build; needs `brew install periphery`)
 #
@@ -103,6 +104,11 @@ start=$(date +%s)
 if xcodebuild "${XCODE_ARGS[@]}" -configuration Debug build >"$LOGS/build.log" 2>&1; then
   record build PASS "Debug ($(elapsed "$start"))"
   build_ok=1
+  # The tests are built over this app under another bundle ID, and check this copy's own.
+  products="$(cd "$DERIVED" && pwd)"
+  rm -rf "$products/shipping"
+  ditto "$products/Build/Products/Debug/WonderWhisper.app" "$products/shipping/WonderWhisper.app"
+  export TEST_RUNNER_WW_TEST_SHIPPING_APP="$products/shipping/WonderWhisper.app"
 else
   grep -E "error:|\*\* BUILD FAILED" "$LOGS/build.log" | head -20
   record build FAIL "see $LOGS/build.log"
@@ -113,7 +119,7 @@ fi
 echo "==> test"
 if [ "$build_ok" -eq 1 ]; then
   start=$(date +%s)
-  xcodebuild "${XCODE_ARGS[@]}" test >"$LOGS/test.log" 2>&1
+  xcodebuild "${XCODE_ARGS[@]}" -xcconfig Scripts/test-host.xcconfig test >"$LOGS/test.log" 2>&1
   test_exit=$?
   passed=$(grep -c "^Test case '.*' passed on" "$LOGS/test.log")
   failed=$(grep -c "^Test case '.*' failed on" "$LOGS/test.log")

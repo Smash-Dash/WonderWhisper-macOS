@@ -1447,7 +1447,7 @@ final class DictationViewModel {
         escapeKeyInterceptor?.stop()
         escapeKeyInterceptor = nil
 
-        guard isRecording else { return }
+        guard isRecording, LiveSystemAccess.isAllowed else { return }
 
         // Prefer a CGEventTap so we can swallow Escape globally while recording
         // Ensure we have Accessibility trust (required to intercept/modify events)

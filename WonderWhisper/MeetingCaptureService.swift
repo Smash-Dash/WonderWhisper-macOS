@@ -335,6 +335,7 @@ final class MeetingCaptureService: NSObject {
     onSystemAudioLost: @escaping (Bool) -> Void = { _ in }
   ) async throws {
     guard currentRun == nil else { throw MeetingCaptureError.alreadyCapturing }
+    try LiveSystemAccess.requireRecording()
     // A warm dictation microphone is released before this returns; none is held during the meeting.
     MeetingMicrophoneClaim.set(true)
     defer { if !isCapturing { MeetingMicrophoneClaim.set(false) } }

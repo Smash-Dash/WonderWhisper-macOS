@@ -10,9 +10,11 @@ import Foundation
 /// Exit codes: 0 ok, 1 error (including a failed load check), 2 usage,
 /// 3 garbage returned (should be impossible now; the runtime throws instead).
 enum QwenSelfTest {
+  static let argument = "--qwen-self-test"
+
   static func runIfRequested() {
     let args = CommandLine.arguments
-    guard let index = args.firstIndex(of: "--qwen-self-test") else { return }
+    guard let index = args.firstIndex(of: argument) else { return }
     guard args.indices.contains(index + 1) else {
       fputs("usage: WonderWhisper --qwen-self-test <wav> [--qwen-model-dir <dir>]\n", stderr)
       exit(2)

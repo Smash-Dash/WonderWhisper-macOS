@@ -516,9 +516,18 @@ legacy service (`KeychainIsolationTests`). Render and snapshot tests make no net
 model browser and the OpenRouter voice model list skip their fetch under the test runner.
 
 For a test host that must have a separate bundle ID, build the ordinary app from the same
-revision without launching it, set `TEST_RUNNER_WW_TEST_SHIPPING_APP` to that .app path and use
-`PRODUCT_BUNDLE_IDENTIFIER = org.qa.$(inherited)` in the test build's override xcconfig.
+revision without launching it, set `TEST_RUNNER_WW_TEST_SHIPPING_APP` to that .app path and build
+the tests with `Scripts/test-host.xcconfig`, as `Scripts/check.sh` does.
 `StorageIdentityPinTests` checks both products. Normal runs still pin the host directly.
+
+The test host is the whole app on a Mac someone may be using, so two things keep it apart:
+- `LiveSystemAccess.isAllowed` is false in a test host, a headless launch and a self-test, whatever
+  macOS permits them. Every event tap, system shortcut, global event monitor, microphone, synthetic
+  key, press in another app's menu and insertion asks it first; `LiveSystemAccessTests` fails for a
+  file that does not.
+- `Scripts/test-host.xcconfig` gives the host its own bundle ID and an ad hoc signature, so it does
+  not inherit the Accessibility and microphone permissions of the user's copy. `Scripts/check.sh`
+  uses it; pass `-xcconfig Scripts/test-host.xcconfig` to every other `xcodebuild ... test`.
 
 Hands-on QA runs a Debug build re-signed with a different bundle identifier
 (`AppConfig.isQABuild`): its own defaults domain, Keychain service and storage under `$WW_QA_ROOT`,
@@ -782,7 +791,7 @@ builds that lack them; use `isOnOrAfter` / `isOnOrBefore` (`DateOrdering.swift`)
 
 **Dead code:** `Scripts/check-deadcode.sh` scans the app with [Periphery](https://github.com/peripheryapp/periphery) (install with `brew install periphery`; CI pins 3.8.0) using `.periphery.yml`, and fails on unused declarations that are not in `.periphery-baseline.json`, naming each as `file:line: kind name`. `Scripts/check.sh` runs it after the tests with `--skip-build`, reusing their index store; standalone it builds for testing first (or pass `--index-store-path <DerivedData>/Index.noindex/DataStore`). Fix a failure by deleting the dead code; if a declaration is reached dynamically, add `// periphery:ignore - <reason>` above it (or a narrow retain rule in `.periphery.yml`); to defer it on purpose, run `Scripts/check-deadcode.sh --update-baseline` and commit the baseline. Baseline entries match on USR, so moving code does not break them; entries for code that is gone only warn until the next `--update-baseline`. The scan reports app code only: tests are indexed, so code used only by tests counts as used.
 
-Use `open "WonderWhisper.xcodeproj"` to launch Xcode. For a CLI build, run `xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -configuration Debug -skipPackagePluginValidation build`. Execute tests with `xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -destination 'platform=macOS' -skipPackagePluginValidation test`. To run a single test, use `xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -destination 'platform=macOS' -skipPackagePluginValidation test -only-testing:WonderWhisperTests/WonderWhisperTests/testName`. After a successful script build, `open build/Build/Products/Debug/WonderWhisper.app` launches the latest artifact. The project uses Swift Testing framework (not XCTest) with `@Test` annotations. The `-skipPackagePluginValidation` flag is required because `Packages/QwenSpeech` pulls mlx-swift, whose unused CUDA plugin is blocked by Xcode until trusted. In the Xcode UI, enable the mlx-swift `CudaBuild` plugin when prompted (it is not used on Mac). MLX also needs the Metal toolchain: `xcodebuild -downloadComponent MetalToolchain` once per machine.
+Use `open "WonderWhisper.xcodeproj"` to launch Xcode. For a CLI build, run `xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -configuration Debug -skipPackagePluginValidation build`. Run the whole suite with `Scripts/check.sh`, because one test needs the ordinary build that it keeps. To run a single test, use `xcodebuild -project "WonderWhisper.xcodeproj" -scheme "WonderWhisper" -destination 'platform=macOS' -skipPackagePluginValidation -xcconfig Scripts/test-host.xcconfig test -only-testing:WonderWhisperTests/WonderWhisperTests/testName`. After a successful script build, `open build/Build/Products/Debug/WonderWhisper.app` launches the latest artifact. The project uses Swift Testing framework (not XCTest) with `@Test` annotations. The `-skipPackagePluginValidation` flag is required because `Packages/QwenSpeech` pulls mlx-swift, whose unused CUDA plugin is blocked by Xcode until trusted. In the Xcode UI, enable the mlx-swift `CudaBuild` plugin when prompted (it is not used on Mac). MLX also needs the Metal toolchain: `xcodebuild -downloadComponent MetalToolchain` once per machine.
 
 ## Releases & Auto-Update
 `Scripts/release.sh [TAG]` archives, signs, notarizes, publishes the GitHub release, and updates
@@ -873,6 +882,10 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-29 (#259) Test, headless and self-test runs no longer hear the user's keys, open a
+  microphone or insert text (`LiveSystemAccess`), and tests run under their own bundle ID with an ad
+  hoc signature (`Scripts/test-host.xcconfig`). Before, a test host reacted to the user's dictation
+  shortcut beside their own copy of the app and pasted the raw transcript as well.
 - 2026-12-29 (#258) MCP: the Tailscale hostname can have a port (`my-mac.tail1234.ts.net:9443`), and
   is accepted on exactly that port. The binary inside Tailscale's Mac app is run as the command line
   (`TAILSCALE_BE_CLI=1`), so Tailscale is found. Answers that can't be read are called unexpected,

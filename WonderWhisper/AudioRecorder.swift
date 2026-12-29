@@ -173,6 +173,7 @@ final class AudioRecorder: NSObject, DictationAudioCapturing {
     }
 
     func startRecording() throws -> URL {
+        try LiveSystemAccess.requireRecording()
         setDeliveredFirstAudio(false)
         usesLegacyCapture = AppConfig.defaults.bool(forKey: Self.legacyCaptureKey)
         guard usesLegacyCapture else { return try startDeviceBoundRecording() }
@@ -345,6 +346,7 @@ extension AudioRecorder {
 
     func startStreamingPCM16(onFrame: @escaping (Data) -> Void) throws {
         guard usesLegacyCapture else { return try attachStreamSink(onFrame) }
+        try LiveSystemAccess.requireRecording()
         // Force cleanup of any existing streaming session first and WAIT for it to complete
         if isStreaming {
             stopStreamingPCM16()

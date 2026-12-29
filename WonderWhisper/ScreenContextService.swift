@@ -53,7 +53,7 @@ final class ScreenContextService {
     /// copies anything. What it copies is not looked at. No keys are sent, because nobody knows
     /// what has the focus there: a remote desktop can pass Command-C on as Control-C.
     func probeSelection(in target: ContextTarget) -> SelectionCopyFallback.Answer {
-        guard !target.isOwnApp else { return .unknown }
+        guard LiveSystemAccess.isAllowed, !target.isOwnApp else { return .unknown }
         let isInFront = {
             NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier
         }
@@ -202,8 +202,8 @@ private extension ScreenContextService {
     func copySelectedTextNonDestructively(
         in target: ContextTarget, isCancelled: @escaping () -> Bool
     ) -> String? {
-        // Avoid copying from ourselves
-        guard !target.isOwnApp else { return nil }
+        // Avoid copying from ourselves. The fallback also borrows the user's clipboard.
+        guard LiveSystemAccess.isAllowed, !target.isOwnApp else { return nil }
         let app = LiveContextAXElement(processIdentifier: target.processIdentifier)
         // Keys go to whatever app is in front, so the copy is over once that is not the target.
         let isOver = {
