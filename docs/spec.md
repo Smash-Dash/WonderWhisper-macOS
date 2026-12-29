@@ -636,19 +636,21 @@ No Paper page: styled from the existing Settings components. Issues #38 and #39.
   sides), `search_meetings` (excerpts). Nothing creates, changes, deletes, sends or triggers.
 - Every request needs `Authorization: Bearer <token>`. The token (32 secure random bytes) lives
   in the Keychain under the app's existing service; Regenerate invalidates the old one at once.
-  `Host` must be a localhost form on the port or the user's Tailscale hostname; a foreign
-  `Origin` is refused.
+  `Host` must be a localhost form on the port, or the user's Tailscale hostname on 443 or on
+  exactly the port entered with it; a foreign `Origin` is refused.
 - Limits: 16 KB headers, 64 KB body, 16 connections, 10 s / 30 s / 60 s timeouts, 429 after 10
   failed token checks a minute (the right token still works).
 - Meetings are read straight from the meeting store without writing; ids must be UUIDs that
   resolve inside the store. Meetings pending discard are never served.
 - Settings: on/off, status (running, stopped, port in use with Try Again), port, local URL with
-  Copy, masked token with Reveal, Copy and Regenerate, optional Tailscale hostname with the
-  remote URL, and a "How to connect" example with a placeholder token.
+  Copy, masked token with Reveal, Copy and Regenerate, optional Tailscale hostname (with a port
+  when Serve isn't on 443) with the remote URL, and a "How to connect" example with a placeholder token.
 - Public access (#39): Make Publicly Reachable… (confirmation) runs a foreground Tailscale
   Funnel on port 443 of this Mac's tailnet name, forwarding to 127.0.0.1, as a child process
   that ends with the app. Refused unless the server is running on its port and a full-strength
-  token is in place. Persistent Funnel routes to the port are removed, never trusted. While on, a "Publicly reachable" warning with Turn Off Public
+  token is in place. Persistent Funnel routes to the port are removed, never trusted. Not
+  offered while anything else uses port 443 in Tailscale. An answer from `tailscale` that can't be
+  read is shown as unexpected, not as "not connected". While on, a "Publicly reachable" warning with Turn Off Public
   Access sits at the top of the page. Requests marked `Tailscale-Funnel-Request` get 403 unless
   public access is on, need the token, lock out after 5 failures a minute with doubling waits up
   to 15 minutes, and are capped at 60 a minute.

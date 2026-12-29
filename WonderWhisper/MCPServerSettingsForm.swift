@@ -188,9 +188,10 @@ struct MCPServerSettingsForm: View {
       SettingsRow(
         "Tailscale hostname",
         subtitle: controller.tailscaleHostnameIsInvalid
-          ? "That isn't a valid hostname."
-          : "Optional.",
-        info: "Allows requests that Tailscale Serve forwards from this name."
+          ? "That isn't a valid hostname. A port goes at the end, such as :9443."
+          : "Optional. Add the port if it isn't 443, such as :9443.",
+        info: "Allows requests that Tailscale Serve forwards from this name, on this port only. "
+          + "Without a port, that is 443."
       ) {
         TextField("Tailscale hostname", text: $hostnameText,
                   prompt: Text("your-mac.your-tailnet.ts.net"))
@@ -218,8 +219,9 @@ struct MCPServerSettingsForm: View {
       SettingsSectionTitle(
         "Remote access",
         info: "For agents on your other devices, run Tailscale Serve on this Mac to forward "
-          + "https://<hostname> to port \(String(controller.port)). WonderWhisper doesn't "
-          + "change Serve settings. Only devices on your tailnet can reach it. For cloud "
+          + "https://<hostname> to port \(String(controller.port)). If another app uses 443, "
+          + "give Serve another port and add it to the hostname. WonderWhisper doesn't change "
+          + "Serve settings. Only devices on your tailnet can reach it. For cloud "
           + "agents, see Public access."
       )
     }
@@ -274,12 +276,12 @@ struct MCPServerSettingsForm: View {
       } else {
         SettingsRow(
           "Public access",
-          subtitle: controller.publicAccessBlocker ?? "Off. Only this Mac and your tailnet.",
+          subtitle: publicAccessBlocker ?? "Off. Only this Mac and your tailnet.",
           info: "Cloud agents such as Claude.ai connectors can't join your tailnet. Funnel "
             + "gives them a public HTTPS address that forwards to this Mac."
         ) {
           Button("Make Publicly Reachable…") { isConfirmingPublic = true }
-            .disabled(controller.publicAccessBlocker != nil || isPublicWorking)
+            .disabled(publicAccessBlocker != nil || isPublicWorking)
             .accessibilityIdentifier(ControlID.turnOnPublic)
             .hitTestAnchor(ControlID.turnOnPublic)
             .confirmationDialog(
@@ -308,6 +310,14 @@ struct MCPServerSettingsForm: View {
     }
   }
 
+  /// Why Make Publicly Reachable… isn't offered, or nil when it is.
+  private var publicAccessBlocker: String? {
+    if let blocker = controller.publicAccessBlocker { return blocker }
+    guard case .conflict = controller.publicAccess else { return nil }
+    return "Off. Tailscale is connected, but public access needs port 443. WonderWhisper won't "
+      + "replace what uses it."
+  }
+
   private var isPublicWorking: Bool {
     switch controller.publicAccess {
     case .working, .checking: return true
@@ -328,8 +338,8 @@ struct MCPServerSettingsForm: View {
       StatusBadge(.neutral, "Off")
     case .on:
       StatusBadge(.warning, "On: publicly reachable")
-    case let .conflict(hostname):
-      StatusBadge(.error, "https://\(hostname) already serves something else.")
+    case .conflict:
+      StatusBadge(.neutral, "Off. Port 443 is already in use.")
     case let .working(turningOn):
       StatusBadge(.info, turningOn ? "Turning on…" : "Turning off…")
     case let .failed(message):

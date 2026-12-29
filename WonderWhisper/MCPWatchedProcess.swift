@@ -65,7 +65,7 @@ final class MCPWatchedProcess: MCPRunningProcess, @unchecked Sendable {
   init?(executable: URL, arguments: [String], killAfter: Int = 3) {
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
     process.arguments = ["-c", Self.watchdogScript, executable.path] + arguments
-    var environment = ProcessInfo.processInfo.environment
+    var environment = MCPSystemProcessRunner.environment
     environment["MCP_WATCHDOG_KILL_AFTER"] = String(max(1, killAfter))
     process.environment = environment
     process.standardInput = lifeline

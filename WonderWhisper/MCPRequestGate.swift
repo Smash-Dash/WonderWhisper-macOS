@@ -68,19 +68,49 @@ enum MCPConstantTime {
   }
 }
 
+/// Where Tailscale Serve publishes the server over HTTPS: this Mac's tailnet name and the port.
+struct MCPTailscaleAddress: Equatable, Sendable {
+  static let defaultPort = 443
+
+  let hostname: String
+  let port: Int
+
+  /// What the user typed: a hostname, or `hostname:port` when Serve uses a port other than 443,
+  /// alone or pasted as an `https://` address. Nil when it is neither.
+  init?(_ raw: String) {
+    var value = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if value.hasPrefix("https://") { value.removeFirst("https://".count) }
+    let authority = value.prefix { $0 != "/" }
+    guard let colon = authority.firstIndex(of: ":"), !value.hasPrefix("http://") else {
+      guard let hostname = MCPHostPolicy.normalizedHostname(raw) else { return nil }
+      self.hostname = hostname
+      port = Self.defaultPort
+      return
+    }
+    guard let hostname = MCPHostPolicy.normalizedHostname(String(authority[..<colon])),
+          let port = MCPHostPolicy.portNumber(authority[authority.index(after: colon)...])
+    else { return nil }
+    self.hostname = hostname
+    self.port = port
+  }
+
+  /// As it stands in a URL: the port only when it isn't the default of HTTPS.
+  var authority: String { port == Self.defaultPort ? hostname : "\(hostname):\(port)" }
+}
+
 /// Which `Host` and `Origin` values the server accepts. Localhost forms on the server's port
-/// always, plus one Tailscale hostname when the user sets it (served over HTTPS by Tailscale
-/// Serve). Everything else is refused, which stops DNS rebinding and browser pages on other
-/// origins.
+/// always, plus one Tailscale address when the user sets it (served over HTTPS by Tailscale
+/// Serve), on exactly its port. Everything else is refused, which stops DNS rebinding and browser
+/// pages on other origins.
 struct MCPHostPolicy: Equatable, Sendable {
   static let localHostnames: Set<String> = ["127.0.0.1", "localhost", "[::1]"]
 
   let port: Int
-  let tailscaleHostname: String?
+  let tailscaleAddress: MCPTailscaleAddress?
 
   init(port: Int, tailscaleHostname: String?) {
     self.port = port
-    self.tailscaleHostname = tailscaleHostname.flatMap(Self.normalizedHostname)
+    tailscaleAddress = tailscaleHostname.flatMap(MCPTailscaleAddress.init)
   }
 
   /// A lowercase DNS name from what the user typed (a scheme, path or trailing dot are
@@ -103,29 +133,43 @@ struct MCPHostPolicy: Equatable, Sendable {
     return value
   }
 
-  func allowsHost(_ rawHost: String) -> Bool {
+  /// A port number in digits only, without a sign or leading zeros.
+  static func portNumber(_ text: Substring) -> Int? {
+    guard text.first != "0", text.allSatisfy({ ("0"..."9").contains($0) }),
+          let port = Int(text), (1...65535).contains(port) else { return nil }
+    return port
+  }
+
+  /// The ports the Tailscale name is accepted on. Funnel always comes in on 443, also when the
+  /// private address has another port.
+  private func tailscalePorts(_ address: MCPTailscaleAddress, throughFunnel: Bool) -> Set<Int> {
+    throughFunnel ? [address.port, MCPTailscaleFunnel.httpsPort] : [address.port]
+  }
+
+  /// `throughFunnel` is for a request that came through Funnel while public access is on.
+  func allowsHost(_ rawHost: String, throughFunnel: Bool = false) -> Bool {
     guard let (host, hostPort) = Self.splitHostPort(rawHost.lowercased()) else { return false }
     if Self.localHostnames.contains(host) {
       // Clients always send a non-default port, and the server never listens on port 80.
       return hostPort == port
     }
-    if let tailscaleHostname, host == tailscaleHostname {
-      return hostPort == nil || hostPort == 443
-    }
-    return false
+    guard let tailscaleAddress, host == tailscaleAddress.hostname else { return false }
+    return tailscalePorts(tailscaleAddress, throughFunnel: throughFunnel)
+      .contains(hostPort ?? MCPTailscaleAddress.defaultPort)
   }
 
   /// An `Origin` header is only sent by browsers (and some proxies). It must be this server's
   /// own origin; any other site, and the opaque `null`, is refused.
-  func allowsOrigin(_ rawOrigin: String) -> Bool {
+  func allowsOrigin(_ rawOrigin: String, throughFunnel: Bool = false) -> Bool {
     let origin = rawOrigin.lowercased()
     if Self.localHostnames.contains(where: { origin == "http://\($0):\(port)" }) {
       return true
     }
-    if let tailscaleHostname {
-      return origin == "https://\(tailscaleHostname)" || origin == "https://\(tailscaleHostname):443"
+    guard let tailscaleAddress else { return false }
+    let name = "https://\(tailscaleAddress.hostname)"
+    return tailscalePorts(tailscaleAddress, throughFunnel: throughFunnel).contains {
+      origin == "\(name):\($0)" || ($0 == MCPTailscaleAddress.defaultPort && origin == name)
     }
-    return false
   }
 
   /// `host[:port]` with IPv6 literals in brackets, or nil when malformed.
@@ -136,8 +180,7 @@ struct MCPHostPolicy: Equatable, Sendable {
       let host = String(value[...close])
       let rest = value[value.index(after: close)...]
       if rest.isEmpty { return (host, nil) }
-      guard rest.hasPrefix(":"), let port = Int(rest.dropFirst()), (1...65535).contains(port)
-      else { return nil }
+      guard rest.hasPrefix(":"), let port = portNumber(rest.dropFirst()) else { return nil }
       return (host, port)
     }
     let parts = value.split(separator: ":", omittingEmptySubsequences: false)
@@ -145,7 +188,7 @@ struct MCPHostPolicy: Equatable, Sendable {
     case 1:
       return (String(parts[0]), nil)
     case 2:
-      guard let port = Int(parts[1]), (1...65535).contains(port) else { return nil }
+      guard let port = portNumber(parts[1]) else { return nil }
       return (String(parts[0]), port)
     default:
       return nil
@@ -376,12 +419,14 @@ final class MCPRequestGate: @unchecked Sendable {
       return refuse(.error(400, code: -32600, message: "A single Host header is required"),
                     .badRequest)
     }
-    guard policy.allowsHost(hosts[0]) else {
+    let throughFunnel = isPublic && publicAccessAllowed
+    guard policy.allowsHost(hosts[0], throughFunnel: throughFunnel) else {
       return refuse(.error(403, code: -32600, message: "Host not allowed"), .forbidden)
     }
     let origins = head.headerValues("Origin")
     if !origins.isEmpty {
-      guard origins.count == 1, policy.allowsOrigin(origins[0]) else {
+      guard origins.count == 1,
+            policy.allowsOrigin(origins[0], throughFunnel: throughFunnel) else {
         return refuse(.error(403, code: -32600, message: "Origin not allowed"), .forbidden)
       }
     }

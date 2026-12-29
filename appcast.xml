@@ -5,6 +5,24 @@
     <description>Most recent updates to WonderWhisper</description>
     <language>en</language>
     <item>
+      <title>2026-12-29</title>
+      <pubDate>Tue, 29 Dec 2026 08:36:02 +0000</pubDate>
+      <sparkle:version>2026122900</sparkle:version>
+      <sparkle:shortVersionString>2026-12-29</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.5</sparkle:minimumSystemVersion>
+      <description><![CDATA[<h2>Private clean-up for dictation</h2>
+<p>WonderWhisper can now follow your instructions to tidy up your words on your Mac. In Settings &gt; Models, choose Private (Gemma 4 E4B) under Dictation. It’s a 3.2 GB download and needs a Mac with at least 16 GB of memory.</p>
+<p>To keep both your voice and your words on your Mac, choose a local voice model too. If private clean-up fails, WonderWhisper pastes your words as it heard them instead of sending them to the cloud.</p>
+<p>If you sync your history, your dictations and their prompts are still copied to your iCloud.</p>
+<h2>Rich text paste fixes</h2>
+<p>With “Paste as rich text” on:</p>
+<ul>
+<li>Blank lines between paragraphs are kept.</li>
+<li>Numbered lists keep their numbers, even if they start partway through or have gaps between items.</li>
+</ul>]]></description>
+      <enclosure url="https://github.com/Smash-Dash/WonderWhisper-macOS/releases/download/2026-12-29/WonderWhisper-2026-12-29.dmg" sparkle:edSignature="w7Yj+Hu3e78llwl0moOClfK4PboOhVLIByBBRsh0CNNecFrc/L1Yobeh3yoOY84asSI7q0SW7jSGr6VPBvQbBw==" length="19421940" type="application/octet-stream" />
+    </item>
+    <item>
       <title>2026-12-28.2</title>
       <pubDate>Mon, 28 Dec 2026 04:27:52 +0000</pubDate>
       <sparkle:version>2026122802</sparkle:version>
