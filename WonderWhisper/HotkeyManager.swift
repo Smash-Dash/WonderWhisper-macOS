@@ -130,7 +130,7 @@ final class HotkeyManager {
 
   private func registerPasteHotkey() {
     unregisterPasteHotkey()
-    guard let shortcut = pasteShortcut else { return }
+    guard GlobalInput.isAllowed, let shortcut = pasteShortcut else { return }
     ensureEventHandlerInstalled()
 
     let hotkeyID = EventHotKeyID(signature: OSType(0x57575056), id: 2)

@@ -514,6 +514,11 @@ revision without launching it, set `TEST_RUNNER_WW_TEST_SHIPPING_APP` to that .a
 `PRODUCT_BUNDLE_IDENTIFIER = org.qa.$(inherited)` in the test build's override xcconfig.
 `StorageIdentityPinTests` checks both products. Normal runs still pin the host directly.
 
+The test host is the whole app on a Mac someone may be using, so it must not hear or send their
+keys. `GlobalInput.isAllowed` is false in a test host, a headless launch and a self-test, whatever
+macOS permits them. Every event tap, system shortcut, global event monitor, synthetic key, press in
+another app's menu and paste asks it first; `GlobalInputTests` fails for a file that does not.
+
 Hands-on QA runs a Debug build re-signed with a different bundle identifier
 (`AppConfig.isQABuild`): its own defaults domain, Keychain service and storage under `$WW_QA_ROOT`,
 including every FluidAudio model (Parakeet, Bark Clean, CTC, diarizer) and the Qwen cache. A QA
@@ -867,6 +872,9 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-29 (#259) Test, headless and self-test runs no longer listen to or send system-wide input
+  (`GlobalInput`). Before, a test host with Accessibility permission reacted to the user's
+  dictation shortcut beside their own copy of the app and could paste a second text.
 - 2026-12-29 (#250) Private clean-up: a model that is downloaded in Settings → Models cleans
   dictations up inside the app and follows the user's instructions. No clean-up request leaves the
   Mac, and any failure pastes the transcript. Its recordings never go to Groq, Beeper's included

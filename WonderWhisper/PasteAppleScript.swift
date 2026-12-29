@@ -173,6 +173,7 @@ final class PasteAppleScript: @unchecked Sendable {
     }
 
     func run() -> Int? {
+      guard GlobalInput.isAllowed else { return 0 }
       compileIfNeeded()
       // A script that would not compile is run from source, as before, to report its error.
       guard let script = script ?? NSAppleScript(source: PasteAppleScript.source) else { return 0 }

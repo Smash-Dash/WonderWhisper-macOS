@@ -60,6 +60,7 @@ final class InsertionService: DictationTextInserting {
 
     @discardableResult
     func insert(_ text: String, targetProcessIdentifier: pid_t? = nil) -> DictationPasteMethod {
+        guard GlobalInput.isAllowed else { return .qaGuard }
         let initialFront = NSWorkspace.shared.frontmostApplication
         AppLog.insertion.log("Insertion start targetPid=\(targetProcessIdentifier ?? -1, privacy: .public) frontmost=\(initialFront?.bundleIdentifier ?? "?", privacy: .public) textChars=\(text.count, privacy: .public)")
         // With a target, paste only while that exact app is frontmost (before and after any

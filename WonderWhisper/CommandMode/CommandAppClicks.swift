@@ -116,7 +116,7 @@ final class CommandAppClicks {
     observe(NSWorkspace.didActivateApplicationNotification, in: apps) { clicks, app in
       clicks.receive(.otherApp(app ?? clicks.front()))
     }
-    guard !AppConfig.runsHeadless else { return }
+    guard GlobalInput.isAllowed else { return }
     // The first two only tell of events that went to other apps, and cannot hold any back.
     monitors = [
       NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in

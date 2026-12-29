@@ -28,7 +28,7 @@ final class CommandReturnKey {
   /// Claims the keys until the returned closure is called or let go. Nil when it is not possible;
   /// they then stay with the app.
   static func claim(_ onPress: @escaping @MainActor () -> Void) -> (() -> Void)? {
-    AppConfig.runsHeadless ? nil : claim(from: .live, onPress)
+    GlobalInput.isAllowed ? claim(from: .live, onPress) : nil
   }
 
   static func claim(
