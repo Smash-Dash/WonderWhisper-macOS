@@ -42,10 +42,9 @@ struct LocalCleanupE2ETests {
     print("CLEANUP_DOWNLOAD finished after \(ContinuousClock.now - resumed)")
     #expect(center.status == .downloaded)
 
-    let request = LocalCleanupRequest(
-      transcript: "um can you bring bread and milk no bread and cheese",
-      instructions: LocalCleanupInstructions.shortDefault(americanSpelling: false),
-      appName: "Notes", vocabulary: nil, timeout: 60)
+    let request = LocalCleanupFixture.request(
+      "um can you bring bread and milk no bread and cheese", rules: DefaultInstructions.text(),
+      app: "Notes")
     let answer = try await request.answer(from: runtime)
     print("CLEANUP_DOWNLOAD answer=\(answer)")
     #expect(answer.lowercased().contains("cheese"))
@@ -59,7 +58,7 @@ struct LocalCleanupE2ETests {
 
   struct Spoken: Sendable, CustomTestStringConvertible {
     let words: String
-    var instructions = LocalCleanupInstructions.shortDefault(americanSpelling: false)
+    var instructions = DefaultInstructions.text()
     let expected: [String]
     var unwanted: [String] = []
     var testDescription: String { words }
@@ -102,7 +101,7 @@ struct LocalCleanupE2ETests {
       })),
       llmSettings: LLMSettings(
         endpoint: nowhere, model: LocalCleanupModel.gemma.settingID,
-        systemPrompt: spoken.instructions, timeout: 60),
+        systemPrompt: LocalCleanupFixture.systemPrompt(rules: spoken.instructions), timeout: 60),
       inserter: inserter, fileFallbackTranscriber: cloud, localCleanup: runtime, releaseTail: 0)
     await controller.updateLLMEnabled(true)
     await controller.updateScreenContextEnabled(false)

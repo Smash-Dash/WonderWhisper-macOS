@@ -4,7 +4,7 @@ import Foundation
 /// raw transcript is. They catch some wrong answers, not all, and are made to leave good ones alone.
 enum LocalCleanupGuard {
   enum Finding: String, Equatable, Sendable {
-    case time, number, currency, placeholder, newWords, longer, shorter, question, lostNumber, tag
+    case time, number, currency, placeholder, newWords, longer, shorter, question, lostNumber
   }
 
   private static let word = LocalCleanupPattern(#"\w+"#)
@@ -22,13 +22,27 @@ enum LocalCleanupGuard {
   private static let shortening = LocalCleanupPattern(
     #"\bsummar|\bshorten|\bkey points\b|\btl;?dr\b|\b(?:one|a single) (?:line|sentence)\b"#)
 
+  private static let standardLines = Set(lines([
+    SimpleModeDefaults.systemHeader(for: .dictation), SimpleModeDefaults.systemFooter(for: .dictation),
+    DefaultInstructions.text(americanSpelling: false), DefaultInstructions.text(americanSpelling: true)
+  ].joined(separator: "\n")))
+
+  private static func lines(_ text: String) -> [String] {
+    text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+  }
+
+  /// What the user wrote into a system prompt: the checks allow what it asks for. The app's own
+  /// text names summaries, translations and "£" only to explain them.
+  static func ownInstructions(in systemPrompt: String) -> String {
+    lines(systemPrompt).filter { !standardLines.contains($0) }.joined(separator: "\n")
+  }
+
   static func words(_ text: String) -> [String] { word.all(in: text.lowercased()).map(\.text) }
 
   /// `heard` is what was said with its times in digits as well.
   static func finding(
     said: String, heard: String, instructions: String, answer: String
   ) -> Finding? {
-    if LocalCleanupPrompt.hasTag(answer) { return .tag }
     let saidWords = words(said)
     let answerWords = words(answer)
     let mayTranslate = LocalCleanupLanguage.namesLanguage(instructions)

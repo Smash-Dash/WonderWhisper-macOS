@@ -60,6 +60,5 @@ struct DictationCleanupCall {
       && settings.temperature == other.settings.temperature
       && settings.openRouterReasoning == other.settings.openRouterReasoning
       && dictation == other.dictation && request?.destination == other.request?.destination
-      && onDevice == other.onDevice
   }
 }

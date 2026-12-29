@@ -1,8 +1,7 @@
 import Foundation
 import NaturalLanguage
 
-/// Which language a dictation is in, and the line about it in the prompt. Without that line the
-/// model answers most other languages in English.
+/// Which language a dictation is in, for the checks of an answer.
 enum LocalCleanupLanguage {
   /// The dictation's language when it is surely not English, else nil.
   static func detected(in dictation: String) -> NLLanguage? {
@@ -26,24 +25,6 @@ enum LocalCleanupLanguage {
 
   static func isMostlyEnglish(_ words: [String]) -> Bool {
     Double(words.filter(commonEnglish.contains).count) >= 0.1 * Double(words.count)
-  }
-
-  /// The line for the prompt; empty for English.
-  static func line(for language: NLLanguage?, instructions: String) -> String {
-    guard let language, let name = name(of: language) else { return "" }
-    // Instructions that name a language decide: "Always write in Spanish".
-    if namesLanguage(instructions) {
-      return "The dictation is in \(name). Keep it in \(name), unless the instructions ask for "
-        + "another language."
-    }
-    return "The dictation is in \(name). Do not translate it: write the finished text in \(name)."
-  }
-
-  private static func name(of language: NLLanguage) -> String? {
-    switch language {
-    case .simplifiedChinese, .traditionalChinese: return "Chinese"
-    default: return Locale(identifier: "en").localizedString(forLanguageCode: language.rawValue)
-    }
   }
 
   private static let named = LocalCleanupPattern(
