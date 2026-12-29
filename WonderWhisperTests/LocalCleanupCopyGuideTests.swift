@@ -16,40 +16,40 @@ struct LocalCleanupCopyGuideTests {
   @Test func theAnswerIsExpectedToGoOnAsItWasSaid() {
     var guide = guide()
     #expect(guide.guess(3) == [200, 1, 2])
-    guide.follow(token: 200, text: "We")
+    guide.follow("We")
     #expect(guide.guess(3) == [1, 2, 3])
-    guide.follow(token: 1, text: " need")
+    guide.follow(" need")
     // "um" is left out by the answer: the place moves on.
-    guide.follow(token: 3, text: " nine")
+    guide.follow(" nine")
     #expect(guide.guess(9) == [4, 5, 6, 7])
   }
 
   @Test func aNewSentenceStartsWithACapital() {
     var guide = guide()
-    guide.follow(token: 4, text: " chairs")
-    guide.follow(token: 9, text: ".")
+    guide.follow(" chairs")
+    guide.follow(".")
     #expect(guide.guess(2) == [105, 6])
-    guide.follow(token: 10, text: "\n")
+    guide.follow("\n")
     #expect(guide.guess(2) == [205, 6])
   }
 
   @Test func afterAWordThatWasNotSaidNothingIsGuessed() {
     var guide = guide()
-    guide.follow(token: 0, text: "We")
-    guide.follow(token: 50, text: " require")
+    guide.follow("We")
+    guide.follow(" require")
     #expect(guide.guess(3).isEmpty)
-    guide.follow(token: 3, text: " nine")
+    guide.follow(" nine")
     #expect(guide.guess(1) == [4])
   }
 
   @Test func afterTwoWrongGuessesAWordHasToMatchFirst() {
     var guide = guide()
-    guide.follow(token: 0, text: "We")
+    guide.follow("We")
     guide.noteGuess(right: 0)
     #expect(!guide.guess(2).isEmpty)
     guide.noteGuess(right: 0)
     #expect(guide.guess(2).isEmpty)
-    guide.follow(token: 1, text: " need")
+    guide.follow(" need")
     #expect(!guide.guess(2).isEmpty)
   }
 }

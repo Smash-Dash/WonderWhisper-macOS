@@ -161,9 +161,7 @@ struct LocalCleanupDictationTests {
     let dictation = vm.prompts.prompt(withID: SimplePromptKind.dictation.promptID)
     let sent = vm.makeConfiguration(using: dictation).llmSettings
     #expect(sent.model == LocalCleanupModel.gemma.settingID)
-    #expect([false, true].contains {
-      sent.systemPrompt == LocalCleanupInstructions.shortDefault(americanSpelling: $0)
-    })
+    #expect(sent.systemPrompt == LocalCleanupInstructions.text(for: vm.simpleDictation))
   }
 
   /// Used to fall back to the cloud default as soon as the favourites were empty.

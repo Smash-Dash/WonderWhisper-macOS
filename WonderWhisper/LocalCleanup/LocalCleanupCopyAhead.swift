@@ -35,7 +35,7 @@ struct LocalCleanupCopyGuide {
     text.lowercased().filter { $0.isLetter || $0.isNumber }
   }
 
-  mutating func follow(token: Int, text: String) {
+  mutating func follow(_ text: String) {
     let word = Self.word(text)
     if text.contains("\n") {
       position = .line

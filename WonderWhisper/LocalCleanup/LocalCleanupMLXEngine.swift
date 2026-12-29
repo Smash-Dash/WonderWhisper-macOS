@@ -193,8 +193,7 @@ final class LocalCleanupMLXEngine: LocalCleanupEngine {
       for token in tokens {
         if stopTokens.contains(token) { return true }
         answer.tokens.append(token)
-        answer.guide.follow(
-          token: token, text: tokenizer.decode(tokenIds: [token], skipSpecialTokens: false))
+        answer.guide.follow(tokenizer.decode(tokenIds: [token], skipSpecialTokens: false))
       }
       return false
     }
