@@ -9,6 +9,8 @@ struct LocalCleanupStatusRow: View {
   let isChosen: Bool
   /// The name of dictation's speech model when that is a cloud one.
   let cloudSpeechModel: String?
+  /// History sync copies the text of every dictation to the user's iCloud.
+  let syncsHistory: Bool
   @State private var confirmsDelete = false
 
   var body: some View {
@@ -49,6 +51,12 @@ struct LocalCleanupStatusRow: View {
         .warning,
         "Your audio still leaves this Mac: \(cloudSpeechModel) is a cloud speech model. Choose an "
           + "on-device one in Settings → Transcription.")
+    }
+    if isChosen, syncsHistory {
+      StatusBadge(
+        .warning,
+        "History sync is on: the text of your dictations is copied to your iCloud. Turn off \"Sync "
+          + "history and meetings\" in Settings → General to keep it on this Mac.")
     }
   }
 

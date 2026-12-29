@@ -88,6 +88,16 @@ struct UIRenderSnapshotTests {
         to: directory, name: "settings-3-models-private-\(state.name)")
       await shown.delete()
     }
+    AppConfig.defaults.set(true, forKey: RecordSyncService.enabledKey)
+    defer { AppConfig.defaults.removeObject(forKey: RecordSyncService.enabledKey) }
+    vm.simpleSelectedModel = LocalCleanupModel.gemma.settingID
+    vm.localCleanup = LocalCleanupCenter(store: fails, support: .supported)
+    try await render(
+      AnyView(ModelsSettingsPane(vm: vm)),
+      size: CGSize(
+        width: DesignTokens.Width.settingsWindow - DesignTokens.Width.settingsSidebar, height: 900
+      ),
+      to: directory, name: "settings-3-models-private-history-sync")
   }
 
   @Test(.enabled(if: outputDirectory != nil))
