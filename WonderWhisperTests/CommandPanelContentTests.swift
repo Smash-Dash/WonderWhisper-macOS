@@ -164,7 +164,8 @@ struct CommandPanelContentTests {
     ("make that word blue and keep Ann", "Hi Ann.", ["Ann"], false),
     // The model locked the word the user wanted changed.
     ("change Ann to Bea, leave everything else unchanged", "Hi Ann.", ["Ann"], true),
-    ("keep Ann and leave the rest alone", "Hi Ann.", ["Ann"], false)
+    ("keep Ann and leave the rest alone", "Hi Ann.", ["Ann"], false),
+    ("please don't change the others", "Hi Ann.", ["Ann"], false)
   ])
   func anAnswerThatChangesNothingSaysSo(
     turn: String, draft: String, locks: [String], says: Bool

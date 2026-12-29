@@ -544,7 +544,8 @@ struct CommandSession: Equatable, Sendable {
     // "Change green in line 3, leave the rest alone" wants a change: a lock alone is none, unless
     // the user named words to keep.
     let cue = CommandSpokenCue(turns: exchange.spoken.map(\.transcript))
-    let wantsChange = cue.protectsTheRest && cue.namedToStay(in: version.text).isEmpty
+    let wantsChange = cue.protectsTheRest && cue.asksForMoreThanTheRest
+      && cue.namedToStay(in: version.text).isEmpty
     return (answer.locks.isEmpty || wantsChange) && answer.releases.isEmpty
       && answer.remembers == nil
   }

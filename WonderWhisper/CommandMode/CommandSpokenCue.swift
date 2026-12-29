@@ -21,6 +21,13 @@ struct CommandSpokenCue: Sendable {
     }
   }
 
+  /// Whether anything was said besides that everything else stays: "don't change the others" is
+  /// complete, "make it blue, don't change the others" asks for a change.
+  var asksForMoreThanTheRest: Bool {
+    words.replacingOccurrences(of: Self.theRest, with: " ", options: .regularExpression)
+      .split(separator: " ").contains { !Self.aroundTheRest.contains(String($0)) }
+  }
+
   /// Whether the turn asks to keep `phrase`. Words with other uses, such as "keep it short", only
   /// count when the phrase was said as well.
   func asksToKeep(_ phrase: String) -> Bool {
@@ -300,6 +307,11 @@ struct CommandSpokenCue: Sendable {
     #" only (?:change|touch|edit) "# + notAllOfIt,
     #" (?:change|touch|edit) only "# + notAllOfIt
   ].joined(separator: "|")
+
+  private static let aroundTheRest: Set<String> = [
+    "please", "and", "but", "thanks", "thank", "you", "ok", "okay", "um", "uh", "now", "also", "just",
+    "alone", "exactly", "as", "it", "is", "they", "are", "the", "same", "unchanged", "untouched"
+  ]
 
   /// Only at the start of a turn: "never mind the weather" can be text.
   private static let takingBack =
