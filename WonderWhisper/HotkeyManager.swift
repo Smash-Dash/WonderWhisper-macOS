@@ -79,6 +79,8 @@ final class HotkeyManager {
   var onPaste: (() -> Void)?
   var pasteShortcut: Shortcut? { didSet { registerPasteHotkey() } }
 
+  var isPasteShortcutRegistered: Bool { pasteHotKeyRef != nil }
+
   private var pasteHotKeyRef: EventHotKeyRef?
   private var eventHandlerRef: EventHandlerRef?
   private var lastPasteTrigger: Date?

@@ -80,6 +80,8 @@ final class PromptHotkeyManager {
         self.installsEventTap = installsEventTap
     }
 
+    var hasRegisteredShortcuts: Bool { !shortcutEntries.isEmpty }
+
     // MARK: - Public API
     func register(shortcut: HotkeyManager.Shortcut, for promptID: UUID) {
         unregister(promptID: promptID)
