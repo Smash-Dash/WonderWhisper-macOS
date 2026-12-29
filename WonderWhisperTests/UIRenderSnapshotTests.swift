@@ -470,6 +470,30 @@ struct UIRenderSnapshotTests {
     )
   }
 
+  /// The template sheet with a header, and for a template that holds none:
+  /// `-only-testing:WonderWhisperTests/UIRenderSnapshotTests/renderPromptTemplateSheet()`.
+  @Test(.enabled(if: outputDirectory != nil))
+  func renderPromptTemplateSheet() async throws {
+    let directory = try #require(Self.outputDirectory)
+    try FileManager.default.createDirectory(
+      atPath: directory,
+      withIntermediateDirectories: true
+    )
+    let header = "You tidy up dictated letters.\nKeep my own words and my tone."
+    for (name, header) in [("header", header), ("no-header", nil)] {
+      let draft = PromptTemplateDraft(
+        mode: .edit(UUID()), currentHeader: "", name: "Letters", header: header,
+        rules: "- Use short paragraphs\n- Start with a greeting\n- Write numbers as digits",
+        footer: "Return only the finished letter."
+      )
+      try await render(
+        AnyView(PromptTemplateEditorSheet(draft: draft) { _ in }
+          .background(Color(nsColor: .windowBackgroundColor))),
+        size: PromptTemplateEditorSheet.size, to: directory, name: "sheet-template-\(name)"
+      )
+    }
+  }
+
   /// Prompt Details for made-up entries, one image per section, plus an entry with no prompt:
   /// `-only-testing:WonderWhisperTests/UIRenderSnapshotTests/renderPromptDetails()`.
   @Test(.enabled(if: outputDirectory != nil))

@@ -47,14 +47,7 @@ struct SimplePromptEditorView: View {
       }
     }
     .sheet(item: $templateDraft) { draft in
-      PromptTemplateEditorSheet(draft: draft) { name, rules, footer in
-        switch draft.mode {
-        case .save:
-          vm.saveCurrentDictationPromptTemplate(named: name)
-        case .edit(let id):
-          vm.updateDictationPromptTemplate(id: id, name: name, rules: rules, footer: footer)
-        }
-      }
+      PromptTemplateEditorSheet(draft: draft) { vm.saveDictationPromptTemplate($0, opened: draft) }
     }
     .confirmationDialog(
       "Delete template?",
@@ -154,8 +147,8 @@ struct SimplePromptEditorView: View {
     SettingsRow(
       "Template",
       subtitle: templateDetail,
-      info: "Choosing a template replaces the rules and footer. Save a built-in template as "
-        + "your own to edit it."
+      info: "Choosing a template replaces the header, rules and footer. Built-in templates, and "
+        + "ones saved without a header, keep yours. Save a built-in template as your own to edit it."
     ) {
       HStack(spacing: DesignTokens.Spacing.xSmall) {
         Picker("Template", selection: Binding<UUID?>(
@@ -187,8 +180,9 @@ struct SimplePromptEditorView: View {
       Button("Save as Template…") {
         templateDraft = PromptTemplateDraft(
           mode: .save,
-          title: "Save Template",
+          currentHeader: settings.header,
           name: suggestedTemplateName,
+          header: settings.header,
           rules: settings.rules,
           footer: settings.footer
         )
@@ -197,8 +191,9 @@ struct SimplePromptEditorView: View {
         guard let template = selectedEditableTemplate else { return }
         templateDraft = PromptTemplateDraft(
           mode: .edit(template.id),
-          title: "Edit Template",
+          currentHeader: settings.header,
           name: template.name,
+          header: template.header,
           rules: template.rules,
           footer: template.footer
         )
@@ -331,103 +326,6 @@ struct SimplePromptEditorView: View {
 
 #Preview {
   SimplePromptEditorView(vm: DictationViewModel(), kind: .dictation)
-}
-
-private struct PromptTemplateDraft: Identifiable {
-  enum Mode {
-    case save
-    case edit(UUID)
-  }
-
-  let id = UUID()
-  let mode: Mode
-  let title: String
-  let name: String
-  let rules: String
-  let footer: String
-}
-
-private struct PromptTemplateEditorSheet: View {
-  let draft: PromptTemplateDraft
-  let onSave: (String, String, String) -> Void
-  @Environment(\.dismiss) private var dismiss
-  @State private var name: String
-  @State private var rules: String
-  @State private var footer: String
-
-  init(draft: PromptTemplateDraft, onSave: @escaping (String, String, String) -> Void) {
-    self.draft = draft
-    self.onSave = onSave
-    _name = State(initialValue: draft.name)
-    _rules = State(initialValue: draft.rules)
-    _footer = State(initialValue: draft.footer)
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      Text(draft.title)
-        .font(.title3.weight(.semibold))
-
-      VStack(alignment: .leading, spacing: 6) {
-        Text("Name")
-          .font(.callout.weight(.semibold))
-          .foregroundStyle(.secondary)
-        TextField("Template name", text: $name)
-          .textFieldStyle(.roundedBorder)
-      }
-
-      VStack(alignment: .leading, spacing: 6) {
-        Text("Prompt body")
-          .font(.callout.weight(.semibold))
-          .foregroundStyle(.secondary)
-        TextEditor(text: $rules)
-          .font(.body)
-          .frame(minHeight: 220)
-          .padding(8)
-          .background(
-            RoundedRectangle(cornerRadius: DesignTokens.Radius.card)
-              .fill(Color(nsColor: .textBackgroundColor))
-          )
-          .overlay(
-            RoundedRectangle(cornerRadius: DesignTokens.Radius.card)
-              .stroke(Color.secondary.opacity(0.2))
-          )
-      }
-
-      VStack(alignment: .leading, spacing: 6) {
-        Text("Footer")
-          .font(.callout.weight(.semibold))
-          .foregroundStyle(.secondary)
-        TextEditor(text: $footer)
-          .font(.body)
-          .frame(minHeight: 120)
-          .padding(8)
-          .background(
-            RoundedRectangle(cornerRadius: DesignTokens.Radius.card)
-              .fill(Color(nsColor: .textBackgroundColor))
-          )
-          .overlay(
-            RoundedRectangle(cornerRadius: DesignTokens.Radius.card)
-              .stroke(Color.secondary.opacity(0.2))
-          )
-      }
-
-      HStack {
-        Spacer()
-        Button("Cancel") {
-          dismiss()
-        }
-        Button("Save") {
-          onSave(name, rules, footer)
-          dismiss()
-        }
-        .buttonStyle(.primary)
-        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-      }
-    }
-    .padding(24)
-    .frame(width: 680, height: 640)
-  }
 }
 
 private extension SimplePromptEditorView {

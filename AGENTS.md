@@ -921,6 +921,15 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
   Mac, and any failure pastes the transcript. Its recordings never go to Groq, Beeper's included
   (`DictationConfiguration.keepsRecordingOnMac`), and one that fails is in History. With History sync
   on, Settings says what is copied to iCloud. Command Mode keeps its own model.
+- 2026-12-29 (#265) Dictation templates hold the Header too. It is stored by template id in
+  `simple.dictation.promptTemplateHeaders` (`SimplePromptTemplateStore`), so that a Mac on an
+  earlier version, which rewrites the template list without it, cannot delete it through sync. A
+  template without a header leaves the one in use. A new field of a template needs the same care.
+  Only deleting a template removes its header, and the edit sheet saves only what was changed in it.
+  The Save Template sheet saves what is typed in it.
+- 2026-12-29 (#269) Templates with the same name are all read, and one without a name is "Untitled".
+  Before, only the first was, and the next edit deleted the others. A taken name gets a number when it
+  is saved.
 - 2026-12-29 (#254) With "Paste as rich text", numbered items keep the numbers they were given. When
   a numbered list in the text is broken up or does not count up from 1, its numbered items are pasted
   as ordinary lines (`InsertionService.hasBrokenUpNumbering`): editors number each list from 1, and
