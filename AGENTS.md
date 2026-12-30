@@ -259,6 +259,15 @@ Everything is in `WonderWhisper/LocalCleanup/` (issue #250; behaviour in `docs/s
   them in the model's own turn format. To change what it is told, change the prompt for all.
 - `LocalCleanupNumbers` writes a currency sign only where the words around it leave no doubt. A
   missed one is harmless, a wrong one changes what was said.
+- Beeper cleans up after its recording has ended, so it must not ask Settings for the model then.
+  `beginBeeperRecording` settles the whole configuration before its first wait, and the model comes
+  back in `TranscriptionOnlyResult.cleanupModel`. `BeeperMessageModelTests` runs whole messages and
+  counts the requests.
+- Private is sticky for a Beeper message. Each has one `MessagePrivacy`, which only goes from off to
+  on: at the start, or by `keepOpenBeeperMessagesPrivate` wherever the selection changes. The
+  speech fallback, the clean-up and their retries ask it when they send (`whileNotPrivate`). Never
+  decide it by comparing models or from the settings the controller holds: those wait for the end
+  of the session.
 - `LocalCleanupGuard` blocks answers that look wrong. Every rule costs good answers too, so a new one
   needs a count of both. It hears numbers in English only. `ownInstructions(in:)` leaves the standard
   prompt text out of what it reads as asked for: that text names translations, summaries and "£".
@@ -888,6 +897,9 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-30 (#271) A Beeper message is cleaned up by the model chosen as its recording began, like a
+  dictation, also when another one is chosen meanwhile. Private clean-up chosen at the start
+  or at any moment before the message is finished keeps its recording and text on the Mac to the end.
 - 2026-12-29 (#261) One `[Insertion]` log line per insertion shows which ways of pasting were tried and
   how each ended, so a double paste can be traced. How the app pastes has not changed.
 - 2026-12-29 (#250) Private clean-up has no prompt of its own any more. The model inside the app gets

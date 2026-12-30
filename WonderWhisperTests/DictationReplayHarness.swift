@@ -232,6 +232,8 @@ struct DictationReplayHarness {
     var segments: SegmentScript?
     /// When set, the model built into the app is chosen for the cleanup, and this answers for it.
     var localCleanup: LocalCleanupRuntime?
+    /// Stands in for the cloud engine that takes over when the on-device one is unusable.
+    var cloudEngine: TranscriptionProvider?
   }
 
   /// The release tail of a recording for an engine that transcribes while it runs.
@@ -888,6 +890,7 @@ struct DictationReplayHarness {
         startsEnabled: false, read: { script.pasteboard?.read($0) }
       ),
       history: history,
+      fileFallbackTranscriber: script.cloudEngine,
       localCleanup: script.localCleanup ?? .shared,
       releaseTail: script.releaseTail,
       clock: pace.clock,
