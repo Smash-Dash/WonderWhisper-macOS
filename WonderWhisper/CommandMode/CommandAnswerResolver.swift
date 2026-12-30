@@ -264,12 +264,12 @@ struct CommandAnswerResolver: Sendable {
     let broken = kept.filter {
       !CommandLockedPhrase.isKept($0, from: base ?? "", to: answer.draft)
     }
-    guard !hasLabels(answer.draft) else { throw Refusal.unusable }
     guard broken.isEmpty else {
       throw Refusal.brokenLock(
         broken, asked: asked.filter { CommandLockedPhrase.contains($0, in: base ?? "") }
       )
     }
+    guard !hasLabels(answer.draft) else { throw Refusal.unusable }
     answer.reading = reading(of: parts)
     answer.locks = asked.filter { CommandLockedPhrase.contains($0, in: answer.draft) }
     answer.releases = released
@@ -441,7 +441,7 @@ struct CommandAnswerResolver: Sendable {
   /// Whether labels of blocks are left in a new draft: more lines start with one than a user who
   /// has none in the draft can have meant. Which of them to take away would be a guess.
   private func hasLabels(_ draft: String) -> Bool {
-    func count(_ text: String) -> Int { text.matches(of: #/(?m)^\[b[0-9]+\] /#).count }
+    func count(_ text: String) -> Int { text.matches(of: #/(?m)^\[b[0-9]+\]/#).count }
     return hasDraft && count(draft) > 1 && count(blocks.text) == 0
   }
 

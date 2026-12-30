@@ -143,7 +143,7 @@ engine menu). Issue #23.
   transcript when it had none.
 - With an on-device speech model the audio stays on the Mac as well: when Qwen fails and no
   downloaded Parakeet model has the language, the recording is kept in History and is not sent to
-  Groq. The message mentions Reprocess in History only once the recording is there. That holds for Beeper recordings too: one that cannot be transcribed is kept in History,
+  Groq. The message sends the user to History only once the recording is there. That holds for Beeper recordings too: one that cannot be transcribed is kept in History,
   and Beeper's status says so. With a cloud speech model, Settings says that the audio still leaves
   the Mac.
 - "Sync history and meetings" is off by default. When the user has turned it on, private

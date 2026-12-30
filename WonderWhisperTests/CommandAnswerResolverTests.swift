@@ -62,14 +62,21 @@ struct CommandAnswerResolverTests {
   /// The model copied the labels of the blocks into the new draft. Taking them away would be a
   /// guess: one is missing or counted twice.
   @Test(arguments: [
-    "[b1] Milk\n[b2] Rye bread\nEggs", "[b1] Milk\n[b2] Rye bread\n[b2] Eggs"
+    "[b1] Milk\n[b2] Rye bread\nEggs", "[b1] Milk\n[b2] Rye bread\n[b2] Eggs",
+    "[b1]Milk\n[b2]Rye bread\nEggs"
   ])
   func copiedLabelsNeverGetIntoTheDraft(text: String) throws {
+    let base = "Milk\nBread\nEggs"
     let answer = Self.whole(text)
-    #expect(throws: Refusal.unusable) { try Self.resolver(base: "Milk\nBread\nEggs").answer(in: answer) }
+    #expect(throws: Refusal.unusable) { try Self.resolver(base: base).answer(in: answer) }
+    // Kept words that are gone matter more: the user is told which.
+    #expect(throws: Refusal.brokenLock(["Bread"], asked: [])) {
+      try Self.resolver(base: base, locks: ["Bread"]).answer(in: answer)
+    }
     // Labels the user has in the draft are text.
-    let own = "[b1] Milk\n[b2] Bread\n[b3] Eggs"
-    #expect(throws: Never.self) { try Self.resolver(base: own).answer(in: answer) }
+    for own in ["[b1] Milk\n[b2] Bread\n[b3] Eggs", "[b1]Milk\n[b2]Bread\n[b3]Eggs"] {
+      #expect(throws: Never.self) { try Self.resolver(base: own).answer(in: answer) }
+    }
   }
 
   @Test func literalNumberInAnEditStays() throws {
