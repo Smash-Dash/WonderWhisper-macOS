@@ -893,7 +893,7 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
 
 ## Changelog
 - 2026-12-30 (#271) A Beeper message is cleaned up by the model chosen as its recording began, like a
-  dictation, also when Settings or a sync changes it meanwhile. One started with Private clean-up
+  dictation, also when another one is chosen meanwhile. One started with Private clean-up
   goes to no other model, and one is cleaned up on the Mac when that is chosen since.
 - 2026-12-29 (#261) One `[Insertion]` log line per insertion shows which ways of pasting were tried and
   how each ended, so a double paste can be traced. How the app pastes has not changed.

@@ -2355,7 +2355,7 @@ final class DictationViewModel {
         guard beeper.isEnabled else { return }
         // Settled at the start, like a dictation's: Settings can change while Beeper prepares.
         let activePrompt = prompts.first(where: { $0.id == promptID })
-        let configuration = beeperConfiguration(using: activePrompt)
+        var configuration = beeperConfiguration(using: activePrompt)
         isCommandTurn = false
         beeper.prepareRecording(promptID: promptID)
         await MainActor.run {
@@ -2376,6 +2376,10 @@ final class DictationViewModel {
             self.updateProvidersImmediately()
         }
         await waitForLatestProviderUpdate()
+        // Private clean-up chosen meanwhile holds for the recording as well.
+        if llmEnabled, LocalCleanupModel.isBuiltIn(resolvedLLMModel(for: prompts.prompt(withID: promptID))) {
+            configuration.keepsRecordingOnMac = true
+        }
         // A reprocess may have claimed the controller while Beeper was preparing.
         // Apply recording-only overrides in the same guarded step as the start.
         await controller.toggle(userPrompt: "", activePrompt: activePrompt, trigger: trigger,

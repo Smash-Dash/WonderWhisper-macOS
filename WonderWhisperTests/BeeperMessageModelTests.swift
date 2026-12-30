@@ -38,12 +38,12 @@ extension LocalLLMServerTests {
       let recording = try await BeeperRecording(script, model: message.recordedFor)
       defer { recording.cleanUp() }
 
-      try await recording.start { if change == .whileStarting { $0.simpleSelectedModel = message.chosenLater } }
-      if change == .whileRecording { recording.viewModel.simpleSelectedModel = message.chosenLater }
+      try await recording.start { if change == .whileStarting { recording.choose(message.chosenLater) } }
+      if change == .whileRecording { recording.choose(message.chosenLater) }
       recording.viewModel.startBeeperRecording()
       if change == .whileTranscribing {
         try await recording.wait { _ in transcript.arrivalCount > 0 }
-        recording.viewModel.simpleSelectedModel = message.chosenLater
+        recording.choose(message.chosenLater)
         transcript.open()
       }
       try await recording.wait { _ in !recording.beeper.texts.isEmpty }
@@ -53,25 +53,32 @@ extension LocalLLMServerTests {
         ((try? JSONSerialization.jsonObject(with: $0.body)) as? [String: Any])?["model"] as? String
       }
       #expect(models == message.requestedModels)
+      #expect(recording.chosenModel == message.chosenLater)
     }
   }
 
-  /// What may help with a recording that cannot be transcribed is settled at the start too: a
-  /// private one goes to no cloud engine and is kept.
-  @Test(.timeLimit(.minutes(3)))
-  @MainActor func aPrivateBeeperRecordingStaysPrivateWhenTheModelChangesAsItStarts() async throws {
+  /// A recording that cannot be transcribed goes to no cloud engine and is kept when Private
+  /// clean-up is chosen as it starts, before the change or after it.
+  @Test(.timeLimit(.minutes(3)), arguments: [
+    (LocalCleanupModel.gemma.settingID, "local:chosen-later"),
+    ("local:recorded-for", LocalCleanupModel.gemma.settingID)
+  ])
+  @MainActor func aPrivateBeeperRecordingStaysPrivateWhenTheModelChangesAsItStarts(
+    recordedFor: String, chosenLater: String
+  ) async throws {
     var script = DictationReplayHarness.Script()
     script.keepsHistory = true
-    let recording = try await BeeperRecording(script, model: LocalCleanupModel.gemma.settingID)
+    let recording = try await BeeperRecording(script, model: recordedFor)
     defer { recording.cleanUp() }
     recording.harness.transcriber.setReply(nil)
 
-    try await recording.start { $0.simpleSelectedModel = "local:chosen-later" }
+    try await recording.start { recording.choose(chosenLater) }
     recording.viewModel.startBeeperRecording()
     try await recording.wait { $0.beeper.connectionSucceeded == false }
 
     #expect(recording.beeper.texts.isEmpty)
     #expect(recording.harness.history?.entries.map(\.captureOutcome) == [.transcriptionFailed])
+    #expect(recording.chosenModel == chosenLater)
   }
 }
 
@@ -85,24 +92,46 @@ private struct BeeperRecording {
   init(_ script: DictationReplayHarness.Script, model: String) async throws {
     harness = try await DictationReplayHarness.make(script)
     let (controller, client) = (harness.controller, beeper)
+    // Stored only while the view model loads them, within this main-actor turn: other suites run
+    // beside this one and share the test defaults.
+    let settings: [String: Any] = [
+      "beeper.enabled": true,
+      "beeper.chats": try JSONEncoder().encode([BeeperChatEntry(chatID: "chat1", alias: "Sam")]),
+      SimpleDefaultsKey.beeperPostProcessingEnabled: true,
+      SimpleDefaultsKey.beeperClipboardContextEnabled: false,
+      SimpleDefaultsKey.beeperResponseMonitoringEnabled: false
+    ]
+    let previous = settings.keys.map { ($0, AppConfig.defaults.object(forKey: $0)) }
+    settings.forEach { AppConfig.defaults.set($0.value, forKey: $0.key) }
+    defer { previous.forEach { AppConfig.defaults.set($0.1, forKey: $0.0) } }
     viewModel = CommandLLMSettingsTests.viewModel(dictationModel: model) {
       DictationViewModel(beeperClient: client, controller: controller)
     }
     let dictation = viewModel.prompts.prompt(withID: SimplePromptKind.dictation.promptID)
     viewModel.transcriptionProviderCache[viewModel.sessionVoiceModel(for: dictation).model] = harness.transcriber
-    viewModel.beeper.responseMonitoringEnabled = false
-    viewModel.beeper.clipboardContextEnabled = false
-    viewModel.beeper.postProcessingEnabled = true
-    viewModel.beeper.chats = [BeeperChatEntry(chatID: "chat1", alias: "Sam")]
-    viewModel.beeper.isEnabled = true
+  }
+
+  var chosenModel: String {
+    let dictation = viewModel.prompts.prompt(withID: SimplePromptKind.dictation.promptID)
+    return viewModel.beeperConfiguration(using: dictation).llmSettings.model
+  }
+
+  /// What choosing a dictation model in Settings comes to, without storing it.
+  func choose(_ model: String) {
+    viewModel.withSyncedSettingsBatch { viewModel.llmModel = model }
+    viewModel.prompts = viewModel.prompts.map {
+      var prompt = $0
+      if prompt.id == SimplePromptKind.dictation.promptID { prompt.llmModelOverride = model }
+      return prompt
+    }
   }
 
   /// Presses the button, runs `meanwhile` as soon as Beeper has taken the recording, and returns
   /// once the recorder runs.
-  func start(meanwhile: (DictationViewModel) -> Void) async throws {
+  func start(meanwhile: () -> Void) async throws {
     viewModel.startBeeperRecording()
     try await wait { $0.beeper.activeRecordingPromptID != nil }
-    meanwhile(viewModel)
+    meanwhile()
     let deadline = Date().addingTimeInterval(60)
     while await harness.controller.currentState() != .recording {
       try #require(Date() < deadline)
@@ -118,15 +147,7 @@ private struct BeeperRecording {
     }
   }
 
-  func cleanUp() {
-    viewModel.beeper.isEnabled = false
-    [
-      "beeper.enabled", "beeper.chats", "llm.model", SimpleDefaultsKey.selectedModel,
-      SimpleDefaultsKey.beeperPostProcessingEnabled, SimpleDefaultsKey.beeperClipboardContextEnabled,
-      SimpleDefaultsKey.beeperResponseMonitoringEnabled
-    ].forEach { AppConfig.defaults.removeObject(forKey: $0) }
-    harness.cleanUp()
-  }
+  func cleanUp() { harness.cleanUp() }
 }
 
 /// Keeps what would have been sent to Beeper.
