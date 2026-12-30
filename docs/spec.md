@@ -141,13 +141,17 @@ engine menu). Issue #23.
   server, not even when something fails. When the model is missing, fails, is too slow to start or
   gives an answer that looks wrong, the transcript is pasted as spoken. A failed Reprocess keeps the text the entry had, or the new
   transcript when it had none.
-- A dictation or a Beeper message keeps the model it was started with, also when another one is chosen
-  before it is finished. Reprocess is a new request and uses the model that is chosen then.
 - With an on-device speech model the audio stays on the Mac as well: when Qwen fails and no
   downloaded Parakeet model has the language, the recording is kept in History and is not sent to
   Groq. That holds for Beeper recordings too: one that cannot be transcribed is kept in History,
   and Beeper's status says so. With a cloud speech model, Settings says that the audio still leaves
   the Mac.
+- A dictation or a Beeper message keeps the model it was started with, also when another one is
+  chosen before it is cleaned up. The one exception makes it more private: when this model is chosen
+  at any moment before a Beeper message is finished, the message is private to its end, its
+  recording and its text, whatever is chosen after that. A request that is already out cannot be
+  called back, but it is cancelled and nothing is sent again. The next message starts afresh.
+  Reprocess uses the model that is chosen when it is started.
 - "Sync history and meetings" is off by default. When the user has turned it on, private
   dictations go to their own iCloud like all others: the transcript and the result, the prompt sent
   to the model, and the selected, field and screen text read with them, but no audio or screenshot.

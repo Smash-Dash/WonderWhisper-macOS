@@ -259,27 +259,6 @@ struct LocalCleanupDictationTests {
     #expect(engine.answered.count == 1 && harness.chat.requestBodies.isEmpty)
   }
 
-  /// Beeper cleans up after the recording, when another model can have been chosen.
-  @Test(arguments: [true, false])
-  func aBeeperMessageKeepsTheModelItWasRecordedFor(isPrivate: Bool) async throws {
-    let harness = try await Harness.make()
-    defer { harness.cleanUp() }
-    var beeper = await Self.beeperConfiguration(isPrivate: isPrivate)
-    beeper.transcriber = harness.transcriber
-    await harness.controller.toggle(userPrompt: "", configuration: beeper)
-    await harness.controller.apply(Self.cloudConfiguration(harness))
-    let result = try #require(try await harness.controller.finishTranscriptionOnly())
-    #expect(result.isPrivate == isPrivate)
-    let model = await Self.modelNow(for: result)
-    #expect(model == (isPrivate ? LocalCleanupModel.gemma.settingID : AppConfig.defaultLLMModel))
-  }
-
-  @MainActor private static func modelNow(
-    for result: DictationController.TranscriptionOnlyResult
-  ) -> String {
-    CommandLLMSettingsTests.viewModel().beeperModel(for: result)
-  }
-
   /// Anything else in the app that is handed this model has nowhere to send its text.
   @Test func noOtherRequestCanCarryTheModel() async throws {
     let model = LocalCleanupModel.gemma.settingID

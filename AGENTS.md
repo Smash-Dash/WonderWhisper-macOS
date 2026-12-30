@@ -266,11 +266,19 @@ Everything is in `WonderWhisper/LocalCleanup/` (issue #250; behaviour in `docs/s
 - A Command session that had a turn with this model is private for good (`Run.isPrivate`, kept in
   `CommandStoredSession`). Everything `CommandModeController` sends takes its settings from
   `writerSettings`, never from `services.writerSettings()`: Settings can have changed since the key
-  went down. `CommandPrivateSessionTests` counts the requests. A Beeper message carries the same in
-  `TranscriptionOnlyResult.isPrivate`; a dictation has its settings from the start.
+  went down. `CommandPrivateSessionTests` counts the requests.
 - `CommandLocalAnswer` may never add, drop, move, renumber or reword anything. Code that put doubled
   lines and list numbers "right" lost and changed text in two rounds of QA and was taken out. Let
   the resolver refuse the answer instead.
+- Beeper cleans up after its recording has ended, so it must not ask Settings for the model then.
+  `beginBeeperRecording` settles the whole configuration before its first wait, and the model comes
+  back in `TranscriptionOnlyResult.cleanupModel`. `BeeperMessageModelTests` runs whole messages and
+  counts the requests.
+- Private is sticky for a Beeper message. Each has one `MessagePrivacy`, which only goes from off to
+  on: at the start, or by `keepOpenBeeperMessagesPrivate` wherever the selection changes. The
+  speech fallback, the clean-up and their retries ask it when they send (`whileNotPrivate`). Never
+  decide it by comparing models or from the settings the controller holds: those wait for the end
+  of the session.
 - `LocalCleanupGuard` blocks answers that look wrong. Every rule costs good answers too, so a new one
   needs a count of both. It hears numbers in English only. `ownInstructions(in:)` leaves the standard
   prompt text out of what it reads as asked for: that text names translations, summaries and "£".
@@ -900,9 +908,12 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-30 (#271) A Beeper message is cleaned up by the model chosen as its recording began, like a
+  dictation, also when another one is chosen meanwhile. Private clean-up chosen at the start
+  or at any moment before the message is finished keeps its recording and text on the Mac to the end.
 - 2026-12-29 (#250) Command Mode can use the model inside the app, chosen by itself in Settings →
   Models. Nothing of a turn leaves the Mac, and facts are not looked up on the web. A session that
-  was started with it stays with it when another model is chosen, and so does a Beeper message.
+  was started with it stays with it when another model is chosen.
 - 2026-12-29 (#261) One `[Insertion]` log line per insertion shows which ways of pasting were tried and
   how each ended, so a double paste can be traced. How the app pastes has not changed.
 - 2026-12-29 (#250) Private clean-up has no prompt of its own any more. The model inside the app gets

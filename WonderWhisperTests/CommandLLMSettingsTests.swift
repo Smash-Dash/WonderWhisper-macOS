@@ -330,7 +330,8 @@ struct CommandLLMSettingsTests {
     routing: String = "auto",
     timeout: Double = 10,
     command: CommandLLMPreferences = CommandLLMPreferences(),
-    page: SimpleSidebarItem = .history
+    page: SimpleSidebarItem = .history,
+    make: @MainActor () -> DictationViewModel = { DictationViewModel() }
   ) -> DictationViewModel {
     let defaults = AppConfig.defaults
     let values: [String: Any?] = [
@@ -352,7 +353,7 @@ struct CommandLLMSettingsTests {
     let previous = values.keys.map { ($0, defaults.object(forKey: $0)) }
     values.forEach { store($0.value, $0.key) }
     defer { previous.forEach { store($0.1, $0.0) } }
-    return DictationViewModel()
+    return make()
   }
 
   struct BuiltRequest: Equatable {

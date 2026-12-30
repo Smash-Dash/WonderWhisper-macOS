@@ -176,6 +176,7 @@ final class DictationViewModel {
     }
     var simpleSelectedModel: String = DictationViewModel.loadSimpleSelectedModel() {
         didSet {
+            keepOpenBeeperMessagesPrivate()
             commandLLMPreferences = commandLLMPreferences.keepingModel(
                 whenDictationMovesFrom: oldValue, to: simpleSelectedModel,
                 timeout: transcriptionTimeoutSeconds)
@@ -203,6 +204,7 @@ final class DictationViewModel {
     var selectedDictationPromptTemplateID: UUID?
     var simpleLLMEnabled: Bool = DictationViewModel.loadSimpleLLMEnabled() {
         didSet {
+            keepOpenBeeperMessagesPrivate()
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.simpleLLMEnabledDidChange(oldValue: oldValue)
@@ -273,7 +275,10 @@ final class DictationViewModel {
     }
 
     var llmEnabled: Bool = AppConfig.defaults.object(forKey: "llm.enabled") as? Bool ?? true {
-        didSet { persistAndUpdate(llmEnabled, forKey: "llm.enabled") }
+        didSet {
+            keepOpenBeeperMessagesPrivate()
+            persistAndUpdate(llmEnabled, forKey: "llm.enabled")
+        }
     }
     var screenContextEnabled: Bool = AppConfig.defaults.object(forKey: "screenContext.enabled") as? Bool ?? true {
         didSet { persistAndUpdate(screenContextEnabled, forKey: "screenContext.enabled") }
@@ -292,8 +297,14 @@ final class DictationViewModel {
     }
 
     var llmModel: String = DictationViewModel.loadLLMModel() {
-        didSet { persistAndUpdate(llmModel, forKey: "llm.model") }
+        didSet {
+            keepOpenBeeperMessagesPrivate()
+            persistAndUpdate(llmModel, forKey: "llm.model")
+        }
     }
+    /// The Beeper messages that are being recorded, transcribed or cleaned up. Held weakly: a
+    /// message that is sent, cancelled or failed is gone from here.
+    @ObservationIgnored private let openBeeperMessages = NSHashTable<MessagePrivacy>.weakObjects()
     // OpenRouter routing preference: "auto", "latency" or "throughput". "auto" is nothing
     // chosen: dictation cleanup then sorts by speed (`OpenRouterLLMProvider.dictationRouting`).
     var openrouterRouting: String = AppConfig.defaults.string(forKey: "llm.openrouter.routing") ?? "auto" {
@@ -438,7 +449,7 @@ final class DictationViewModel {
     private let providerUpdateDebounceInterval: TimeInterval = 0.5 // 500ms debounce
 
     // Provider cache to avoid unnecessary recreation
-    @ObservationIgnored private var transcriptionProviderCache: [String: TranscriptionProvider] = [:]
+    @ObservationIgnored var transcriptionProviderCache: [String: TranscriptionProvider] = [:]
     /// The one Parakeet instance dictation uses (every Parakeet model id maps to it): resident
     /// while selected, with padded input.
     @ObservationIgnored private var dictationParakeet: ParakeetTranscriptionProvider?
@@ -492,7 +503,7 @@ final class DictationViewModel {
         didSet { AppConfig.defaults.set(pasteFormatted, forKey: "insertion.pasteFormatted") }
     }
 
-    init(beeperClient: BeeperAPIClient? = nil) {
+    init(beeperClient: BeeperAPIClient? = nil, controller testController: DictationController? = nil) {
         let history = HistoryStore()
         self.history = history
         beeper = BeeperController(client: beeperClient, history: history)
@@ -646,7 +657,7 @@ final class DictationViewModel {
         let fileFallbackTranscriber = GroqTranscriptionProvider(
             client: MultipartHTTPClient(.groq, apiKeyProvider: { KeychainService().getSecret(forKey: AppConfig.groqAPIKeyAlias) })
         )
-        controller = DictationController(
+        controller = testController ?? DictationController(
             recorder: recorder,
             transcriber: transcriber,
             transcriberSettings: transcriberSettings,
@@ -2358,8 +2369,12 @@ final class DictationViewModel {
 
     private func beginBeeperRecording(promptID: UUID, trigger: DictationTriggerTimes? = nil) async {
         guard beeper.isEnabled else { return }
-        // Settled at the key-down: Settings can change before the message is cleaned up.
-        let isPrivate = beeperConfiguration(using: prompts.prompt(withID: promptID)).keepsRecordingOnMac
+        // Settled at the start, like a dictation's: Settings can change while Beeper prepares.
+        let activePrompt = prompts.first(where: { $0.id == promptID })
+        var configuration = beeperConfiguration(using: activePrompt)
+        configuration.messagePrivacy = MessagePrivacy(
+            isPrivate: configuration.keepsRecordingOnMac || usesLocalCleanup)
+        openBeeperMessages.add(configuration.messagePrivacy)
         isCommandTurn = false
         beeper.prepareRecording(promptID: promptID)
         await MainActor.run {
@@ -2380,11 +2395,8 @@ final class DictationViewModel {
             self.updateProvidersImmediately()
         }
         await waitForLatestProviderUpdate()
-        let activePrompt = prompts.first(where: { $0.id == promptID })
         // A reprocess may have claimed the controller while Beeper was preparing.
         // Apply recording-only overrides in the same guarded step as the start.
-        var configuration = beeperConfiguration(using: activePrompt)
-        if isPrivate { configuration.keepsRecordingOnMac = true }
         await controller.toggle(userPrompt: "", activePrompt: activePrompt, trigger: trigger,
                                 configuration: configuration)
         let state = await controller.currentState()
@@ -2446,11 +2458,19 @@ final class DictationViewModel {
         }
     }
 
-    /// The model a voice message is cleaned up by. One recorded for the model inside the app goes
-    /// to no other one, whatever was chosen since.
-    func beeperModel(for turn: DictationController.TranscriptionOnlyResult) -> String {
-        if turn.isPrivate { return LocalCleanupModel.gemma.settingID }
-        return resolvedLLMModel(for: prompts.prompt(withID: SimplePromptKind.dictation.promptID))
+    /// Private clean-up is chosen now: every Beeper message that is not finished is private.
+    private func keepOpenBeeperMessagesPrivate() {
+        guard usesLocalCleanup || (llmEnabled && LocalCleanupModel.isBuiltIn(llmModel)) else { return }
+        openBeeperMessages.allObjects.forEach { $0.makePrivate() }
+    }
+
+    /// The model a voice message is cleaned up by: the one chosen as its recording began, unless
+    /// the message is private.
+    private func beeperCleanupModel(
+        for turn: DictationController.TranscriptionOnlyResult, prompt: PromptConfiguration?
+    ) -> String {
+        if turn.privacy.isPrivate { return LocalCleanupModel.gemma.settingID }
+        return (turn.cleanupModel ?? resolvedLLMModel(for: prompt))
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -2480,7 +2500,7 @@ final class DictationViewModel {
         )
 
         do {
-            let model = beeperModel(for: turn)
+            let model = beeperCleanupModel(for: turn, prompt: prompt)
             let provider = OpenRouterLLMProvider(
                 client: OpenRouterHTTPClient(apiKeyProvider: {
                     KeychainService().getSecret(forKey: AppConfig.llmRoute(for: model).keyAlias)
@@ -2501,12 +2521,14 @@ final class DictationViewModel {
                     settings: settings
                 ).answer()
             } else {
-                try await provider.process(
-                    text: userMessage,
-                    userPrompt: prompt?.userPrompt ?? "",
-                    settings: settings,
-                    isDictationCleanup: true
-                )
+                try await turn.privacy.whileNotPrivate {
+                    try await provider.process(
+                        text: userMessage,
+                        userPrompt: prompt?.userPrompt ?? "",
+                        settings: settings,
+                        isDictationCleanup: true
+                    )
+                }
             }
             let rules = vocabSpelling.trimmingCharacters(in: .whitespacesAndNewlines)
             if !rules.isEmpty {

@@ -24,6 +24,8 @@ struct DictationConfiguration {
     /// The recording is for private clean-up, now or once Beeper has the transcript: it may go to
     /// no cloud engine when the on-device one fails.
     var keepsRecordingOnMac = false
+    /// The same for a Beeper message, which can still become private while it is recorded.
+    var messagePrivacy = MessagePrivacy()
     /// What the built-in model reads while a command is spoken; nil for a dictation.
     var localCommandStart: String?
 }
@@ -92,8 +94,9 @@ actor DictationController {
         var clipboardText: String? = nil
         /// Nothing was said into the microphone.
         var isSilent = false
-        /// It was recorded for the model inside the app, so its text goes to no other one.
-        var isPrivate = false
+        /// The clean-up model chosen as the recording began, for a clean-up that comes later.
+        var cleanupModel: String? = nil
+        var privacy = MessagePrivacy()
     }
     private(set) var state: State = .idle {
         didSet {
@@ -143,7 +146,9 @@ actor DictationController {
     private let formattingDefaults: UserDefaults
 
     private var llmEnabled: Bool = true
-    private var keepsRecordingOnMac = false
+    private var isConfiguredToStayOnMac = false
+    private var messagePrivacy = MessagePrivacy()
+    private var keepsRecordingOnMac: Bool { isConfiguredToStayOnMac || messagePrivacy.isPrivate }
     private var localCommandStart: String?
     private var screenContextEnabled: Bool = true
     private var clipboardContextEnabled: Bool = false
@@ -324,6 +329,7 @@ actor DictationController {
             } else {
                 applyDeferredConfigurationIfIdle()
             }
+            messagePrivacy = configuration?.messagePrivacy ?? MessagePrivacy()
             sessionEpoch += 1
             recordingFinishedCleanly = false
             timingSessionCounter += 1
@@ -645,13 +651,19 @@ actor DictationController {
         do {
             // The recording was made for on-device speech, so it goes to no cloud engine either.
             if keepsRecordingOnMac || cleansUpOnDevice, choice == .groq { throw QwenFallbackError.keptOnThisMac }
-            recovered = try await QwenASRFallback.transcribe(
-                fileURL: fileURL,
-                choice: choice,
-                settings: settings,
-                groq: fileFallbackTranscriber
-            )
+            let groq = fileFallbackTranscriber
+            let recover: @Sendable () async throws -> String = {
+                try await QwenASRFallback.transcribe(
+                    fileURL: fileURL, choice: choice, settings: settings, groq: groq
+                )
+            }
+            if choice == .groq {
+                recovered = try await messagePrivacy.whileNotPrivate(recover)
+            } else {
+                recovered = try await recover()
+            }
         } catch {
+            let error: Error = choice == .groq && messagePrivacy.isPrivate ? QwenFallbackError.keptOnThisMac : error
             AppLog.dictation.error("Qwen fallback (\(choice.label, privacy: .public)) failed: \(SpeechEngineLog.describe(error), privacy: .public)")
             await reportRecoveryFailure(error.localizedDescription)
             throw error
@@ -1179,7 +1191,7 @@ actor DictationController {
         llm = configuration.llm
         llmSettings = configuration.llmSettings
         llmEnabled = configuration.llmEnabled
-        keepsRecordingOnMac = configuration.keepsRecordingOnMac
+        isConfiguredToStayOnMac = configuration.keepsRecordingOnMac
         localCommandStart = configuration.localCommandStart
         screenContextEnabled = configuration.screenContextEnabled
         screenContextCaptureMode = configuration.screenContextCaptureMode
@@ -1386,7 +1398,8 @@ actor DictationController {
         stopInProgress = true
         defer { stopInProgress = false }
         // Settings changed meanwhile are applied before the result is made.
-        let isPrivate = keepsRecordingOnMac
+        let cleanupModel = llmSettings.model
+        let privacy = messagePrivacy
         prewarmConnections(cleanup: false)
         // Never from parts, also when the start did not know that only the text is wanted.
         discardSegments()
@@ -1462,7 +1475,8 @@ actor DictationController {
                 totalSeconds: Date().timeIntervalSince(overallStart),
                 clipboardText: clipboardSnapshotForSession,
                 isSilent: isSilent,
-                isPrivate: isPrivate
+                cleanupModel: cleanupModel,
+                privacy: privacy
             )
         } catch {
             AppLog.dictation.error("Transcription-only pipeline error: \(SpeechEngineLog.describe(error), privacy: .public)")

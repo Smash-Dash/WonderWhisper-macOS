@@ -5,6 +5,19 @@
     <description>Most recent updates to WonderWhisper</description>
     <language>en</language>
     <item>
+      <title>2026-12-30</title>
+      <pubDate>Tue, 29 Dec 2026 17:34:42 +0000</pubDate>
+      <sparkle:version>2026123000</sparkle:version>
+      <sparkle:shortVersionString>2026-12-30</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.5</sparkle:minimumSystemVersion>
+      <description><![CDATA[<p>**Dictation**</p>
+<p>Private clean-up now uses the same prompt as cloud models: your Header, instructions and Footer. Open Prompt information to see exactly what the model received.</p>
+<p>Templates now save your Header too. Applying an older template keeps your current Header. If two templates have the same name, both now appear, so you may see one that was hidden before.</p>
+<p>**MCP server**</p>
+<p>You can now add a port such as `:9443` to your private Tailscale hostname. WonderWhisper also recognises the Tailscale app for Mac.</p>]]></description>
+      <enclosure url="https://github.com/Smash-Dash/WonderWhisper-macOS/releases/download/2026-12-30/WonderWhisper-2026-12-30.dmg" sparkle:edSignature="WqbjHGrEa53CeNx6dol7aP06EneiYkJaFkGIycofi8aafbzt+FRX1p6FQ6Eo5oQK1ck7CJxea8dkl5Abc0boCA==" length="19431885" type="application/octet-stream" />
+    </item>
+    <item>
       <title>2026-12-29</title>
       <pubDate>Tue, 29 Dec 2026 08:36:02 +0000</pubDate>
       <sparkle:version>2026122900</sparkle:version>
