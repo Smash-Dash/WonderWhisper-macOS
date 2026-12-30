@@ -149,7 +149,7 @@ enum QwenFallbackError: Error, LocalizedError, Equatable {
         + "Nothing was pasted."
     case .keptOnThisMac:
       return "Qwen failed. No downloaded Parakeet model supports this language, and private "
-        + "clean-up keeps the recording on this Mac. It is in History. Nothing was pasted."
+        + "clean-up keeps the recording on this Mac. Nothing was pasted."
     case .failed(let reason):
       return "Qwen failed and transcription recovery failed: \(reason). Nothing was pasted."
     }

@@ -10,6 +10,6 @@ struct UntranscribedRecordingError: Error {
   /// What Beeper says about it.
   func beeperStatus(isInHistory: Bool) -> String {
     "Beeper message not sent. \(reason)"
-      + (isInHistory ? " Use Reprocess in History to try again." : "")
+      + (isInHistory ? " Try again from History." : "")
   }
 }

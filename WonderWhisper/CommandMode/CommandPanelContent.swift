@@ -319,6 +319,9 @@ struct CommandPanelContent: Equatable {
         tone: .attention
       ))
     }
+    if session.changedNothing {
+      notices.insert(Notice(title: CommandPanelCopy.nothingChanged, tone: .attention), at: 0)
+    }
     return notices
   }
 

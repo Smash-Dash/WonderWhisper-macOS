@@ -143,7 +143,7 @@ engine menu). Issue #23.
   transcript when it had none.
 - With an on-device speech model the audio stays on the Mac as well: when Qwen fails and no
   downloaded Parakeet model has the language, the recording is kept in History and is not sent to
-  Groq. That holds for Beeper recordings too: one that cannot be transcribed is kept in History,
+  Groq. The message sends the user to History only once the recording is there. That holds for Beeper recordings too: one that cannot be transcribed is kept in History,
   and Beeper's status says so. With a cloud speech model, Settings says that the audio still leaves
   the Mac.
 - A dictation or a Beeper message keeps the model it was started with, also when another one is
@@ -318,6 +318,11 @@ started, only when the user says so.
   the second one names them or not. If the second answer is refused too the draft and the words
   stay, the panel says why, and Try again sends one more request. It is held to the lines the
   refused answers named, as long as nothing more is said.
+- An answer that is used but changes no text, keeps or lets go of no words and saves no memory is
+  told as well: "Your draft hasn’t changed. Try saying it another way." So is one that only keeps
+  words when the user asked to leave the rest alone and named no words to keep.
+- An answer that leaves the app's own line labels (`[b1]`) in a changed draft is refused, unless the
+  draft had such labels before. One line that starts with one counts as text.
 - The user may change kept words by hand. A lock holds in every draft that has the words, and
   Reopen keeps it, with two exceptions: a turn that only locked words, or only let them go, holds
   from its own draft on, and words that are used as text lock nothing. × lets go in all

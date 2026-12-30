@@ -151,11 +151,15 @@ struct LocalCleanupDictationTests {
   /// private clean-up rules out for the recording as well.
   /// With clean-up switched off nothing is private, whichever model is still selected.
   /// Beeper records with clean-up off and cleans up later: its recordings are private too.
-  @Test(arguments: [(true, true), (true, false), (false, false)], [false, true])
+  /// The message sends nobody to History for a recording that is not there.
+  @Test(
+    arguments: [(true, true), (true, false), (false, false)],
+    [(false, false), (true, false), (false, true)])
   func aRecordingGoesToNoCloudEngineEither(
-    settings: (isChosen: Bool, isCleanupOn: Bool), isBeeper: Bool
+    settings: (isChosen: Bool, isCleanupOn: Bool), use: (isBeeper: Bool, keepsHistory: Bool)
   ) async throws {
     let (isChosen, isCleanupOn) = settings
+    let (isBeeper, keepsHistory) = use
     let isPrivate = isChosen && isCleanupOn
     struct FailingQwen: TranscriptionProvider {
       func transcribe(fileURL: URL, settings: TranscriptionSettings) async throws -> String {
@@ -165,6 +169,15 @@ struct LocalCleanupDictationTests {
     let endpoint = try #require(URL(string: "https://localhost"))
     let cloud = DictationFinalizeInvariantTests.RecordingTranscriber(reply: "from the cloud")
     let inserter = DictationControllerSessionTests.FakeInserter()
+    let folder = FileManager.default.temporaryDirectory
+      .appendingPathComponent("ww-private-history-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let defaults = try #require(UserDefaults(suiteName: "ww-private-\(UUID().uuidString)"))
+    let history = await MainActor.run {
+      keepsHistory ? HistoryStore(
+        directory: folder, defaults: defaults, saveQueue: DispatchQueue(label: "ww-private-history")
+      ) : nil
+    }
     let controller = DictationController(
       recorder: DictationControllerSessionTests.FakeRecorder(
         samples: DictationAudioFixtures.sine(seconds: 0.5, rmsDBFS: -25)),
@@ -174,7 +187,7 @@ struct LocalCleanupDictationTests {
       llmSettings: LLMSettings(
         endpoint: AppConfig.openrouterChatCompletions,
         model: isChosen ? LocalCleanupModel.gemma.settingID : "test"),
-      inserter: inserter, fileFallbackTranscriber: cloud,
+      inserter: inserter, history: history, fileFallbackTranscriber: cloud,
       localCleanup: LocalCleanupFixture.runtime(FakeCleanupEngine()), releaseTail: 0)
     await controller.updateLLMEnabled(isCleanupOn)
     await controller.updateScreenContextEnabled(false)
@@ -193,7 +206,8 @@ struct LocalCleanupDictationTests {
     if isPrivate {
       #expect(inserter.inserted.isEmpty)
       #expect(await controller.currentState()
-        == .error(QwenFallbackError.keptOnThisMac.localizedDescription))
+        == .error(QwenFallbackError.keptOnThisMac.localizedDescription
+          + (keepsHistory ? " Try again from History." : "")))
     }
   }
 
@@ -220,8 +234,8 @@ struct LocalCleanupDictationTests {
     #expect(await harness.history?.hasRecording(ofSaved: saved) == true)
     #expect(await harness.newestHistoryEntry()?.captureOutcome == .transcriptionFailed)
     #expect(!untranscribed.reason.isEmpty)
-    #expect(untranscribed.beeperStatus(isInHistory: true).contains("Reprocess in History"))
-    #expect(!untranscribed.beeperStatus(isInHistory: false).contains("Reprocess"))
+    #expect(untranscribed.beeperStatus(isInHistory: true).hasSuffix("Try again from History."))
+    #expect(!untranscribed.beeperStatus(isInHistory: false).contains("History"))
   }
 
   /// Anything else in the app that is handed this model has nowhere to send its text.
