@@ -193,6 +193,7 @@ struct CommandAnswerResolver: Sendable {
     // Which of its lines will be used is only known at the end.
     guard parts.scope ?? .all == .all else { return .draft }
     let text = withoutLabels(draft)
+    guard !hasLabels(text) else { return .draft }
     // Until its end the words that stay can still come.
     return parts.isDraftOpen || keepsAll(text) ? .text(Partial(text: text)) : .draft
   }
@@ -209,7 +210,9 @@ struct CommandAnswerResolver: Sendable {
       isOpen = false
     }
     while !edits.isEmpty, let applied = try? apply(edits, of: parts) {
-      if keepsAll(applied.text) { return Partial(text: applied.text, line: applied.line) }
+      if keepsAll(applied.text), !hasLabels(applied.text) {
+        return Partial(text: applied.text, line: applied.line)
+      }
       guard isOpen else { return nil }
       edits.removeLast()
       isOpen = false

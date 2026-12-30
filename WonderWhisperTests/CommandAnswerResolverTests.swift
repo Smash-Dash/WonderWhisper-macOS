@@ -69,6 +69,7 @@ struct CommandAnswerResolverTests {
     let base = "Milk\nBread\nEggs"
     let answer = Self.whole(text)
     #expect(throws: Refusal.unusable) { try Self.resolver(base: base).answer(in: answer) }
+    #expect(try Self.resolver(base: base).preview(of: answer) == .draft)
     // Kept words that are gone matter more: the user is told which.
     #expect(throws: Refusal.brokenLock(["Bread"], asked: [])) {
       try Self.resolver(base: base, locks: ["Bread"]).answer(in: answer)
