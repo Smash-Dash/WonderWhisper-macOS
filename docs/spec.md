@@ -147,9 +147,11 @@ engine menu). Issue #23.
   and Beeper's status says so. With a cloud speech model, Settings says that the audio still leaves
   the Mac.
 - A dictation or a Beeper message keeps the model it was started with, also when another one is
-  chosen before it is cleaned up. The one exception makes it more private: a Beeper message is
-  cleaned up on the Mac when this model is chosen after its start. Reprocess uses the model that
-  is chosen when it is started.
+  chosen before it is cleaned up. The one exception makes it more private: when this model is chosen
+  at any moment before a Beeper message is finished, the message is private to its end, its
+  recording and its text, whatever is chosen after that. A request that is already out cannot be
+  called back, but it is cancelled and nothing is sent again. The next message starts afresh.
+  Reprocess uses the model that is chosen when it is started.
 - "Sync history and meetings" is off by default. When the user has turned it on, private
   dictations go to their own iCloud like all others: the transcript and the result, the prompt sent
   to the model, and the selected, field and screen text read with them, but no audio or screenshot.
