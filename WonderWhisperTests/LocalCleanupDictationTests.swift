@@ -238,6 +238,27 @@ struct LocalCleanupDictationTests {
     #expect(!untranscribed.beeperStatus(isInHistory: false).contains("History"))
   }
 
+  /// The view model's cloud settings, as Settings hands them on when the choice changes.
+  @MainActor private static func cloudConfiguration(_ harness: DictationReplayHarness) -> DictationConfiguration {
+    let vm = CommandLLMSettingsTests.viewModel()
+    var configuration = vm.makeConfiguration(
+      using: vm.prompts.prompt(withID: SimplePromptKind.dictation.promptID))
+    configuration.transcriber = harness.transcriber
+    return configuration
+  }
+
+  /// Another model chosen while a dictation is recorded is for the next one.
+  @Test func aDictationKeepsTheModelItWasStartedWith() async throws {
+    let engine = FakeCleanupEngine()
+    let harness = try await Harness.make(script(LocalCleanupFixture.runtime(engine)))
+    defer { harness.cleanUp() }
+    await harness.controller.toggle(userPrompt: "")
+    await harness.controller.apply(Self.cloudConfiguration(harness))
+    await harness.controller.finish(userPrompt: "")
+    #expect(harness.inserter.inserted == ["Hello, world. "])
+    #expect(engine.answered.count == 1 && harness.chat.requestBodies.isEmpty)
+  }
+
   /// Anything else in the app that is handed this model has nowhere to send its text.
   @Test func noOtherRequestCanCarryTheModel() async throws {
     let model = LocalCleanupModel.gemma.settingID

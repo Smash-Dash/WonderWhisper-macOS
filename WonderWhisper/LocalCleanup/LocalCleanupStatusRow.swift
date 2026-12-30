@@ -5,12 +5,6 @@ import SwiftUI
 /// Follows `LocalModelStatusRow`, the row of the on-device speech models.
 struct LocalCleanupStatusRow: View {
   @ObservedObject var center: LocalCleanupCenter
-  /// The model is dictation's choice, so a missing one is worth a warning.
-  let isChosen: Bool
-  /// The name of dictation's speech model when that is a cloud one.
-  let cloudSpeechModel: String?
-  /// History sync copies the text of every dictation to the user's iCloud.
-  let syncsHistory: Bool
   @State private var confirmsDelete = false
 
   var body: some View {
@@ -25,7 +19,7 @@ struct LocalCleanupStatusRow: View {
         subtitle: "\(size), then fully offline.",
         info: "\(center.model.name) cleans up your dictation on this Mac and follows your own "
           + "instructions. It uses about 4 GB of memory while it works. If it fails or its answer "
-          + "looks wrong, the raw transcript is inserted. Command Mode has its own model."
+          + "looks wrong, the raw transcript is inserted. Command Mode has a choice of its own."
       )
     }
     .task {
@@ -42,33 +36,10 @@ struct LocalCleanupStatusRow: View {
     }
 
     details
-
-    if isChosen, needsDownload {
-      StatusBadge(.warning, "Until it is downloaded, the raw transcript is inserted.")
-    }
-    if isChosen, let cloudSpeechModel {
-      StatusBadge(
-        .warning,
-        "Your audio still leaves this Mac: \(cloudSpeechModel) is a cloud speech model. Choose an "
-          + "on-device one in Settings → Transcription.")
-    }
-    if isChosen, syncsHistory {
-      StatusBadge(
-        .warning,
-        "Sync history and meetings (Settings → General) copies your dictations, their prompts and any "
-          + "selected or other text read with them to your iCloud.")
-    }
   }
 
   private var size: String {
     ByteCountFormatter.string(fromByteCount: center.model.downloadBytes, countStyle: .file)
-  }
-
-  private var needsDownload: Bool {
-    switch center.status {
-    case .notDownloaded, .paused, .downloading, .downloadFailed: return true
-    case .unsupported, .downloaded, .loading, .ready, .loadFailed: return false
-    }
   }
 
   private var badge: StatusBadge? {
@@ -138,5 +109,57 @@ struct LocalCleanupStatusRow: View {
     static let download = "models.localCleanup.download"
     static let stop = "models.localCleanup.stop"
     static let delete = "models.localCleanup.delete"
+  }
+}
+
+/// What to know about the model where it is the choice.
+struct LocalCleanupNotes: View {
+  enum Use {
+    case dictation, command
+  }
+
+  @ObservedObject var center: LocalCleanupCenter
+  let use: Use
+  /// The name of the speech model when that is a cloud one.
+  let cloudSpeechModel: String?
+  /// History sync copies the text of everything in History to the user's iCloud.
+  let syncsHistory: Bool
+
+  var body: some View {
+    if needsDownload {
+      StatusBadge(
+        .warning,
+        use == .dictation
+          ? "Until it is downloaded, the raw transcript is inserted."
+          : "Download it under Dictation first. Until then, Command Mode cannot write.")
+    }
+    if use == .command {
+      StatusBadge(
+        .info,
+        "Good for short messages and simple edits, but slower than a cloud model: check detailed "
+          + "edits.")
+      StatusBadge(.info, "This model cannot look up facts on the web. It leaves a gap for them.")
+    }
+    if let cloudSpeechModel {
+      StatusBadge(
+        .warning,
+        "Your audio still leaves this Mac: \(cloudSpeechModel) is a cloud speech model. Choose an "
+          + "on-device one in Settings → Transcription.")
+    }
+    if syncsHistory {
+      StatusBadge(
+        .warning,
+        "Sync history and meetings (Settings → General) copies your \(what), their prompts and any "
+          + "selected or other text read with them to your iCloud.")
+    }
+  }
+
+  private var what: String { use == .dictation ? "dictations" : "commands" }
+
+  private var needsDownload: Bool {
+    switch center.status {
+    case .notDownloaded, .paused, .downloading, .downloadFailed: return true
+    case .unsupported, .downloaded, .loading, .ready, .loadFailed: return false
+    }
   }
 }

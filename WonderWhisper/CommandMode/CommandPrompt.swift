@@ -250,7 +250,7 @@ enum CommandPrompt {
     return messages
   }
 
-  private static func system(customRules: String?, americanSpelling: Bool) -> String {
+  static func system(customRules: String?, americanSpelling: Bool) -> String {
     let rules = rules(americanSpelling: americanSpelling)
     guard let customRules else { return rules }
     // A default nobody wrote must not win over what the user asked to have remembered.

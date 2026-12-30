@@ -1013,7 +1013,10 @@ final class DictationViewModel {
             }
         }
         let prompt = prompts.prompt(withID: promptID)
-        var configuration = makeConfiguration(using: prompt)
+        // A later turn of a private session stays private, whatever is chosen by now.
+        var configuration = makeConfiguration(
+            using: prompt, commandModel: isCommandTurn ? commandMode.writerSettings.model : nil
+        )
         if let commandTurn {
             configuration = configuration.forCommandTurn(
                 commandTurn, mayReadContext: commandMode.mayReadContext
@@ -1225,9 +1228,11 @@ final class DictationViewModel {
         simpleLLMEnabled && LocalCleanupModel.isBuiltIn(simpleSelectedModel)
     }
 
-    /// Releases the clean-up model as soon as dictation no longer uses it.
+    /// Releases the clean-up model as soon as neither dictation nor Command Mode uses it.
     private func refreshLocalCleanupResidency() {
-        guard !usesLocalCleanup else { return }
+        guard !usesLocalCleanup, commandLLMSettings.gateway != .thisMac else { return }
+        // A session that was started with it goes on with it.
+        if commandMode.isPresented, commandMode.writerSettings.gateway == .thisMac { return }
         Task { await LocalCleanupRuntime.shared.unload() }
     }
 
@@ -2644,10 +2649,12 @@ final class DictationViewModel {
     }
 
     /// Resolves everything a dictation with `prompt` needs, synchronously, so a hotkey start can
-    /// hand it to the controller before any async work.
+    /// hand it to the controller before any async work. `commandModel` is the model of the Command
+    /// session the recording is for.
     func makeConfiguration(
         using prompt: PromptConfiguration?,
-        systemPromptOverride: String? = nil
+        systemPromptOverride: String? = nil,
+        commandModel: String? = nil
     ) -> DictationConfiguration {
         // Update settings using the configured system prompt, rendered with current vocabulary/spelling placeholders
         let session = sessionVoiceModel(for: prompt)
@@ -2665,7 +2672,7 @@ final class DictationViewModel {
             language: voiceLanguage,
             vocabularyTerms: voiceVocabularyTerms
         )
-        let modelForActivePrompt = resolvedLLMModel(for: prompt)
+        let modelForActivePrompt = commandModel ?? resolvedLLMModel(for: prompt)
         let canonicalModelForActivePrompt = modelForActivePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
 
         // Get cached transcription provider
@@ -2742,6 +2749,7 @@ final class DictationViewModel {
             )
         }
 
+        let usesBuiltInModel = LocalCleanupModel.isBuiltIn(canonicalModelForActivePrompt)
         let renderedSystem = systemPromptOverride ?? systemPrompt
         // The configured timeout no longer caps a live dictation's whole answer. That request
         // is streamed, and the timeout is the longest it may stay silent: before the first
@@ -2778,7 +2786,11 @@ final class DictationViewModel {
             selectedTextEnabled: resolvedSelectedText(for: prompt),
             activeTextFieldEnabled: resolvedActiveTextField(for: prompt),
             autoMuteEnabled: autoMuteEnabled,
-            keepsRecordingOnMac: llmEnabled && LocalCleanupModel.isBuiltIn(canonicalModelForActivePrompt)
+            keepsRecordingOnMac: usesBuiltInModel && (llmEnabled || isCommand(prompt)),
+            localCommandStart: usesBuiltInModel && isCommand(prompt)
+                ? LocalCleanupChatTemplate.start(system: CommandPrompt.system(
+                    customRules: commandPreferences.customRules,
+                    americanSpelling: commandPreferences.usesAmericanSpelling)) : nil
         )
     }
 

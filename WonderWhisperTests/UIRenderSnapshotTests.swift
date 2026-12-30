@@ -98,6 +98,15 @@ struct UIRenderSnapshotTests {
         width: DesignTokens.Width.settingsWindow - DesignTokens.Width.settingsSidebar, height: 900
       ),
       to: directory, name: "settings-3-models-private-history-sync")
+    vm.simpleSelectedModel = model
+    vm.commandLLMPreferences.model = LocalCleanupModel.gemma.settingID
+    defer { vm.commandLLMPreferences.model = nil }
+    try await render(
+      AnyView(ModelsSettingsPane(vm: vm)),
+      size: CGSize(
+        width: DesignTokens.Width.settingsWindow - DesignTokens.Width.settingsSidebar, height: 900
+      ),
+      to: directory, name: "settings-3-models-private-command")
   }
 
   @Test(.enabled(if: outputDirectory != nil))

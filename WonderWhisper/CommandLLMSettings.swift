@@ -14,9 +14,13 @@ struct CommandLLMSettings: Equatable, Sendable {
     case openRouter
     case vercel
     case localServer
+    /// The model inside the app. Nothing of the request leaves it.
+    case thisMac
 
     init(model: String) {
-      if model.hasPrefix(LocalLLMServer.modelPrefix) {
+      if LocalCleanupModel.isBuiltIn(model) {
+        self = .thisMac
+      } else if model.hasPrefix(LocalLLMServer.modelPrefix) {
         self = .localServer
       } else if model.hasPrefix(AppConfig.vercelModelPrefix) {
         self = .vercel
@@ -44,6 +48,14 @@ struct CommandLLMSettings: Equatable, Sendable {
   let followsDictation: Bool
 
   var gateway: Gateway { Gateway(model: model) }
+
+  /// The same with the model inside the app, for what must not leave this Mac.
+  var onThisMac: CommandLLMSettings {
+    CommandLLMSettings(
+      model: LocalCleanupModel.gemma.settingID, reasoning: reasoning, routing: routing,
+      timeout: timeout, followsDictation: false
+    )
+  }
 
   /// A chosen value always wins. Without a chosen model it is `defaultModel`, unless dictation
   /// runs on Vercel or a local server: then the model is dictation's, saved OpenRouter key or

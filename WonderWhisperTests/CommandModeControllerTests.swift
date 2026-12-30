@@ -331,6 +331,8 @@ final class CommandModeFixture {
   var notes: CommandNotesReader?
   /// The real request in place of the scripted result.
   var lookupClient: (@Sendable (String, CommandLLMSettings) async throws -> CommandLookupOutcome)?
+  /// The real writer in place of the scripted answers.
+  var writer: CommandWriter?
   private(set) var controller: CommandModeController!
 
   init(
@@ -372,7 +374,11 @@ final class CommandModeFixture {
           return try await client(words, settings)
         },
         openPage: { [weak self] in self?.opened.append($0) },
-        write: { messages, _, onText in
+        write: { [weak self] messages, settings, onText in
+          if let writer = await self?.writer {
+            while world.holdsWriter { try await Task.sleep(nanoseconds: 20_000_000) }
+            return try await writer.write(messages, settings: settings, onText: onText)
+          }
           let answer = world.nextAnswer(for: messages)
           let parts = (try? answer.get())?.components(separatedBy: "§") ?? []
           for index in parts.indices.dropLast() {

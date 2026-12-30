@@ -26,12 +26,16 @@ struct CommandStoredSession: Codable, Equatable, Sendable {
   let pasted: Pasted?
   /// How many of its drafts a learning request has had.
   let learntVersions: Int
+  /// Whether it was written with the model inside the app. Then no other model may have any of it,
+  /// also after it was opened again. Nil means no.
+  var isPrivate: Bool?
   /// The History entries it made, newest last. The archive fills this in.
   var entries: [UUID] = []
 
   /// Whether it has the same drafts, whatever the date.
   func isSame(as other: CommandStoredSession) -> Bool {
     session == other.session && pasted == other.pasted && learntVersions == other.learntVersions
+      && isPrivate == other.isPrivate
   }
 }
 

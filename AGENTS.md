@@ -259,6 +259,17 @@ Everything is in `WonderWhisper/LocalCleanup/` (issue #250; behaviour in `docs/s
   them in the model's own turn format. To change what it is told, change the prompt for all.
 - `LocalCleanupNumbers` writes a currency sign only where the words around it leave no doubt. A
   missed one is harmless, a wrong one changes what was said.
+- Command Mode with this model sends the messages of `CommandPrompt` like every other model:
+  `CommandWriter` → `LocalCleanupChatTemplate` → `LocalCleanupRuntime` → `CommandLocalAnswer` (the
+  form of the tags only) → `CommandAnswerResolver`. The rules of a session are read while the user
+  talks (`LocalCleanupChatTemplate.start`). `CommandLocalEvalTests` runs the scripted sessions.
+- A Command session that had a turn with this model is private for good (`Run.isPrivate`, kept in
+  `CommandStoredSession`). Everything `CommandModeController` sends takes its settings from
+  `writerSettings`, never from `services.writerSettings()`: Settings can have changed since the key
+  went down. `CommandPrivateSessionTests` counts the requests.
+- `CommandLocalAnswer` may never add, drop, move, renumber or reword anything. Code that put doubled
+  lines and list numbers "right" lost and changed text in two rounds of QA and was taken out. Let
+  the resolver refuse the answer instead.
 - Beeper cleans up after its recording has ended, so it must not ask Settings for the model then.
   `beginBeeperRecording` settles the whole configuration before its first wait, and the model comes
   back in `TranscriptionOnlyResult.cleanupModel`. `BeeperMessageModelTests` runs whole messages and
@@ -904,6 +915,9 @@ This repository includes Cursor-specific rules in `.cursor/rules/` covering proj
 - 2026-12-30 (#271) A Beeper message is cleaned up by the model chosen as its recording began, like a
   dictation, also when another one is chosen meanwhile. Private clean-up chosen at the start
   or at any moment before the message is finished keeps its recording and text on the Mac to the end.
+- 2026-12-29 (#250) Command Mode can use the model inside the app, chosen by itself in Settings →
+  Models. Nothing of a turn leaves the Mac, and facts are not looked up on the web. A session that
+  was started with it stays with it when another model is chosen.
 - 2026-12-29 (#261) One `[Insertion]` log line per insertion shows which ways of pasting were tried and
   how each ended, so a double paste can be traced. How the app pastes has not changed.
 - 2026-12-29 (#250) Private clean-up has no prompt of its own any more. The model inside the app gets

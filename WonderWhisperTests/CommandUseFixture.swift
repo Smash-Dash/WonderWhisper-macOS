@@ -48,7 +48,8 @@ final class CommandUseFixture {
   var world: CommandModeFixture.World { command.world }
 
   init(
-    _ records: [CommandMemory.Record] = [], isOpen: Bool = true, noticeTime: TimeInterval = 4
+    _ records: [CommandMemory.Record] = [], isOpen: Bool = true, noticeTime: TimeInterval = 4,
+    send: CommandMemoryLearner.Send? = nil
   ) async throws {
     home = try CommandMemoryFixture()
     try home.save(records)
@@ -56,10 +57,9 @@ final class CommandUseFixture {
     if isOpen { await library.open() }
     let model = model
     use = CommandMemoryUse(
-      library: library, defaults: home.defaults, apps: { CommandMemoryPlaceTests.apps }
-    ) { messages, _ in
-      await model.answer(messages)
-    }
+      library: library, defaults: home.defaults, apps: { CommandMemoryPlaceTests.apps },
+      send: send ?? { messages, _ in await model.answer(messages) }
+    )
     archive = CommandSessionArchive(
       historyDirectory: home.root.appendingPathComponent("History", isDirectory: true),
       queue: queue

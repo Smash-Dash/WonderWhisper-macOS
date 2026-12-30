@@ -8,6 +8,7 @@ in [spec.md](spec.md).
 | Choice | Rejected | Why |
 |---|---|---|
 | The same Header, Rules, Footer and message as for a cloud, Ollama or LM Studio model, from the same code | A prompt of its own, with example turns, a short version of the default rules, a line about the language and spoken times written as digits | Owner's decision. What the user sees and edits in Settings is what the model is told. |
+| Command Mode with it sends the same rules and messages as with any other model, and an answer is used as given or refused | Short rules of its own with hints for each turn; code that puts lines and list numbers right | The same decision. The code that put answers right lost and changed text. |
 
 ## 2026-12-29: MCP over private Tailscale Serve on any one port (issue #258)
 

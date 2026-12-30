@@ -26,6 +26,8 @@ struct DictationConfiguration {
     var keepsRecordingOnMac = false
     /// The same for a Beeper message, which can still become private while it is recorded.
     var messagePrivacy = MessagePrivacy()
+    /// What the built-in model reads while a command is spoken; nil for a dictation.
+    var localCommandStart: String?
 }
 
 /// What a dictation reads from the app it is dictated into. `ScreenContextService` is the live
@@ -147,6 +149,7 @@ actor DictationController {
     private var isConfiguredToStayOnMac = false
     private var messagePrivacy = MessagePrivacy()
     private var keepsRecordingOnMac: Bool { isConfiguredToStayOnMac || messagePrivacy.isPrivate }
+    private var localCommandStart: String?
     private var screenContextEnabled: Bool = true
     private var clipboardContextEnabled: Bool = false
     private var selectedTextEnabled: Bool = true
@@ -1139,7 +1142,7 @@ actor DictationController {
     /// waiting. Each host is opened at most once in a while, so calling this twice costs nothing.
     private func prewarmConnections(cleanup: Bool) {
         if cleanup, cleansUpOnDevice {
-            let start = LocalCleanupRequest.start(settings: llmSettings)
+            let start = localCommandStart ?? LocalCleanupRequest.start(settings: llmSettings)
             Task { [localCleanup] in try? await localCleanup.warmUp(reading: start) }
         } else if cleanup {
             llm.prewarmConnection(settings: llmSettings)
@@ -1189,6 +1192,7 @@ actor DictationController {
         llmSettings = configuration.llmSettings
         llmEnabled = configuration.llmEnabled
         isConfiguredToStayOnMac = configuration.keepsRecordingOnMac
+        localCommandStart = configuration.localCommandStart
         screenContextEnabled = configuration.screenContextEnabled
         screenContextCaptureMode = configuration.screenContextCaptureMode
         updateClipboardContextEnabled(configuration.clipboardContextEnabled)
@@ -1775,6 +1779,18 @@ actor DictationController {
                         // This is the first text of a recording that had none: keep it.
                         cleanupFailure = error
                     }
+                } else if cleansUpOnDevice {
+                    let messages = OpenRouterLLMProvider.messages(
+                        text: userMsg, userPrompt: userPrompt, settings: llmSettings
+                    )
+                    let answer = try await localCleanup.answer(
+                        LocalCleanupPromptText(
+                            conversation: LocalCleanupChatTemplate.conversation(messages),
+                            dictation: userMsg, maxTokens: CommandWriter.localMaxTokens
+                        ),
+                        timeout: llmSettings.timeout
+                    ).text
+                    output = OpenRouterLLMProvider.extractFormattedText(from: answer, dictationInput: nil)
                 } else {
                     output = try await llm.process(
                         text: userMsg,
@@ -2157,7 +2173,7 @@ extension DictationController {
     private func onDeviceRequest(
         transcript: String, text: String, userPrompt: String
     ) -> LocalCleanupRequest? {
-        guard cleansUpOnDevice else { return nil }
+        guard cleansUpOnDevice, localCommandStart == nil else { return nil }
         return LocalCleanupRequest(
             transcript: transcript, text: text, userPrompt: userPrompt, settings: llmSettings
         )

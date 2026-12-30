@@ -32,13 +32,17 @@ struct CommandSessionArchive {
 
   /// The draft a turn means that asks for one like it. Empty when there is none, or when looking
   /// takes too long. Drafts from an app the user excluded, or pasted into one, are never used.
-  func earlierDraft(for transcript: String, preferences: CommandPreferences) async -> String {
+  /// `includesPrivate`: whether the request stays on this Mac, so that private drafts may go in it.
+  func earlierDraft(
+    for transcript: String, preferences: CommandPreferences, includesPrivate: Bool = false
+  ) async -> String {
     let files = files, queue = queue
     // Something long can be ahead of it on the queue, so the wait ends by itself.
     let text = await withCheckedContinuation { (continuation: CheckedContinuation<String, Never>) in
       let first = FirstResult(continuation)
       queue.async {
-        let drafts = files.sessions().filter { !preferences.excludes($0.bundleID) }
+        let drafts = files.sessions()
+          .filter { !preferences.excludes($0.bundleID) && (includesPrivate || $0.isPrivate != true) }
           .compactMap(\.pasted).filter { !preferences.excludes($0.bundleID) }
         first.resume(CommandEarlierDraft.find(for: transcript, in: drafts)?.text ?? "")
       }
