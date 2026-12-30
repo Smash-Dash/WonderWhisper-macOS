@@ -157,6 +157,31 @@ struct CommandPanelContentTests {
     #expect(content.notices == [.init(title: CommandPanelCopy.restWouldChange, tone: .attention)])
   }
 
+  /// An answer can be right in form and still do nothing, which a long draft does not show.
+  @Test(arguments: [
+    ("make that word blue and keep Ann", "Hi Ann.", [], true),
+    ("make that word blue and keep Ann", "Hello Ann.", [], false),
+    ("make that word blue and keep Ann", "Hi Ann.", ["Ann"], false),
+    // The model locked the word the user wanted changed.
+    ("change Ann to Bea, leave everything else unchanged", "Hi Ann.", ["Ann"], true),
+    ("keep Ann and leave the rest alone", "Hi Ann.", ["Ann"], false),
+    ("please don't change the others", "Hi Ann.", ["Ann"], false)
+  ])
+  func anAnswerThatChangesNothingSaysSo(
+    turn: String, draft: String, locks: [String], says: Bool
+  ) throws {
+    var session = CommandSession()
+    session.setSelection("Hi Ann.")
+    let ticket = try need(session.receiveTranscript(turn, turn: session.currentTurn))
+    var answer = CommandAnswer(draft: draft, form: .edits([], scope: .nothing))
+    answer.locks = locks
+    session.receiveAnswer(answer, ticket: ticket)
+    #expect(Self.content(session).notices
+      == (says ? [.init(title: CommandPanelCopy.nothingChanged, tone: .attention)] : []))
+    session.undo()
+    #expect(Self.content(session).notices.isEmpty)
+  }
+
   @Test func longKeptWordsAreShortened() {
     let title = CommandPanelCopy.kept(String(repeating: "word ", count: 40) + "\nlast words")
     #expect(title.count < 60 && title.contains("…") && !title.contains("\n"))

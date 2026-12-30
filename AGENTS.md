@@ -888,6 +888,10 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-30 (#273) Command Mode says when an answer changed nothing (`CommandSession.changedNothing`)
+  and refuses a new draft with two or more left-over block labels (`CommandAnswerResolver.hasLabels`),
+  for every model. When private clean-up keeps a failed recording on the Mac, the message mentions
+  History only once the recording is there.
 - 2026-12-29 (#261) One `[Insertion]` log line per insertion shows which ways of pasting were tried and
   how each ended, so a double paste can be traced. How the app pastes has not changed.
 - 2026-12-29 (#250) Private clean-up has no prompt of its own any more. The model inside the app gets

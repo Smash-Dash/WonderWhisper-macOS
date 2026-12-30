@@ -1020,7 +1020,7 @@ actor DictationController {
             let textForHistory = (captureModeForSession == .text) ? preCapturedScreen?.contextText : nil
             // Whatever the read at recording start found; a failure never starts another read.
             let textContextForHistory = takeTextContext()
-            await history?.append(
+            let historyEntry = await history?.append(
                 fileURL: recordingFileURL,
                 appName: app?.appName,
                 bundleID: screenContextEnabled ? app?.bundleID : nil,
@@ -1041,7 +1041,13 @@ actor DictationController {
                 promptID: currentPrompt?.id,
                 captureOutcome: .transcriptionFailed
             )
-            await endSession(.error(error.localizedDescription))
+            var message = error.localizedDescription
+            // Said only once it is true: the entry can fail to save.
+            if error as? QwenFallbackError == .keptOnThisMac, let historyEntry,
+               await history?.hasRecording(ofSaved: historyEntry) == true {
+                message += " Use Reprocess in History to try again."
+            }
+            await endSession(.error(message))
         }
     }
 
