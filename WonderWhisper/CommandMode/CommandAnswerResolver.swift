@@ -193,6 +193,7 @@ struct CommandAnswerResolver: Sendable {
     // Which of its lines will be used is only known at the end.
     guard parts.scope ?? .all == .all else { return .draft }
     let text = withoutLabels(draft)
+    guard !hasLabels(text) else { return .draft }
     // Until its end the words that stay can still come.
     return parts.isDraftOpen || keepsAll(text) ? .text(Partial(text: text)) : .draft
   }
@@ -209,7 +210,9 @@ struct CommandAnswerResolver: Sendable {
       isOpen = false
     }
     while !edits.isEmpty, let applied = try? apply(edits, of: parts) {
-      if keepsAll(applied.text) { return Partial(text: applied.text, line: applied.line) }
+      if keepsAll(applied.text), !hasLabels(applied.text) {
+        return Partial(text: applied.text, line: applied.line)
+      }
       guard isOpen else { return nil }
       edits.removeLast()
       isOpen = false
@@ -264,12 +267,12 @@ struct CommandAnswerResolver: Sendable {
     let broken = kept.filter {
       !CommandLockedPhrase.isKept($0, from: base ?? "", to: answer.draft)
     }
-    guard !hasLabels(answer.draft) else { throw Refusal.unusable }
     guard broken.isEmpty else {
       throw Refusal.brokenLock(
         broken, asked: asked.filter { CommandLockedPhrase.contains($0, in: base ?? "") }
       )
     }
+    guard !hasLabels(answer.draft) else { throw Refusal.unusable }
     answer.reading = reading(of: parts)
     answer.locks = asked.filter { CommandLockedPhrase.contains($0, in: answer.draft) }
     answer.releases = released
@@ -441,7 +444,7 @@ struct CommandAnswerResolver: Sendable {
   /// Whether labels of blocks are left in a new draft: more lines start with one than a user who
   /// has none in the draft can have meant. Which of them to take away would be a guess.
   private func hasLabels(_ draft: String) -> Bool {
-    func count(_ text: String) -> Int { text.matches(of: #/(?m)^\[b[0-9]+\] /#).count }
+    func count(_ text: String) -> Int { text.matches(of: #/(?m)^\[b[0-9]+\]/#).count }
     return hasDraft && count(draft) > 1 && count(blocks.text) == 0
   }
 

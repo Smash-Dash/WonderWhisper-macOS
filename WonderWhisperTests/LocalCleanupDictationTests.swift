@@ -207,7 +207,7 @@ struct LocalCleanupDictationTests {
       #expect(inserter.inserted.isEmpty)
       #expect(await controller.currentState()
         == .error(QwenFallbackError.keptOnThisMac.localizedDescription
-          + (keepsHistory ? " Use Reprocess in History to try again." : "")))
+          + (keepsHistory ? " Try again from History." : "")))
     }
   }
 
@@ -234,8 +234,8 @@ struct LocalCleanupDictationTests {
     #expect(await harness.history?.hasRecording(ofSaved: saved) == true)
     #expect(await harness.newestHistoryEntry()?.captureOutcome == .transcriptionFailed)
     #expect(!untranscribed.reason.isEmpty)
-    #expect(untranscribed.beeperStatus(isInHistory: true).contains("Reprocess in History"))
-    #expect(!untranscribed.beeperStatus(isInHistory: false).contains("Reprocess"))
+    #expect(untranscribed.beeperStatus(isInHistory: true).hasSuffix("Try again from History."))
+    #expect(!untranscribed.beeperStatus(isInHistory: false).contains("History"))
   }
 
   /// The view model's cloud settings, as Settings hands them on when the choice changes.

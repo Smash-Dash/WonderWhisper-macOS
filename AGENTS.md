@@ -908,6 +908,10 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-30 (#273) Command Mode says when an answer changed nothing (`CommandSession.changedNothing`)
+  and refuses a new draft with two or more left-over block labels (`CommandAnswerResolver.hasLabels`),
+  for every model. When private clean-up keeps a failed recording on the Mac, the message mentions
+  History only once the recording is there.
 - 2026-12-30 (#271) A Beeper message is cleaned up by the model chosen as its recording began, like a
   dictation, also when another one is chosen meanwhile. Private clean-up chosen at the start
   or at any moment before the message is finished keeps its recording and text on the Mac to the end.

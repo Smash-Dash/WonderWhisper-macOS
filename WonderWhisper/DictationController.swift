@@ -1062,7 +1062,7 @@ actor DictationController {
             // Said only once it is true: the entry can fail to save.
             if error as? QwenFallbackError == .keptOnThisMac, let historyEntry,
                await history?.hasRecording(ofSaved: historyEntry) == true {
-                message += " Use Reprocess in History to try again."
+                message += " Try again from History."
             }
             await endSession(.error(message))
         }
