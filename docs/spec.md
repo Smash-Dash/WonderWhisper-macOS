@@ -146,6 +146,10 @@ engine menu). Issue #23.
   Groq. That holds for Beeper recordings too: one that cannot be transcribed is kept in History,
   and Beeper's status says so. With a cloud speech model, Settings says that the audio still leaves
   the Mac.
+- A dictation or a Beeper message keeps the model it was started with, also when another one is
+  chosen before it is cleaned up. The one exception makes it more private: a Beeper message is
+  cleaned up on the Mac when this model is chosen after its start. Reprocess uses the model that
+  is chosen when it is started.
 - "Sync history and meetings" is off by default. When the user has turned it on, private
   dictations go to their own iCloud like all others: the transcript and the result, the prompt sent
   to the model, and the selected, field and screen text read with them, but no audio or screenshot.

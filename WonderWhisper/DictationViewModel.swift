@@ -438,7 +438,7 @@ final class DictationViewModel {
     private let providerUpdateDebounceInterval: TimeInterval = 0.5 // 500ms debounce
 
     // Provider cache to avoid unnecessary recreation
-    @ObservationIgnored private var transcriptionProviderCache: [String: TranscriptionProvider] = [:]
+    @ObservationIgnored var transcriptionProviderCache: [String: TranscriptionProvider] = [:]
     /// The one Parakeet instance dictation uses (every Parakeet model id maps to it): resident
     /// while selected, with padded input.
     @ObservationIgnored private var dictationParakeet: ParakeetTranscriptionProvider?
@@ -492,7 +492,7 @@ final class DictationViewModel {
         didSet { AppConfig.defaults.set(pasteFormatted, forKey: "insertion.pasteFormatted") }
     }
 
-    init(beeperClient: BeeperAPIClient? = nil) {
+    init(beeperClient: BeeperAPIClient? = nil, controller testController: DictationController? = nil) {
         let history = HistoryStore()
         self.history = history
         beeper = BeeperController(client: beeperClient, history: history)
@@ -646,7 +646,7 @@ final class DictationViewModel {
         let fileFallbackTranscriber = GroqTranscriptionProvider(
             client: MultipartHTTPClient(.groq, apiKeyProvider: { KeychainService().getSecret(forKey: AppConfig.groqAPIKeyAlias) })
         )
-        controller = DictationController(
+        controller = testController ?? DictationController(
             recorder: recorder,
             transcriber: transcriber,
             transcriberSettings: transcriberSettings,
@@ -2353,6 +2353,9 @@ final class DictationViewModel {
 
     private func beginBeeperRecording(promptID: UUID, trigger: DictationTriggerTimes? = nil) async {
         guard beeper.isEnabled else { return }
+        // Settled at the start, like a dictation's: Settings can change while Beeper prepares.
+        let activePrompt = prompts.first(where: { $0.id == promptID })
+        let configuration = beeperConfiguration(using: activePrompt)
         isCommandTurn = false
         beeper.prepareRecording(promptID: promptID)
         await MainActor.run {
@@ -2373,11 +2376,10 @@ final class DictationViewModel {
             self.updateProvidersImmediately()
         }
         await waitForLatestProviderUpdate()
-        let activePrompt = prompts.first(where: { $0.id == promptID })
         // A reprocess may have claimed the controller while Beeper was preparing.
         // Apply recording-only overrides in the same guarded step as the start.
         await controller.toggle(userPrompt: "", activePrompt: activePrompt, trigger: trigger,
-                                configuration: beeperConfiguration(using: activePrompt))
+                                configuration: configuration)
         let state = await controller.currentState()
         await MainActor.run {
             self.endOptimisticRecordingStartup()
@@ -2437,6 +2439,15 @@ final class DictationViewModel {
         }
     }
 
+    /// The model a voice message is cleaned up by: the one chosen as its recording began, or the
+    /// model inside the app when that has been chosen since.
+    private func beeperCleanupModel(
+        for turn: DictationController.TranscriptionOnlyResult, prompt: PromptConfiguration?
+    ) -> String {
+        let chosenNow = resolvedLLMModel(for: prompt).trimmingCharacters(in: .whitespacesAndNewlines)
+        return LocalCleanupModel.isBuiltIn(chosenNow) ? chosenNow : turn.cleanupModel ?? chosenNow
+    }
+
     func postProcessBeeperTranscriptIfNeeded(
         _ rawTranscript: String,
         turn: DictationController.TranscriptionOnlyResult
@@ -2463,7 +2474,7 @@ final class DictationViewModel {
         )
 
         do {
-            let model = resolvedLLMModel(for: prompt).trimmingCharacters(in: .whitespacesAndNewlines)
+            let model = beeperCleanupModel(for: turn, prompt: prompt)
             let provider = OpenRouterLLMProvider(
                 client: OpenRouterHTTPClient(apiKeyProvider: {
                     KeychainService().getSecret(forKey: AppConfig.llmRoute(for: model).keyAlias)

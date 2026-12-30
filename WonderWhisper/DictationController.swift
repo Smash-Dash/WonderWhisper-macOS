@@ -90,6 +90,8 @@ actor DictationController {
         var clipboardText: String? = nil
         /// Nothing was said into the microphone.
         var isSilent = false
+        /// The clean-up model chosen as the recording began, for a clean-up that comes later.
+        var cleanupModel: String? = nil
     }
     private(set) var state: State = .idle {
         didSet {
@@ -1373,6 +1375,8 @@ actor DictationController {
         markStopRequested(trigger)
         stopInProgress = true
         defer { stopInProgress = false }
+        // Settings changed meanwhile are applied before the result is made.
+        let cleanupModel = llmSettings.model
         prewarmConnections(cleanup: false)
         // Never from parts, also when the start did not know that only the text is wanted.
         discardSegments()
@@ -1447,7 +1451,8 @@ actor DictationController {
                 transcriptionSeconds: transcribeDT,
                 totalSeconds: Date().timeIntervalSince(overallStart),
                 clipboardText: clipboardSnapshotForSession,
-                isSilent: isSilent
+                isSilent: isSilent,
+                cleanupModel: cleanupModel
             )
         } catch {
             AppLog.dictation.error("Transcription-only pipeline error: \(SpeechEngineLog.describe(error), privacy: .public)")
