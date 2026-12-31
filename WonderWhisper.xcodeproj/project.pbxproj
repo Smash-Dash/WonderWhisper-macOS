@@ -13,6 +13,7 @@
 		0AE7407B2E69E7B2007001CC /* AudioCommon in Frameworks */ = {isa = PBXBuildFile; productRef = 0AE7407A2E69E7B2007001CC /* AudioCommon */; };
 		0AE7408B2E69E7B2007001CC /* MLXLLM in Frameworks */ = {isa = PBXBuildFile; productRef = 0AE7408A2E69E7B2007001CC /* MLXLLM */; };
 		0AE7409B2E69E7B2007001CC /* Tokenizers in Frameworks */ = {isa = PBXBuildFile; productRef = 0AE7409A2E69E7B2007001CC /* Tokenizers */; };
+		0AE740AB2E69E7B2007001CC /* CTinyASR in Frameworks */ = {isa = PBXBuildFile; productRef = 0AE740AA2E69E7B2007001CC /* CTinyASR */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -54,6 +55,7 @@
 				0AE7408B2E69E7B2007001CC /* MLXLLM in Frameworks */,
 				0AE7409B2E69E7B2007001CC /* Tokenizers in Frameworks */,
 				0AE7407B2E69E7B2007001CC /* AudioCommon in Frameworks */,
+				0AE740AB2E69E7B2007001CC /* CTinyASR in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -119,6 +121,7 @@
 				0AE7408A2E69E7B2007001CC /* MLXLLM */,
 				0AE7409A2E69E7B2007001CC /* Tokenizers */,
 				0AE7407A2E69E7B2007001CC /* AudioCommon */,
+				0AE740AA2E69E7B2007001CC /* CTinyASR */,
 			);
 			productName = WonderWhisper;
 			productReference = 0AE73FA92E6954E0007001CC /* WonderWhisper.app */;
@@ -181,6 +184,7 @@
 				0AE740622E69E14A007001CC /* XCLocalSwiftPackageReference "QwenSpeech" */,
 				0AE740822E69E14A007001CC /* XCRemoteSwiftPackageReference "mlx-swift-lm" */,
 				0AE740922E69E14A007001CC /* XCRemoteSwiftPackageReference "swift-transformers" */,
+				0AE740A22E69E14A007001CC /* XCLocalSwiftPackageReference "TinyASR" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 0AE73FAA2E6954E0007001CC /* Products */;
@@ -496,6 +500,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/QwenSpeech;
 		};
+		0AE740A22E69E14A007001CC /* XCLocalSwiftPackageReference "TinyASR" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/TinyASR;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
@@ -557,6 +565,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 0AE740622E69E14A007001CC /* XCLocalSwiftPackageReference "QwenSpeech" */;
 			productName = AudioCommon;
+		};
+		0AE740AA2E69E7B2007001CC /* CTinyASR */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0AE740A22E69E14A007001CC /* XCLocalSwiftPackageReference "TinyASR" */;
+			productName = CTinyASR;
 		};
 		0AE7408A2E69E7B2007001CC /* MLXLLM */ = {
 			isa = XCSwiftPackageProductDependency;

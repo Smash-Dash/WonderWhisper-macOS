@@ -39,15 +39,17 @@ struct TranscriptionSettingsPane: View {
       parakeetSection
       qwenSection
     }
-    .task(id: choice.localModel) {
-      // Qwen's and Cohere Nano's runtimes own their loaded state; re-read it while Settings
-      // shows that model.
-      guard choice.localModel == .qwen || choice.localModel == .cohereNano else { return }
+    .task(id: localModel) {
+      // Qwen's, Cohere Nano's and TinyASR's runtimes own their loaded state; re-read it while
+      // Settings shows that model.
       while !Task.isCancelled {
-        if choice.localModel == .qwen {
-          vm.modelStatus.apply(await QwenASRRuntime.shared.statusSnapshot())
-        } else {
+        switch localModel {
+        case .qwen: vm.modelStatus.apply(await QwenASRRuntime.shared.statusSnapshot())
+        case .cohereNano:
           vm.modelStatus.apply(await CohereNanoTranscriptionProvider.shared.statusSnapshot())
+        case .tinyASR:
+          vm.modelStatus.apply(await TinyASRTranscriptionProvider.shared.statusSnapshot())
+        case .parakeet, nil: return
         }
         try? await Task.sleep(nanoseconds: 1_000_000_000)
       }
@@ -70,6 +72,10 @@ struct TranscriptionSettingsPane: View {
     TranscriptionChoice.current(engine: vm.simpleVoiceEngine, storedParakeetVersion: parakeetVersion)
   }
 
+  private var localModel: LocalTranscriptionModel? {
+    choice.localModel(language: vm.transcriptionLanguage)
+  }
+
   private var choiceBinding: Binding<TranscriptionChoice> {
     Binding(
       get: { choice },
@@ -85,31 +91,31 @@ struct TranscriptionSettingsPane: View {
 
       Picker(selection: choiceBinding) {
         Section("On-device") {
-          ForEach(TranscriptionChoice.available.filter { $0.localModel != nil }) { option in
+          ForEach(TranscriptionChoice.available.filter(\.isOnDevice)) { option in
             Text(option.displayName).tag(option)
           }
         }
         Section("Cloud") {
-          ForEach(TranscriptionChoice.available.filter { $0.localModel == nil }) { option in
+          ForEach(TranscriptionChoice.available.filter { !$0.isOnDevice }) { option in
             Text(option.displayName).tag(option)
           }
         }
       } label: {
         SettingsRowLabel(title: "Model", info: choice.detail)
       }
+      .hitTestAnchor(ControlID.model)
 
       if let credit = choice.parakeetModel?.credit {
         ParakeetModelCreditView(credit: credit)
       }
 
-      if let model = choice.localModel {
+      if let model = localModel {
         LocalModelStatusRow(
           model: model, status: vm.modelStatus, language: vm.transcriptionLanguage,
           keepsAudioOnMac: vm.usesLocalCleanup)
       }
 
-      if choice.parakeetModel != nil || choice.localModel == .qwen
-        || choice.localModel == .cohereNano {
+      if localModel != nil {
         Picker(selection: $keepModelInMemory) {
           ForEach(ParakeetKeepInMemory.allCases) { option in
             Text(option.title).tag(option.rawValue)
@@ -124,16 +130,19 @@ struct TranscriptionSettingsPane: View {
       }
 
       Picker(selection: $vm.transcriptionLanguage) {
-        ForEach(TranscriptionLanguageOption.options) { option in
+        ForEach(
+          TranscriptionLanguageOption.offered(for: choice, selected: vm.transcriptionLanguage)
+        ) { option in
           Text(option.displayName).tag(option.code)
         }
       } label: {
         SettingsRowLabel(
           title: "Language",
-          subtitle: "For Grok STT, Qwen and Cohere Nano.",
-          info: "Auto-detect sends no language hint."
+          subtitle: "For Grok STT, Qwen, Cohere Nano and TinyASR.",
+          info: "Auto-detect sends no language hint. TinyASR then uses English."
         )
       }
+      .hitTestAnchor(ControlID.language)
     } header: {
       SettingsSectionTitle(
         "Dictation model",
@@ -340,6 +349,11 @@ struct TranscriptionSettingsPane: View {
           + "for meetings."
       )
     }
+  }
+
+  enum ControlID {
+    static let model = "transcription.model"
+    static let language = "transcription.language"
   }
 
   // MARK: - Actions

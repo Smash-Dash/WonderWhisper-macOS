@@ -23,11 +23,16 @@ final class TranscriptionModelStatusCenter: ObservableObject {
     _ progress: @escaping @Sendable (Double) -> Void
   ) async throws -> Void
 
+  /// Deletes one model's files and lets go of it in memory.
+  typealias Remover = @Sendable (_ model: LocalTranscriptionModel) async throws -> Void
+
   @Published private(set) var downloads: [LocalTranscriptionModel: DownloadOperation] = [:]
   @Published private(set) var downloadFailures: [LocalTranscriptionModel: String] = [:]
   @Published private(set) var parakeetRuntime = ParakeetRuntimeSnapshot()
   @Published private(set) var qwenRuntime = QwenRuntimeSnapshot()
   @Published private(set) var cohereNanoRuntime = CohereNanoRuntimeSnapshot()
+  @Published private(set) var tinyASRRuntime = TinyASRRuntimeSnapshot()
+  @Published private(set) var deleteFailures: [LocalTranscriptionModel: String] = [:]
   /// Bumped when files may have changed on disk, so views re-read presence.
   @Published private(set) var diskRevision = 0
 
@@ -36,6 +41,7 @@ final class TranscriptionModelStatusCenter: ObservableObject {
 
   private let downloader: Downloader
   private let filesPresent: (LocalTranscriptionModel) -> Bool
+  private let remover: Remover
   /// Per model, the runtime sequence at which a fresh download superseded an old load failure.
   private var failureMaskedThrough: [ParakeetModelKind: Int] = [:]
   /// The Qwen load generation a fresh download superseded, likewise.
@@ -46,10 +52,12 @@ final class TranscriptionModelStatusCenter: ObservableObject {
 
   init(
     downloader: @escaping Downloader = TranscriptionModelStatusCenter.liveDownload,
-    filesPresent: @escaping (LocalTranscriptionModel) -> Bool = TranscriptionModelStatusCenter.liveFilesPresent
+    filesPresent: @escaping (LocalTranscriptionModel) -> Bool = TranscriptionModelStatusCenter.liveFilesPresent,
+    remover: @escaping Remover = TranscriptionModelStatusCenter.liveRemove
   ) {
     self.downloader = downloader
     self.filesPresent = filesPresent
+    self.remover = remover
   }
 
   // MARK: - Status
@@ -64,7 +72,8 @@ final class TranscriptionModelStatusCenter: ObservableObject {
       downloadFailure: downloadFailures[model],
       runtime: visibleRuntime(for: model),
       qwen: visibleQwenRuntime,
-      cohereNano: cohereNanoRuntime
+      cohereNano: cohereNanoRuntime,
+      tinyASR: tinyASRRuntime
     )
   }
 
@@ -127,6 +136,13 @@ final class TranscriptionModelStatusCenter: ObservableObject {
     if snapshot.loaded { downloadFailures[.cohereNano] = nil }
   }
 
+  /// What the shared TinyASR provider reports (read while Settings shows it).
+  func apply(_ snapshot: TinyASRRuntimeSnapshot) {
+    guard snapshot != tinyASRRuntime else { return }
+    tinyASRRuntime = snapshot
+    if let pack = snapshot.loaded { downloadFailures[.tinyASR(pack)] = nil }
+  }
+
   // MARK: - Downloads
 
   /// Starts downloading `model` unless it is already downloading. Each model has its own
@@ -138,9 +154,12 @@ final class TranscriptionModelStatusCenter: ObservableObject {
     }
     var force = replacing
     if model != .cohereNano, case .loadFailed = status(for: model) { force = true }
+    // Also after a replacement that did not arrive: the files that failed to load are still there.
+    if case .tinyASR(let pack?) = model, tinyASRRuntime.failures[pack] != nil { force = true }
     let operation = DownloadOperation(id: UUID(), progress: nil)
     downloads[model] = operation
     downloadFailures[model] = nil
+    deleteFailures[model] = nil
     let downloader = self.downloader
     let id = operation.id
     // Strong captures: a download is finite, and the centre lives as long as the view model.
@@ -179,8 +198,28 @@ final class TranscriptionModelStatusCenter: ObservableObject {
     case .parakeet(let kind): failureMaskedThrough[kind] = parakeetRuntime.sequence
     case .qwen: qwenFailureMaskedThrough = qwenRuntime.loadsStarted
     case .cohereNano: cohereNanoRuntime.failure = nil
+    case .tinyASR(let pack): if let pack { tinyASRRuntime.failures[pack] = nil }
     }
     onDownloadFinished?(model)
+  }
+
+  // MARK: - Delete
+
+  /// Deletes the model's files, or what a stopped download left of them.
+  func delete(_ model: LocalTranscriptionModel) async {
+    guard model.isDeletable, downloads[model] == nil else { return }
+    do {
+      try await remover(model)
+      deleteFailures[model] = nil
+      downloadFailures[model] = nil
+      if case .tinyASR(let pack?) = model {
+        if tinyASRRuntime.loaded == pack { tinyASRRuntime.loaded = nil }
+        tinyASRRuntime.failures[pack] = nil
+      }
+    } catch {
+      deleteFailures[model] = error.localizedDescription
+    }
+    diskRevision += 1
   }
 
   // MARK: - Live environment
@@ -190,11 +229,13 @@ final class TranscriptionModelStatusCenter: ObservableObject {
     case .parakeet: return ParakeetManager.isLinked
     case .qwen: return QwenASRManager.isLinked
     case .cohereNano: return CohereNanoTranscriptionProvider.isLinked
+    case .tinyASR: return true
     }
   }
 
   static func unsupportedReason(_ model: LocalTranscriptionModel) -> String? {
     if case .qwen = model, !QwenASRManager.isAppleSilicon { return "Requires Apple Silicon" }
+    if case .tinyASR(nil) = model { return "TinyASR doesn't know this language" }
     return nil
   }
 
@@ -203,10 +244,22 @@ final class TranscriptionModelStatusCenter: ObservableObject {
     case .parakeet(let kind): return ParakeetManager.modelsPresent(for: kind)
     case .qwen: return QwenASRManager.modelsPresent()
     case .cohereNano: return CohereNanoTranscriptionProvider.modelsPresent()
+    case .tinyASR(let pack): return pack.map(TinyASRModelStore.shared.isInstalled) ?? false
     }
   }
 
+  nonisolated static let liveRemove: Remover = { model in
+    guard case .tinyASR(let pack?) = model else { return }
+    try await TinyASRTranscriptionProvider.shared.delete(pack)
+  }
+
   nonisolated static let liveDownload: Downloader = { model, force, progress in
+    if case .tinyASR(let pack) = model {
+      // Its files are a fraction of the others' size: the store checks the space for them.
+      guard let pack else { return }
+      return try await TinyASRTranscriptionProvider.shared
+        .install(pack, replacing: force, progress: progress)
+    }
     // Unified Live's Retry fetches only missing files, so a complete install needs no room.
     let replacesFiles = force && model != .parakeet(.unifiedLive)
     if replacesFiles || !liveFilesPresent(model) {
@@ -254,6 +307,7 @@ final class TranscriptionModelStatusCenter: ObservableObject {
       try await CohereNanoTranscriptionProvider.installOrReload(replacing: force) {
         try await CohereNanoTranscriptionProvider.download(progress: progress)
       }
+    case .tinyASR: break
     }
   }
 

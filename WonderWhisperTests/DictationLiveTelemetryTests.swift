@@ -47,7 +47,7 @@ struct DictationLiveTelemetryTests {
     let bag = StreamingTranscriptOverlay.bind(
       isRecording: Just(true),
       engine: Just(SimpleVoiceEngine.sonioxStreaming),
-      parakeetLive: Just(false),
+      localLive: Just(false),
       previewText: vm.sonioxPreviewTextPublisher,
       dictationError: Just<String?>(nil),
       visibility: { shown.append($0) },

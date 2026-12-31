@@ -180,7 +180,7 @@ struct CohereNanoTranscriptionProviderTests {
   @Test func engineIsOnDeviceAndMapsToItsOwnModel() {
     #expect(SimpleVoiceEngine.cohereNanoLocal.transcriptionModel == "cohere-nano-local")
     #expect(!SimpleVoiceEngine.cohereNanoLocal.showsLiveTranscript)
-    #expect(TranscriptionChoice.engine(.cohereNanoLocal).localModel == .cohereNano)
+    #expect(TranscriptionChoice.engine(.cohereNanoLocal).localModel(language: nil) == .cohereNano)
     #expect(CohereNanoTranscriptionProvider.isCohereNanoModel(" Cohere-Nano-Local "))
     #expect(!CohereNanoTranscriptionProvider.isCohereNanoModel("parakeet-local"))
     #expect(CohereNanoTranscriptionProvider.modelDirectory.path.hasSuffix("cohere-transcribe-2.0-nano/q8"))

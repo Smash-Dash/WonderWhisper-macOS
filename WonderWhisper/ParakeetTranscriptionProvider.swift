@@ -6,7 +6,7 @@ import AVFoundation
 import FluidAudio
 import OSLog
 
-actor ParakeetTranscriptionProvider: TranscriptionProvider {
+actor ParakeetTranscriptionProvider: LocalLiveTranscribing {
     /// A loaded backend, as returned by a test `BackendLoader`.
     enum LoadedBackend: Sendable {
         case unified(UnifiedAsrManager)
@@ -1306,7 +1306,7 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
     }
 }
 #else
-actor ParakeetTranscriptionProvider: TranscriptionProvider {
+actor ParakeetTranscriptionProvider: LocalLiveTranscribing {
     enum Residency: Sendable, Equatable {
         case idleUnload(TimeInterval)
         case whileSelected

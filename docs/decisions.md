@@ -3,6 +3,20 @@
 Product and technical decisions, newest first, with what they rule out. The behaviour itself is
 in [spec.md](spec.md).
 
+## 2026-12-31: TinyASR as an on-device engine with live text (issue #275)
+
+| Choice | Rejected | Why |
+|---|---|---|
+| The library is checked in, built by a script from one commit, and can be rebuilt to the same bytes | Build it with Rust in every app build; a download at build time | CI, releases and other people's Macs need no Rust and no network for it. |
+| Only its C functions are visible, and Rust's standard library is built to abort | Link Rust's ordinary library | FluidAudio brings a Rust library as well. The two runtimes clash by name, and an app can hold only three unwind handlers. |
+| The dictation language decides the pack | A list of 16 packs in the model menu | A pack is only a set of languages. The user has already said which one they speak. |
+| Auto-detect means English | Upstream's language detector (`tinylid`) | It needs a few seconds of speech, so live text would wait or start in the wrong language. The model can't change language half-way. |
+| Packs are deleted in Settings | Only shown in Finder, as for the other models | Changing the language leaves packs behind. |
+| Speech without words is decoded once more on its own | Take the library's text as it is | The model leaves out a whole, well-heard sentence now and then (6 of 24 synthetic clips, before this). Of 180 real recordings none had one, and none was decoded again without need. |
+| "..." at the very end is removed | Keep it | The library adds it to speech it takes for unfinished, even to "Yes". |
+| Screen terms go to this engine only | To every engine that takes terms | What is on screen is never part of a request to a speech service. |
+| Its own live text, not the segments of issue #241 | Cut at pauses like Cohere Nano | It decodes while the user speaks already, and is done 0.1 to 0.3 s after the stop. |
+
 ## 2026-12-29: The private model gets the prompt every model gets (issue #250)
 
 | Choice | Rejected | Why |

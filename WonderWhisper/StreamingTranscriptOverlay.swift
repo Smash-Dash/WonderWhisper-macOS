@@ -46,7 +46,7 @@ final class StreamingTranscriptOverlay {
     Self.bind(
       isRecording: viewModel.isRecordingPublisher,
       engine: viewModel.simpleVoiceEnginePublisher,
-      parakeetLive: viewModel.parakeetLiveActivePublisher,
+      localLive: viewModel.localLiveActivePublisher,
       previewText: viewModel.sonioxPreviewTextPublisher,
       dictationError: viewModel.dictationErrorPublisher,
       visibility: { [weak self, weak viewModel] shouldShow in
@@ -72,7 +72,7 @@ final class StreamingTranscriptOverlay {
   static func bind(
     isRecording: some Publisher<Bool, Never>,
     engine: some Publisher<SimpleVoiceEngine, Never>,
-    parakeetLive: some Publisher<Bool, Never>,
+    localLive: some Publisher<Bool, Never>,
     previewText: some Publisher<String, Never>,
     dictationError: some Publisher<String?, Never>,
     visibility: @escaping (Bool) -> Void,
@@ -81,7 +81,7 @@ final class StreamingTranscriptOverlay {
   ) -> [AnyCancellable] {
     [
       isRecording
-        .combineLatest(engine, parakeetLive)
+        .combineLatest(engine, localLive)
         .map(Self.isShown)
         .removeDuplicates()
         .sink(receiveValue: visibility),

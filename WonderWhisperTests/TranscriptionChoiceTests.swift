@@ -29,7 +29,7 @@ struct TranscriptionChoiceTests {
       #expect(qwen == 5, "Qwen sits with the on-device models")
     }
     #expect(choices.contains(.engine(.cohereNanoLocal)))
-    #expect(choices.filter { $0.localModel != nil }.count == (QwenASRManager.isRuntimeAvailable ? 7 : 6))
+    #expect(choices.filter(\.isOnDevice).count == (QwenASRManager.isRuntimeAvailable ? 8 : 7))
   }
 
   @Test func currentChoiceResolvesStoredValuesWithoutWriting() {
@@ -62,9 +62,9 @@ struct TranscriptionChoiceTests {
     #expect(TranscriptionChoice.parakeet(.barkClean).engine == .parakeetLocal)
     #expect(TranscriptionChoice.parakeet(.ultra).parakeetModel == .ultra)
     #expect(TranscriptionChoice.engine(.groqStreaming).parakeetModel == nil)
-    #expect(TranscriptionChoice.engine(.qwenLocal).localModel == .qwen)
-    #expect(TranscriptionChoice.engine(.sonioxStreaming).localModel == nil)
-    #expect(TranscriptionChoice.parakeet(.unified).localModel == .parakeet(.unified))
+    #expect(TranscriptionChoice.engine(.qwenLocal).localModel(language: nil) == .qwen)
+    #expect(TranscriptionChoice.engine(.sonioxStreaming).localModel(language: nil) == nil)
+    #expect(TranscriptionChoice.parakeet(.unified).localModel(language: nil) == .parakeet(.unified))
   }
 
   @Test func identifiersRoundTripAndRejectTheBareParakeetEngine() {

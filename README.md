@@ -36,7 +36,7 @@ WonderWhisper is a lightweight, dark-first SwiftUI app for Apple Silicon Macs. D
 
 Focus any text field on your Mac, hold the Dictation hotkey (`Fn/Globe` on fresh installs), speak, and release. Command Mode (`Right Option`) treats your voice as an instruction over selected text, a recently copied value, local screen OCR, and your custom vocabulary.
 
-- **Real-time cloud & on-device engines:** Stream with Soniox V6 (`stt-rt-v6`), which receives rich `context.general` metadata (user name, active app, and for meetings: topic, attendees, and attendee email domains) alongside your custom vocabulary terms. Switch freely between Soniox V6, Groq Whisper Large V3 Turbo, xAI Grok Speech-to-Text, OpenRouter Voice, Cohere Transcribe 2, or private on-device models (Parakeet, Qwen3-ASR 0.6B, Cohere Transcribe 2 Nano).
+- **Real-time cloud & on-device engines:** Stream with Soniox V6 (`stt-rt-v6`), which receives rich `context.general` metadata (user name, active app, and for meetings: topic, attendees, and attendee email domains) alongside your custom vocabulary terms. Switch freely between Soniox V6, Groq Whisper Large V3 Turbo, xAI Grok Speech-to-Text, OpenRouter Voice, Cohere Transcribe 2, or private on-device models (Parakeet, Qwen3-ASR 0.6B, Cohere Transcribe 2 Nano, TinyASR).
 - **Reliable capture pipeline:** Every streaming dictation writes a local 16 kHz backup WAV in parallel and falls back to it automatically if a stream fails or returns empty. An adaptive release tail avoids clipping final words, and a silence gate skips empty clips.
 - **Fast starts with Bluetooth & media:** Enable **Keep microphone warm** (**Settings > Audio**, 30 s, 2 min, or 5 min) to avoid Bluetooth headset call-mode delays between dictations; the hold releases automatically on sleep, screen lock, or meeting start. **Mute system audio while recording** runs asynchronously so capture starts immediately without waiting on speaker mute.
 - **Spoken formatting commands:** Say `new line`, `new paragraph`, or `scratch that` (plus punctuation commands when LLM cleanup is active). When LLM cleanup is off, turn on **Spoken commands without cleanup** in **Settings > General** to handle standalone `new line`, `new paragraph`, and `scratch that` offline.
@@ -66,13 +66,14 @@ Speech recognition and LLM post-processing are configured independently in **Set
 | **Parakeet (Bark Clean / Unified / Unified Live / Ultra / Nemotron Unified)** | On device | Default no-key engine. Bark Clean (English) removes filler words and false starts; Unified powers meetings and batch dictation; Unified Live streams live text on device; Ultra and Nemotron Unified add multilingual coverage. Bark Clean and Unified support on-device vocabulary boosting. |
 | **Qwen3-ASR 0.6B** | On device | Multilingual MLX offline dictation model with startup integrity checks and safe fallback if a decode fails. Dictation only. |
 | **Cohere Transcribe 2 Nano (Local)** | On device | Core ML offline dictation model with the same idle-unload lifecycle as Parakeet. Dictation only. |
+| **TinyASR** | On device | Telegram's small models with live text while you speak: 16 downloads of 34 to 41 MB, each for one to a few languages, chosen by your dictation language. Uses your vocabulary and, with Screen Context on, words from the window you dictate into. Runs on the CPU. Dictation only. |
 | **Soniox V6 (`stt-rt-v6`)** | Cloud | Low-latency real-time streaming for dictation and dual-stream meetings with `context.general`, custom vocabulary terms, and call-side diarization. |
 | **Groq Whisper Large V3 Turbo** | Cloud | Fast batch upload transcription for dictation and fallback recovery. |
 | **xAI Grok Speech-to-Text / Grok Voice Transcribe 2.0** | Cloud | Batch or streaming dictation, plus two-channel meeting transcription with live diarization. |
 | **OpenRouter Voice** | Cloud | Speech-to-text models through OpenRouter (default `openai/gpt-transcribe`). |
 | **Cohere Transcribe 2 & 2 Nano** | Cloud | Batch upload transcription for dictation. |
 
-Add names, acronyms, and spelling corrections on the **Vocabulary** page. Terms boost recognition on device in Parakeet (Bark Clean and Unified) and are passed as spelling hints to supported cloud engines and LLM cleanup.
+Add names, acronyms, and spelling corrections on the **Vocabulary** page. Terms boost recognition on device in Parakeet (Bark Clean and Unified) and TinyASR, and are passed as spelling hints to supported cloud engines and LLM cleanup.
 
 ## iCloud sync across Macs
 
@@ -113,7 +114,7 @@ The redesigned main window keeps everything in one dark-neutral workspace:
 | Data or operation | Default behaviour | Leaves your Mac only when |
 | --- | --- | --- |
 | Microphone and system audio | Captured and segmented locally | A cloud transcription engine is selected. |
-| Parakeet, Qwen, or Cohere Nano | Audio stays on device | Resulting text is sent to a cloud LLM for cleanup, notes, or live Ask/Context. |
+| Parakeet, Qwen, Cohere Nano, or TinyASR | Audio stays on device | Resulting text is sent to a cloud LLM for cleanup, notes, or live Ask/Context. |
 | Dictation history and meeting notes | Stored locally | You enable iCloud record sync, cloud notes, webhooks, or an MCP client reads them. |
 | Obsidian vault search | Ranked locally, read-only | Live Context or live Ask with note search sends bounded matching excerpts to your selected LLM. |
 | API keys and MCP bearer token | Stored in macOS Keychain | Never synced or written to logs or preference files. |
@@ -218,3 +219,5 @@ WonderWhisper is available under the [MIT License](LICENSE).
 The Bark Clean dictation model is built on [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), post-trained by Conway Research as [Underdog Bark 3.0 Clean](https://huggingface.co/ConwayResearch/Underdog-Bark-3.0-Clean), and converted to Core ML by [FluidInference](https://huggingface.co/FluidInference/bark-3.0-coreml). It is used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and downloaded from Hugging Face on first use; WonderWhisper does not redistribute it. On-device Core ML speech recognition runs through [FluidAudio](https://github.com/FluidInference/FluidAudio).
 
 On-device Qwen3-ASR speech recognition uses part of [speech-swift](https://github.com/soniqo/speech-swift), copyright 2025 Ivan Digital, under [Apache 2.0](Packages/QwenSpeech/LICENSE). The copy and its changes are in [`Packages/QwenSpeech`](Packages/QwenSpeech/README.md).
+
+TinyASR speech recognition is [TinyASR](https://github.com/dkaraush/tinyasr) by Telegram, under [Apache 2.0](Packages/TinyASR/LICENSE), built from the commit in [`Packages/TinyASR`](Packages/TinyASR/README.md). Its [models](https://huggingface.co/TelegramMessenger/TinyASR), under the same licence, learned from [YODAS v3](https://huggingface.co/datasets/espnet/yodas3) ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)) and find speech with [Silero VAD](https://github.com/snakers4/silero-vad) (MIT). They are downloaded from Hugging Face when you choose them; WonderWhisper does not redistribute them.

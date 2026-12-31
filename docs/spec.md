@@ -13,12 +13,21 @@ engine menu). Issue #23.
 
 ### Engines
 
-- Dictation engines: Parakeet (on-device), Qwen3-ASR 0.6B (on-device), Groq Whisper Turbo,
+- Dictation engines: Parakeet (on-device), Qwen3-ASR 0.6B (on-device), TinyASR (on-device,
+  live), Groq Whisper Turbo,
   Soniox V6 (Real-time Cloud), OpenRouter Voice, Grok STT / xAI and Grok STT / xAI Streaming.
 - On-device dictation models: Bark Clean (default for new installs), Parakeet Unified, Parakeet
   Ultra and Nemotron Unified (25 European languages, punctuated, automatic language detection).
   Each downloads only when the user chooses it. Nemotron Unified does not use vocabulary boosting
   (the boosting model is English) and is not a meeting engine.
+- TinyASR shows the text while the user speaks and pastes the result of a second pass. It has 16
+  packs of 34 to 41 MB, each for one to a few languages; the dictation language decides which
+  one is used, and Settings offers that one to download, retry or delete. It can't detect the
+  language: Auto-detect means English, and a language without a pack is said to be unknown. Nothing
+  downloads by itself. A download that stopped goes on where it was, and a file is used only when its
+  checksum matches. Speech that the model left out of its text is decoded once more on its own.
+  Vocabulary terms are preferred, and so are words of the window dictated into when Screen Context and
+  clean-up are on; both stay on the Mac. It is not a meeting engine.
 - OpenRouter Voice defaults to `openai/gpt-transcribe`. OpenAI shuts down `gpt-4o-mini-transcribe`,
   `gpt-4o-transcribe` and `whisper-1` on 26 Feb 2027; a saved or overridden retired id is moved to
   `gpt-transcribe` when settings load and again when the request is built. Custom ids are kept.

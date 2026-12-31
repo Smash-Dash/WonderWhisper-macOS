@@ -36,7 +36,8 @@ open build/Build/Products/Debug/WonderWhisper.app
 - `ScreenContextService` - Selection, focused field and window capture for context
 - `InsertionService` - Text insertion into active apps
 - `HotkeyManager` / `PromptHotkeyManager` - Global keyboard shortcuts
-- Providers: `GroqTranscriptionProvider`, `ParakeetTranscriptionProvider`, `OpenRouterLLMProvider`
+- Providers: `GroqTranscriptionProvider`, `ParakeetTranscriptionProvider`, `TinyASRTranscriptionProvider`,
+  `OpenRouterLLMProvider`
 
 ## Coding Standards
 

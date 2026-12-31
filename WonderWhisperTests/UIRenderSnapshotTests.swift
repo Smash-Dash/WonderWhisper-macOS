@@ -100,6 +100,52 @@ struct UIRenderSnapshotTests {
       to: directory, name: "settings-3-models-private-history-sync")
   }
 
+  /// Settings › Transcription with TinyASR chosen: a language it knows, one it doesn't, and
+  /// each state of its model row.
+  private func renderTinyASR(_ vm: DictationViewModel, to directory: String) async throws {
+    let (choice, language) = (vm.transcriptionChoice, vm.transcriptionLanguage)
+    defer {
+      vm.selectTranscriptionChoice(choice)
+      vm.transcriptionLanguage = language
+    }
+    let width = DesignTokens.Width.settingsWindow - DesignTokens.Width.settingsSidebar
+    vm.selectTranscriptionChoice(.engine(.tinyASRLocal))
+    for (name, code) in [("english", "en"), ("unknown-language", "fil")] {
+      vm.transcriptionLanguage = code
+      try await render(
+        AnyView(TranscriptionSettingsPane(vm: vm)), size: CGSize(width: width, height: 900),
+        to: directory, name: "settings-2-transcription-tinyasr-\(name)")
+    }
+
+    let model = LocalTranscriptionModel.tinyASR(.english)
+    func center(present: Bool, fails: Bool = false) -> TranscriptionModelStatusCenter {
+      TranscriptionModelStatusCenter(
+        downloader: { _, _, progress in
+          if fails { throw TinyASRError.damagedDownload("en-ru-uk.tzf") }
+          progress(0.42)
+          try await Task.sleep(for: .seconds(60))
+        }, filesPresent: { _ in present }, remover: { _ in throw URLError(.noPermissionsToReadFile) })
+    }
+    let (missing, running, failed, present, ready, broken) = (
+      center(present: false), center(present: false), center(present: false, fails: true),
+      center(present: true), center(present: true), center(present: true))
+    running.download(model)
+    failed.download(model)
+    ready.apply(TinyASRRuntimeSnapshot(loaded: .english))
+    broken.apply(TinyASRRuntimeSnapshot(failures: [.english: TinyASRError.loadFailed("bad magic").localizedDescription]))
+    await broken.delete(model)
+    try await render(
+      AnyView(
+        Form {
+          ForEach(Array([missing, running, failed, present, ready, broken].enumerated()), id: \.offset) {
+            LocalModelStatusRow(model: model, status: $0.element)
+          }
+        }
+        .formStyle(.grouped)),
+      size: CGSize(width: width, height: 760), to: directory,
+      name: "settings-2-transcription-tinyasr-states")
+  }
+
   @Test(.enabled(if: outputDirectory != nil))
   func renderScreens() async throws {
     let directory = try #require(Self.outputDirectory)
@@ -149,6 +195,7 @@ struct UIRenderSnapshotTests {
     }
     try await renderDictationProvider(vm, to: directory)
     try await renderPrivateCleanup(vm, to: directory)
+    try await renderTinyASR(vm, to: directory)
     for integration in SettingsTab.Integration.allCases {
       try await render(
         AnyView(IntegrationsSettingsPane(vm: vm, selection: .constant(integration))),
