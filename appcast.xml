@@ -5,6 +5,20 @@
     <description>Most recent updates to WonderWhisper</description>
     <language>en</language>
     <item>
+      <title>2026-12-31</title>
+      <pubDate>Thu, 31 Dec 2026 03:54:17 +0000</pubDate>
+      <sparkle:version>2026123100</sparkle:version>
+      <sparkle:shortVersionString>2026-12-31</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.5</sparkle:minimumSystemVersion>
+      <description><![CDATA[<h2>What's New</h2>
+<ul>
+<li>TinyASR on-device dictation: Added Telegram's open-source TinyASR engine as a lightweight local voice transcription option with live streaming text, saved-audio decoding, 16 downloadable language packs (34 to 41 MB each), local backup WAV recovery, and privacy-gated vocabulary and screen-term biasing (#276).</li>
+<li>Beeper clean-up accuracy: Beeper messages now clean up using the exact model they were recorded for, keeping Private clean-up local when chosen at recording start (#272).</li>
+<li>Draft and History messaging fixes: Improved status messaging to report when a draft has not changed, strip leftover labels, and mention History only when an entry was actually saved (#274).</li>
+</ul>]]></description>
+      <enclosure url="https://github.com/Smash-Dash/WonderWhisper-macOS/releases/download/2026-12-31/WonderWhisper-2026-12-31.dmg" sparkle:edSignature="Bu0H4VNddOmoXDZ0BLCLVFakpXU+Xjuh5HnMC0F6BgWtAer7EtAwLKwKvjqJESdVaQqJxjXv0eTRRhD6E5PJBA==" length="19973745" type="application/octet-stream" />
+    </item>
+    <item>
       <title>2026-12-30</title>
       <pubDate>Tue, 29 Dec 2026 17:34:42 +0000</pubDate>
       <sparkle:version>2026123000</sparkle:version>
