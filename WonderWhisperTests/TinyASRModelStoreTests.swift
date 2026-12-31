@@ -36,6 +36,20 @@ struct TinyASRModelStoreTests {
     #expect(language.code == code && language.pack.id == pack)
   }
 
+  @Test func everyLanguageOfThePacksCanBeChosenWithTinyASRAndOnlyThere() {
+    func codes(_ choice: TranscriptionChoice, _ selected: String) -> [String] {
+      TranscriptionLanguageOption.offered(for: choice, selected: selected).map(\.code)
+    }
+    let known = TranscriptionLanguageOption.options.map(\.code)
+    let withTinyASR = codes(.engine(.tinyASRLocal), "en")
+    #expect(Set(withTinyASR) == Set(known).union(TinyASRPack.all.flatMap(\.languages)))
+    #expect(Set(withTinyASR).count == withTinyASR.count && withTinyASR.prefix(2) == ["auto", "en"])
+    #expect(codes(.engine(.qwenLocal), "en").sorted() == known.sorted())
+    #expect(Set(codes(.engine(.qwenLocal), "uk")) == Set(known).union(["uk"]), "still selected")
+    #expect(TranscriptionLanguageOption.offered(for: .engine(.tinyASRLocal), selected: "en")
+      .contains { $0.displayName == "Ukrainian (uk)" })
+  }
+
   @Test func aLanguageNoPackKnowsHasNone() {
     #expect(TinyASRLanguage.resolve("fil") == nil)
     #expect(TinyASRLanguage.resolve("tlh") == nil)

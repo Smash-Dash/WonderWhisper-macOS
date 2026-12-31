@@ -16,7 +16,9 @@ actor TinyASRTranscriptionProvider: LocalLiveTranscribing {
   static let shared = TinyASRTranscriptionProvider()
   static let transcriptionModel = "tinyasr-local"
 
-  typealias Loader = @Sendable (_ pack: TinyASRPack, _ store: TinyASRModelStore) throws -> any TinyASREngine
+  typealias Loader = @Sendable (
+    _ pack: TinyASRPack, _ store: TinyASRModelStore
+  ) throws -> any TinyASREngine
 
   private let store: TinyASRModelStore
   private let loader: Loader

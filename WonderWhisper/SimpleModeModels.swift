@@ -253,6 +253,17 @@ struct TranscriptionLanguageOption: Identifiable, Hashable {
     .init(code: "tr", name: "Turkish"),
     .init(code: "vi", name: "Vietnamese")
   ]
+
+  /// What the picker offers: with TinyASR also the languages only its packs know. The one selected
+  /// stays in the list when another model is chosen.
+  static func offered(for choice: TranscriptionChoice, selected: String) -> [Self] {
+    let known = Set(options.map(\.code))
+    let extra = TinyASRPack.all.flatMap(\.languages)
+      .filter { !known.contains($0) && (choice == .engine(.tinyASRLocal) || $0 == selected) }
+      .map { Self(code: $0, name: TinyASRLanguage.name(of: $0)) }
+    // Auto-detect and English first, the others by code.
+    return options.prefix(2) + (options.dropFirst(2) + extra).sorted { $0.code < $1.code }
+  }
 }
 
 struct SimplePromptSettings: Codable, Equatable {

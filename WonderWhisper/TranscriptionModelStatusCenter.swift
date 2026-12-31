@@ -154,6 +154,8 @@ final class TranscriptionModelStatusCenter: ObservableObject {
     }
     var force = replacing
     if model != .cohereNano, case .loadFailed = status(for: model) { force = true }
+    // Also after a replacement that did not arrive: the files that failed to load are still there.
+    if case .tinyASR(let pack?) = model, tinyASRRuntime.failures[pack] != nil { force = true }
     let operation = DownloadOperation(id: UUID(), progress: nil)
     downloads[model] = operation
     downloadFailures[model] = nil

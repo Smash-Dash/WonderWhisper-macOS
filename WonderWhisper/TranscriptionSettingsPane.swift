@@ -130,7 +130,9 @@ struct TranscriptionSettingsPane: View {
       }
 
       Picker(selection: $vm.transcriptionLanguage) {
-        ForEach(TranscriptionLanguageOption.options) { option in
+        ForEach(
+          TranscriptionLanguageOption.offered(for: choice, selected: vm.transcriptionLanguage)
+        ) { option in
           Text(option.displayName).tag(option.code)
         }
       } label: {

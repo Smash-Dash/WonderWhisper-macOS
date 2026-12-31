@@ -555,7 +555,7 @@ final class DictationViewModel {
         } else if TinyASRTranscriptionProvider.isTinyASRModel(activeTranscriptionModel) {
             transcriber = TinyASRTranscriptionProvider.shared
             transcriberSettings = TranscriptionSettings(
-                endpoint: URL(string: "https://localhost")!,
+                endpoint: URL(fileURLWithPath: "/"), // On device: no server.
                 model: activeTranscriptionModel,
                 language: transcriptionLanguage,
                 vocabularyTerms: initialVoiceVocabularyTerms

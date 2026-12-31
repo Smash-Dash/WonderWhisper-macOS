@@ -421,7 +421,9 @@ actor DictationController {
                         try recorder.startStreamingPCM16 { local.enqueuePCM16($0) }
                         isLocalLive = true
                     } catch {
-                        AppLog.dictation.error("On-device live audio start failed; transcribing the file instead: \(error.localizedDescription)")
+                        AppLog.dictation.error(
+                            "On-device live audio start failed; transcribing the file instead: \(error.localizedDescription)"
+                        )
                         await local.endLiveDictation()
                     }
                 }
@@ -741,8 +743,8 @@ actor DictationController {
 
     /// Whether a stream may finalize while the silence gate is still reading the recording.
     /// True where an abort that lands mid-finalize just discards the text (xAI streaming and
-    /// on-device live engines). Soniox reports stream errors to the user from inside its finalizer, so it
-    /// waits for the gate: a clip the gate discards must never surface a stream error.
+    /// on-device live engines). Soniox reports stream errors to the user from inside its finalizer,
+    /// so it waits for the gate: a clip the gate discards must never surface a stream error.
     static func finalizesAlongsideSilenceGate(_ streamer: TranscriptionProvider) -> Bool {
         streamer is XAIStreamingTranscriptionProvider || streamer is any LocalLiveTranscribing
     }
@@ -1979,7 +1981,9 @@ extension DictationController {
     /// Screen terms for the speech engine: only for one that runs on this Mac and takes them, and
     /// only while Screen Context is on for this kind of dictation.
     private func onDeviceScreenTerms(_ terms: [String]?) -> [String] {
-        guard transcriber is TinyASRTranscriptionProvider, llmEnabled, screenContextEnabled else { return [] }
+        guard transcriber is TinyASRTranscriptionProvider, llmEnabled, screenContextEnabled else {
+            return []
+        }
         return terms ?? []
     }
 

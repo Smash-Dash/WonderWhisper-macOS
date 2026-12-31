@@ -31,6 +31,8 @@ struct TranscriptionSettingsClickTests {
 
     try await stage.choose("French (fr)", in: Pane.language)
     #expect(vm.transcriptionLanguage == "fr" && stage.has(Row.download))
+    try await stage.choose("Ukrainian (uk)", in: Pane.language)
+    #expect(vm.transcriptionLanguage == "uk" && stage.has(Row.download))
     try await stage.choose("Filipino (fil)", in: Pane.language)
     #expect(!stage.has(Row.download), "no pack knows it, so there is nothing to download")
     #expect(!stage.window.isKeyWindow && !NSApp.isActive)

@@ -14,7 +14,9 @@ struct TinyASRPack: Hashable, Identifiable, Sendable {
     self.recognizer = recognizer
   }
 
-  private init(_ id: String, _ languages: [String], _ download: Int64, _ sha256: String, _ bytes: Int64) {
+  private init(
+    _ id: String, _ languages: [String], _ download: Int64, _ sha256: String, _ bytes: Int64
+  ) {
     self.init(id: id, languages: languages, recognizer: TinyASRModelFile(
       name: "\(id).tzf", downloadBytes: download, sha256: sha256, bytes: bytes))
   }
@@ -24,7 +26,8 @@ struct TinyASRPack: Hashable, Identifiable, Sendable {
 
   /// "English, Russian and Ukrainian".
   var languageNames: String {
-    languages.map(TinyASRLanguage.name(of:)).formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
+    languages.map(TinyASRLanguage.name(of:))
+      .formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))
   }
 
   /// English, and what Auto-detect uses.
@@ -32,8 +35,8 @@ struct TinyASRPack: Hashable, Identifiable, Sendable {
     "en-ru-uk", ["en", "ru", "uk"], 33_400_935,
     "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53", 38_257_705)
 
-  /// Sizes and checksums of `TinyASRModelFile.revision`. To offer another language, add its pack
-  /// here and, if it is new to the app, its name to `TranscriptionLanguageOption`.
+  /// Sizes and checksums of `TinyASRModelFile.revision`. A language of a pack listed here is
+  /// offered in Settings while TinyASR is chosen (`TranscriptionLanguageOption.offered`).
   static let all: [TinyASRPack] = [
     english,
     TinyASRPack(

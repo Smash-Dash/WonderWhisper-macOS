@@ -314,6 +314,37 @@ struct TranscriptionModelStatusTests {
     #expect(center.status(for: english) == .downloaded)
   }
 
+  /// The damaged files are still there when their replacement did not arrive, so a second Retry
+  /// must not take them for a finished download.
+  @Test func aTinyASRPackThatDidNotLoadIsReplacedHoweverOftenItsDownloadFails() async {
+    struct Offline: LocalizedError { var errorDescription: String? { "network down" } }
+    let (gate, disk) = (DownloadGate(), Disk())
+    disk.set(english, true)
+    let center = makeCenter(gate: gate, disk: disk)
+    center.apply(TinyASRRuntimeSnapshot(failures: [.english: "bad file"]))
+    for _ in 1...2 {
+      center.download(english)
+      await waitUntil { gate.isWaiting(english) }
+      #expect(gate.forced[english] == true)
+      gate.finish(english, error: Offline())
+      await waitUntil { center.status(for: english) == .downloadFailed("network down") }
+      #expect(center.status(for: english) == .downloadFailed("network down"))
+    }
+    center.download(english)
+    await waitUntil { gate.isWaiting(english) }
+    #expect(gate.forced[english] == true)
+    gate.finish(english)
+    await waitUntil { center.status(for: english) == .downloaded }
+    #expect(center.status(for: english) == .downloaded)
+
+    // Replaced: a later download is an ordinary one.
+    disk.set(english, false)
+    center.download(english)
+    await waitUntil { gate.isWaiting(english) }
+    #expect(gate.forced[english] == false)
+    gate.finish(english)
+  }
+
   @Test func aLanguageTinyASRDoesNotKnowOffersNothing() {
     let center = makeCenter(gate: DownloadGate(), disk: Disk())
     let status = center.status(for: .tinyASR(nil))
