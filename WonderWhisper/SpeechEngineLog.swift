@@ -40,6 +40,7 @@ struct SpeechEngineLog: Sendable {
     switch error {
     case let error as ProviderError: return "provider=\(error.logCategory)"
     case let error as QwenASRError: return "qwen=\(error.logCategory)"
+    case let error as TinyASRError: return "tinyASR=\(error.logCategory)"
     default:
       let error = error as NSError
       return "domain=\(error.domain) code=\(error.code)"

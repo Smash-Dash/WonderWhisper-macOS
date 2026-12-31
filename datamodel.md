@@ -391,6 +391,7 @@ A pasted session is one `HistoryEntry` with the Command `promptID`: `transcript`
 |------|-------------|------------------|
 | `parakeet-local` | On-device Parakeet: Bark Clean (English, removes fillers), Unified (English), Ultra (multilingual), Nemotron Unified (multilingual, punctuated) or Unified Live (English, live text), per `parakeet.version` | `parakeet-local` |
 | `qwen-local` | On-device Qwen3-ASR 0.6B (MLX 4-bit), offline file decode | `qwen-local` |
+| `tinyasr-local` | On-device TinyASR (CPU): live text and file decode; the dictation language decides the pack | `tinyasr-local` |
 | `groq-streaming` | Groq Whisper Large V3 Turbo over HTTPS chunks | `whisper-large-v3-turbo` (via Groq) |
 | `openrouter-transcription` | OpenRouter speech-to-text endpoint for cloud voice models | `openai/gpt-transcribe` by default; retired OpenAI ids (`gpt-4o-mini-transcribe`, `gpt-4o-transcribe`, `whisper-1` and their snapshots, with or without the `openai/` prefix) are moved to it on load and at request time |
 | `xai-stt` | xAI Grok Speech-to-Text over HTTPS multipart upload | `xai-stt` service endpoint |
@@ -416,7 +417,9 @@ progress and failure) and the dictation `ParakeetTranscriptionProvider`
 (`ParakeetRuntimeSnapshot`: the model a load is downloading files for, with progress, the model
 loading, the model resident, and the last load failure per model, with a sequence number so late
 deliveries never overwrite newer state) and the shared Qwen runtime (`QwenRuntimeSnapshot`:
-loaded, health, and `loadsStarted` as its load generation). States: framework missing, not
+loaded, health, and `loadsStarted` as its load generation). TinyASR is one model for each pack
+(`.tinyASR(pack)`, nil when no pack knows the dictation language), read from
+`TinyASRRuntimeSnapshot` (pack loaded, pack loading, failures by pack); it alone can be deleted there. States: framework missing, not
 downloaded, downloading, download failed, downloaded (files present, not loaded), loading, ready
 (resident), load failed. Files on disk alone never read as ready. A completion whose operation id
 is no longer current is ignored. A model that loads supersedes its older download failure, and a
@@ -731,6 +734,12 @@ Qwen3-ASR 0.6B weights are not stored under Application Support. `Packages/QwenS
 `~/Library/Caches/qwen3-speech/` (`aufklarer/Qwen3-ASR-0.6B-MLX-4bit`, about 1 GB). A CLI
 `speech transcribe` download is reused.
 
+TinyASR keeps its files in `SpeechModels/TinyASR/` under the app's Application Support folder:
+`<pack>.tzf` for each downloaded pack (37 to 48 MB) and, for all of them, `silero_vad.onnx` and
+`tinypar.tpar`. A pack is there when its three files have the exact sizes in `TinyASRPack`; a file only
+gets its name after the SHA-256 of its download matched. A download in progress is in
+`.download-<pack>/`. Deleting the last pack removes the shared files too.
+
 ### UserDefaults Keys
 
 | Key | Type | Description |
@@ -767,7 +776,7 @@ Qwen3-ASR 0.6B weights are not stored under Application Support. `Packages/QwenS
 | `parakeet.barkCleanDefault.migrated` | Bool | Per-Mac, not synced. Set once the Bark Clean default migration has run on this Mac (new or existing install). |
 | `parakeet.barkCleanRecommendation.pending` | Bool | Per-Mac, not synced. Shows the one-time "New recommended model" note in Settings → Transcription; set for existing installs not on Bark Clean, cleared by Dismiss or by choosing Bark Clean. |
 | `parakeet.vocabularyBoosting.enabled` | Bool | Boost Vocabulary terms with CTC rescoring for Parakeet Bark Clean and Unified dictation and for meetings (default true). Synced through iCloud as a bool; Ultra does not use boosting. |
-| `parakeet.keepInMemory` | Int | Per-Mac, not synced. "Keep model in memory": idle seconds before the selected dictation Parakeet model, the on-device Qwen model or on-device Cohere Nano is released, `3600` (1 hour), `1800` (30 minutes), `600` (10 minutes), `120` (2 minutes) or `0` (always keep). Unset or any other value reads as `600`. A recording, transcription or meeting in progress postpones the release; the key-down warm-up loads it again. |
+| `parakeet.keepInMemory` | Int | Per-Mac, not synced. "Keep model in memory": idle seconds before the selected dictation Parakeet model, the on-device Qwen model, on-device Cohere Nano or TinyASR is released, `3600` (1 hour), `1800` (30 minutes), `600` (10 minutes), `120` (2 minutes) or `0` (always keep). Unset or any other value reads as `600`. A recording, transcription or meeting in progress postpones the release; the key-down warm-up loads it again. |
 | `qwen.injectVocabulary` | Bool | Inject Vocabulary-tab terms into Qwen decoder context (default true). Post-decode spelling correction still runs when this is off. |
 | `audio.input.uid` | String | Preferred microphone UID; absent means follow the macOS system default |
 | `audio.input.priorities` | Data | JSON-encoded ordered `AudioDeviceInfo[]` with stable UIDs and last-known names; the first available device is used before falling back to the system default |
@@ -783,7 +792,7 @@ Qwen3-ASR 0.6B weights are not stored under Application Support. `Packages/QwenS
 | `simple.llm.enabled` | Bool | LLM enabled in simple mode |
 | `simple.model.selected` | String | Dictation's model: an OpenRouter id, `vercel:…`, `local:…` for a server on this Mac, or `local:wonderwhisper-builtin/gemma-4-e4b` for the model inside the app. Per Mac, not synced |
 | `simple.model.custom` | Array<String> | Custom OpenRouter model IDs |
-| `simple.voice.engine` | String | Selected transcription engine (`parakeetLocal`, `qwenLocal`, `groqStreaming`, `openrouterTranscription`, `xaiSpeechToText`, `xaiStreamingSpeechToText`, `cohereTranscribe2`, `cohereTranscribe2Nano`, `cohereNanoLocal`, or `sonioxStreaming`) |
+| `simple.voice.engine` | String | Selected transcription engine (`parakeetLocal`, `qwenLocal`, `groqStreaming`, `openrouterTranscription`, `xaiSpeechToText`, `xaiStreamingSpeechToText`, `cohereTranscribe2`, `cohereTranscribe2Nano`, `cohereNanoLocal`, `tinyASRLocal`, or `sonioxStreaming`) |
 | `transcription.openrouter.model` | String | Selected OpenRouter speech-to-text model ID |
 | `simple.dictation.settings` | Data | Dictation prompt settings. On load, rules that exactly match an earlier default are upgraded once to the current default and saved; any other rules text is left as is |
 | `simple.command.settings` | Data | Command prompt settings |

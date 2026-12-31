@@ -5,13 +5,22 @@ enum LocalTranscriptionModel: Hashable, Sendable {
   case parakeet(ParakeetModelKind)
   case qwen
   case cohereNano
+  /// Nil: no pack knows the dictation language.
+  case tinyASR(TinyASRPack?)
 
   var displayName: String {
     switch self {
     case .parakeet(let kind): return kind.shortName
     case .qwen: return "Qwen3-ASR"
     case .cohereNano: return "Cohere Nano"
+    case .tinyASR: return "TinyASR"
     }
+  }
+
+  /// Whether Settings offers to delete the files.
+  var isDeletable: Bool {
+    if case .tinyASR(.some) = self { return true }
+    return false
   }
 }
 
@@ -81,7 +90,8 @@ enum LocalModelStatus: Equatable {
     downloadFailure: String?,
     runtime: ParakeetRuntimeSnapshot,
     qwen: QwenRuntimeSnapshot = QwenRuntimeSnapshot(),
-    cohereNano: CohereNanoRuntimeSnapshot = CohereNanoRuntimeSnapshot()
+    cohereNano: CohereNanoRuntimeSnapshot = CohereNanoRuntimeSnapshot(),
+    tinyASR: TinyASRRuntimeSnapshot = TinyASRRuntimeSnapshot()
   ) -> LocalModelStatus {
     guard isLinked else { return .frameworkMissing }
     if let unsupportedReason { return .unsupported(unsupportedReason) }
@@ -107,6 +117,13 @@ enum LocalModelStatus: Equatable {
       if cohereNano.loaded { return .ready }
       if let downloadFailure { return .downloadFailed(downloadFailure) }
       if let failure = cohereNano.failure, filesPresent { return .loadFailed(failure) }
+    case .tinyASR(let pack):
+      // Loads on the shared provider when you dictate and unloads when idle.
+      guard let pack else { return .notDownloaded }
+      if tinyASR.loading == pack { return .loading }
+      if tinyASR.loaded == pack { return .ready }
+      if let downloadFailure { return .downloadFailed(downloadFailure) }
+      if let failure = tinyASR.failures[pack], filesPresent { return .loadFailed(failure) }
     }
     return filesPresent ? .downloaded : .notDownloaded
   }

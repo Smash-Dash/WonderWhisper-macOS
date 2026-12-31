@@ -86,14 +86,14 @@ final class DictationViewModel {
         sonioxPreviewTextSubject.eraseToAnyPublisher()
     }
     func setSonioxPreviewText(_ text: String) { sonioxPreviewTextSubject.send(text) }
-    /// Whether the current dictation captured a Parakeet Unified Live session (controller's capture).
-    var parakeetLiveActive = false {
-        didSet { parakeetLiveActiveSubject.send(parakeetLiveActive) }
+    /// Whether the current dictation captured an on-device live session (controller's capture).
+    var localLiveActive = false {
+        didSet { localLiveActiveSubject.send(localLiveActive) }
     }
-    @ObservationIgnored private lazy var parakeetLiveActiveSubject =
-        CurrentValueSubject<Bool, Never>(parakeetLiveActive)
-    var parakeetLiveActivePublisher: AnyPublisher<Bool, Never> {
-        parakeetLiveActiveSubject.eraseToAnyPublisher()
+    @ObservationIgnored private lazy var localLiveActiveSubject =
+        CurrentValueSubject<Bool, Never>(localLiveActive)
+    var localLiveActivePublisher: AnyPublisher<Bool, Never> {
+        localLiveActiveSubject.eraseToAnyPublisher()
     }
     /// Last user-facing dictation failure. The live preview overlay hides on stop, so without
     /// this a dead stream or failed recovery would be indistinguishable from silence.
@@ -552,6 +552,14 @@ final class DictationViewModel {
                 language: transcriptionLanguage,
                 vocabularyTerms: initialVoiceVocabularyTerms
             )
+        } else if TinyASRTranscriptionProvider.isTinyASRModel(activeTranscriptionModel) {
+            transcriber = TinyASRTranscriptionProvider.shared
+            transcriberSettings = TranscriptionSettings(
+                endpoint: URL(string: "https://localhost")!,
+                model: activeTranscriptionModel,
+                language: transcriptionLanguage,
+                vocabularyTerms: initialVoiceVocabularyTerms
+            )
         } else if CohereNanoTranscriptionProvider.isCohereNanoModel(activeTranscriptionModel) {
             transcriber = CohereNanoTranscriptionProvider.shared
             transcriberSettings = TranscriptionSettings(
@@ -701,8 +709,8 @@ final class DictationViewModel {
             await controller.setOnUserFacingError { [weak self] message in
                 await MainActor.run { self?.dictationError = message }
             }
-            await controller.setOnParakeetLiveChange { [weak self] live in
-                Task { @MainActor in self?.parakeetLiveActive = live }
+            await controller.setOnLocalLiveChange { [weak self] live in
+                Task { @MainActor in self?.localLiveActive = live }
             }
         }
         // State changes and pastes arrive pushed, in the order they happened, so the status
@@ -1205,7 +1213,7 @@ final class DictationViewModel {
         }
     }
 
-    /// Qwen and Cohere Nano follow the same idle unload rules as the dictation Parakeet model.
+    /// Qwen, Cohere Nano and TinyASR follow the same idle unload rules as the dictation Parakeet model.
     private func wireLocalModelBusyChecks() {
         let check = Self.idleUnloadBusyCheck(
             startupInProgress: { [weak self] in await self?.recordingStartInProgress ?? false },
@@ -1217,6 +1225,12 @@ final class DictationViewModel {
         )
         Task { await QwenASRRuntime.shared.setBusyCheck(check) }
         Task { await CohereNanoTranscriptionProvider.shared.setBusyCheck(check) }
+        Task {
+            await TinyASRTranscriptionProvider.shared.setBusyCheck(check)
+            await TinyASRTranscriptionProvider.shared.setOnLivePreview { [weak self] text in
+                Task { @MainActor in self?.setSonioxPreviewText(text) }
+            }
+        }
         Task { await LocalCleanupRuntime.shared.setBusyCheck(check) }
     }
 
@@ -1231,13 +1245,17 @@ final class DictationViewModel {
         Task { await LocalCleanupRuntime.shared.unload() }
     }
 
-    /// Releases Cohere Nano as soon as no dictation engine or prompt override uses it.
-    private func refreshCohereNanoResidency() {
-        let isNano = CohereNanoTranscriptionProvider.isCohereNanoModel
-        if isNano(transcriptionModel) || prompts.contains(where: { isNano($0.voiceModelOverride ?? "") }) {
-            return
+    /// Releases Cohere Nano and TinyASR as soon as no dictation engine or prompt override uses them.
+    private func refreshSharedModelResidency() {
+        func isUsed(_ matches: (String) -> Bool) -> Bool {
+            matches(transcriptionModel) || prompts.contains { matches($0.voiceModelOverride ?? "") }
         }
-        Task { await CohereNanoTranscriptionProvider.shared.unload(reason: "deselected") }
+        if !isUsed(CohereNanoTranscriptionProvider.isCohereNanoModel) {
+            Task { await CohereNanoTranscriptionProvider.shared.unload(reason: "deselected") }
+        }
+        if !isUsed(TinyASRTranscriptionProvider.isTinyASRModel) {
+            Task { await TinyASRTranscriptionProvider.shared.unload(reason: "deselected") }
+        }
     }
 
     /// The idle unload waits while a dictation is starting (before the controller records),
@@ -1267,6 +1285,7 @@ final class DictationViewModel {
     func keepModelInMemoryDidChange() {
         Task { await QwenASRRuntime.shared.keepInMemoryDidChange() }
         Task { await CohereNanoTranscriptionProvider.shared.scheduleIdleUnload() }
+        Task { await TinyASRTranscriptionProvider.shared.scheduleIdleUnload() }
         Task { await LocalCleanupRuntime.shared.scheduleIdleUnload() }
         guard let provider = dictationParakeet else { return }
         Task { await provider.scheduleIdleUnload() }
@@ -1338,6 +1357,12 @@ final class DictationViewModel {
     /// A model finished downloading: re-read the files and, if it is the dictation model, load
     /// it in the background now rather than on the next dictation.
     private func modelFilesDidDownload(_ model: LocalTranscriptionModel) {
+        if case .tinyASR = model {
+            guard simpleVoiceEngine == .tinyASRLocal else { return }
+            let settings = makeConfiguration(using: nil).transcriberSettings
+            Task { await TinyASRTranscriptionProvider.shared.warmUp(settings: settings) }
+            return
+        }
         if model == .cohereNano {
             guard simpleVoiceEngine == .cohereNanoLocal else { return }
             Task { await CohereNanoTranscriptionProvider.shared.warmUp() }
@@ -1440,6 +1465,7 @@ final class DictationViewModel {
             Task { @MainActor in
                 self?.meetingCoordinator.trimTranscripts(memoryPressure: true)
                 await CohereNanoTranscriptionProvider.shared.unload(reason: "memory pressure")
+                await TinyASRTranscriptionProvider.shared.unload(reason: "memory pressure")
                 await LocalCleanupRuntime.shared.handleMemoryPressure()
                 await Self.releaseSharedLocalModels(reason: "memory pressure")
                 guard let provider = self?.dictationParakeet else { return }
@@ -2634,7 +2660,7 @@ final class DictationViewModel {
     private func applyProviders(using prompt: PromptConfiguration?) -> Task<Void, Never> {
         let configuration = makeConfiguration(using: prompt)
         refreshParakeetResidency()
-        refreshCohereNanoResidency()
+        refreshSharedModelResidency()
         refreshLocalCleanupResidency()
         return Task {
             // A superseded update never lands: applying is one controller step, all or nothing.
@@ -2678,7 +2704,8 @@ final class DictationViewModel {
                 language: voiceLanguage,
                 vocabularyTerms: voiceVocabularyTerms
             )
-        } else if QwenASRManager.isQwenModel(voiceModel) {
+        } else if QwenASRManager.isQwenModel(voiceModel)
+                    || TinyASRTranscriptionProvider.isTinyASRModel(voiceModel) {
             tSettings = TranscriptionSettings(
                 endpoint: URL(string: "https://localhost")!,
                 model: voiceModel,
@@ -2849,6 +2876,8 @@ final class DictationViewModel {
             provider = dictationParakeetProvider()
         } else if QwenASRManager.isQwenModel(model) {
             provider = QwenASRTranscriptionProvider()
+        } else if TinyASRTranscriptionProvider.isTinyASRModel(model) {
+            provider = TinyASRTranscriptionProvider.shared
         } else if CohereNanoTranscriptionProvider.isCohereNanoModel(model) {
             provider = CohereNanoTranscriptionProvider.shared
         } else if model == "groq-streaming" {

@@ -46,6 +46,9 @@ public struct TranscriptionSettings {
     public let vocabularyTerms: [String]
     // Optional context label to help diagnose where requests originate (e.g., "hotkey", "reprocess")
     public let context: String?
+    /// Terms read from the window dictated into. Set only for an engine that runs on this Mac:
+    /// what is on screen is never part of a request to a speech service.
+    var onDeviceScreenTerms: [String] = []
     public init(endpoint: URL,
                 model: String,
                 timeout: TimeInterval = 180,

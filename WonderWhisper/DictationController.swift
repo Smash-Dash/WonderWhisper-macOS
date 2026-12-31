@@ -192,13 +192,13 @@ actor DictationController {
     /// instance (instead of re-reading `transcriber`) prevents a mid-session provider swap
     /// from finalizing the wrong object and discarding the audio.
     private var activeStreamingProvider: TranscriptionProvider? {
-        didSet { onParakeetLiveChange?(activeStreamingProvider is ParakeetTranscriptionProvider) }
+        didSet { onLocalLiveChange?(activeStreamingProvider is any LocalLiveTranscribing) }
     }
     /// Facts for a Soniox session's `context.general`, read synchronously at start so they
     /// never delay recording. Screen capture is not awaited: it starts after the stream.
     private let sonioxSessionFacts: SonioxSessionFacts
-    /// Told when this dictation's captured Parakeet live session starts or ends (overlay).
-    private var onParakeetLiveChange: (@Sendable (Bool) -> Void)?
+    /// Told when this dictation's captured on-device live session starts or ends (overlay).
+    private var onLocalLiveChange: (@Sendable (Bool) -> Void)?
     /// File-capable transcriber used to recover an empty streaming result. Soniox cannot
     /// transcribe files, so without this an empty Soniox stream silently drops the whole
     /// utterance even though a backup recording exists. Typically a Groq provider.
@@ -297,8 +297,8 @@ actor DictationController {
         onUserFacingError = callback
     }
 
-    func setOnParakeetLiveChange(_ callback: @escaping @Sendable (Bool) -> Void) {
-        onParakeetLiveChange = callback
+    func setOnLocalLiveChange(_ callback: @escaping @Sendable (Bool) -> Void) {
+        onLocalLiveChange = callback
     }
 
     func setOnStageTimings(_ callback: @escaping @Sendable (DictationStageTimings) -> Void) {
@@ -381,6 +381,10 @@ actor DictationController {
                 if let nano = transcriber as? CohereNanoTranscriptionProvider {
                     Task { await nano.warmUp() }
                 }
+                if let tiny = transcriber as? TinyASRTranscriptionProvider {
+                    let settingsAtStart = transcriberSettings
+                    Task { await tiny.warmUp(settings: settingsAtStart) }
+                }
 
                 if let soniox = transcriber as? SonioxStreamingProvider {
                     await soniox.updateSettings(transcriberSettings)
@@ -409,16 +413,16 @@ actor DictationController {
                     }
                 }
 
-                // Parakeet Unified Live: the same recorder PCM feed, decoded on device.
-                var parakeetLive = false
-                if let pk = transcriber as? ParakeetTranscriptionProvider,
-                   await pk.beginLiveStream(settings: transcriberSettings) {
+                // Parakeet Unified Live and TinyASR: the same recorder PCM feed, decoded on device.
+                var isLocalLive = false
+                if let local = transcriber as? any LocalLiveTranscribing,
+                   await local.beginLiveStream(settings: transcriberSettings) {
                     do {
-                        try recorder.startStreamingPCM16 { pk.enqueuePCM16($0) }
-                        parakeetLive = true
+                        try recorder.startStreamingPCM16 { local.enqueuePCM16($0) }
+                        isLocalLive = true
                     } catch {
-                        AppLog.dictation.error("Parakeet live audio start failed; transcribing the file instead: \(error.localizedDescription)")
-                        await pk.endLiveDictation()
+                        AppLog.dictation.error("On-device live audio start failed; transcribing the file instead: \(error.localizedDescription)")
+                        await local.endLiveDictation()
                     }
                 }
 
@@ -426,7 +430,7 @@ actor DictationController {
                 // object even if the active provider is swapped mid-session (settings change, etc.).
                 if transcriber is SonioxStreamingProvider
                     || transcriber is XAIStreamingTranscriptionProvider
-                    || parakeetLive {
+                    || isLocalLive {
                     activeStreamingProvider = transcriber
                 } else {
                     activeStreamingProvider = nil
@@ -466,7 +470,7 @@ actor DictationController {
                 if let xaiStreaming = transcriber as? XAIStreamingTranscriptionProvider {
                     await xaiStreaming.abort()
                 }
-                await (transcriber as? ParakeetTranscriptionProvider)?.endLiveDictation()
+                await (transcriber as? any LocalLiveTranscribing)?.endLiveDictation()
                 _ = recorder.stopRecording()
                 if autoMuteEnabled {
                     SystemAudioController.shared.endRecordingHold()
@@ -506,10 +510,10 @@ actor DictationController {
     ) async throws -> String {
         let streamer = activeStreamingProvider ?? transcriber
 
-        // Parakeet streams only when its live session started (`activeStreamingProvider`).
+        // On-device engines stream only when their live session started (`activeStreamingProvider`).
         let isStreamingProvider = streamer is SonioxStreamingProvider
             || streamer is XAIStreamingTranscriptionProvider
-            || activeStreamingProvider is ParakeetTranscriptionProvider
+            || activeStreamingProvider is any LocalLiveTranscribing
 
         // A stream whose finalizer only returns text starts finalizing now, alongside the audio
         // prep below, instead of after it. The silence gate still decides: a silent clip aborts
@@ -731,23 +735,23 @@ actor DictationController {
         if let xaiStreaming = streamer as? XAIStreamingTranscriptionProvider {
             return try await xaiStreaming.endRealtime()
         }
-        if let pk = streamer as? ParakeetTranscriptionProvider { return try await pk.endLiveStream() }
+        if let local = streamer as? any LocalLiveTranscribing { return try await local.endLiveStream() }
         return ""
     }
 
     /// Whether a stream may finalize while the silence gate is still reading the recording.
     /// True where an abort that lands mid-finalize just discards the text (xAI streaming and
-    /// Parakeet live). Soniox reports stream errors to the user from inside its finalizer, so it
+    /// on-device live engines). Soniox reports stream errors to the user from inside its finalizer, so it
     /// waits for the gate: a clip the gate discards must never surface a stream error.
     static func finalizesAlongsideSilenceGate(_ streamer: TranscriptionProvider) -> Bool {
-        streamer is XAIStreamingTranscriptionProvider || streamer is ParakeetTranscriptionProvider
+        streamer is XAIStreamingTranscriptionProvider || streamer is any LocalLiveTranscribing
     }
 
     /// Best-effort abort of whichever streaming provider is active (used when finalize throws).
     private func abortStreamer(_ streamer: TranscriptionProvider) async {
         if let soniox = streamer as? SonioxStreamingProvider { await soniox.abort() }
         else if let xaiStreaming = streamer as? XAIStreamingTranscriptionProvider { await xaiStreaming.abort() }
-        else if let pk = streamer as? ParakeetTranscriptionProvider { await pk.abortLiveStream() }
+        else if let local = streamer as? any LocalLiveTranscribing { await local.abortLiveStream() }
     }
 
     private func stopAndProcess(
@@ -820,7 +824,7 @@ actor DictationController {
             state = .transcribing
             let t0 = Date()
             var transcript: String = ""
-            let hotkeySettings = TranscriptionSettings(
+            var hotkeySettings = TranscriptionSettings(
                 endpoint: transcriberSettings.endpoint,
                 model: transcriberSettings.model,
                 timeout: transcriberSettings.timeout,
@@ -828,13 +832,14 @@ actor DictationController {
                 vocabularyTerms: transcriberSettings.vocabularyTerms,
                 context: "hotkey"
             )
+            hotkeySettings.onDeviceScreenTerms = onDeviceScreenTerms(preCapturedScreen?.terms)
 
             os_signpost(.begin, log: spLog, name: "HW.file.transcribe", signpostID: pipeId)
             transcript = try await finalizeTranscript(
                 recordingFileURL: recordingFileURL, settings: hotkeySettings,
                 previewSnapshot: shadow?.atCaptureStop
             )
-            await (activeStreamingProvider as? ParakeetTranscriptionProvider)?.endLiveDictation()
+            await (activeStreamingProvider as? any LocalLiveTranscribing)?.endLiveDictation()
             let transcribeDT = Date().timeIntervalSince(t0)
             AppLog.dictation.log("Transcription done in \(transcribeDT, format: .fixed(precision: 3))s")
             os_signpost(.end, log: spLog, name: "HW.file.transcribe", signpostID: pipeId)
@@ -1430,7 +1435,7 @@ actor DictationController {
             state = .transcribing
             let t0 = Date()
             var transcript = ""
-            let hotkeySettings = TranscriptionSettings(
+            var hotkeySettings = TranscriptionSettings(
                 endpoint: transcriberSettings.endpoint,
                 model: transcriberSettings.model,
                 timeout: transcriberSettings.timeout,
@@ -1438,10 +1443,11 @@ actor DictationController {
                 vocabularyTerms: transcriberSettings.vocabularyTerms,
                 context: "hermes"
             )
+            hotkeySettings.onDeviceScreenTerms = onDeviceScreenTerms(preCapturedScreen?.terms)
 
             os_signpost(.begin, log: spLog, name: "HW.file.transcribe", signpostID: pipeId)
             transcript = try await finalizeTranscript(recordingFileURL: recordingFileURL, settings: hotkeySettings)
-            await (activeStreamingProvider as? ParakeetTranscriptionProvider)?.endLiveDictation()
+            await (activeStreamingProvider as? any LocalLiveTranscribing)?.endLiveDictation()
             let transcribeDT = Date().timeIntervalSince(t0)
             os_signpost(.end, log: spLog, name: "HW.file.transcribe", signpostID: pipeId)
             let vocabularyStart = now()
@@ -1523,7 +1529,7 @@ actor DictationController {
         recorder.stopStreamingPCM16()
         // Abort the active streaming provider session immediately (best-effort)
         await abortStreamer(activeStreamingProvider ?? transcriber)
-        await (activeStreamingProvider as? ParakeetTranscriptionProvider)?.endLiveDictation()
+        await (activeStreamingProvider as? any LocalLiveTranscribing)?.endLiveDictation()
         activeStreamingProvider = nil
         // Stop file recording and delete any created file
         _ = recorder.stopRecording()
@@ -1686,7 +1692,7 @@ actor DictationController {
                 guard let url = audioURL else { return }
                 state = .transcribing
                 let t0 = Date()
-                let baseSettings = TranscriptionSettings(
+                var baseSettings = TranscriptionSettings(
                     endpoint: transcriberSettings.endpoint,
                     model: transcriberSettings.model,
                     timeout: transcriberSettings.timeout,
@@ -1694,6 +1700,11 @@ actor DictationController {
                     vocabularyTerms: transcriberSettings.vocabularyTerms,
                     context: "reprocess"
                 )
+                if entry.screenContextMethod.flatMap(ScreenContextPreprocessingMethod.init(rawValue:)) != nil {
+                    baseSettings.onDeviceScreenTerms = onDeviceScreenTerms(
+                        entry.screenContext?.components(separatedBy: ", ")
+                    )
+                }
                 // A streaming engine cannot transcribe a saved file (Soniox throws
                 // notImplemented; both reject their streaming model id on the file API), so
                 // route through the same recovery mapping the live safety net uses.
@@ -1965,6 +1976,13 @@ extension DictationController {
         }
     }
 
+    /// Screen terms for the speech engine: only for one that runs on this Mac and takes them, and
+    /// only while Screen Context is on for this kind of dictation.
+    private func onDeviceScreenTerms(_ terms: [String]?) -> [String] {
+        guard transcriber is TinyASRTranscriptionProvider, llmEnabled, screenContextEnabled else { return [] }
+        return terms ?? []
+    }
+
     private func noteScreenContextTerms(
         _ result: ScreenContextPreprocessingResult,
         generation: Int,
@@ -1974,6 +1992,10 @@ extension DictationController {
         // Quick terms that arrive after the final result never replace it.
         guard isFinal || preCapturedScreen == nil else { return }
         preCapturedScreen = result
+        if let live = activeStreamingProvider as? TinyASRTranscriptionProvider {
+            let terms = onDeviceScreenTerms(result.terms)
+            Task { await live.updateScreenTerms(terms) }
+        }
         AppLog.dictation.log("Screen context terms captured via \(result.method.rawValue, privacy: .public): \(result.terms.count, privacy: .public) terms, \(result.candidates.count, privacy: .public) candidates")
     }
 

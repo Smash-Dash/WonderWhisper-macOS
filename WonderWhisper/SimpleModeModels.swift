@@ -122,6 +122,7 @@ enum SimpleVoiceEngine: String, CaseIterable, Identifiable, Codable {
   case parakeetLocal
   case qwenLocal
   case cohereNanoLocal
+  case tinyASRLocal
   case groqStreaming
   case sonioxStreaming
   case openRouterTranscription
@@ -137,6 +138,7 @@ enum SimpleVoiceEngine: String, CaseIterable, Identifiable, Codable {
     case .parakeetLocal: return "Parakeet (On-device)"
     case .qwenLocal: return "Qwen3-ASR 0.6B (On-device)"
     case .cohereNanoLocal: return "Cohere Transcribe 2 Nano (On-device)"
+    case .tinyASRLocal: return "TinyASR (Real-time On-device)"
     case .groqStreaming: return "Groq Whisper Turbo (Cloud)"
     case .sonioxStreaming: return "Soniox V6 (Real-time Cloud)"
     case .openRouterTranscription: return "OpenRouter Voice (Cloud)"
@@ -156,6 +158,9 @@ enum SimpleVoiceEngine: String, CaseIterable, Identifiable, Codable {
     case .cohereNanoLocal:
       return "On-device Cohere Transcribe 2 Nano (450M) on the Neural Engine. 14 languages with "
         + "auto-detect. Offline after you stop; no live preview or vocabulary boosting."
+    case .tinyASRLocal:
+      return "Telegram's TinyASR, a very small on-device model with live preview. Each download "
+        + "covers a few languages. Favours your Vocabulary and, with Screen Context, words on screen."
     case .groqStreaming:
       return "Uploads finalized audio to Groq Whisper Large V3 Turbo for reliable cloud transcription."
     case .sonioxStreaming:
@@ -178,6 +183,7 @@ enum SimpleVoiceEngine: String, CaseIterable, Identifiable, Codable {
     case .parakeetLocal: return "parakeet-local"
     case .qwenLocal: return "qwen-local"
     case .cohereNanoLocal: return CohereNanoTranscriptionProvider.transcriptionModel
+    case .tinyASRLocal: return TinyASRTranscriptionProvider.transcriptionModel
     case .groqStreaming: return "groq-streaming"
     case .sonioxStreaming: return "soniox-streaming"
     case .openRouterTranscription: return "openrouter-transcription"
@@ -188,7 +194,8 @@ enum SimpleVoiceEngine: String, CaseIterable, Identifiable, Codable {
     }
   }
 
-  /// Whether this engine shows a live transcript overlay instead of waveform
+  /// Whether this engine always shows a live transcript overlay instead of the waveform. On-device
+  /// engines show it once their live session has started (`LocalLiveTranscribing`).
   var showsLiveTranscript: Bool {
     switch self {
     case .sonioxStreaming, .xaiStreamingSpeechToText: return true

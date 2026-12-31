@@ -9,7 +9,8 @@ enum TranscriptionChoice: Hashable, Identifiable {
   /// Any other engine (never `.parakeetLocal`).
   case engine(SimpleVoiceEngine)
 
-  /// On-device models first (Bark Clean, Unified, Ultra, Nemotron Unified, Qwen when available), then cloud.
+  /// On-device models first (Bark Clean, Unified, Ultra, Nemotron Unified, Qwen when
+  /// available, Cohere Nano, TinyASR), then cloud.
   static var available: [TranscriptionChoice] {
     ParakeetModelKind.allCases.map(TranscriptionChoice.parakeet)
       + SimpleVoiceEngine.availableEngines
@@ -40,12 +41,15 @@ enum TranscriptionChoice: Hashable, Identifiable {
     return nil
   }
 
-  /// The on-device model whose files this choice needs, if any.
-  var localModel: LocalTranscriptionModel? {
+  var isOnDevice: Bool { localModel(language: nil) != nil }
+
+  /// The on-device model whose files this choice needs, if any. TinyASR has one per few languages.
+  func localModel(language: String?) -> LocalTranscriptionModel? {
     switch self {
     case .parakeet(let kind): return .parakeet(kind)
     case .engine(.qwenLocal): return .qwen
     case .engine(.cohereNanoLocal): return .cohereNano
+    case .engine(.tinyASRLocal): return .tinyASR(TinyASRLanguage.resolve(language)?.pack)
     case .engine: return nil
     }
   }

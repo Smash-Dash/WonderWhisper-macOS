@@ -11,6 +11,7 @@ struct LocalModelStatusRow: View {
   var language: String?
   /// Private clean-up is chosen, so a recording is never handed to a cloud engine.
   var keepsAudioOnMac = false
+  @State private var confirmsDelete = false
 
   var body: some View {
     let current = status.status(for: model)
@@ -24,10 +25,15 @@ struct LocalModelStatusRow: View {
           Button(current.isRetry ? "Retry" : "Download") {
             status.download(model)
           }
+          .hitTestAnchor(ControlID.download)
         }
         if model == .cohereNano, case .loadFailed = current {
           // Retry only reloads; replacing the files is always the user's choice.
           Button("Download again") { status.download(model, replacing: true) }
+        }
+        if model.isDeletable, hasFiles(current) {
+          Button("Delete…") { confirmsDelete = true }
+            .hitTestAnchor(ControlID.delete)
         }
         Button("Show in Finder") {
           NSWorkspace.shared.selectFile(finderPath, inFileViewerRootedAtPath: "")
@@ -36,9 +42,19 @@ struct LocalModelStatusRow: View {
     } label: {
       SettingsRowLabel(title: "Status", subtitle: sizeDetail, info: statusInfo)
     }
+    .confirmationDialog("Delete \(model.displayName)?", isPresented: $confirmsDelete) {
+      Button("Delete", role: .destructive) { Task { await status.delete(model) } }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("You can download it again at any time.")
+    }
 
     if !isInline(current) {
       badge(for: current)
+    }
+
+    if let message = status.deleteFailures[model] {
+      StatusBadge(.error, "Couldn't delete \(model.displayName): \(message)")
     }
 
     if case .parakeet(let kind) = model, let fallback = status.fallback(for: kind) {
@@ -97,6 +113,13 @@ struct LocalModelStatusRow: View {
     }
   }
 
+  private func hasFiles(_ current: LocalModelStatus) -> Bool {
+    switch current {
+    case .downloaded, .loading, .ready, .loadFailed, .downloadFailed: return true
+    case .frameworkMissing, .unsupported, .notDownloaded, .downloading: return false
+    }
+  }
+
   private func isInline(_ current: LocalModelStatus) -> Bool {
     switch current {
     case .notDownloaded, .downloaded, .ready: return true
@@ -119,6 +142,9 @@ struct LocalModelStatusRow: View {
       return "If you don't download it now, it downloads on your first dictation. Downloaded "
         + "models load when you dictate."
     case .qwen, .cohereNano: return "Downloaded models load when you dictate."
+    case .tinyASR:
+      return "The language below decides which model is used. TinyASR can't detect the language: "
+        + "Auto-detect means English. Downloaded models load when you dictate."
     }
   }
 
@@ -128,6 +154,11 @@ struct LocalModelStatusRow: View {
     case .qwen: return "About 1 GB from Hugging Face, then fully offline."
     case .cohereNano:
       return "\(CohereNanoTranscriptionProvider.approximateDownloadSize) from Hugging Face, then fully offline."
+    case .tinyASR(let pack):
+      guard let pack else { return "Choose another language below, or another model." }
+      let bytes = pack.files.reduce(0) { $0 + $1.downloadBytes }
+      let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+      return "\(pack.languageNames): \(size) from Hugging Face, then fully offline."
     }
   }
 
@@ -138,6 +169,15 @@ struct LocalModelStatusRow: View {
     case .cohereNano:
       return CohereNanoTranscriptionProvider.modelsPresent()
         ? CohereNanoTranscriptionProvider.modelDirectory.path : ParakeetManager.modelsDirectory.path
+    case .tinyASR:
+      let folder = TinyASRModelStore.shared.directory
+      return FileManager.default.fileExists(atPath: folder.path)
+        ? folder.path : AppStoragePaths.appSupportRoot().path
     }
+  }
+
+  enum ControlID {
+    static let download = "transcription.localModel.download"
+    static let delete = "transcription.localModel.delete"
   }
 }

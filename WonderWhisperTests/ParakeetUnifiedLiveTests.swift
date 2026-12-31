@@ -231,7 +231,7 @@ struct ParakeetUnifiedLiveTests {
     await controller.updateClipboardContextEnabled(false)
     await controller.updateSelectedTextEnabled(false)
     await controller.updateActiveTextFieldEnabled(false)
-    if let liveFlags { await controller.setOnParakeetLiveChange { liveFlags.add($0) } }
+    if let liveFlags { await controller.setOnLocalLiveChange { liveFlags.add($0) } }
     await controller.toggle(userPrompt: "")
     await duringRecording(controller)
     await controller.finish(userPrompt: "")

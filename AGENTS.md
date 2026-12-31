@@ -173,6 +173,16 @@ Command Mode, conversations and transcription-only recordings (Beeper) have no s
 all; that is settled as the recording starts (`makeSegmentSession`). The engine runs one decode at a
 time, whoever asked (`SerialDecodeQueue`), and drops what a cancelled dictation still had queued.
 
+An on-device engine that conforms to `LocalLiveTranscribing` (Parakeet Unified Live, TinyASR) gets the
+recorder's PCM while the user talks and shows live text; `DictationController` knows only the
+protocol. TinyASR (`WonderWhisper/TinyASR`, issue #275) runs the C library of `Packages/TinyASR` on a
+queue of its own (`TinyASRWork`), never on the main thread, the audio callback or an actor's thread.
+`TinyASRLanguage` picks the pack for the dictation language, `TinyASRModelStore` downloads, checks and
+deletes packs. The model sometimes writes nothing for a whole sentence: `TinyASRCoverage` finds loud
+speech without words and `TinyASRRepair` decodes it again, for live and saved audio. Vocabulary and,
+while Screen Context and clean-up are on, screen terms (`TranscriptionSettings.onDeviceScreenTerms`)
+reach it; never fill that field for an engine that sends its settings anywhere.
+
 At the stop (the release of a held key, or the second press of a toggle), `startReleaseOverlap`
 works beside the release tail (`DictationReleaseOverlap`): once 60 ms captured after the stop are
 quiet it decodes the open segment and sends the cleanup. Quiet that starts later than 60 ms after
@@ -576,7 +586,7 @@ builds that lack them; use `isOnOrAfter` / `isOnOrBefore` (`DateOrdering.swift`)
   [docs/design-system.md](docs/design-system.md) for the rules and the full list.
   `SettingsRouter.shared.show(_:)` opens a specific page. Moving a control never changes its UserDefaults/Keychain key. Scratchpad, Pro
   mode, and file transcription workflows have been removed; keep new work within these surfaces.
-- Transcription uses Groq Whisper Large V3 Turbo through stable file upload (legacy engine ID `groq-streaming`), local Parakeet (`parakeet-local`), local Qwen3-ASR 0.6B (`qwen-local`, MLX, offline file decode only), Soniox V6 (`soniox-streaming`, `stt-rt-v6`), OpenRouter speech-to-text models (`openrouter-transcription`, default `openai/gpt-transcribe`; retired OpenAI ids map to it), xAI Grok Speech-to-Text (`xai-stt`), or Cohere Transcribe 2 and Transcribe 2 Nano in the cloud (`cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`; batch upload, dictation only, no vocabulary), or local Cohere Transcribe 2 Nano (`cohere-nano-local`, FluidAudio `CoherePipeline` on Core ML, offline file decode only, dictation only, no vocabulary, same idle unload as Parakeet). Users pick the engine in **Settings → Transcription**; default is Parakeet. Parakeet runs Bark Clean, English Parakeet Unified, multilingual Parakeet Ultra, multilingual Nemotron Unified or Parakeet Unified Live (streamed on device with live text, `StreamingUnifiedAsrManager`) (`parakeet.version`), and Unified rescores toward the Vocabulary list via FluidAudio CTC boosting (`ParakeetVocabularyBoosting`). Do not reintroduce other providers without explicitly updating this document. Qwen is dictation-only and is not a meeting engine.
+- Transcription uses Groq Whisper Large V3 Turbo through stable file upload (legacy engine ID `groq-streaming`), local Parakeet (`parakeet-local`), local Qwen3-ASR 0.6B (`qwen-local`, MLX, offline file decode only), Soniox V6 (`soniox-streaming`, `stt-rt-v6`), OpenRouter speech-to-text models (`openrouter-transcription`, default `openai/gpt-transcribe`; retired OpenAI ids map to it), xAI Grok Speech-to-Text (`xai-stt`), or Cohere Transcribe 2 and Transcribe 2 Nano in the cloud (`cohere-transcribe-2.0`, `cohere-transcribe-2.0-nano`; batch upload, dictation only, no vocabulary), or local Cohere Transcribe 2 Nano (`cohere-nano-local`, FluidAudio `CoherePipeline` on Core ML, offline file decode only, dictation only, no vocabulary, same idle unload as Parakeet), or local TinyASR (`tinyasr-local`, Telegram's Zipformer models through the prebuilt Rust library in `Packages/TinyASR`, CPU, live text and file decode, one pack per group of languages, dictation only, same idle unload). Users pick the engine in **Settings → Transcription**; default is Parakeet. Parakeet runs Bark Clean, English Parakeet Unified, multilingual Parakeet Ultra, multilingual Nemotron Unified or Parakeet Unified Live (streamed on device with live text, `StreamingUnifiedAsrManager`) (`parakeet.version`), and Unified rescores toward the Vocabulary list via FluidAudio CTC boosting (`ParakeetVocabularyBoosting`). Do not reintroduce other providers without explicitly updating this document. Qwen is dictation-only and is not a meeting engine.
 - Meetings retain separate microphone and system-audio capture tracks. System audio comes from a
   private Core Audio process tap before output volume and device routing, while ScreenCaptureKit
   supplies the selected microphone. Speakers are "me by channel, them by diarizer, names by
@@ -813,7 +823,9 @@ Use `open "WonderWhisper.xcodeproj"` to launch Xcode. For a CLI build, run `xcod
 the Sparkle appcast and the Homebrew cask. TAG must be `YYYY-MM-DD` with an optional `.N` same-day revision.
 Release archives are Apple Silicon only (`ARCHS=arm64 EXCLUDED_ARCHS=x86_64`). MLX and
 `Packages/QwenSpeech` cannot compile for x86_64, so never let the generic “Any Mac” destination
-build both slices.
+build both slices. `Packages/TinyASR/libtinyasr.xcframework` is arm64 only as well. It is checked in:
+no build runs Rust. Only `Scripts/build-tinyasr.sh` makes it, from the pinned commit, and `--verify`
+proves that it is still the same to the byte. Run the TinyASR model check below after a new one.
 The committed `WonderWhisper.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`
 records the reviewed dependency graph. The release archive uses
 `-onlyUsePackageVersionsFromResolvedFile`; copy the tested candidate's lockfile when integrating
@@ -858,6 +870,10 @@ Automatic meeting QA checklist (#198)
 
 Tests use Swift Testing framework (not XCTest). Use `@Test` annotation and name functions descriptively, such as `func freshInstallSimpleModeDefaultsMatchVoiceFirstWorkflow()`. Use `#expect` for assertions and `.disabled("reason")` to skip tests. Target audio, transcription, and provider logic first, then UI flows. Aim for ≥80% coverage on critical modules. Run `Scripts/check.sh` before every push and before opening a pull request.
 
+TinyASR model check: `TinyASRModelE2ETests` downloads the English pack into a temporary folder, dictates
+clips at speaking pace and transcribes them from their files. Run it with
+`TEST_RUNNER_WW_TINYASR_CLIPS=<folder of clips>` (its header has the details).
+
 Dictation pipeline tests replay through the real `DictationController` with
 `DictationReplayHarness` (`WonderWhisperTests`): a synthetic WAV fixture, a fixed transcript, a
 stubbed chat endpoint on a `.invalid` host and scripted stage times, either exact on a hand-moved
@@ -897,6 +913,9 @@ Never commit secrets; use local `.xcconfig` files or Keychain values instead. Re
 This repository includes Cursor-specific rules in `.cursor/rules/` covering project structure, Swift style, build/test commands, testing guidelines, security/config, and commit/PR conventions. These rules are automatically applied by Cursor but summarized above for other tools.
 
 ## Changelog
+- 2026-12-31 (#275) TinyASR is a dictation engine: on device, live text, 16 packs of languages chosen by
+  the dictation language, downloaded and deleted in Settings → Transcription. The library is prebuilt in
+  `Packages/TinyASR`. `LocalLiveTranscribing` is the protocol of on-device engines with live text.
 - 2026-12-30 (#273) Command Mode says when an answer changed nothing (`CommandSession.changedNothing`)
   and refuses a new draft with two or more left-over block labels (`CommandAnswerResolver.hasLabels`),
   for every model. When private clean-up keeps a failed recording on the Mac, the message mentions

@@ -25,7 +25,7 @@ struct StreamingTranscriptOverlayBindingTests {
     StreamingTranscriptOverlay.bind(
       isRecording: inputs.recording,
       engine: inputs.engine,
-      parakeetLive: inputs.live,
+      localLive: inputs.live,
       previewText: inputs.preview,
       dictationError: inputs.error,
       visibility: { probe.visibility.append($0) },

@@ -214,7 +214,7 @@ struct ModelsSettingsPane: View {
   /// The speech model's name when it is a cloud one: private clean-up keeps only the text here.
   private var cloudSpeechModel: String? {
     let choice = vm.transcriptionChoice
-    return choice.localModel == nil ? choice.displayName : nil
+    return choice.isOnDevice ? nil : choice.displayName
   }
 
   @ViewBuilder private var dictationRequestOptions: some View {

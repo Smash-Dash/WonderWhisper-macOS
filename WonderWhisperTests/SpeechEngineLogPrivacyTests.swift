@@ -378,4 +378,42 @@ struct SpeechEngineLogPrivacyTests {
       return String(source[range.lowerBound..<end])
     }
   }
+
+  // MARK: - TinyASR
+
+  /// Vocabulary, screen terms, live and file text, a failed load and an unreadable answer: the
+  /// log gets counts and kinds.
+  @Test func tinyASRLogsNoContent() async throws {
+    let lines = Lines()
+    let engine = FakeTinyASREngine()
+    let store = TinyASRFixture.store()
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    try TinyASRFixture.fill(TinyASRPack.english.files, in: store)
+    engine.onPush = { _ in [.partial([TinyASRWord(Canary.transcript)])] }
+    engine.onFinish = { [.commit([TinyASRWord(Canary.transcript, start: 0, end: 60)])] }
+    engine.onFile = { _ in [TinyASRWord(Canary.decode, start: 0, end: 60)] }
+    let provider = TinyASRFixture.provider(engine, store: store, log: lines.log)
+    let settings = TinyASRFixture.settings(
+      vocabulary: [Canary.vocabulary], screenTerms: [Canary.fact, Canary.jsonKey])
+    #expect(await provider.beginLiveStream(settings: settings))
+    provider.enqueuePCM16(TinyASRFixture.pcm16(seconds: 0.1))
+    #expect(try await provider.endLiveStream() == Canary.transcript)
+    let url = try DictationAudioFixtures.writeWAV(
+      DictationAudioFixtures.sine(seconds: 0.5, rmsDBFS: -25), to: DictationAudioFixtures.temporaryURL())
+    defer { try? FileManager.default.removeItem(at: url) }
+    #expect(try await provider.transcribe(fileURL: url, settings: settings) == Canary.decode)
+    Self.expectNoCanary(lines.all)
+    #expect(lines.contain("live done language=en"))
+    #expect(lines.contain("vocabulary=1 screenTerms=2"))
+    #expect(lines.contain("chars=\(Canary.transcript.count)"))
+
+    let failures = Lines()
+    let broken = TinyASRTranscriptionProvider(
+      store: store, loader: { _, _ in throw TinyASRError.loadFailed(Canary.path) },
+      keepResidentSeconds: { nil }, log: failures.log)
+    await broken.warmUp(settings: settings)
+    Self.expectNoCanary(failures.all)
+    #expect(failures.contain("warm-up failed"))
+    #expect(await broken.statusSnapshot().failures[.english]?.contains(Canary.path) == true)
+  }
 }

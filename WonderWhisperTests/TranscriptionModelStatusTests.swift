@@ -282,4 +282,65 @@ struct TranscriptionModelStatusTests {
     center.apply(QwenRuntimeSnapshot(loaded: false, health: .healthy, loadsStarted: 3))
     #expect(center.status(for: .qwen) == .downloaded)
   }
+
+  // MARK: - TinyASR
+
+  private let english = LocalTranscriptionModel.tinyASR(.english)
+
+  @Test func tinyASRStateIsPerPackAndComesFromItsRuntime() async throws {
+    let (gate, disk) = (DownloadGate(), Disk())
+    let center = makeCenter(gate: gate, disk: disk)
+    let german = LocalTranscriptionModel.tinyASR(try #require(TinyASRLanguage.resolve("de")).pack)
+    #expect(center.status(for: english) == .notDownloaded)
+    center.download(english)
+    await waitUntil { gate.isWaiting(english) }
+    #expect(center.status(for: english) == .downloading(progress: nil))
+    #expect(center.status(for: german) == .notDownloaded)
+    gate.finish(english)
+    await waitUntil { center.status(for: english) == .downloaded }
+    center.apply(TinyASRRuntimeSnapshot(loading: .english))
+    #expect(center.status(for: english) == .loading)
+    center.apply(TinyASRRuntimeSnapshot(loaded: .english))
+    #expect(center.status(for: english) == .ready && center.status(for: german) == .notDownloaded)
+
+    // Files that do not load: Retry fetches them again.
+    center.apply(TinyASRRuntimeSnapshot(failures: [.english: "bad file"]))
+    #expect(center.status(for: english) == .loadFailed("bad file"))
+    center.download(english)
+    await waitUntil { gate.isWaiting(english) }
+    #expect(gate.forced[english] == true)
+    gate.finish(english)
+    await waitUntil { center.status(for: english) == .downloaded }
+    #expect(center.status(for: english) == .downloaded)
+  }
+
+  @Test func aLanguageTinyASRDoesNotKnowOffersNothing() {
+    let center = makeCenter(gate: DownloadGate(), disk: Disk())
+    let status = center.status(for: .tinyASR(nil))
+    #expect(status == .unsupported("TinyASR doesn't know this language"))
+    #expect(!status.offersDownload && !LocalTranscriptionModel.tinyASR(nil).isDeletable)
+  }
+
+  @Test func deletingClearsTheStateOrSaysWhyItFailed() async {
+    struct Refused: LocalizedError { var errorDescription: String? { "no permission" } }
+    let disk = Disk()
+    disk.set(english, true)
+    disk.set(bark, true)
+    let removed = ParakeetUnifiedLiveTests.Box<LocalTranscriptionModel>()
+    let center = TranscriptionModelStatusCenter(
+      downloader: { _, _, _ in }, filesPresent: { disk.contains($0) },
+      remover: { model in
+        removed.add(model)
+        if removed.all.count == 1 { throw Refused() }
+        disk.set(model, false)
+      })
+    center.apply(TinyASRRuntimeSnapshot(loaded: .english))
+    await center.delete(english)
+    #expect(center.deleteFailures[english] == "no permission")
+    #expect(center.status(for: english) == .ready)
+    await center.delete(english)
+    #expect(center.deleteFailures.isEmpty && center.status(for: english) == .notDownloaded)
+    await center.delete(bark)
+    #expect(removed.all == [english, english], "the other models have no delete")
+  }
 }
