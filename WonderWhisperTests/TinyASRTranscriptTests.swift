@@ -108,6 +108,20 @@ struct TinyASRTranscriptTests {
     }
   }
 
+  /// Hardly any of the recording is background: only what follows the last word.
+  @Test(arguments: [1.5, 4, 20])
+  func evenSpeechWithoutPausesIsNotTakenForTheRoom(seconds: Double) {
+    let speech = DictationAudioFixtures.sine(seconds: seconds, rmsDBFS: -22)
+    for background in [-70.0, -45] {
+      let audio = speech + DictationAudioFixtures.sine(seconds: 0.2, rmsDBFS: background)
+      #expect(TinyASRCoverage.missedSpans(in: audio, words: []).map(\.samples) == [0..<audio.count])
+      let covered = TinyASRWord("All.", start: 0, end: seconds)
+      #expect(TinyASRCoverage.missedSpans(in: audio, words: [covered]).isEmpty)
+    }
+    // A steady noise has no such quiet moment, however loud it is.
+    #expect(TinyASRCoverage.missedSpans(in: speech, words: []).isEmpty)
+  }
+
   @Test func missedSpeechIsDecodedByItselfAndPutInItsPlace() throws {
     var asked: [(count: Int, isGreedy: Bool)] = []
     let result = try TinyASRRepair.fill([second], samples: Self.twoSentences) { part, isGreedy in

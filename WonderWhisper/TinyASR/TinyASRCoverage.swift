@@ -24,11 +24,10 @@ enum TinyASRCoverage {
       20 * log10(max(vDSP.rootMeanSquare(samples[$0..<$0 + window]), 1e-6))
     }
     let ordered = levels.sorted()
-    guard let loudest = ordered.last else { return [] }
+    guard !ordered.isEmpty else { return [] }
     // Measured against this recording's own background and voice.
-    let floor = ordered[ordered.count / 10]
-    let voice = ordered.isEmpty ? loudest : ordered[ordered.count * 95 / 100]
-    let threshold = max(floor + 10, voice - 25)
+    let voice = ordered[ordered.count * 95 / 100]
+    let threshold = max(background(in: ordered, voice: voice) + 10, voice - 25)
 
     var spans: [MissedSpan] = []
     func check(from start: Double, to end: Double, index: Int) {
@@ -48,5 +47,14 @@ enum TinyASRCoverage {
     }
     check(from: covered, to: Double(samples.count) / Double(sampleRate), index: words.count)
     return spans
+  }
+
+  /// The level of the room, from the sorted levels: the quietest tenth. In a short recording
+  /// without pauses that tenth is still voice, and only the moment after the last word is quiet
+  /// (0.15 s). That moment counts when it is well below the voice; steady noise has none.
+  private static func background(in ordered: [Float], voice: Float) -> Float {
+    let tenth = ordered[ordered.count / 10]
+    let quietest = ordered[min(4, ordered.count / 10)]
+    return voice - tenth < 20 && voice - quietest >= 15 ? quietest : tenth
   }
 }
